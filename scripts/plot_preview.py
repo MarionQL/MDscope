@@ -406,12 +406,14 @@ def render_preview(root: Path, *, include: list[str] | None = None, presets=None
     from mdscope.reporting.sdc4_figures import plot_sdc4_mechanisms
     from mdscope.reporting.solvation_figures import plot_solvation
 
-    plot_all(cfg, root, system_repouts)
-    plot_lipid_enrichment_matrix(cfg, root)
-    plot_sdc4_mechanisms(cfg, root, system_repouts)
-    plot_lipid_contacts(cfg, root, system_repouts)
-    plot_project_diffusion(cfg, root)
-    plot_solvation(cfg, root, system_repouts)
+    from mdscope.reporting.figure_inventory import figure_generation
+    with figure_generation(cfg, root, system_repouts) as staging:
+        plot_all(cfg, staging, system_repouts)
+        plot_lipid_enrichment_matrix(cfg, staging)
+        plot_sdc4_mechanisms(cfg, staging, system_repouts)
+        plot_lipid_contacts(cfg, staging, system_repouts)
+        plot_project_diffusion(cfg, staging)
+        plot_solvation(cfg, staging, system_repouts)
     figures = sorted(
         path for path in root.rglob("*.png")
         if ("project_summary" in path.parts or
