@@ -90,7 +90,7 @@ def legacy_plan_projection(historical, current):
         identifier = current['id']
         if historical['id'] != identifier:
             raise ValueError(f'Unexpected figure migration identity: {identifier}')
-        if historical['destination'] != current['legacy_destination']:
+        if historical['destination'] not in {current['legacy_destination'], current['destination']}:
             # The historical residue-response descriptor was inaccurate; the
             # matrix/manifest now explicitly name the actual saved screen.
             if identifier != 'profiles:residue_response:heatmap':
@@ -112,6 +112,18 @@ def legacy_plan_projection(historical, current):
                 raise ValueError('Unexpected residue-response prerequisite migration')
             migrated['source_candidates'] = historical['source_candidates']
             migrated['units_note'] = historical['units_note']
+        if identifier.startswith('overview:') and identifier.endswith(':effects'):
+            # #302 extends saved-product prerequisites, not configured science or
+            # selected IDs. Validate exactly this contract-owned metadata change.
+            from mdscope.registry import figure_descriptor
+            expected_effect = figure_descriptor({"analyses": {current["analysis"]: {"enabled": True}}}, identifier)
+            for key in ('source_candidates', 'prerequisites', 'statistics_families', 'units_note'):
+                if current.get(key) != expected_effect[key]:
+                    raise ValueError(f'Unexpected scalar contrast prerequisite migration: {identifier}/{key}')
+                if key in historical:
+                    migrated[key] = historical[key]
+                else:
+                    migrated.pop(key, None)
         if 'consolidated_destination' in historical:
             expected_report = f"project_summary/figures/{current['analysis']}/secondary/statistics_tables.pdf"
             if migrated['consolidated_destination'] != expected_report:

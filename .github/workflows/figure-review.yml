@@ -108,7 +108,7 @@ jobs:
             --base "$RUNNER_TEMP/mdscope-plot-review/review/previous-selected" \
             --head "$RUNNER_TEMP/mdscope-plot-review/review/updated-selected" \
             --output "$RUNNER_TEMP/mdscope-plot-review/review/selection/index.html" \
-            --only-name rmsd_A__timeseries.png --revisions "$REVISIONS"
+            --only-name time_series@rmsd_A@timeseries.png --revisions "$REVISIONS"
           python scripts/preview_gallery.py \
             --preview "$RUNNER_TEMP/mdscope-plot-review/current" \
             --output "$RUNNER_TEMP/mdscope-plot-review/index.html"

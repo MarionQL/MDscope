@@ -628,3 +628,21 @@ def test_tier_migration_parity_validates_paths_without_waiving_sources():
     with pytest.raises(ValueError, match='migration identity'):
         project(historical, {**current, 'legacy_destination': 'different.png'})
     assert project(historical, {**current, 'source_candidates': ['different.parquet']}) != historical
+
+
+def test_existing_canonical_plan_and_scalar_source_migration_are_exact():
+    from runpy import run_path
+    from mdscope.registry import figure_descriptor
+    project = run_path(str(Path(__file__).resolve().parents[1] / 'scripts/check_config_parity.py'))['legacy_plan_projection']
+    native = figure_descriptor({}, 'interactions:salt_bridges:occupancy_heatmap')
+    assert project(native, native) == native
+    current = figure_descriptor({}, 'overview:rmsd:effects')
+    historical = {**current, 'source_candidates': ['project_summary/statistics/time_series/system_comparisons.parquet'],
+                  'prerequisites': ['project_summary/statistics/time_series/system_comparisons.parquet'],
+                  'units_note': 'Metric-dependent units shown on output axes'}
+    historical.pop('statistics_families')
+    assert project(historical, current) == historical
+    with pytest.raises(ValueError, match='scalar contrast prerequisite migration'):
+        project(historical, {**current, 'source_candidates': ['invented.parquet']})
+    with pytest.raises(ValueError, match='scalar contrast prerequisite migration'):
+        project(historical, {**current, 'statistics_families': ['invented']})

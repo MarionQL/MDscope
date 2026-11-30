@@ -27,6 +27,8 @@ def test_synthetic_plot_preview_is_read_only_with_respect_to_trajectory(tmp_path
     report = preview["render_preview"](root)
     assert "SYNTHETIC" in report["notice"]
     assert report["plots"]
+    figures = root / 'project_summary/figures'
+    assert not any(p.is_dir() and not any(p.iterdir()) for p in figures.rglob('*'))
     # Stable IDs survive the documented directory/filename migration.
     expected_ids = {'time_series:rmsd_A:timeseries', 'profiles:lipid_order__POPC__sn1:profile', 'profiles:lipid_order__POPC__sn1:system_difference', 'interactions:salt_bridges:occupancy_heatmap', 'solvation:shell_rdf', 'solvation:contact_survival', 'shared_states:state_populations', 'diffusion:diffusion_coefficients', 'sdc4:condition_A:nxip_height_occlusion_joint'}
     assert expected_ids <= set(report['plot_ids'].values())

@@ -444,6 +444,11 @@ def statistical_variable_owner(cfg, family, identity):
     )
     config = merge(DEFAULTS, cfg)
     variable = str(identity.get('profile' if family == 'profiles' else 'metric', ''))
+    if family in {'diffusion', 'coupling', 'solvation_rdfs'}:
+        from .contracts.statistics import SCALAR_CONTRAST_PRODUCTS
+        return SCALAR_CONTRAST_PRODUCTS[family][0], {
+            'diffusion': 'nm²/ns', 'coupling': 'Pearson r',
+            'solvation_rdfs': 'dimensionless RDF ratio'}[family]
     if family == 'interactions':
         kind = identity.get('interaction_type')
         return (kind, {'occupancy': 'fraction', 'event_rate_per_ns': '1/ns'}.get(
@@ -512,4 +517,30 @@ def figure_descriptor(cfg, identifier):
             sources.append('{system}/{replicate}/' + FUSED_OUTPUTS[parts[1]])
         descriptor['source_candidates'] = descriptor['prerequisites'] = sorted(set(sources))
         descriptor['units_note'] = 'Metric-specific raw units; one frame distribution and mean per replica'
+    if parts[0] == 'overview' and parts[-1] == 'effects':
+        sources = scalar_contrast_sources(config, parts[1])
+        descriptor['source_candidates'] = descriptor['prerequisites'] = [item['path'] for item in sources]
+        descriptor['statistics_families'] = [item['family'] for item in sources]
+        descriptor['units_note'] = 'Saved signed contrast; separate units, estimands, methods and confidence levels'
     return descriptor
+
+
+def scalar_contrast_sources(cfg, analysis=None):
+    """Product prerequisites shared by planning, Studio, inventory and rendering."""
+    from .contracts.statistics import SCALAR_CONTRAST_PRODUCTS, CONTRAST_SOURCES
+    from .config import DEFAULTS, merge
+    cfg = merge(DEFAULTS, cfg)
+    owners = {item['analysis'] for item in scalar_contracts(cfg, include_figures=False)}
+    from .contracts.statistics import DYNAMIC_VARIABLE_OWNERS
+    owners.update(item[2] for item in DYNAMIC_VARIABLE_OWNERS if item[0] == 'time_series')
+    owners.update(('solvation', 'hydration', 'lipid_contacts'))
+    result = []
+    for family, folder, _, contrast_file, _, _ in CONTRAST_SOURCES:
+        if family not in SCALAR_CONTRAST_PRODUCTS:
+            continue
+        owner, estimand = SCALAR_CONTRAST_PRODUCTS[family]
+        eligible = ({owner} if owner else set(cfg.get('analyses', {})) if family == 'interactions' else owners)
+        if analysis is None or analysis in eligible:
+            result.append(dict(family=family, owner=owner, estimand=estimand,
+                               path=f'project_summary/statistics/{folder}/{contrast_file}.parquet'))
+    return result

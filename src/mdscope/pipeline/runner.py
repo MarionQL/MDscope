@@ -459,7 +459,7 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
 def finalize_project(config_path: str | Path, cfg=None, root=None, state=None, phase="statistics", *, results_dir=None):
     if phase not in {"statistics", "plotting"}:
         raise ValueError(f"Unknown finalization phase: {phase}")
-    cfg = cfg or load_config(config_path)
+    cfg = cfg or load_config(config_path, check_paths=phase != "plotting")
     verbose = cfg.get("progress", {}).get("enabled", True)
     if results_dir is not None:
         if root is not None:

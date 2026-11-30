@@ -417,7 +417,12 @@ def test_production_plotting_inventories_each_pdf_once_with_page_identity(tmp_pa
     inventory = figure_inventory(tmp_path, repouts, cfg)
     reports = inventory.loc[inventory["format"] == "pdf"].set_index("figure_id")
     assert sorted(reports.index) == [profiles,
-        "project_summary/figures/radius_of_gyration/secondary/statistics_tables.pdf", series]
+        "project_summary/figures/radius_of_gyration/secondary/statistics_tables.pdf", series,
+        "project_summary/figures/salt_bridges/secondary/statistics_tables.pdf"]
+    assert json.loads(reports.loc["project_summary/figures/salt_bridges/secondary/statistics_tables.pdf", "page_ids"]) == [
+        "interactions:salt_bridges:event_rate_per_ns:comparison_table",
+        "interactions:salt_bridges:occupancy:comparison_table",
+        "interactions:salt_bridges:mean_lifetime_ps:comparison_table"]
     assert set(reports["status"]) == {"valid"}
     assert set(reports["kind"]) == {"table_report"}
     assert json.loads(reports.loc[series, "page_ids"]) == [

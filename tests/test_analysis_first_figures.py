@@ -308,7 +308,7 @@ def test_missing_effect_group_is_labeled_global_across_pandas_versions(tmp_path,
         return original(ax, rows, unit=unit)
     monkeypatch.setattr(overview, 'draw_effect_intervals', inspect)
     overview.plot_overviews(cfg, tmp_path, {})
-    assert labels == ['rmsd_A · global']
+    assert labels == ['RMSD · global']
 
 
 def test_staging_without_symlink_permission_preserves_saved_numbers(tmp_path, monkeypatch):

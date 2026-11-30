@@ -790,6 +790,41 @@ def inspect_saved_plot_ids(cfg: dict, root: str | Path, config_path: str | Path,
                 add("interactions", f"{safe_plot_stem(kind)}:{safe_plot_stem(metric)}",
                     (variant,))
 
+    # Forests discover only producer-owned identity columns, in bounded batches;
+    # planning never imports the renderer or estimates uncertainty.
+    from .registry import scalar_contrast_sources, statistical_variable_owner
+    from .contracts.statistics import CONTRAST_SOURCES
+    from .statistics.coverage import scalar_contrast_exclusion
+    from .config import statistics_family_config
+    keys_by_family = {item[0]: item[4] for item in CONTRAST_SOURCES}
+    for source in scalar_contrast_sources(cfg):
+        family = source['family']
+        family_cfg = statistics_family_config(cfg, family)
+        path = Path(root) / source['path']
+        if (family_cfg is None or scalar_contrast_exclusion(cfg, family) or
+                facts.family_disabled(family) or not facts.complete or not path.is_file()):
+            continue
+        reader = pq.ParquetFile(path)
+        keys = keys_by_family[family]
+        fields = [key for key in keys if key in reader.schema_arrow.names]
+        if set(keys) - set(fields) - ({'group'} if family == 'time_series' else set()):
+            raise ValueError(f'Saved scalar contrasts lack identity columns: {path}')
+        for batch in reader.iter_batches(columns=fields):
+            for row in batch.to_pylist():
+                row.setdefault('group', None)
+                owner, _ = statistical_variable_owner(cfg, family, row)
+                if scalar_contrast_exclusion(family_cfg, family, row, owner):
+                    continue
+                identifier = f'overview:{owner}:effects'
+                if identifier not in found and len(found) >= max_identities:
+                    truncated = True
+                    break
+                found.add(identifier)
+            if truncated:
+                break
+        if truncated:
+            break
+
     chosen = cfg.get("plots", {}).get("include")
     candidates = []
     for identifier in sorted(found):
@@ -799,8 +834,8 @@ def inspect_saved_plot_ids(cfg: dict, root: str | Path, config_path: str | Path,
             else "disabled_by_configuration"
         )
         if meta['requires_statistics']:
-            family = {'solvation':'solvation_rdfs'}.get(meta['family'], meta['family'])
-            if facts.family_disabled(family):
+            families = meta.get('statistics_families', [{'solvation':'solvation_rdfs'}.get(meta['family'], meta['family'])])
+            if all(facts.family_disabled(family) for family in families):
                 meta['availability'] = 'unavailable_disabled_statistics_family'
             elif not facts.complete:
                 meta['availability'] = 'unavailable_' + facts.state + '_statistics'
@@ -928,13 +963,18 @@ def authoring_catalog(cfg, *, include_inactive=False):
         for figure in statistical_figure_candidates(configured):
             statistics[figure["id"]] = figure
         figures["statistics"] = statistics
+    from .registry import scalar_contrast_sources
     overview_owners = {item['analysis'] for item in scalars}
     overview_owners.update(name for name in ('sdc4_mechanisms', 'local_environment', 'solvation', 'hydration')
                            if configured['analyses'].get(name, {}).get('enabled'))
-    for analysis in sorted(overview_owners):
+    effect_owners = overview_owners | {item['owner'] for item in scalar_contrast_sources(configured) if item['owner']}
+    effect_owners.update(name for name in configured['analyses'] if any(
+        figure.get('family') == 'interactions' for figure in figures.get(name, {}).values()))
+    for analysis in sorted(effect_owners):
         from .config import statistics_family_config
-        variants = ['distributions']
-        if include_inactive or statistics_family_config(configured, 'time_series') is not None:
+        variants = ['distributions'] if analysis in overview_owners else []
+        if include_inactive or any(statistics_family_config(configured, source['family']) is not None
+                                   for source in scalar_contrast_sources(configured, analysis)):
             variants.append('effects')
         for variant in variants:
             identifier = f"overview:{analysis}:{variant}"
@@ -988,11 +1028,11 @@ def resolve_figure_presets(cfg, root, config_path):
         if isinstance(spec, dict) and not spec.get('enabled', False):
             reason = 'disabled_analysis'
         if meta['requires_statistics']:
-            statistical_family = {'solvation': 'solvation_rdfs', 'overview': 'time_series',
-                                  'lipid_enrichment': 'time_series'}.get(family, family)
+            statistical_families = meta.get('statistics_families', [
+                {'solvation': 'solvation_rdfs', 'lipid_enrichment': 'time_series'}.get(family, family)])
             from .config import statistics_family_config
-            if (not facts.complete or facts.family_disabled(statistical_family) or
-                    statistics_family_config(cfg, statistical_family) is None):
+            if not facts.complete or not any(not facts.family_disabled(name) and
+                    statistics_family_config(cfg, name) is not None for name in statistical_families):
                 reason = 'unavailable_completed_statistics'
         # Dynamic inspection proves source identity. Static/overview candidates
         # additionally need at least one saved source path, never an XTC read.
@@ -1002,6 +1042,8 @@ def resolve_figure_presets(cfg, root, config_path):
                         for value in meta['source_candidates']]
             if not any(glob.glob(str(Path(root) / pattern)) for pattern in patterns):
                 reason = 'missing_saved_source'
+        if identifier.startswith('overview:') and identifier.endswith(':effects') and identifier not in discovered_ids:
+            reason = 'no_eligible_saved_scalar_contrasts'
         if reason:
             omissions.append(dict(id=identifier, analysis=owner, tier=meta['tier'], reason=reason))
         else:
