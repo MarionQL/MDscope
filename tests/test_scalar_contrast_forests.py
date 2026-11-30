@@ -322,3 +322,17 @@ def test_dynamic_time_series_owners_preserve_group_run_units_and_sign(tmp_path):
     normalized = [r for r in normalized if r['family'] == 'time_series']
     assert {(r['analysis'], r['identity']['group'], r['identity']['metric'], r['units']) for r in normalized} == set(cases)
     assert all(r['effect'] == -.123456789 and r['saved']['mean_q_value'] == 1. for r in normalized)
+
+
+
+def test_preview_fixture_normalizes_nullable_group_identity(tmp_path, monkeypatch):
+    original = pd.read_parquet
+    def pandas_missing_group(path, *args, **kwargs):
+        frame = original(path, *args, **kwargs)
+        if 'group' in frame:
+            frame['group'] = frame['group'].astype(object).where(frame['group'].notna(), np.nan)
+        return frame
+    monkeypatch.setattr(pd, 'read_parquet', pandas_missing_group)
+    fixture(tmp_path)
+    data = original(tmp_path / 'project_summary/statistics/time_series/system_comparisons.parquet')
+    assert not data.duplicated(['group', 'metric', 'system_1', 'system_2']).any()

@@ -315,7 +315,7 @@ def add_scalar_contrast_fixture(root, cfg):
                  'coupling_screen', 'salt_bridges'):
         config['analyses'].setdefault(name, {})['enabled'] = True
     config['analyses']['membrane']['msd'].update(enabled=True, multi_origin=True)
-    existing = {(row.get('group'), row['metric']) for row in rows}
+    existing = {(None if pd.isna(row.get('group')) else row['group'], row['metric']) for row in rows}
     for i, item in enumerate(scalar_contracts(config, include_figures=False)):
         identity = item.get('group'), item['metric']
         if identity in existing:
