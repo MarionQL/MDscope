@@ -111,6 +111,7 @@ def figure_stat_type(identifier):
         "bootstrap_table": "Bootstrap & replicate statistics",
         "comparison_table": "Hypothesis tests & condition comparisons",
         "autocorrelation": "Autocorrelation",
+        "effects": "Saved condition contrast confidence intervals",
     }.get(variant, "Other figures")
 
 

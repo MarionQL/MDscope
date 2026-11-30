@@ -330,6 +330,42 @@ plots:
 - Figure publication stages renderers together, validates PNGs, then publishes figures/provenance with rollback. Successfully replaced selected legacy images and obsolete pages are archived; unrelated files survive. Numerical Parquet/NPY/NPZ locations are unchanged. Source fingerprints and display options detect newly stale PNGs; historical products retain their unverified status.
 - See the [migration audit](developer/figure-organization.md) for renderer coverage and reproducible previews.
 
+### Saved scalar contrast forests
+
+`overview:<analysis>:effects` reads saved mean contrasts from time-series,
+interaction, common-lag diffusion, RDF shell and coupling statistics. For example:
+
+```yaml
+plots:
+  enabled: true
+  include: ["overview:bilayer_normal:effects", "overview:membrane:effects",
+            "overview:solvation:effects", "overview:coupling_screen:effects"]
+```
+
+Use `presets: [primary]` instead of `include` to discover eligible saved plots.
+Older configurations with neither key retain their existing output; `include: []`
+remains an explicit opt-out. Studio exposes these same IDs and source prerequisites.
+Selecting a forest does not select a numerical table report or run statistics.
+
+- Direction is always saved condition 2 minus condition 1, using configured display
+  names. Capped intervals and estimates retain full saved precision. Diamonds
+  identify finite ordered CIs strictly excluding zero; circles include/touch zero
+  or have explicitly unavailable CIs. Neither marker asserts FDR significance.
+- Units, normalization, cutoff, estimand, condition pair, confidence level and saved
+  method define separate pages. Missing method/level are explicitly unspecified;
+  rendering never infers them from current bootstrap settings. Pages retain all
+  rows, in stable identity order, up to 24 rows per page with wrapped labels.
+- Bilayer-normal upper/lower angular means and SD share a degree axis. Valid fraction
+  and leaflet changes remain in tables and diagnostic figures. Native positional,
+  residue and lipid-pair matrix CIs retain their existing visualizations. Shared-state
+  populations have no saved contrast CI product and are not converted into forests.
+- `figure_coverage.json` includes `scalar_contrasts`: source paths, full exact row
+  identities/values, ownership, availability and exclusion reasons. Unknown units
+  stay isolated; disabled/incomplete inference never becomes a zero-width interval.
+  Finite estimates with unavailable CIs remain visible; entirely unavailable pages
+  are omitted. Selected obsolete pages and empty figure folders retire only after
+  successful atomic publication; unrelated artifacts survive.
+
 ### Compact statistics-table PDFs
 
 - `plots.table_reports_pdf: true` publishes one paginated PDF and full-precision CSV per analysis under `project_summary/figures/<analysis>/secondary/statistics_tables.*`. Reports read saved Parquet statistics only; plot-only runs need no trajectories and perform no inference.

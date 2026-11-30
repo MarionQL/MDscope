@@ -115,6 +115,9 @@ def _source_files(root, system_repouts, family):
                     paths += list((rep/'summary').glob('*timeseries.parquet'))
                 if family == 'overview':
                     paths += list((rep/'extensions').glob('*/timeseries.parquet'))
+    if family == 'overview':
+        from ..registry import scalar_contrast_sources
+        paths += [root / item['path'] for item in scalar_contrast_sources({}) if (root / item['path']).is_file()]
     return sorted(set(paths))
 
 
@@ -146,6 +149,16 @@ def record_generated_figures(cfg, root, system_repouts, before):
         if family not in sources:
             sources[family] = _source_files(root,system_repouts,family)
         files = sources[family]
+        if family == 'overview':
+            from .plot_ids import id_from_figure_path
+            identifier = id_from_figure_path(path)
+            if identifier and identifier.endswith(':effects'):
+                from ..registry import scalar_contrast_sources
+                files = [root / item['path'] for item in scalar_contrast_sources(cfg, identifier.split(':')[1])
+                         if (root / item['path']).is_file()]
+                manifest = root / 'project_summary/statistics/manifest.json'
+                if manifest.is_file():
+                    files.append(manifest)
         from .labels import _metric_meta
         if path.suffix == '.pdf':
             # A report spans metrics; each page carries its own figure identity.
@@ -415,7 +428,11 @@ def figure_generation(cfg, root, system_repouts):
                 for identifier in report_source_ids(report):
                     produced.setdefault(identifier, []).append(report_path.relative_to(staging).as_posix())
         expected = cfg.get('plots', {}).get('include')
-        atomic_json(generated / 'figure_coverage.json', {
+        import json
+        coverage_path = generated / 'figure_coverage.json'
+        scalar_coverage = json.loads(coverage_path.read_text()).get('scalar_contrasts', []) if coverage_path.is_file() else []
+        atomic_json(coverage_path, {
+            'scalar_contrasts': scalar_coverage,
             'requested_ids': expected,
             'figures': [dict(id=identifier, **{key: value for key, value in figure_descriptor(cfg, identifier).items()
                                            if key in {'analysis', 'tier', 'destination', 'prerequisites'}},
@@ -424,6 +441,10 @@ def figure_generation(cfg, root, system_repouts):
                         for identifier in sorted(expected if expected is not None else produced)],
             'unmapped_outputs': [path.relative_to(staging).as_posix() for path in generated.rglob('*.png')
                                  if id_from_figure_path(path) is None]})
+        # Selected pages can disappear when all rows become unavailable.
+        for directory in sorted((p for p in generated.rglob('*') if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+            if not any(directory.iterdir()):
+                directory.rmdir()
         # Validate changed PNGs before touching published output.
         replacements = []
         for path in sorted(generated.rglob('*.png')):

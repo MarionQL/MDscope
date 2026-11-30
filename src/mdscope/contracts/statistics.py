@@ -235,3 +235,41 @@ GROUP_VARIABLE_UNITS = {
     'observed_minus_spatial_bridge_fraction': 'fraction',
     'neighbors_per_molecule': 'neighbors/molecule', 'enrichment': 'ratio',
 }
+
+
+CONTRAST_SOURCES = (
+    ("time_series", "time_series", "replicate_statistics", "system_comparisons",
+     ("group", "metric"), ("mean", "median")),
+    ("matched_time_series", "matched_time_series", "replicate_statistics", "system_comparisons",
+     ("group", "metric"), ("mean", "median")),
+    ("profiles", "profiles", "replicate_profiles", "system_comparisons",
+     ("profile", "position_label"), ("saved",)),
+    ("interactions", "interactions", "replicate_interaction_metrics",
+     "system_interaction_comparisons", ("interaction_type", "interaction", "metric"), ("saved",)),
+    ("coupling", "coupling", "replicate_correlations", "system_comparisons",
+     ("mechanism", "x", "y"), ("saved",)),
+    ("diffusion", "diffusion", "replicate_common_lag_slopes", "common_lag_comparisons",
+     ("metric",), ("saved",)),
+    ("solvation_rdfs", "solvation", "replicate_rdf_shells", "rdf_shell_comparisons",
+     ("solvent", "target_class", "site_class", "normalization", "shell_cutoff_A"), ("saved",)),
+    ("lipid_contacts", "lipid_contacts", "replicate_statistics", "system_comparisons",
+     ("level", "leaflet", "species_a", "species_b", "metric"), ("saved",)),
+)
+
+# Product-level presentation eligibility. Identities remain owned by CONTRAST_SOURCES;
+# native positional/matrix uncertainty must not be duplicated as scalar forests.
+SCALAR_CONTRAST_PRODUCTS = {
+    "time_series": (None, "saved mean contrast"),
+    "interactions": (None, "interaction summary contrast"),
+    "diffusion": ("membrane", "common-lag diffusion coefficient contrast"),
+    "solvation_rdfs": ("solvation", "shell-volume-weighted mean RDF contrast"),
+    "coupling": ("coupling_screen", "block Pearson association contrast (exploratory)"),
+}
+SCALAR_CONTRAST_EXCLUSIONS = {
+    "profiles": "Native position/residue CI plots; no independently saved scalar summary",
+    "lipid_contacts": "Native species-pair/leaflet difference CI matrices; no independent aggregate",
+    "matched_time_series": "Alternate matched-window estimand; not duplicated with primary full-window means",
+    "shared_states": "Populations have no saved between-condition contrast CI product",
+}
+# QC remains accessible through saved tables and individual diagnostic plots.
+SCALAR_CONTRAST_QC = frozenset({"bilayer_normal_valid_fraction", "bilayer_normal_leaflet_changes"})

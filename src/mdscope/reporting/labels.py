@@ -20,6 +20,11 @@ METRIC_LABELS = {
 
 
 def _metric_meta(metric: str):
+    if metric.startswith('bilayer_normal_') and metric.endswith('_deg'):
+        parts = metric.removeprefix('bilayer_normal_').removesuffix('_deg').split('_')
+        if len(parts) == 2 and parts[0] in {'upper', 'lower'} and parts[1] in {'mean', 'sd'}:
+            statistic = 'mean angle' if parts[1] == 'mean' else 'angle SD'
+            return f'{parts[0].capitalize()} leaflet {statistic}', 'degrees'
     if metric in METRIC_LABELS:
         return METRIC_LABELS[metric]
     if metric == "lipid_order_mean":

@@ -287,7 +287,64 @@ def create_fixture(root: Path):
             "diffusion", "lipid_enrichment", "lipid_contacts"
         )
     })
+    add_scalar_contrast_fixture(root, cfg)
     return cfg, system_repouts
+
+
+def add_scalar_contrast_fixture(root, cfg):
+    """Invented saved rows covering every scalar contrast producer, never inference."""
+    stats = Path(root) / 'project_summary/statistics'
+    base = dict(system_1='condition_A', system_2='condition_B', ci_level=.95,
+                bootstrap_draws=2000, ci_status=None)
+    path = stats / 'time_series/system_comparisons.parquet'
+    rows = pd.read_parquet(path).to_dict('records')
+    for leaf, stat, effect, low, high in (
+        ('lower', 'mean', -.0978, -.279, .0992), ('upper', 'mean', -.0536, -.295, .19),
+        ('lower', 'sd', -.0511, -.142, .0475), ('upper', 'sd', -.0456, -.211, .113)):
+        rows.append(dict(base, metric=f'bilayer_normal_{leaf}_{stat}_deg', group=None,
+                         mean_difference_system2_minus_system1=effect, mean_difference_ci_low=low,
+                         mean_difference_ci_high=high, mean_q_value=1.))
+    rows.append(dict(base, metric='bilayer_normal_valid_fraction', group=None,
+                     mean_difference_system2_minus_system1=.1, mean_difference_ci_low=0., mean_difference_ci_high=.2))
+    # Existing catalog owns the enabled scalar variables and their physical units.
+    from mdscope.config import DEFAULTS, merge
+    from mdscope.registry import scalar_contracts
+    config = merge(DEFAULTS, cfg)
+    for name in ('bilayer_normal', 'rmsd', 'radius_of_gyration', 'sasa', 'dssp',
+                 'membrane', 'membrane_order', 'local_environment', 'solvation', 'hydration',
+                 'coupling_screen', 'salt_bridges'):
+        config['analyses'].setdefault(name, {})['enabled'] = True
+    config['analyses']['membrane']['msd'].update(enabled=True, multi_origin=True)
+    existing = {(row.get('group'), row['metric']) for row in rows}
+    for i, item in enumerate(scalar_contracts(config, include_figures=False)):
+        identity = item.get('group'), item['metric']
+        if identity in existing:
+            continue
+        value = .1 if i % 2 else -.1
+        rows.append(dict(base, group=identity[0], metric=identity[1],
+                         mean_difference_system2_minus_system1=value,
+                         mean_difference_ci_low=value-.06, mean_difference_ci_high=value+.04,
+                         mean_q_value=.8))
+    pd.DataFrame(rows).to_parquet(path, index=False)
+    generic = dict(base, difference_system2_minus_system1=.12, difference_ci_low=-.04,
+                   difference_ci_high=.3, ci_method='replicate_percentile', n_replicates_1=2,
+                   n_replicates_2=2, expected_replicates_1=2, expected_replicates_2=2)
+    products = {
+        'diffusion/common_lag_comparisons.parquet': [dict(generic, metric='POPC_lateral')],
+        'coupling/system_comparisons.parquet': [dict(generic, mechanism='membrane_coupling',
+            x='local_protein_lipid_contact_residues_count', y='membrane_thickness_A')],
+        'solvation/rdf_shell_comparisons.parquet': [dict(generic, solvent='water',
+            target_class='protein', site_class='polar', normalization=normalization, shell_cutoff_A=3.5)
+            for normalization in ('g_bulk', 'g_aqueous_reference')],
+        'interactions/system_interaction_comparisons.parquet': [dict(generic,
+            interaction_type='salt_bridges', interaction='protein A acidic patch / protein B basic patch',
+            metric=metric, ci_method='method not saved') for metric in ('occupancy', 'event_rate_per_ns', 'mean_lifetime_ps')],
+    }
+    for filename, values in products.items():
+        dest = stats / filename
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        pd.DataFrame(values).to_parquet(dest, index=False)
+    cfg['analyses'] = config['analyses']
 
 
 def mark_synthetic(path: Path):

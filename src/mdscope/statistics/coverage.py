@@ -9,30 +9,44 @@ import pandas as pd
 from ..core.persistence import atomic_parquet
 
 # Identity columns must match the keys used to create the comparison rows.
-SOURCES = (
-    ("time_series", "time_series", "replicate_statistics", "system_comparisons",
-     ("group", "metric"), ("mean", "median")),
-    ("matched_time_series", "matched_time_series", "replicate_statistics", "system_comparisons",
-     ("group", "metric"), ("mean", "median")),
-    ("profiles", "profiles", "replicate_profiles", "system_comparisons",
-     ("profile", "position_label"), ("saved",)),
-    ("interactions", "interactions", "replicate_interaction_metrics",
-     "system_interaction_comparisons", ("interaction_type", "interaction", "metric"), ("saved",)),
-    ("coupling", "coupling", "replicate_correlations", "system_comparisons",
-     ("mechanism", "x", "y"), ("saved",)),
-    ("diffusion", "diffusion", "replicate_common_lag_slopes", "common_lag_comparisons",
-     ("metric",), ("saved",)),
-    ("solvation_rdfs", "solvation", "replicate_rdf_shells", "rdf_shell_comparisons",
-     ("solvent", "target_class", "site_class", "normalization", "shell_cutoff_A"), ("saved",)),
-    ("lipid_contacts", "lipid_contacts", "replicate_statistics", "system_comparisons",
-     ("level", "leaflet", "species_a", "species_b", "metric"), ("saved",)),
-)
+from ..contracts.statistics import CONTRAST_SOURCES as SOURCES
+
 
 COLUMNS = [
     "family", "observable", "system_1", "system_2", "estimator", "status",
     "source_table", "difference_system2_minus_system1", "ci_low", "ci_high", "ci_level",
     "p_value", "q_value",
 ]
+
+
+def scalar_contrast_exclusion(cfg, family, identity=None, owner=None):
+    """One saved-row eligibility policy for discovery and forest coverage.
+
+    Exact figure selection is a presentation concern and is applied by its caller.
+    A source-only call checks display switches without reading its rows.
+    """
+    from ..contracts.statistics import SCALAR_CONTRAST_QC, SIMPLE_FAMILY_KEYS
+    from .selection import metric_estimator_enabled
+    options = cfg.get('plots', {})
+    display_family = 'solvation' if family == 'solvation_rdfs' else family
+    if options.get('families', {}).get(display_family) is False or options.get(display_family) is False:
+        return 'disabled_figure_family'
+    if identity is None:
+        return None
+    if owner == 'unmapped':
+        return 'unknown_ownership'
+    if cfg.get('analyses', {}).get(owner, {}).get('enabled') is False:
+        return 'disabled_analysis'
+    if identity.get('metric') in SCALAR_CONTRAST_QC:
+        return 'diagnostic_QC'
+    if family == 'interactions' and identity['interaction_type'] in options.get('interaction_exclude_kinds', []):
+        return 'excluded_interaction_kind'
+    keys = (('group', 'metric') if family == 'time_series' else
+            ('interaction_type', 'interaction', 'metric') if family == 'interactions' else
+            SIMPLE_FAMILY_KEYS[family])
+    if not metric_estimator_enabled(cfg, family, tuple(identity.get(key) for key in keys), 'ci'):
+        return 'inference_disabled_or_unselected'
+    return None
 
 
 def _identity(frame, keys):
