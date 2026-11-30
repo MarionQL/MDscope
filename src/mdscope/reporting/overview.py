@@ -77,8 +77,8 @@ def draw_effect_intervals(ax, rows, *, unit):
             ax.scatter(value, position, color=color, marker='D' if excludes else 'o', s=30, zorder=3)
             extent = max(extent, abs(value))
         if not valid:
-            ax.text(.99, position, 'CI unavailable', transform=ax.get_yaxis_transform(),
-                    ha='right', fontsize=8, color='.4')
+            ax.text(1.02, position, 'CI unavailable', transform=ax.get_yaxis_transform(),
+                    ha='left', va='center', fontsize=8, color='.4')
     ax.axvline(0, color='.5', linewidth=.9, linestyle='--')
     ax.set_yticks(range(len(labels)), labels, fontsize=9)
     ax.invert_yaxis()

@@ -336,3 +336,14 @@ def test_preview_fixture_normalizes_nullable_group_identity(tmp_path, monkeypatc
     fixture(tmp_path)
     data = original(tmp_path / 'project_summary/statistics/time_series/system_comparisons.parquet')
     assert not data.duplicated(['group', 'metric', 'system_1', 'system_2']).any()
+
+
+
+def test_unavailable_ci_status_does_not_overlap_saved_estimate():
+    fig, ax = plt.subplots()
+    draw_effect_intervals(ax, [dict(label='saved estimate', effect=.12, low=np.nan, high=np.nan)], unit='ratio')
+    fig.canvas.draw()
+    text = next(item for item in ax.texts if item.get_text() == 'CI unavailable')
+    assert text.get_window_extent().x0 > ax.get_window_extent().x1
+    np.testing.assert_array_equal(ax.collections[0].get_offsets(), [[.12, 0]])
+    plt.close(fig)
