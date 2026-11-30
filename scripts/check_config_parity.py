@@ -158,7 +158,7 @@ def main() -> int:
         scratch = Path(scratch)
         fixture_dir = scratch / "fixture_cases"
         fixture_dir.mkdir()
-        inputs = {p.name: str(p) for p in maintained}
+        inputs = {}
         for name, raw in CASES.items():
             path = fixture_dir / f"{name}.yaml"
             path.write_text(yaml.safe_dump(raw, sort_keys=True), encoding="utf-8")
@@ -182,10 +182,14 @@ def main() -> int:
         # same archived historical config to both versions, at one stable path.
         legacy = scratch / "legacy_configs"
         legacy.mkdir()
-        for path in maintained:
-            historical = baseline / path.name
-            if not historical.is_file():
-                raise RuntimeError(f"Missing maintained main-branch config: {path.name}")
+        historical_configs = sorted(baseline.glob("synd4_*.yaml"))
+        if not historical_configs:
+            raise RuntimeError("No maintained synd4_*.yaml files found on main")
+        current_names = {path.name for path in maintained}
+        for historical in historical_configs:
+            path = REPO / historical.name
+            if path.name not in current_names:
+                raise RuntimeError(f"Maintained main-branch config removed: {path.name}")
             legacy_path = legacy / path.name
             legacy_path.write_bytes(historical.read_bytes())
             inputs[path.name] = str(legacy_path)
@@ -236,6 +240,8 @@ def main() -> int:
         # CLI and planning API, although it cannot be read by historical code.
         modern_inputs = {path.name: str(path) for path in maintained}
         snapshot(REPO, modern_inputs)
+        for name in sorted(current_names - {path.name for path in historical_configs}):
+            print(f"{name}: NEW — current schema and CLI/API plan validated")
         if problems:
             print("\n".join(problems), file=sys.stderr)
             return 1

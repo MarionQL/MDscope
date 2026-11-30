@@ -1,0 +1,35 @@
+name: MDscope lipid topology audit
+on:
+  pull_request:
+    paths:
+      - synd4_lipid_contacts_hydrophobic.yaml
+      - tests/real_data/real_hydrophobic_lipid_contacts.py
+      - .github/workflows/lipid-topology-audit.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lipid-topology:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MDSCOPE_REAL_DATA: examples/data/short
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - name: Install topology reader
+        run: python -m pip install MDAnalysis PyYAML
+      - name: Download and verify only pinned TPRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$MDSCOPE_REAL_DATA"
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --dir "$MDSCOPE_REAL_DATA" --pattern '*.tpr'
+          (cd "$MDSCOPE_REAL_DATA" && grep '\.tpr$' "$GITHUB_WORKSPACE/tests/data/short_release_data.sha256" | sha256sum -c -)
+      - name: Validate hydrophobic atom selection
+        run: python tests/real_data/real_hydrophobic_lipid_contacts.py
