@@ -83,7 +83,7 @@ analyses:
     axis: z
     bin_width_A: 1.0
     runs:
-      membrane_relative:
+      membrane_relative_v2:
         membrane_center_selection: "resname POPC DPPC POPE POPI POPS PSM DOPC and name P"
         half_width_A: 100.0
     selections:
@@ -100,7 +100,7 @@ analyses:
 
       acyl_tails:
         label: "Lipid acyl tails"
-        selection: "resname POPC DPPC POPE POPI POPS PSM DOPC CER1 and name C2* C3* C*S C*F"
+        selection: "resname POPC DPPC POPE POPI POPS PSM DOPC CER160 and name C2* C3* C*S C*F"
         mode: number
 
       lipid_headgroups:
@@ -421,7 +421,7 @@ analyses:
     runs:
       full_membrane:
         label: "Full membrane"
-        membrane_selection: "resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 CER1 or chainID BGAL GM1a CER160"
+        membrane_selection: "resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 CER160 or chainID BGAL GM1a CER160"
 
       cer160_only:
         label: "All ceramide-based lipids"
