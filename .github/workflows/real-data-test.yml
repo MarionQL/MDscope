@@ -37,6 +37,10 @@ jobs:
           mkdir -p "$MDSCOPE_REAL_DATA" "$MDSCOPE_REAL_OUTPUT"
           gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" --dir "$MDSCOPE_REAL_DATA" --pattern '*_test.xtc' --pattern '*.tpr'
           (cd "$MDSCOPE_REAL_DATA" && sha256sum -c "$GITHUB_WORKSPACE/tests/data/short_release_data.sha256")
+      - name: Inventory lipid hydrophobic atom candidates
+        run: |
+          set -o pipefail
+          python tests/real_data/real_lipid_topology_audit.py 2>&1 | tee "$MDSCOPE_REAL_OUTPUT/lipid_topology_audit.log"
       - name: Exercise production residue analysis and offline finalization
         run: |
           set -o pipefail
