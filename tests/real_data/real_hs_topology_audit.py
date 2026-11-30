@@ -104,7 +104,12 @@ def audit(u, system, populations):
           and np.allclose(chloride.masses, 35.45, atol=.6), len(chloride))
     check("water oxygen identity", ids(water) == ids(select(SPEC["water_oxygen_selection"])), len(water))
     print("LOCAL ENVIRONMENT: legacy residue-name grouping is not molecular ownership; correction required.", flush=True)
-    density = AN["density_1d"]["selections"]["acyl_tails"]["selection"]
+    target = yaml.safe_load(Path("synd4_targeted_corrections.yaml").read_text())
+    target_an = target["analyses"]
+    check("targeted mechanism selections unchanged", target_an["sdc4_mechanisms"] == SPEC)
+    check("targeted SASA and DSSP selections unchanged", all(target_an[k] == AN[k] for k in ("sasa", "dssp")))
+    check("targeted analysis set", {k for k, v in target_an.items() if v.get("enabled")} == {"density_1d", "dssp", "sasa", "sdc4_mechanisms"})
+    density = target_an["density_1d"]["selections"]["acyl_tails"]["selection"]
     check("density ceramide inclusion", moieties["ceramide_tail"] <= ids(select(density)),
           f"missing tail carbons={len(moieties['ceramide_tail']-ids(select(density)))}")
     return [f"{system}: {error}" for error in errors]
