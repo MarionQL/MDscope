@@ -813,10 +813,22 @@ def _lipid_hbond_pair_matrix(tables):
     return pairs, matrix
 
 
+def _lipid_hbond_species_key(species):
+    return ({"GM1a": 0, "BGAL": 1, "CER160": 2}.get(species, 3), species)
+
+
+def _lipid_hbond_display_pair(pair):
+    """Prioritize matched glycolipid scaffolds without changing saved pair IDs."""
+    return tuple(sorted(pair.split("__"), key=_lipid_hbond_species_key))
+
+
 def _plot_lipid_hbond_pairs(cfg, kind_out, columns, tables):
     pairs, matrix = _lipid_hbond_pair_matrix(tables)
     if not pairs:
         return
+    display_pairs = [_lipid_hbond_display_pair(pair) for pair in pairs]
+    order = sorted(range(len(pairs)), key=lambda i: tuple(map(_lipid_hbond_species_key, display_pairs[i])))
+    matrix = matrix[order, :]
     fig, ax = plt.subplots(figsize=(
         max(8, 1.2 * len(columns)), max(4, 0.3 * len(pairs) + 2)
     ))
@@ -824,7 +836,7 @@ def _plot_lipid_hbond_pairs(cfg, kind_out, columns, tables):
     cmap.set_bad("lightgray")
     image = ax.imshow(np.ma.masked_invalid(matrix), aspect="auto", vmin=0, cmap=cmap)
     ax.set_xticks(np.arange(len(columns)), columns, rotation=30, ha="right")
-    ax.set_yticks(np.arange(len(pairs)), [pair.replace("__", " – ") for pair in pairs])
+    ax.set_yticks(np.arange(len(pairs)), [" – ".join(display_pairs[i]) for i in order])
     ax.set_title("Lipid hydrogen bonds by species pair")
     ax.set_xlabel("Gray: species not observed or data unavailable")
     fig.colorbar(image, ax=ax, label="Mean H-bonds per sampled frame")
