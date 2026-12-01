@@ -3,10 +3,11 @@ import json
 import pandas as pd
 import pytest
 from mdscope.pipeline.runner import finalize_project
+from tests.pipeline.saved_input_support import saved_project
 
 
-def test_default_finalization_failure_does_not_rewrite_saved_configuration(tmp_path, saved_project):
-    doc, cfg, root, rep, summary = saved_project
+def test_default_finalization_failure_does_not_rewrite_saved_configuration(tmp_path):
+    doc, cfg, root, rep, summary = saved_project(tmp_path)
     cfg["project"]["output"] = str(root)
     pd.DataFrame({"time_ps": [0., 0., 1.]}).to_parquet(summary)
     saved = (root / "resolved_config.yaml").read_bytes()
@@ -17,10 +18,10 @@ def test_default_finalization_failure_does_not_rewrite_saved_configuration(tmp_p
 
 
 @pytest.mark.parametrize("failing_stage", ["statistics", "shared_states", "diffusion_summary", "multi_origin_summary", "evidence", "findings"])
-def test_failed_finalization_keeps_previous_project_summary(tmp_path, monkeypatch, failing_stage, saved_project):
+def test_failed_finalization_keeps_previous_project_summary(tmp_path, monkeypatch, failing_stage):
     from mdscope.pipeline import runner
 
-    doc, cfg, root, _, _ = saved_project
+    doc, cfg, root, _, _ = saved_project(tmp_path)
     cfg["statistics"]["enabled"] = True
     summary = root / "project_summary"
     summary.mkdir()
@@ -53,8 +54,8 @@ def test_failed_finalization_keeps_previous_project_summary(tmp_path, monkeypatc
     assert not list(root.glob(".finalization-*"))
 
 
-def test_published_generation_retains_real_replica_paths(tmp_path, saved_project):
-    doc, cfg, root, _, _ = saved_project
+def test_published_generation_retains_real_replica_paths(tmp_path):
+    doc, cfg, root, _, _ = saved_project(tmp_path)
     cfg["statistics"]["enabled"] = True
     cfg["progress"] = {"enabled": False}
     old = root / "project_summary"
@@ -74,10 +75,10 @@ def test_published_generation_retains_real_replica_paths(tmp_path, saved_project
     assert not list(root.glob(".finalization-*"))
 
 
-def test_finalization_restores_previous_summary_when_publication_fails(tmp_path, monkeypatch, saved_project):
+def test_finalization_restores_previous_summary_when_publication_fails(tmp_path, monkeypatch):
     from pathlib import Path
 
-    doc, cfg, root, _, _ = saved_project
+    doc, cfg, root, _, _ = saved_project(tmp_path)
     cfg["statistics"]["enabled"] = False
     old = root / "project_summary"
     old.mkdir()
@@ -96,11 +97,11 @@ def test_finalization_restores_previous_summary_when_publication_fails(tmp_path,
     assert not list(root.glob(".finalization-*"))
 
 
-def test_failed_shared_state_preparation_invalidates_latest_publication(tmp_path, monkeypatch, saved_project):
+def test_failed_shared_state_preparation_invalidates_latest_publication(tmp_path, monkeypatch):
     from mdscope.pipeline import runner
     from mdscope.statistics.manifest import read_statistics_manifest
 
-    doc, cfg, root, _, _ = saved_project
+    doc, cfg, root, _, _ = saved_project(tmp_path)
     manifest = root / "project_summary/statistics/manifest.json"
     manifest.parent.mkdir(parents=True)
     previous = '{"status":"complete","methods":{}}'
@@ -118,11 +119,11 @@ def test_failed_shared_state_preparation_invalidates_latest_publication(tmp_path
 
 
 @pytest.mark.parametrize("identifier", ["diffusion:diffusion_coefficients", "shared_states:state_populations"])
-def test_derived_descriptive_plot_rejects_unfinished_generation(tmp_path, identifier, saved_project):
+def test_derived_descriptive_plot_rejects_unfinished_generation(tmp_path, identifier):
     from mdscope.core.persistence import atomic_json
     from mdscope.pipeline import runner
 
-    doc, cfg, root, _, _ = saved_project
+    doc, cfg, root, _, _ = saved_project(tmp_path)
     cfg["plots"] = {"enabled": True, "include": [identifier]}
     atomic_json(root / ".state/finalization.json", {"status": "running"})
     with pytest.raises(RuntimeError, match="finalization did not complete"):
@@ -130,10 +131,10 @@ def test_derived_descriptive_plot_rejects_unfinished_generation(tmp_path, identi
     assert not list(root.rglob("*.png"))
 
 
-def test_finalization_restores_previous_summary_when_completion_record_fails(tmp_path, monkeypatch, saved_project):
+def test_finalization_restores_previous_summary_when_completion_record_fails(tmp_path, monkeypatch):
     from mdscope.pipeline import runner
 
-    doc, cfg, root, _, _ = saved_project
+    doc, cfg, root, _, _ = saved_project(tmp_path)
     cfg["statistics"]["enabled"] = False
     old = root / "project_summary"
     old.mkdir()
@@ -152,10 +153,10 @@ def test_finalization_restores_previous_summary_when_completion_record_fails(tmp
     assert not list(root.glob(".finalization-*"))
 
 
-def test_correlation_failure_preserves_publication_then_offline_retry_succeeds(tmp_path, monkeypatch, saved_project):
+def test_correlation_failure_preserves_publication_then_offline_retry_succeeds(tmp_path, monkeypatch):
     from mdscope.pipeline import runner
     from mdscope.statistics.manifest import read_statistics_manifest
-    _, cfg, root, rep, summary = saved_project
+    _, cfg, root, rep, summary = saved_project(tmp_path)
     cfg["statistics"]["enabled"] = True
     cfg["progress"] = {"enabled": False}
     cfg["statistics"]["bootstrap_draws"] = 32
