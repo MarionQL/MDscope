@@ -114,6 +114,8 @@ def _joint_height_occlusion(products, manifest, systems):
                 height_cols[chain] = column
         joined = heights.merge(motifs, on="time_ps", validate="one_to_one",
                                suffixes=("_height", "_motif"))
+        if len(joined) != len(heights) or len(joined) != len(motifs):
+            raise ValueError("Unmatched saved motif-height time grid; no silent frame omission")
         for column in motifs:
             match = re.search(r"_PRO(?P<chain>[^_]+)_.*_steric_occlusion_fraction$", column)
             if not match or match.group("chain") not in height_cols:
