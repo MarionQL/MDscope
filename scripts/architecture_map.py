@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Reproducible, approximate static import/call maps for an MDscope checkout.
 
-``--output DIR`` writes the JSON inventory and DOT graphs; ``--write-docs``
+``--output DIR`` writes the JSON inventory (including declaration locations,
+signatures and existing docstrings) and DOT graphs; ``--write-docs``
 regenerates the package-dependency diagram in docs/developer/architecture.md
 and ``--check-docs`` fails if it is stale (a test runs the check).
 
@@ -37,6 +38,46 @@ def import_base(source: str, node: ast.ImportFrom, is_package: bool) -> str:
         if namespace:
             namespace.pop()
     return ".".join((*namespace, *(node.module.split(".") if node.module else ())))
+
+
+
+def source_index(modules: dict, trees: dict, root: Path) -> dict:
+    """Index declarations and existing documentation without importing code."""
+    def entry(node, *, signature=None):
+        result = {
+            "line": node.lineno,
+            "end_line": node.end_lineno,
+            "docstring": ast.get_docstring(node),
+        }
+        if signature is not None:
+            result["signature"] = signature
+        return result
+
+    def function(node):
+        prefix = "async def " if isinstance(node, ast.AsyncFunctionDef) else "def "
+        signature = prefix + node.name + "(" + ast.unparse(node.args) + ")"
+        if node.returns is not None:
+            signature += " -> " + ast.unparse(node.returns)
+        return entry(node, signature=signature)
+
+    index = {}
+    for name, tree in sorted(trees.items()):
+        symbols = {}
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                symbols[node.name] = {"kind": "function", **function(node)}
+            elif isinstance(node, ast.ClassDef):
+                symbols[node.name] = {"kind": "class", **entry(node)}
+                for method in node.body:
+                    if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        symbols[node.name + "." + method.name] = {
+                            "kind": "method", **function(method)}
+        index[name] = {
+            "path": modules[name].relative_to(root).as_posix(),
+            "docstring": ast.get_docstring(tree),
+            "symbols": symbols,
+        }
+    return index
 
 
 def inspect_package(root: Path) -> dict:
@@ -128,6 +169,7 @@ def inspect_package(root: Path) -> dict:
 
     return {
         "modules": sorted(modules),
+        "source_index": source_index(modules, trees, root),
         "imports": sorted([list(edge) for edge in module_edges]),
         "import_sites": [
             {"source": source, "target": target, "line": line, "phase": phase}
@@ -143,6 +185,9 @@ def inspect_package(root: Path) -> dict:
             "Call edges are approximate: dynamic dispatch, decorators, reexports, shadowed names, "
             "higher-order functions and imported C extensions are not resolved.",
             "Only module-level functions and immediate class methods are call nodes.",
+            "Source index includes direct declarations only; conditional definitions, "
+            "nested declarations and runtime-generated symbols are not enumerated. "
+            "Docstrings are copied verbatim after indentation cleanup, not validated.",
         ],
     }
 
