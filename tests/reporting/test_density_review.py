@@ -106,3 +106,34 @@ def test_catalog_resolves_exact_selection_and_preserves_previous_review(density_
     with pytest.raises(ValueError, match="Duplicate"):
         publish_catalog(cfg, stats, target, ("film", "solution"), [chosen, chosen], synthetic=True)
     assert json.loads(manifest.read_text())["figure_ids"] == [chosen]
+
+
+
+def test_mixed_profile_intervals_use_bands_not_per_bin_labels():
+    import matplotlib.pyplot as plt
+    from mdscope.reporting import prototype_draw as draw
+
+    x = np.arange(160.)
+    table = pd.DataFrame({
+        "low": np.sin(x / 8) - .2, "high": np.sin(x / 8) + .2,
+        "ci_level": np.where(x < 50, .90, .95),
+        "ci_method": np.where(x < 50, "bootstrap A", "bootstrap B"),
+        "evidence_status": "includes_zero",
+    })
+    codes = draw._ci_codes(table)
+    fig, ax = plt.subplots()
+    try:
+        draw.draw_profile_intervals(ax, x, table, codes=codes)
+        assert len(codes) == 2
+        assert len(ax.collections) == 2
+        assert len(ax.texts) == 0
+        assert all(collection.get_hatch() for collection in ax.collections)
+        # Each band has a disjoint support region; different CI levels
+        # are not interpolated into one misleading common envelope.
+        ranges = []
+        for collection in ax.collections:
+            vertices = collection.get_paths()[0].vertices
+            ranges.append((vertices[:, 0].min(), vertices[:, 0].max()))
+        assert ranges[0][1] < ranges[1][0]
+    finally:
+        plt.close(fig)

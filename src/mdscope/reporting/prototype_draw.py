@@ -58,17 +58,34 @@ def _ci_key(codes):
 
 
 def draw_profile_intervals(ax, x, rows, *, codes, color=GREY, alpha=.27):
-    """Draw saved interval bands without joining incompatible definitions or gaps."""
+    """Show saved pointwise bounds; never label every bin or bridge CI methods.
+
+    Incompatible interval levels/methods are separately hatched on contiguous
+    spans. A single isolated bin uses a vertical interval instead of a
+    zero-area fill polygon. Definitions remain explicit in the panel key.
+    """
+    x = np.asarray(x)
     if len(codes) <= 1:
         ax.fill_between(x, rows.low.to_numpy(float), rows.high.to_numpy(float),
                         color=color, alpha=alpha)
-    else:
-        for position, row in zip(x, rows.itertuples()):
-            if not np.isfinite(row.low) or not np.isfinite(row.high):
-                continue
-            ax.vlines(position, row.low, row.high, color=color, lw=.8)
-            ax.annotate(_ci_code(row, codes), (position, row.high), fontsize=8,
-                        xytext=(0, 2), textcoords="offset points", ha="center")
+        return
+    methods = (rows["ci_method"].fillna("method not saved") if "ci_method" in rows
+               else np.full(len(rows), "method not saved", dtype=object))
+    for (level, method), code in codes.items():
+        mask = (rows.ci_level.eq(level).to_numpy(bool)
+                & np.asarray(methods == method, dtype=bool)
+                & np.isfinite(rows.low.to_numpy(float))
+                & np.isfinite(rows.high.to_numpy(float)))
+        low = rows.low.where(mask).to_numpy(float)
+        high = rows.high.where(mask).to_numpy(float)
+        ax.fill_between(x, low, high, color=color, alpha=alpha,
+                        edgecolor=GREY, lw=.25, hatch="/" * min(int(code), 3))
+        isolated = mask.copy()
+        isolated[1:] &= ~mask[:-1]
+        isolated[:-1] &= ~mask[1:]
+        if isolated.any():
+            ax.vlines(x[isolated], low[isolated], high[isolated],
+                      color=color, linewidth=1)
 
 
 def draw_profile_evidence(ax, x, rows, colors, *, directional=True):
