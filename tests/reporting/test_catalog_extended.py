@@ -231,3 +231,26 @@ def test_replica_population_subset_and_missing_receipts(extended, tmp_path):
                for name, value in receipt["dependencies"]["inputs"].items())
     assert (folder / "missing_expected_sources.csv").is_file()
     assert "replica_products.py" in receipt["dependencies"]["code"]
+
+
+
+def test_saved_survival_rejects_nonmonotonic_durations(extended, tmp_path):
+    root, cfg, systems = extended
+    source = root.parents[1] / systems[0] / "r1/extensions/solvation/survival.parquet"
+    rows = pd.read_parquet(source)
+    rows.loc[2, "survival_probability"] = .95
+    atomic_parquet(source, rows)
+    with pytest.raises(ValueError, match="Nonmonotonic"):
+        publish_catalog(cfg, root, tmp_path / "bad-survival", systems,
+                        ["solvation.residence_survival"], synthetic=True)
+
+
+def test_saved_rdf_rejects_overlapping_radius_bins(extended, tmp_path):
+    root, cfg, systems = extended
+    source = root / "solvation/system_rdf.parquet"
+    rows = pd.read_parquet(source)
+    rows.loc[1, "r_inner_A"] = .5
+    atomic_parquet(source, rows)
+    with pytest.raises(ValueError, match="Overlapping saved RDF bins"):
+        publish_catalog(cfg, root, tmp_path / "bad-rdf", systems,
+                        ["solvation.rdf_profiles"], synthetic=True)

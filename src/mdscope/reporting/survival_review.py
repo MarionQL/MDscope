@@ -43,8 +43,16 @@ def publish_survival_review(cfg, statistics, destination, systems, *, synthetic=
     if not tables:
         raise ValueError("No saved survival estimates")
     rows = pd.concat(tables, ignore_index=True)
-    if rows.survival_probability.dropna().between(0, 1).eq(False).any() or rows.duration_ps.lt(0).any():
+    if (rows.survival_probability.dropna().between(0, 1).eq(False).any()
+            or rows.duration_ps.dropna().lt(0).any()
+            or rows.duration_ps.notna().eq(False).any()):
         raise ValueError("Invalid saved survival estimate")
+    keys = ["system", "replicate", "solvent", "target_id"]
+    for identity, curve in rows.groupby(keys, sort=False, dropna=False):
+        valid = curve.loc[curve.survival_probability.notna()].sort_values("duration_ps")
+        if (valid.duration_ps.duplicated().any()
+                or valid.survival_probability.diff().dropna().gt(1e-10).any()):
+            raise ValueError(f"Nonmonotonic or duplicate saved survival estimate: {identity}")
     return prototype_review.publish_pages(destination, products, {"survival_values": rows},
         [survival_pages(rows, systems, labels, colors)], {
             "systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,

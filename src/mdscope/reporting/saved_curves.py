@@ -48,6 +48,14 @@ def publish_rdf_review(cfg, statistics, destination, systems, *, synthetic=False
     keys = ["system", "solvent", "target_class", "site_class", "r_inner_A", "r_outer_A"]
     if rows.empty or rows.duplicated(keys).any() or rows.r_outer_A.le(rows.r_inner_A).any():
         raise ValueError("Invalid or empty saved RDF bin identities")
+    if (rows.r_inner_A.lt(0).any() or not np.isfinite(rows[["r_inner_A", "r_outer_A"]]).all().all()
+            or rows.mean_g_bulk.dropna().lt(0).any() or rows.sd_g_bulk.dropna().lt(0).any()):
+        raise ValueError("Unphysical saved RDF radius or nonnegative moment")
+    for identity, curve in rows.groupby(["system", "solvent", "target_class", "site_class"], sort=False):
+        sorted_bins = curve.sort_values("r_inner_A")
+        if (sorted_bins.r_inner_A.to_numpy()[1:] <
+                sorted_bins.r_outer_A.to_numpy()[:-1] - 1e-8).any():
+            raise ValueError(f"Overlapping saved RDF bins: {identity}")
     replicas = products.read("solvation/replicate_rdf.parquet")
     replicas = replicas.loc[replicas.system.isin(systems)]
     return prototype_review.publish_pages(destination, products, {
