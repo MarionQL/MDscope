@@ -8,6 +8,9 @@ from mdscope_test_support import invoke_cli as invoke
 from validation_fixture import verify_project, write_project, write_quickstart
 
 
+pytestmark = pytest.mark.integration
+
+
 def test_portable_yaml_run_and_independent_references(tmp_path, monkeypatch):
     original = tmp_path/'original'
     write_project(original)

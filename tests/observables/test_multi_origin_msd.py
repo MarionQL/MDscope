@@ -9,6 +9,9 @@ from mdscope.observables.multi_origin_msd import (
 )
 
 
+pytestmark = pytest.mark.reference
+
+
 def brute_force(xyz, normal=2):
     lateral = [k for k in range(3) if k != normal]
     return np.array([

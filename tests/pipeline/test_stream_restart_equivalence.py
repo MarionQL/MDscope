@@ -10,6 +10,9 @@ from mdscope.config import DEFAULTS, Replicate
 from mdscope.pipeline import streaming
 
 
+pytestmark = pytest.mark.recovery
+
+
 def _system(tmp_path):
     pdb=tmp_path/"tiny.pdb"
     xyz=np.array([[10.,10.,10.],[13.,10.,10.],[10.,13.,10.],[10.,10.,13.]])

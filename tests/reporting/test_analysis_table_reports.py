@@ -37,6 +37,7 @@ def fixture(root):
     return cfg, folder
 
 
+@pytest.mark.slow
 def test_consolidated_report_preserves_all_rows_and_full_precision(tmp_path):
     from mdscope.reporting.statistical_tables import render_statistical_reports
     cfg, source = fixture(tmp_path)

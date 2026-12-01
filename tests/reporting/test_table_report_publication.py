@@ -398,6 +398,7 @@ def _figure_bytes(root):
     return {p: p.read_bytes() for p in (root / "project_summary/figures").rglob("*") if p.is_file()}
 
 
+@pytest.mark.slow
 def test_production_plotting_inventories_each_pdf_once_with_page_identity(tmp_path, monkeypatch):
     import json
     from copy import deepcopy

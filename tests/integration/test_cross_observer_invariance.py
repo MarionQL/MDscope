@@ -9,6 +9,9 @@ from mdscope.observables.solvation import SolvationObserver
 from mdscope.pipeline.fused_membrane import FusedMembrane
 
 
+pytestmark = pytest.mark.integration
+
+
 @pytest.mark.parametrize('transform', ['translate_wrap', 'rotate_z'])
 def test_cross_observer_source_geometry(tmp_path, transform):
     results = []

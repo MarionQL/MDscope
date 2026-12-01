@@ -15,6 +15,9 @@ from mdscope.config import DEFAULTS
 from mdscope.pipeline import runner, streaming
 
 
+pytestmark = pytest.mark.recovery
+
+
 def _final_tables(root):
     return {p.relative_to(root).as_posix(): pd.read_parquet(p) for p in root.rglob("*.parquet")
             if "cache" not in p.parts and "raw" not in p.parts}

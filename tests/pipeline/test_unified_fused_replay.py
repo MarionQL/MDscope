@@ -10,6 +10,9 @@ from mdscope.pipeline import fused_all, runner
 from mdscope.registry import fused_output
 
 
+pytestmark = pytest.mark.recovery
+
+
 def _completed(tmp_path):
     rep, cfg = make_project(tmp_path, 2)
     cfg["progress"]["enabled"] = False

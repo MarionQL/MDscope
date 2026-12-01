@@ -15,6 +15,9 @@ from mdscope.core.lipid_geometry import (
 )
 from mdscope.mechanisms.mechanistic_common import planar_distances
 
+
+pytestmark = pytest.mark.reference
+
 BOX = np.array([40., 50., 60., 90., 90., 90.])
 
 

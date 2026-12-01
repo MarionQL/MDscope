@@ -15,6 +15,15 @@ def _scripts():
     return preview, gallery
 
 
+@pytest.fixture(scope="module")
+def full_preview(tmp_path_factory):
+    """One immutable saved preview for tests that only inspect its artifacts."""
+    preview, _ = _scripts()
+    root = tmp_path_factory.mktemp("full-preview") / "preview"
+    return root, preview["render_preview"](root)
+
+
+@pytest.mark.slow
 def test_synthetic_plot_preview_is_read_only_with_respect_to_trajectory(tmp_path, monkeypatch):
     import MDAnalysis as mda
 
@@ -45,6 +54,7 @@ def test_synthetic_plot_preview_is_read_only_with_respect_to_trajectory(tmp_path
         preview["render_preview"](root)
 
 
+@pytest.mark.slow
 def test_preview_plot_axes_and_legend_use_scientific_units(tmp_path, monkeypatch):
     from mdscope.reporting import plotting
 
@@ -66,10 +76,11 @@ def test_preview_plot_axes_and_legend_use_scientific_units(tmp_path, monkeypatch
     assert observed, "No RMSD time-series renderer was exercised"
 
 
-def test_html_gallery_displays_before_after_and_no_scientific_claims(tmp_path):
+@pytest.mark.slow
+def test_html_gallery_displays_before_after_and_no_scientific_claims(tmp_path, full_preview):
     preview, gallery = _scripts()
-    base, head = tmp_path / "base", tmp_path / "head"
-    preview["render_preview"](base)
+    base, _ = full_preview
+    head = tmp_path / "head"
     preview["render_preview"](head)
     output = tmp_path / "index.html"
     n = gallery["build_gallery"](base, head, output)
@@ -87,12 +98,10 @@ def test_html_gallery_displays_before_after_and_no_scientific_claims(tmp_path):
     assert "Compared: base &lt;abc1234&gt; vs head def5678." in output.read_text()
 
 
-def test_csv_samples_include_every_column_but_only_bounded_rows(tmp_path):
+def test_csv_samples_include_every_column_but_only_bounded_rows(full_preview):
     import csv
 
-    preview, _ = _scripts()
-    root = tmp_path / "preview"
-    report = preview["render_preview"](root)
+    root, report = full_preview
     assert report["table_previews"]
     catalog = root / report["table_inventory_csv"]
     with catalog.open(newline="") as handle:
@@ -114,12 +123,8 @@ def test_csv_samples_include_every_column_but_only_bounded_rows(tmp_path):
     assert "SYNTHETIC" in (root / "table_previews/README.txt").read_text()
 
 
-def test_preview_gallery_groups_condition_figures_without_confusing_revisions(tmp_path):
-    from runpy import run_path
-
-    preview, _ = _scripts()
-    root = tmp_path / "current"
-    preview["render_preview"](root)
+def test_preview_gallery_groups_condition_figures_without_confusing_revisions(tmp_path, full_preview):
+    root, _ = full_preview
     builder = run_path(str(Path(__file__).resolve().parents[2]
                            / "scripts/preview_gallery.py"))["build_preview_gallery"]
     main = tmp_path / "index.html"
@@ -140,10 +145,10 @@ def test_preview_gallery_groups_condition_figures_without_confusing_revisions(tm
     assert "condition_B/rep2/extensions" not in a
 
 
-def test_single_plot_developer_review_summarizes_extras_without_repeating_them(tmp_path):
+def test_single_plot_developer_review_summarizes_extras_without_repeating_them(tmp_path, full_preview):
     preview, gallery = _scripts()
-    base, head = tmp_path / "before", tmp_path / "after"
-    before = preview["render_preview"](base)
+    base, before = full_preview
+    head = tmp_path / "after"
     after = preview["render_preview"](head, include=["time_series:rmsd_A:timeseries"])
     output = tmp_path / "review/selection/index.html"
     count = gallery["build_gallery"](

@@ -15,6 +15,9 @@ from mdscope.mechanisms.fused import (FusedMechanisms)
 from mdscope.mechanisms.geometry import (_backbone_axis, _local_surface, resolve_helix_motifs)
 
 
+pytestmark = pytest.mark.reference
+
+
 def _fixture(separation=3., transform="identity"):
     names, residues, chains, xyz = [], [], [], []
     # Deliberately put B before A and use unrelated residue numbers.

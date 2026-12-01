@@ -15,6 +15,10 @@ from MDAnalysis.coordinates.memory import MemoryReader
 from mdscope.observables.sasa import _run_sasa
 from mdscope.pipeline.fused_extensions import FusedExtensions
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 
 class FakeStructure:
     def __init__(self):

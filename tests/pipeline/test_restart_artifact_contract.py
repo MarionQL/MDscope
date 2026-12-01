@@ -3,8 +3,12 @@
 import json
 
 import pandas as pd
+import pytest
 
 from mdscope.pipeline.runner import RunState
+
+
+pytestmark = pytest.mark.recovery
 
 
 def test_runstate_accepts_completed_legacy_marker_regardless_of_hash(tmp_path):
@@ -105,9 +109,6 @@ def test_completed_run_detects_missing_companion_without_trajectory_read(tmp_pat
     with pytest.raises(RuntimeError, match='time_ps.npy'):
         runner.run_replicate(rep, cfg, root, state)
     assert (directory/'distance_matrix_A.npy').read_bytes() == primary
-
-
-import pytest
 
 
 @pytest.mark.parametrize('damage', ['json', 'npz', 'npz_missing_key', 'schema', 'shape'])

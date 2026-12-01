@@ -16,6 +16,9 @@ from mdscope.core.checkpoints import (
 )
 
 
+pytestmark = pytest.mark.recovery
+
+
 @pytest.mark.parametrize("frames,parts,chunk,total", [
     (0, 0, 3, 8), (3, 1, 3, 8), (6, 2, 3, 8), (8, 3, 3, 8),
 ])

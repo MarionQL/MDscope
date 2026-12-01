@@ -8,6 +8,10 @@ from pbc_invariance import (
 
 from mdscope.observables.bilayer_normal import fit_local_normals
 
+import pytest
+
+pytestmark = pytest.mark.reference
+
 BOX = np.array([61.3, 59.7, 100.0, 90.0, 90.0, 90.0])
 RADIUS = 15.0
 

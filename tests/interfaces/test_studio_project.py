@@ -26,6 +26,7 @@ def test_condition_mutations_preserve_shared_choices_and_are_failure_atomic():
     assert doc["plots"]["include"] == [keep]
 
 
+@pytest.mark.slow
 def test_guided_setup_roundtrip_and_mode_switch(tmp_path, monkeypatch):
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest

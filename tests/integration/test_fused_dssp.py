@@ -7,6 +7,10 @@ from MDAnalysis.coordinates.memory import MemoryReader
 from mdscope.observables.dssp import _run_dssp
 from mdscope.pipeline.fused_extensions import FusedExtensions
 
+import pytest
+
+pytestmark = pytest.mark.integration
+
 
 def test_dssp_fused_vs_independent(tmp_path):
     nres = 7

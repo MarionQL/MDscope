@@ -12,6 +12,9 @@ import yaml
 from mdscope_test_support import invoke_cli as invoke
 
 
+pytestmark = pytest.mark.integration
+
+
 def assert_summary(root):
     table = root / "tiny" / "rep1" / "summary" / "timeseries.parquet"
     assert table.is_file(), f"Missing replicate timeseries: {table}"

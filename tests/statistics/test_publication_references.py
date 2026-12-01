@@ -21,6 +21,9 @@ from mdscope.statistics.common import (
 )
 
 
+pytestmark = pytest.mark.reference
+
+
 def test_autocorrelation_direct_biased_oracle():
     x = np.array([1., 2., 4., -1., 3., 8., 0.])
     centered = x - np.mean(x)

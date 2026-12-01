@@ -17,6 +17,9 @@ from mdscope.mechanisms.motif_residence import (
 from mdscope.mechanisms.geometry import (_composition_enrichment, _contacts)
 
 
+pytestmark = pytest.mark.reference
+
+
 def _events(times):
     return pd.DataFrame({
         "time_ps": np.asarray(times, float),
