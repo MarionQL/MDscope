@@ -4,7 +4,6 @@ import json
 
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap, Normalize
-from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 import numpy as np
 import pandas as pd
