@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 from ..config import profile_dir
 from ..core.persistence import atomic_parquet
-from ..config.mechanisms import mechanism_settings, mechanism_names, legacy_mechanisms
+from ..config.mechanisms import mechanism_settings, mechanism_names
 from .geometry import _add_acidic_patch_sasa
 
 import numpy as np
@@ -138,7 +138,7 @@ def measure(self, frame, row):
 
 def add_saved_sasa(df, repout, spec, motifs):
     """Join existing SASA products by exact sampled time and selected residue/atom IDs."""
-    roles = spec.get("motif_roles", {"acidic_sasa": "acidic_patch", "proline_geometry": "proline_hydrophobic"})
+    roles = spec.get("motif_roles", {})
     run = spec.get("sasa_run", "default")
     directory = (profile_dir(repout, "sasa", run) if run != "default" else repout / "profiles/sasa")
     path = directory / "residue_sasa.parquet"
@@ -174,7 +174,7 @@ def refresh_saved_sasa(repout, cfg):
     """Complete optional motif SASA endpoints offline, without rerunning geometry."""
     if "motif_environment" not in mechanism_names(cfg):
         return False
-    directory = Path(repout) / ("extensions/sdc4_mechanisms" if legacy_mechanisms(cfg) else "extensions/motif_environment")
+    directory = Path(repout) / "extensions/motif_environment"
     path, audit_path = directory / "timeseries.parquet", directory / "selection_audit.json"
     if not path.is_file() or not audit_path.is_file():
         return False
@@ -188,14 +188,4 @@ def refresh_saved_sasa(repout, cfg):
     changed = not updated.equals(frame)
     if changed:
         atomic_parquet(path, updated)
-    canonical = Path(repout) / "extensions/motif_environment/timeseries.parquet"
-    if legacy_mechanisms(cfg) and canonical.is_file() and canonical != path:
-        own = pd.read_parquet(canonical)
-        own_derived = [column for column in own if column.startswith("sdc4_motif_") and column.endswith("sasa_nm2")]
-        new_derived = [column for column in updated if column.startswith("sdc4_motif_") and column.endswith("sasa_nm2")]
-        own_updated = own.drop(columns=own_derived).merge(updated[["time_ps", *new_derived]],
-                                                        on="time_ps", how="left", validate="one_to_one")
-        if not own_updated.equals(own):
-            atomic_parquet(canonical, own_updated)
-            changed = True
     return changed

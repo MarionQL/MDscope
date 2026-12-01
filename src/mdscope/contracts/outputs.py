@@ -57,10 +57,6 @@ OUTPUT_DESCRIPTORS = {
     "hydration": AnalysisOutputDescriptor(
         "hydration", "extensions/hydration/counts.parquet",
         companions=("aggregate_counts.parquet", "target_metadata.parquet")),
-    "sdc4_mechanisms": AnalysisOutputDescriptor(
-        "sdc4_mechanisms", "extensions/sdc4_mechanisms/timeseries.parquet",
-        companions=("selection_audit.json", "lipid_density_maps.npz",
-                    "hs_conditioned_solvation.parquet")),
     "potassium_bridge_audit": AnalysisOutputDescriptor(
         "potassium_bridge_audit", "extensions/potassium_bridge_audit/topology_audit.json",
         companions=("chemical_sites.parquet", "bridge_frames.parquet",
@@ -175,11 +171,6 @@ HYDRATION_ATTACHMENT_COLUMNS = [
         "protein_atom", "protein_atom_index", "protein_topology_residue_index",
         "n_sugars", "sugar_types",
     ]
-HYDRATION_SUGAR_COLUMNS = [
-        "hs_chain", "sugar_position", "sugar_type", "sugar_resid",
-        "oxygen_count", "time_ps", "water_cutoff_A", "water_count",
-    ]
-HS_SUGAR_HYDRATION_PATH = "extensions/sdc4_mechanisms/hs_sugar_hydration.parquet"
 GLYCAN_ATTACHMENTS_FILE = "glycan_attachments.parquet"
 RESIDUE_OCCLUSION_FILE = "residue_occlusion.parquet"
 
@@ -282,13 +273,9 @@ def artifact_schema(entry, path: Path) -> dict:
         elif name == "glycan_attachments.parquet":
             fields = list(HYDRATION_ATTACHMENT_COLUMNS)
             row_grain = "one covalently attached glycan chain per replicate"
-        elif name == "hs_sugar_hydration.parquet":
-            fields = list(HYDRATION_SUGAR_COLUMNS)
-            units = {"time_ps": "ps", "water_cutoff_A": "angstrom",
-                     "water_count": "unique water entities"}
     # Wide observer tables have topology/configuration-dependent metric columns.
     # Their sampled-time column and row population are still exact contracts.
-    wide_series = {"bilayer_normal", "membrane_order", "lipid_enrichment", "lipid_contacts", "local_environment", "sdc4_mechanisms", *MECHANISM_ANALYSES}
+    wide_series = {"bilayer_normal", "membrane_order", "lipid_enrichment", "lipid_contacts", "local_environment", *MECHANISM_ANALYSES}
     dynamic_columns = False
     if name == "timeseries.parquet" and analysis in wide_series:
         fields = ["time_ps"]
@@ -331,7 +318,7 @@ def artifact_schema(entry, path: Path) -> dict:
             row_grain = "one chemical target/site class per solvent; diagnostic candidate, not binding inference"
         elif name == "rdf.parquet":
             row_grain = "one chemical target/site class per solvent per radial shell per replicate"
-    if analysis in {"sdc4_mechanisms", *MECHANISM_ANALYSES}:
+    if analysis in MECHANISM_ANALYSES:
         interface_fields = {
             "interprotomer_pair_frames.parquet": [
                 "time_ps", "topology_residue_index_A", "residue_A",
@@ -371,7 +358,7 @@ def artifact_schema(entry, path: Path) -> dict:
                          "one protein residue per sampled frame" if name ==
                          "interprotomer_residue_frames.parquet" else
                          "raw per-replica summary or pooled scaffold molecule counts")
-    if analysis in {"sdc4_mechanisms", *MECHANISM_ANALYSES} and name == "lipid_density_maps.npz":
+    if analysis in MECHANISM_ANALYSES and name == "lipid_density_maps.npz":
         array_keys = {key: ["species_leaflet", "x_bin", "y_bin"] for key in ("counts", "density_per_nm2", "enrichment_fold")}
         array_keys.update(bulk_density_per_nm2=["species_leaflet"], species=["species_leaflet"],
                           leaflet=["species_leaflet"], x_edges_A=["x_edge"], y_edges_A=["y_edge"], nframes=[])
@@ -391,7 +378,7 @@ def artifact_schema(entry, path: Path) -> dict:
     if analysis == "residue_membrane_distance" and name == "selection_audit.parquet":
         fields = ["analysis_instance", "analysis_label", "protein_selection", "membrane_selection", "protein_atom_count", "protein_residue_count", "membrane_atom_count", "membrane_residue_count", "protein_atom_index_hash", "membrane_atom_index_hash", "membrane_resnames"]
         row_grain = "one selection audit per configured run per replicate"
-    if analysis in {"sdc4_mechanisms", *MECHANISM_ANALYSES} and name == "hs_conditioned_solvation.parquet":
+    if analysis in MECHANISM_ANALYSES and name == "hs_conditioned_solvation.parquet":
         fields = ["hs_chain", "membrane_contact_state", "frames", "hydration_water_per_heavy_atom_mean"]
         row_grain = "one HS chain per observed membrane-contact state per replicate; optional ion-count columns depend on configured species"
         dynamic_columns = True

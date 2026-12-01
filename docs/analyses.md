@@ -106,14 +106,14 @@ Difference-map dots mark pointwise CI exclusion, **not FDR significance**. Compa
 
 ## Syndecan-4 (SDC4) mechanisms
 
-`analyses.sdc4_mechanisms` joins the **shared source-coordinate pass**. `analyses.shared_states` fits **one** model across saved replicas during offline finalization. Its default `sdc4` preset retains the legacy geometry model; `preset: null` selects explicit generic saved scalar features without SDC4 (see [configuration](configuration.md#shared-motifs-and-saved-feature-states)). Validate topology selections before running.
+The eight independent mechanism analyses join the **shared source-coordinate pass**. `analyses.shared_states` fits **one** model across saved replicas during offline finalization. Its default `sdc4` preset selects the SDC4 geometry model; `preset: null` selects explicit generic saved scalar features without SDC4 (see [configuration](configuration.md#shared-motifs-and-saved-feature-states)). Validate topology selections before running.
 
 | Endpoint | Reported quantities | Interpret with care |
 |---|---|---|
 | Protein residues (full protomers) | Per-residue protein/HS/lipid occlusion, water coordination, SASA and secondary structure | Primary site-discovery data, not a claim of binding affinity or causal coupling |
 | Ectodomain | Height, outward tilt, membrane-contact state and contact fraction | Terminal orientation assumes ordered CA selection; not full flexible-surface fitting |
 | TM dimer | Crossing angle, handedness and full interprotomer residue-pair contacts | GGIVG is an optional annotation/subset of the same interface; PCA axes can become unavailable |
-| Predefined motifs | Optional focused contact, occlusion, exposure and proline torsion summaries | Legacy/hypothesis-driven views, not the source of discovered important residues |
+| Predefined motifs | Optional focused contact, occlusion, exposure and proline torsion summaries | Hypothesis-driven views, not the source of discovered important residues |
 | Individual HS chains | Attachment orientation, extension, Rg, anisotropy, lipid contact and membrane proximity | Bond topology; compact-chain minimum image; branches need appropriate endpoints |
 | Hydration/ions | Unique oxygen/ion neighbors, per-residue states and conditioned means | Coordination, **not** electrostatic free energy |
 | Local membrane | Thickness, quadratic curvature, local `-S_CH` | Comparable phosphate anchors, planar/small-slope approximation |
@@ -125,12 +125,12 @@ Difference-map dots mark pointwise CI exclusion, **not FDR significance**. Compa
 - Local thickness/curvature use `surface_anchor_species` of comparable lipid headgroup heights. Quadratic curvature is a small-slope proxy in Å⁻¹.
 - Protein occlusion excludes same-chain neighbors within ±2 sequence positions; partner fractions can overlap, and union fractions count each target atom once.
 - State training balances input frames **per replica**. Missing-feature frames and temporal gaps change support and transitions; block-bootstrap of frames is not condition-level inference.
-- Outputs: `extensions/sdc4_mechanisms/timeseries.parquet`, `selection_audit.json`, `lipid_density_maps.npz`, `hs_conditioned_solvation.parquet` and optional residue/motif/hydration tables. Project states: `project_summary/shared_states/`.
+- Outputs: each independent analysis owns `extensions/<analysis>/timeseries.parquet`, its audit and registered companions; hydration owns `extensions/hydration/`. Project states: `project_summary/shared_states/`.
 - A complete reference configuration is [`synd4_full_mechanisms.yaml`](../synd4_full_mechanisms.yaml). **Do not copy old-residue examples blindly.**
 
 **Lipid-region reporting CSVs**
 
-- Plotting reads saved `extensions/sdc4_mechanisms/lipid_region_specificity.parquet`; it does not rewrite replica science products.
+- Plotting reads saved `extensions/molecular_contacts/lipid_region_specificity.parquet`; it does not rewrite replica science products.
 - Display summaries go to `project_summary/reporting_exports/sdc4/<condition>/<replicate>/lipid_region_replicate_summary.csv`.
 - Legacy columns, per-replica means, non-missing counts and legacy/matched-local normalizations are retained. Historical replica CSVs remain untouched.
 
@@ -138,7 +138,7 @@ Difference-map dots mark pointwise CI exclusion, **not FDR significance**. Compa
 
 ### Whole-protomer contacts and individual TM tilt
 
-With `sdc4_mechanisms.interprotomer_contacts: true`, the configured protein
+With `analyses.protein_interface.enabled: true`, the configured protein
 selection is partitioned by the **two TM chain identities**; the full protein
 sequences, not only the GGIVG motif or TM spans, are compared. The source-frame
 observer writes `interprotomer_pair_frames.parquet` (sparse, observed residue
@@ -174,8 +174,8 @@ Local normals become unavailable if either leaflet lacks five well-conditioned
 anchor positions within `local_radius_A`. This is a local plane approximation,
 not a general curved-membrane normal.
 
-When `ceramide_scaffold_pooling: true`, `motif_lipid_residence` and explicit `ceramide_head`/
-`ceramide_tail` moiety selections are configured, the saved
+When `molecular_contacts.cohorts` and `cohort_moieties` name explicitly selected
+chemical moieties, the saved
 `ceramide_scaffold_pooled.parquet` combines GM1a and BGAL **molecule counts**
 before calculating contact fractions; CER160 remains a separate cohort.
 The same ceramide scaffold moiety is compared in both cohorts; glycan-only
@@ -191,13 +191,13 @@ availability remains explicit. The per-replica raw fractions remain available.
 
 ### Protein residue water and HS sugar hydration
 
-| Option | Measurement | Output under `extensions/sdc4_mechanisms/` |
+| Analysis | Measurement | Output |
 |---|---|---|
-| `residue_occlusion: true`, `residue_water_cutoff_A: 3.5` | Unique water oxygens near protein N/O; protein/HS/lipid/no-partner conditional means | `residue_occlusion.parquet` |
-| `hs_sugar_water_cutoff_A: 3.5` | Unique waters near any sugar oxygen, numbered outward from covalent attachment | `hs_sugar_hydration.parquet` |
+| `residue_environment`, with `residue_water_cutoff_A` | Unique water oxygens near protein N/O; partner-conditioned means | `extensions/residue_environment/residue_occlusion.parquet` |
+| `hydration`, with shared `glycans` definitions | Unique waters near sugar oxygens, numbered outward from covalent attachment | `extensions/hydration/counts.parquet` and target metadata |
 
 - One water can count for multiple sugars; per-sugar sums are not chain totals.
-- HS profiles: `hs_water_by_position__*` by chain/position; `hs_water_by_sugar_type__*` by type mean per frame, with documented positions.
+- HS profiles: `hydration_water_by_position__<compartment>__<chain>` by chain/position; `hydration_water_by_sugar_type__<compartment>__<chain>` by type mean per frame, with documented positions.
 - No polar atoms means unavailable coordination. Conditional CIs preserve missing frames and require multiple supported temporal blocks.
 - The fused hydration observer adds no trajectory pass. Reuse checks cutoff/frame-grid compatibility; change cutoffs with fresh output or controlled regeneration.
 
@@ -216,8 +216,6 @@ analyses:
     cutoff_A: 3.5
     protein_selection: "protein"   # entire protein, not only the ectodomain
     membrane_selection: "resname POPC POPE POPS DOPC PSM and name O*"
-  sdc4_mechanisms:
-    hs_sugar_water_cutoff_A: 3.5   # existing opt-in, with hs_auto configured
 ```
 
 `membrane_selection` selects the **hydration sites**, not merely the lipid
@@ -225,19 +223,16 @@ species. Prefer an explicitly audited chemistry-specific selection; avoid
 comparing different oxygen/site populations as if they were identical.
 `glycans` lists [shared glycan definitions](configuration.md#shared-glycan-definitions)
 measured per sugar, chain and definition with `cutoff_A`.
-When omitted, an existing `sdc4_mechanisms.lipid_contact_selection` or
-`membrane.headgroup_selection` is reused if configured. HS sugar hydration
-can be enabled independently through the existing
-`sdc4_mechanisms.hs_sugar_water_cutoff_A` setting even when generic
-hydration is disabled.
+`include_protein` and `include_membrane` independently control those target
+populations. A glycan-only run sets both to false. The water population and
+cutoff are owned by `hydration`; the retired monolithic setting is unsupported.
 
 | Output | Scope |
 |---|---|
 | `extensions/hydration/counts.parquet` | Water counts by frame, compartment, protein residue, HS sugar or selected membrane residue |
-| `extensions/hydration/aggregate_counts.parquet` | Unique water unions by glycan chain, chain sugar type, whole glycan definition (HS: `hs`), whole protein, whole membrane and membrane residue name |
+| `extensions/hydration/aggregate_counts.parquet` | Unique water unions by glycan chain, chain sugar type, whole named glycan definition, whole protein, whole membrane and membrane residue name |
 | `extensions/hydration/target_metadata.parquet` | Topology residue index, glycan chain and attachment-relative position, residue chemistry, site count and cutoff |
 | `extensions/hydration/glycan_attachments.parquet` | Per glycan chain: protein chain/residue/atom, topology indices and sugar sequence (required when `hydration.glycans` is set) |
-| `extensions/sdc4_mechanisms/hs_sugar_hydration.parquet` | Unchanged HS per-sugar schema for the existing position/type statistics |
 
 A water shared by two sugars contributes one count to **each** sugar, but
 only one to their HS-chain union. Thus aggregate counts cannot be computed

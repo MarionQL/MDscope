@@ -7,18 +7,14 @@ import time
 from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from shutil import copy2
 
-import MDAnalysis as mda
 import numpy as np
-from ..core.progress import track
-from .residue_occlusion import OCCLUSION_FILE, residue_environment_pending
 import pandas as pd
 from MDAnalysis.lib.distances import minimize_vectors
 
 from ..config import time_ps
-from ..config.mechanisms import cohort_comparisons_requested, legacy_mechanisms, mechanism_names, mechanism_settings, measurement_identity
-from ..contracts.outputs import MECHANISM_ANALYSES, MECHANISM_COMPANIONS
+from ..config.mechanisms import cohort_comparisons_requested, mechanism_names, mechanism_settings, measurement_identity
+from ..contracts.outputs import MECHANISM_ANALYSES
 from ..core.lipid_geometry import aligned_leaflets, circular_axis_mean
 from ..core.persistence import atomic_json, atomic_npz, atomic_parquet, atomic_parquet_parts, ensure_dir, publish_directory
 from . import (glycan_conformation, helix_geometry, local_membrane, molecular_contacts,
@@ -39,7 +35,6 @@ class FusedMechanisms(MechanismMeasurements):
     def __init__(self, universe, cfg, repout, *, names=None, cache_dir=None):
         names = tuple(mechanism_names(cfg) if names is None else names)
         super().__init__(universe, cfg, repout, names=names, cache_dir=cache_dir)
-        self.legacy = legacy_mechanisms(cfg)
         self.names = tuple(name for name in MECHANISM_ANALYSES if name in names)
         self.component_rows = defaultdict(list)
 
@@ -73,7 +68,6 @@ class FusedMechanisms(MechanismMeasurements):
             frame["pair_frame"] = pairs
             self.rows["interprotomer_pairs"].append(pairs)
             self.rows["interprotomer_residues"].append(residues)
-        all_values = {"time_ps": t}
         # Motif contacts precede the molecular reducer so the expensive query is reused.
         for name in ("helix_geometry", "protein_interface", "glycan_conformation",
                      "residue_environment", "motif_environment", "local_membrane",
@@ -88,8 +82,7 @@ class FusedMechanisms(MechanismMeasurements):
             if name == "molecular_distributions":
                 row["sdc4_lipid_leaflet_changes"] = changed
             self.component_rows[name].append(row)
-            all_values.update(row)
-        self.rows["timeseries"].append(all_values if self.legacy else {"time_ps": t})
+        self.rows["timeseries"].append({"time_ps": t})
         self.frame_count += 1
         self.timings["compute"] += time.perf_counter() - started
 
@@ -207,8 +200,6 @@ class FusedMechanisms(MechanismMeasurements):
                     pass
             result[name] = {"frames": len(df)}
         self.timings["finalize"] += time.perf_counter() - started
-        if self.legacy:
-            self.publish_legacy()
         return result
 
     def finalize_contacts(self, out, folder, times):
@@ -229,25 +220,6 @@ class FusedMechanisms(MechanismMeasurements):
             atomic_parquet(out / "ceramide_scaffold_pooled.parquet", pool_molecular_cohorts(data, cohorts=self.spec.get("cohorts"), moieties=self.spec.get("cohort_moieties")))
         atomic_parquet_parts(out / "lipid_residue_contacts.parquet", sorted(folder.glob("residue-contacts-*.parquet")))
 
-    def publish_legacy(self):
-        """Public legacy YAML/output adapter; numerical work has independent owners."""
-        out = ensure_dir(self.repout / "extensions/sdc4_mechanisms")
-        tables = []
-        for name in self.names:
-            directory = self.directory(name)
-            tables.append(pd.read_parquet(directory / "timeseries.parquet"))
-            for filename in (*MECHANISM_COMPANIONS[name], "residue_surface_sites.parquet", "ceramide_scaffold_pooled.parquet"):
-                path = directory / filename
-                if path.is_file():
-                    copy2(path, out / filename)
-        frame = tables[0]
-        for table in tables[1:]:
-            frame = frame.merge(table, on="time_ps", validate="one_to_one")
-        atomic_parquet(out / "timeseries.parquet", frame)
-        atomic_json(out / "selection_audit.json", self.audit)
-        atomic_json(out / "timings.json", {"frames_this_invocation": self.frame_count, "compute_seconds": dict(self.timings)})
-
-
 def build_mechanism_observers(universe, cfg, repout, *, names=None, cache_dir=None):
     """Share preparation and intermediate queries only for identical effective settings."""
     names = mechanism_names(cfg) if names is None else tuple(names)
@@ -261,89 +233,10 @@ def build_mechanism_observers(universe, cfg, repout, *, names=None, cache_dir=No
         effective = dict(cfg)
         effective["selections"] = {**cfg.get("selections", {}), "mechanisms": json.loads(key)}
         # One group receives only its requested work, never disabled siblings.
-        observer = FusedMechanisms(universe, effective if not legacy_mechanisms(cfg) else cfg, repout,
+        observer = FusedMechanisms(universe, effective, repout,
                                    names=members, cache_dir=(Path(cache_dir) / str(index) if cache_dir is not None else None))
         observers.append(observer)
     return observers
-
-
-def run_mechanisms(rep, cfg, repout):
-    """Standalone fallback with scratch chunks independent of stream checkpoints."""
-    if not mechanism_names(cfg):
-        return {}
-    u = mda.Universe(str(rep.topology), str(rep.trajectory))
-    try:
-        tr = cfg["trajectory"]
-        start = 0 if tr.get("start") is None else int(tr["start"])
-        u.trajectory[start]
-        chunk = max(1, int(tr.get("chunk_frames", 1000)))
-        with TemporaryDirectory(dir=ensure_dir(Path(repout)), prefix=".sdc4-recovery-") as scratch:
-            observer = FusedMechanisms(u, cfg, repout, cache_dir=scratch)
-            observer.prune_from(0)
-            frames = u.trajectory[slice(tr.get("start"), tr.get("stop"), int(tr["stride"]))]
-            count = 0
-            for count, ts in enumerate(track(
-                frames, total=len(frames), desc=f"{rep.system}/{rep.label}: SDC4 mechanisms",
-                enabled=cfg.get("progress", {}).get("enabled", True),
-            ), start=1):
-                observer.update(ts, count - 1)
-                if count % chunk == 0:
-                    observer.flush((count - 1) // chunk)
-            if count % chunk:
-                observer.flush(count // chunk)
-            return observer.finalize()
-
-
-    finally:
-        u.trajectory.close()
-
-
-def complete_residue_occlusion(rep, cfg, repout):
-    """Replay the saved SDC4 frame grid for the new observable only."""
-    if not mechanism_names(cfg):
-        raise ValueError("Residue occlusion requires an enabled sdc4_mechanisms configuration")
-    out = Path(repout) / "extensions/sdc4_mechanisms"
-    path = out / OCCLUSION_FILE
-    spec = cfg["analyses"]["sdc4_mechanisms"]
-    if not residue_environment_pending(path, spec):
-        raise FileExistsError(f"Residue environment already exists: {path}")
-    existing = pd.read_parquet(path) if path.exists() else None
-    expected = pd.read_parquet(out / "timeseries.parquet", columns=["time_ps"])["time_ps"]
-    u = mda.Universe(str(rep.topology), str(rep.trajectory))
-    try:
-        tr = cfg["trajectory"]
-        frames = u.trajectory[slice(tr.get("start"), tr.get("stop"), int(tr["stride"]))]
-        if not len(frames) or len(frames) != len(expected):
-            raise ValueError("Trajectory frame count does not match the saved SDC4 timeseries")
-        frames[0]
-        observer = FusedMechanisms(u, cfg, repout, names=("residue_environment",)).residue_occlusion
-        fractions = []
-        collect = observer.frame if existing is None else observer.water_frame
-        for index, ts in enumerate(track(
-            frames, total=len(frames), desc=f"{rep.system}/{rep.label}: residue occlusion",
-            enabled=cfg.get("progress", {}).get("enabled", True),
-        )):
-            if time_ps(ts, index, cfg) != expected.iat[index]:
-                raise ValueError("Trajectory times do not match the saved SDC4 timeseries")
-            fractions.append(collect(_box(u)))
-        if existing is None:
-            existing = observer.table(expected, fractions)
-        else:
-            residues = len(observer.resindices)
-            if (not np.array_equal(existing["time_ps"], np.repeat(expected, residues))
-                    or not np.array_equal(existing["topology_residue_index"],
-                                          np.tile(observer.resindices, len(expected)))
-                    or not existing["contact_cutoff_A"].eq(observer.cutoff).all()):
-                raise ValueError("Saved residue occlusion has a different frame grid, residue selection or cutoff")
-            observer.add_water(existing, np.concatenate(fractions))
-        atomic_parquet(path, existing)
-        canonical = Path(repout) / "extensions/residue_environment" / OCCLUSION_FILE
-        if canonical.is_file() and canonical != path:
-            atomic_parquet(canonical, existing)
-        return path
-
-    finally:
-        u.trajectory.close()
 
 
 class MechanismObservers:

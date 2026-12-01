@@ -16,13 +16,8 @@ from mdscope.registry import fused_output, fused_output_plan
 from test_sdc4_mechanisms import _cfg, _synthetic
 
 
-def independent(legacy):
-    cfg = deepcopy(legacy)
-    shared = cfg["analyses"].pop("sdc4_mechanisms")
-    for key in ("enabled", "residue_occlusion", "interprotomer_contacts", "motif_lipid_residence"):
-        shared.pop(key, None)
-    shared["helix_motif_pattern"] = "GGIVG"
-    cfg["selections"]["mechanisms"] = shared
+def independent(config):
+    cfg = deepcopy(config)
     cfg["analyses"].update({name: {"enabled": True} for name in MECHANISM_ANALYSES})
     return cfg
 
@@ -236,7 +231,6 @@ def test_disabling_owner_rebuilds_summary_without_reading_trajectory(tmp_path, m
     from types import SimpleNamespace
     rep, cfg = make_project(tmp_path, 2)
     cfg = independent(cfg)
-    cfg['analyses']['sdc4_mechanisms'] = {'enabled': False}
     cfg['progress']['enabled'] = False
     root = tmp_path/'results'
     state = runner.RunState(root)
@@ -299,11 +293,26 @@ def test_unselected_invalid_map_options_do_not_block_helix_geometry(tmp_path):
 
 def test_mixed_legacy_and_independent_activation_is_rejected():
     from mdscope.config import resolve_config
-    with pytest.raises(ValueError, match='legacy sdc4_mechanisms preset OR independent'):
+    with pytest.raises(ValueError, match='sdc4_mechanisms'):
         resolve_config({'analyses': {'sdc4_mechanisms': {'enabled': True},
                                     'helix_geometry': {'enabled': True}},
                         'selections': {'mechanisms': {}},
                         'systems': {'test': {'topology': 'unused.tpr', 'replicates': [{'trajectory':'unused.xtc'}]}}}, check_paths=False)
+
+
+@pytest.mark.parametrize("positions", [None, [], [-1], [True], [0, 0]])
+def test_proline_geometry_requires_explicit_valid_motif_positions(positions):
+    from mdscope.config import resolve_config
+    raw = {
+        "systems": {"test": {"topology": "unused.tpr", "replicates": ["unused.xtc"]}},
+        "selections": {"mechanisms": {"motifs": {"custom": "P.P"},
+            "motif_roles": {"proline_geometry": "custom"}, "proline_positions": positions}},
+        "analyses": {"motif_environment": {"enabled": True}},
+    }
+    with pytest.raises(ValueError, match="proline_positions"):
+        resolve_config(raw, check_paths=False)
+    raw["selections"]["mechanisms"]["proline_positions"] = [0, 2]
+    assert resolve_config(raw, check_paths=False)["selections"]["mechanisms"]["proline_positions"] == [0, 2]
 
 
 def test_corrected_owner_audit_remains_authoritative_for_studio_inventory(tmp_path):
@@ -311,7 +320,6 @@ def test_corrected_owner_audit_remains_authoritative_for_studio_inventory(tmp_pa
     from mdscope.pipeline.persisted_inputs import inspect_results_directory
     rep, cfg = make_project(tmp_path, 2)
     cfg = independent(cfg)
-    cfg['analyses']['sdc4_mechanisms'] = {'enabled': False}
     cfg['project']['output'] = str(tmp_path/'results')
     cfg['progress']['enabled'] = False
     path = tmp_path/'analysis.yaml'
@@ -342,7 +350,6 @@ def test_disabling_last_owner_publishes_only_saved_frame_grid(tmp_path, monkeypa
     from types import SimpleNamespace
     rep, cfg = make_project(tmp_path, 2)
     cfg = independent(cfg)
-    cfg['analyses']['sdc4_mechanisms'] = {'enabled':False}
     for name, spec in cfg['analyses'].items():
         spec['enabled'] = name == 'helix_geometry'
     cfg['progress']['enabled'] = False

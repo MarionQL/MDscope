@@ -233,10 +233,11 @@ def _resolved(order, *, local_order=None):
     raw = {"systems": {"s": {"topology": "s.pdb", "replicates": [{"trajectory": "s.dcd"}]}},
            "analyses": {"membrane_order": {"enabled": True, **order}}}
     if local_order is not None:
-        raw["analyses"]["sdc4_mechanisms"] = {
-            "enabled": True, **SDC4_DOMAINS, "lipid_contact_selection": "resname POPC",
+        raw.setdefault("selections", {})["mechanisms"] = { **SDC4_DOMAINS, "lipid_contact_selection": "resname POPC",
             "lipid_anchors": {"POPC": "resname POPC and name P"},
             "local_order": local_order}
+    if local_order is not None:
+        raw["analyses"]["local_membrane"] = {"enabled": True}
     return resolve_config(raw)
 
 
@@ -382,6 +383,9 @@ def test_leaflet_anchor_must_cover_every_order_lipid():
 
 def _validated(tmp_path, builder, raw_order, *, local_order=None):
     if local_order is not None:
+        convention = "macrog" if "P8" in builder.names else "charmm36"
+        for x, y, z, direction in ((10, 25, 70, -1), (30, 25, 70, -1), (10, 55, 30, 1), (30, 55, 30, 1)):
+            _lipid(builder, convention, x, y, z, direction)
         for x in (0., 10.):
             for position, name in enumerate(
                 ("ALA",) * 4 + ("GLY", "GLY", "ILE", "VAL", "GLY")
@@ -398,8 +402,7 @@ def _validated(tmp_path, builder, raw_order, *, local_order=None):
         "alignment", "rmsd", "rmsf", "radius_of_gyration", "dssp", "salt_bridges", "lifetimes")}
     analyses["membrane_order"] = {"enabled": True, **raw_order}
     if local_order is not None:
-        analyses["sdc4_mechanisms"] = {
-            "enabled": True, **SDC4_DOMAINS, "require_motifs": False, "require_gxxxg": True,
+        local_definitions = { **SDC4_DOMAINS, "require_motifs": False, "require_gxxxg": True,
             "motif_selection": "name CA",
             "lipid_contact_selection": "resname POPC",
             "lipid_anchors": {"POPC": "resname POPC and name P P8"}, "local_order": local_order}
@@ -407,6 +410,12 @@ def _validated(tmp_path, builder, raw_order, *, local_order=None):
                              "replicates": [{"trajectory": topology.name}]}},
            "selections": {"protein": "protein" if local_order is not None else "resname POPC"},
            "analyses": analyses}
+    if local_order is not None:
+        raw["selections"]["mechanisms"] = local_definitions
+        for chain in ("A", "B"):
+            local_definitions["tm_chains"][chain] = f"chainID {chain} and name CA and not resname ALA"
+            local_definitions["ectodomains"][chain] = f"chainID {chain} and name CA and resname ALA"
+        analyses["local_membrane"] = {"enabled": True}
     path = tmp_path / "analysis.yaml"
     path.write_text(yaml.safe_dump(raw))
     cfg = resolve_config(raw, base=tmp_path)
@@ -465,10 +474,8 @@ def test_sdc4_local_order_uses_membrane_order_naming(tmp_path):
         [("sn1", p) for p in range(2, 17)] + [("sn2", p) for p in range(2, 19)])
     _, _, counts, text = _validated(tmp_path, bilayer("macrog"), {"tails": MACROG_TAILS,
                                     "lipid_selection": "resname POPC"}, local_order=local)
-    assert "SDC4 local_order POPC sn2: 4/4 lipids, positions 2-18" in text
-    assert "SDC4 TM A: sequence=GGIVG" in text
-    assert "SDC4 TM B: sequence=GGIVG" in text
-    assert counts["s"]["sdc4_local_order"]["lipids_without_anchor"] == 0
+    assert "local_membrane local_order POPC sn2: 8/8 lipids, positions 2-18" in text
+    assert counts["s"]["local_membrane"]["local_order"]["lipids_without_anchor"] == 0
 
 
 @pytest.mark.parametrize("domain", ["tm_chains", "ectodomains"])
@@ -479,7 +486,8 @@ def test_sdc4_preflight_rejects_lipid_residues_as_protein_domains(tmp_path, doma
         local_order={"enabled": True, "lipid_selection": "resname POPC"},
     )
     # The old fixture used POPC residues as fake protein domains.
-    cfg["analyses"]["sdc4_mechanisms"][domain]["A"] = "resid 1"
+    cfg["analyses"]["helix_geometry"]["enabled"] = True
+    cfg["selections"]["mechanisms"][domain]["A"] = "resid 1"
     with pytest.raises(ConfigError, match=rf"SDC4 {domain}\.A includes residues outside"):
         validate_selections(cfg, tmp_path)
 

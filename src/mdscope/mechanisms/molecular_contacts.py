@@ -111,12 +111,7 @@ def measure(self, frame, row):
                     self.rows["lipid_residence"].append({"time_ps": t, "motif": region.removeprefix("motif_"),
                         "molecule_id": molecule, "species": self.lipid_molecule_species[molecule]})
             for (species, leaflet), denominator in availability.items():
-                if self.legacy:
-                    moieties = (("any", "glycan", "ceramide") if species in ("GM1a", "BGAL") else
-                                ("any", "ceramide") if species == "CER160" else ("any",))
-                    moieties = tuple(dict.fromkeys((*moieties, *self.lipid_moiety_membership)))
-                else:
-                    moieties = ("any", *[label for label, species_set in self.moiety_species.items() if species in species_set])
+                moieties = ("any", *[label for label, species_set in self.moiety_species.items() if species in species_set])
                 for moiety in moieties:
                     count = len(observed.get((species, leaflet, moiety), ()))
                     self.rows["lipid_specificity"].append({

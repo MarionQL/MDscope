@@ -45,8 +45,9 @@ def make_project(tmp_path, chunk):
     for name in ("alignment", "rmsd", "rmsf", "radius_of_gyration"):
         cfg["analyses"][name]["enabled"] = True
     cfg["selections"]["groups"] = {c: {"selection": f"chainID {c} and name CA"} for c in ("A", "B")}
-    cfg["analyses"]["sdc4_mechanisms"] = partial["analyses"]["sdc4_mechanisms"]
-    cfg["analyses"]["sdc4_mechanisms"]["hs_chains"] = {"A1": "chainID H"}
+    cfg["selections"]["mechanisms"] = partial["selections"]["mechanisms"]
+    cfg["analyses"].update(partial["analyses"])
+    cfg["selections"]["mechanisms"]["hs_chains"] = {"A1": "chainID H"}
     for name in ("bilayer_normal", "lipid_enrichment"):
         cfg["analyses"][name].update(enabled=True, species_selections={"POPC": "resname POPC and name P"})
     cfg["analyses"]["lipid_enrichment"].update(footprint_selection="resindex 5:11 or resindex 17:23", slab_half_width_A=12., shell_edges_A=[0, 20])

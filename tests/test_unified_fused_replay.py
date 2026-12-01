@@ -210,7 +210,7 @@ def test_observer_only_mixed_families_replay_once_and_then_noop(tmp_path, monkey
     runner.run_replicate(rep, cfg, root, state)
     assert len(opened) == 1, "observer-only families must share one reader"
     repout = root / rep.system / rep.label
-    for name in ("bilayer_normal", "solvation", "sdc4_mechanisms"):
+    for name in ("bilayer_normal", "solvation", "helix_geometry"):
         assert fused_output(repout, name).path.is_file()
     assert fused_output(
         repout, "residue_membrane_distance", run_id="A"

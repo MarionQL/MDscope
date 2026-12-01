@@ -146,7 +146,7 @@ def validate_shared_states(cfg):
     shared = cfg["analyses"].get("shared_states", {})
     validate_state_features(shared)
     if shared.get("enabled") and shared.get("preset", "sdc4") == "sdc4" and not mechanisms.get("enabled"):
-        raise ValueError("shared_states preset sdc4 requires sdc4_mechanisms.enabled")
+        raise ValueError("shared_states preset sdc4 requires enabled mechanism analyses")
 
 def residue_response_settings(cfg):
     """Resolve and validate the saved-data exploratory screen, independently of UI."""

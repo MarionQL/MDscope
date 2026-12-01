@@ -139,10 +139,10 @@ def test_sdc4_condition_selection_does_not_open_unselected_maps(tmp_path):
     cfg = {
         "plots": {"enabled": True,
                   "include": ["sdc4:condition:nxip_height_occlusion_joint"]},
-        "analyses": {"sdc4_mechanisms": {"enabled": True}},
+        "analyses": {"motif_environment": {"enabled": True}},
     }
     plot_sdc4_mechanisms(cfg, tmp_path, {"condition": [rep]})
-    output = tmp_path / "project_summary/figures/sdc4_mechanisms/secondary"
+    output = tmp_path / "project_summary/figures/motif_environment/secondary"
     assert (output / "sdc4@condition@nxip_height_occlusion_joint.png").is_file()
     assert not (output / "vvhplvpl_proline_ramachandran.png").exists()
     assert not list(folder.glob("*.png"))
@@ -164,7 +164,7 @@ def test_shared_state_sampling_only_does_not_require_populations(tmp_path):
     cfg = {
         "plots": {"enabled": True,
                   "include": ["shared_states:state_sampling_diagnostics"]},
-        "analyses": {"sdc4_mechanisms": {"enabled": True}},
+        "analyses": {"motif_environment": {"enabled": True}},
     }
     plot_sdc4_mechanisms(cfg, tmp_path, {"condition": []})
     assert (tmp_path / "project_summary/figures/shared_states/tertiary/shared_states@state_sampling_diagnostics.png").is_file()
@@ -313,7 +313,7 @@ def test_describe_plot_uses_declared_renderers_and_saved_input_contracts():
         assert "dpi" in record["available_overrides"]
         assert any(expected in source for source in record["source_candidates"])
         if identifier.startswith("sdc4:"):
-            assert record["destination"].startswith("project_summary/figures/sdc4_mechanisms/")
+            assert record["destination"].startswith("project_summary/figures/")
 
     with pytest.raises(ValueError, match="unsupported plot ID"):
         describe_plot("sdc4:condition_A:unsupported")
@@ -399,14 +399,14 @@ def test_sdc4_condition_figures_keep_replica_traces_separate(tmp_path, monkeypat
     monkeypatch.setattr(module, "_save", check_legend)
     plot_sdc4_mechanisms(cfg, tmp_path, repouts)
 
-    root = tmp_path / "project_summary/figures/sdc4_mechanisms"
+    root = tmp_path / "project_summary/figures"
     assert sorted(id_from_figure_path(path) for path in root.rglob("*.png")) == sorted(cfg['plots']['include'])
     assert observed
     assert not (tmp_path / "project_summary/figures/sdc4/condition_B").exists()
     for paths in repouts.values():
         for repout in paths:
             assert not list((repout / "extensions/sdc4_mechanisms").glob("*.png"))
-            assert (repout / "extensions/sdc4_mechanisms/timeseries.parquet").is_file()
+            assert (repout / "extensions/motif_environment/timeseries.parquet").is_file()
 
 
 def test_condition_sdc4_missing_replica_is_visible_not_silently_averaged(tmp_path, monkeypatch):
@@ -415,7 +415,7 @@ def test_condition_sdc4_missing_replica_is_visible_not_silently_averaged(tmp_pat
 
     cfg, repouts = _fake_data(tmp_path)
     cfg["plots"]["include"] = ["sdc4:condition_A:lipid_region_mean_contact_fraction"]
-    path = repouts["condition_A"][1] / "extensions/sdc4_mechanisms/lipid_region_specificity.parquet"
+    path = repouts["condition_A"][1] / "extensions/molecular_contacts/lipid_region_specificity.parquet"
     path.unlink()
     inspected = []
     original = module._save

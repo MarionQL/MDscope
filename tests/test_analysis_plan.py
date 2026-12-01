@@ -196,21 +196,20 @@ def test_plan_provenance_follows_alignment_toggle(tmp_path, project):
         assert descriptors[metric]["coordinate_source"] == "fitted"
 
 
-def test_implicit_hydration_uses_complete_analysis_descriptor(tmp_path, project):
+def test_selected_hydration_uses_complete_analysis_descriptor(tmp_path, project):
     """GUI consumers can iterate every selected analysis without missing keys."""
     path, _ = project("plan_implicit_hydration")
     cfg = load_config(path)
-    cfg["analyses"]["sdc4_mechanisms"]["enabled"] = True
-    cfg["analyses"]["sdc4_mechanisms"]["hs_sugar_water_cutoff_A"] = 3.5
+    cfg["analyses"]["hydration"]["enabled"] = True
     plan = build_plan(cfg, path)
     hydration = next(item for item in plan["analyses"]
                      if item["analysis"] == "hydration")
-    assert hydration["artifact_catalog_status"] == "registered_implicit"
+    assert hydration["artifact_catalog_status"] == "registered"
     assert hydration["purpose"]
     assert hydration["required_topology"]
     assert hydration["statistics_eligibility"]
     assert hydration["plot_family_eligibility"]
-    assert set(hydration) == set(next(
+    assert set(hydration) - {"glycan_definitions"} == set(next(
         item for item in plan["analyses"] if item["analysis"] == "rmsd"))
 
 
@@ -542,9 +541,9 @@ def test_plan_discovers_condition_specific_sdc4_figures(tmp_path, project):
     from mdscope.reporting.plot_ids import SDC4_CONDITION_STEMS
     path, root = project("plan_sdc4_figure_catalog")
     raw = yaml.safe_load(path.read_text())
-    mechanisms = raw["analyses"]["sdc4_mechanisms"]
+    mechanisms = raw["selections"].setdefault("mechanisms", {})
+    raw["analyses"].update({name: {"enabled": True} for name in ("motif_environment", "molecular_contacts", "molecular_distributions")})
     mechanisms.update({
-        "enabled": True,
         "tm_chains": {"A": "segid A and name CA", "B": "segid B and name CA"},
         "ectodomains": {"A": "segid A", "B": "segid B"},
         "lipid_anchors": {"POPC": "resname POPC and name P"},
@@ -600,74 +599,8 @@ def test_analysis_metadata_names_only_owned_families():
         assert set(figures) <= set(FIGURE_FAMILIES), name
 
 
-def test_reporting_plan_additions_do_not_waive_existing_contract_fields():
-    """The compatibility gate admits only the exact new table metadata."""
-    from runpy import run_path
-    probe = run_path(str(Path(__file__).resolve().parents[1] / 'scripts/check_config_parity.py'))
-    project = probe['legacy_plan_projection']
-    historical = {'id': 'profiles:lipid_order__POPC__sn1:comparison_table', 'destination': 'legacy.png'}
-    current = {**historical, 'csv_companion': 'statistics_tables.csv'}
-    assert project(historical, current) == historical
-    assert project(historical, {**current, 'destination': 'changed.png'}) != historical
-    with pytest.raises(ValueError, match='Unexpected additive reporting metadata'):
-        project(historical, {**current, 'csv_companion': 'anything.csv'})
-
-
-@pytest.mark.parametrize('analysis', [
-    'helix_geometry', 'protein_interface', 'glycan_conformation',
-    'residue_environment', 'motif_environment', 'local_membrane',
-    'molecular_contacts', 'molecular_distributions',
-])
-def test_legacy_config_parity_only_admits_exact_disabled_mechanism_defaults(analysis):
-    from copy import deepcopy
-    from runpy import run_path
-    project = run_path(str(Path(__file__).resolve().parents[1] / 'scripts/check_config_parity.py'))['legacy_config_projection']
-    historical = {'analyses': {'rmsd': {'enabled': True}}}
-    current = {'analyses': {**historical['analyses'], analysis: {'enabled': False}}}
-    original = deepcopy(current)
-    assert project(historical, current) == historical
-    assert current == original
-    for spec in ({'enabled': True}, {'enabled': False, 'contact_cutoff_A': 9}):
-        with pytest.raises(ValueError, match=f'nondefault new setting analyses.{analysis}'):
-            project(historical, {'analyses': {**historical['analyses'], analysis: spec}})
-    changed = deepcopy(current)
-    changed['analyses']['rmsd'] = {'enabled': False}
-    assert project(historical, changed) != historical
-    assert project(current, current) == current
-    unknown = {'analyses': {**historical['analyses'], 'unknown': {'enabled': False}}}
-    assert project(historical, unknown) != historical
-
-
-def test_tier_migration_parity_validates_paths_without_waiving_sources():
-    from runpy import run_path
-    from mdscope.registry import figure_descriptor
-    project = run_path(str(Path(__file__).resolve().parents[1] / 'scripts/check_config_parity.py'))['legacy_plan_projection']
-    current = figure_descriptor({}, 'time_series:rmsd_A:timeseries')
-    historical = {key: value for key, value in current.items()
-                  if key not in {'analysis', 'tier', 'legacy_destination', 'prerequisites'}}
-    historical['destination'] = current['legacy_destination']
-    historical['available_overrides'] = ['dpi']
-    assert project(historical, current) == historical
-    with pytest.raises(ValueError, match='canonical figure destination'):
-        project(historical, {**current, 'destination': 'arbitrary.png'})
-    with pytest.raises(ValueError, match='migration identity'):
-        project(historical, {**current, 'legacy_destination': 'different.png'})
-    assert project(historical, {**current, 'source_candidates': ['different.parquet']}) != historical
-
-
-def test_existing_canonical_plan_and_scalar_source_migration_are_exact():
-    from runpy import run_path
-    from mdscope.registry import figure_descriptor
-    project = run_path(str(Path(__file__).resolve().parents[1] / 'scripts/check_config_parity.py'))['legacy_plan_projection']
-    native = figure_descriptor({}, 'interactions:salt_bridges:occupancy_heatmap')
-    assert project(native, native) == native
-    current = figure_descriptor({}, 'overview:rmsd:effects')
-    historical = {**current, 'source_candidates': ['project_summary/statistics/time_series/system_comparisons.parquet'],
-                  'prerequisites': ['project_summary/statistics/time_series/system_comparisons.parquet'],
-                  'units_note': 'Metric-dependent units shown on output axes'}
-    historical.pop('statistics_families')
-    assert project(historical, current) == historical
-    with pytest.raises(ValueError, match='scalar contrast prerequisite migration'):
-        project(historical, {**current, 'source_candidates': ['invented.parquet']})
-    with pytest.raises(ValueError, match='scalar contrast prerequisite migration'):
-        project(historical, {**current, 'statistics_families': ['invented']})
+@pytest.mark.parametrize("enabled", [False, True])
+def test_retired_monolithic_mechanism_config_is_rejected(enabled):
+    from mdscope.config import resolve_config
+    with pytest.raises(ValueError, match="sdc4_mechanisms"):
+        resolve_config({"analyses": {"sdc4_mechanisms": {"enabled": enabled}}})

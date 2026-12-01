@@ -99,8 +99,8 @@ def analysis_enabled(cfg: dict, name: str) -> bool:
     return bool(analysis_runs(cfg, name))
 
 
-def sdc4_enabled(cfg: dict) -> bool:
-    """SDC4 feature activation without importing the execution pipeline."""
+def mechanisms_enabled(cfg: dict) -> bool:
+    """Independent measurement activation without importing the execution pipeline."""
     from .mechanisms import mechanism_names
     return bool(mechanism_names(cfg))
 
@@ -122,8 +122,7 @@ def extensions_enabled_names(cfg):
         if name in {"dssp", "sasa"} and specs.get("dssp", {}).get("enabled", False) and specs["dssp"].get("backend", "serial") != "serial":
             continue
         names.append(name)
-    if (specs.get("hydration", {}).get("enabled", False)
-            or specs.get("sdc4_mechanisms", {}).get("hs_sugar_water_cutoff_A") is not None):
+    if specs.get("hydration", {}).get("enabled", False):
         names.append("hydration")
     return tuple(names)
 
@@ -137,7 +136,7 @@ def structural_selection_requirements(cfg):
     analyses = cfg["analyses"]
     enabled = lambda name: bool(analyses.get(name, {}).get("enabled", False))
     features = [name for name in ("alignment", "rmsd", "rmsf") if enabled(name)]
-    protein = [name for name in ("rmsd", "rmsf", "dssp", "salt_bridges", "ligand_contacts", "sdc4_mechanisms") if enabled(name)]
+    protein = [name for name in ("rmsd", "rmsf", "dssp", "salt_bridges", "ligand_contacts") if enabled(name)]
     if enabled("radius_of_gyration") and not analyses["radius_of_gyration"].get("selection"):
         protein.append("radius_of_gyration")
     if enabled("hydrogen_bonds") and analyses["hydrogen_bonds"].get("between") is None:

@@ -252,7 +252,7 @@ def validate_protein_domains(protein, tm_chains, ectodomains, *, system=None):
                 )
 
 
-def resolve_helix_motifs(universe, tm_chains, *, pattern="GGIVG", required=False):
+def resolve_helix_motifs(universe, tm_chains, *, pattern=None, required=False):
     """Resolve both TM motifs once using the shared sequence matcher.
 
     Used by topology preflight and execution; topology selections, not fixed

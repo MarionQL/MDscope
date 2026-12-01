@@ -23,7 +23,7 @@ def _final_tables(root):
 @pytest.mark.parametrize("chunk,failure", [(1, "during_frame"), (2, "after_write"), (2, "before_checkpoint")])
 def test_mixed_restart_and_offline_finalization(tmp_path, monkeypatch, chunk, failure):
     rep, cfg = make_project(tmp_path, chunk)
-    cfg["analyses"]["sdc4_mechanisms"]["residue_occlusion"] = True
+    cfg["analyses"]["residue_environment"]["enabled"] = True
     cfg["statistics"]["families"]["profiles"] = True
     clean, resumed = tmp_path/"clean", tmp_path/"resumed"
     reference_cfg = deepcopy(cfg)
@@ -60,7 +60,7 @@ def test_mixed_restart_and_offline_finalization(tmp_path, monkeypatch, chunk, fa
     assert expected.keys() == actual.keys()
     assert any("density_1d/protein" in path for path in actual)
     assert any("density_1d/lipid" in path for path in actual)
-    assert "test/rep1/extensions/sdc4_mechanisms/residue_occlusion.parquet" in actual
+    assert "test/rep1/extensions/residue_environment/residue_occlusion.parquet" in actual
     profiles = actual["project_summary/statistics/profiles/replicate_profiles.parquet"]
     assert set(profiles.loc[profiles.profile.str.startswith("residue_occlusion__"), "profile"]) == {
         "residue_occlusion__protein", "residue_occlusion__hs",
@@ -84,7 +84,7 @@ def test_mixed_restart_and_offline_finalization(tmp_path, monkeypatch, chunk, fa
     np.testing.assert_allclose(table.time_ps, [0., 2., 4., 6.], rtol=1e-6, atol=1e-6)
     stats = actual["project_summary/statistics/time_series/replicate_statistics.parquet"]
     assert set(stats.replicate) == {"rep1"}
-    relative = "test/rep1/extensions/sdc4_mechanisms/lipid_density_maps.npz"
+    relative = "test/rep1/extensions/molecular_distributions/lipid_density_maps.npz"
     with np.load(clean/relative) as left, np.load(resumed/relative) as right:
         assert int(right["nframes"]) == 4
         assert left.files == right.files
@@ -319,9 +319,9 @@ def test_run_adds_missing_occlusion_and_reuses_completed_replica(tmp_path, monke
     repout = root / "test/rep1"
     state = runner.RunState(root)
     runner.run_replicate(rep, cfg, root, state)
-    cfg["analyses"]["sdc4_mechanisms"]["residue_occlusion"] = True
+    cfg["analyses"]["residue_environment"]["enabled"] = True
     before = _bytes_snapshot(repout)
-    with pytest.raises(RuntimeError, match="residue_occlusion.parquet"):
+    with pytest.raises(RuntimeError, match="residue_environment"):
         runner.finalize_project(tmp_path / "unused.yaml", cfg=cfg, root=root,
                                 state=state, phase="statistics")
     assert _bytes_snapshot(repout) == before
@@ -330,16 +330,21 @@ def test_run_adds_missing_occlusion_and_reuses_completed_replica(tmp_path, monke
         raise AssertionError("already completed work was called")
 
     monkeypatch.setattr(runner, "run_streaming_pass", forbidden)
-    monkeypatch.setattr(runner, "run_fused_only", forbidden)
-    monkeypatch.setattr(runner, "summarize_replicate", forbidden)
+    replay = runner.run_fused_only
+    selected = []
+    def capture_replay(*args, **kwargs):
+        selected.extend(entry.name for entry in kwargs["only"])
+        return replay(*args, **kwargs)
+    monkeypatch.setattr(runner, "run_fused_only", capture_replay)
     runner.run_replicate(rep, cfg, root, state)
 
-    path = repout / "extensions/sdc4_mechanisms/residue_occlusion.parquet"
+    assert selected == ["residue_environment"]
+    path = repout / "extensions/residue_environment/residue_occlusion.parquet"
     table = pd.read_parquet(path)
     assert table.time_ps.nunique() == 4
     assert table.groupby("time_ps").size().eq(24).all()
     after = _bytes_snapshot(repout)
-    assert after.keys() - before.keys() == {path.relative_to(repout).as_posix()}
+    assert after.keys() - before.keys() == {f"extensions/residue_environment/{name}" for name in ("residue_occlusion.parquet", "timeseries.parquet", "selection_audit.json")}
     assert all(after[key] == value for key, value in before.items() if key != "stage_timings.json")
 
     monkeypatch.setattr(mda, "Universe", forbidden)

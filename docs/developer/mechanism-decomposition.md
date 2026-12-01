@@ -4,8 +4,10 @@
 `analyses` switches below select numerical products independently. Definitions
 never activate measurements. Maintained SDC4 YAMLs supply the biological
 sequences, attachment chemistry, membrane anchors and interpretation roles.
-The old `sdc4_mechanisms` YAML/output contract remains a compatibility preset;
-its system-specific numerical implementation has been removed.
+The old `analyses.sdc4_mechanisms` configuration is retired and rejected, including
+disabled entries. There is no YAML adapter, duplicate aggregate publisher or
+monolithic completion API. Read-only saved-product readers can still consume
+unchanged historical numerical files; these readers do not enable execution.
 
 ## Measurement inventory and ownership
 
@@ -96,14 +98,14 @@ corrected local-environment/density products.
 
 | Existing product | Reuse / recalculation policy |
 |---|---|
-| Helix/domain geometry, interprotomer tables, local membrane/order, maps, glycan shape and hydration, motif contacts/SASA, residence and matched specificity | Existing values remain readable through the legacy YAML/product adapter; numerical parity checks cover unchanged estimators. Independent-format production requires regenerating or explicitly migrating its owner products; files are never silently relabeled as newly validated |
+| Helix/domain geometry, interprotomer tables, local membrane/order, maps, glycan shape and hydration, motif contacts/SASA, residence and matched specificity | Existing values remain readable through read-only saved-product readers; numerical parity checks cover unchanged estimators. Independent-format production requires regenerating or explicitly migrating its owner products; files are never silently relabeled as newly validated |
 | Local-environment lipid grouping | Recalculate this analysis and its downstream statistics: bonded ownership replaces residue-name grouping. Whole-protein residue counts remain distinct from molecules and atom pairs; complete residue rows supply occupancy denominators |
 | Density `acyl_tails` | Recalculate density and its statistics: CER160 was omitted by CER1, and all maintained YAMLs now select the audited hydrophobic carbons rather than polar/carbonyl sites. The label is `Hydrophobic lipid carbons` |
 | New glycan/lipid molecule counts | Recalculate `glycan_conformation` to obtain them; old residue counts cannot reconstruct bonded molecule counts |
 | Motif protein occlusion / neighbor counts | Recalculate if using historical selections near chain boundaries or repeated residue numbering: exclusion is now chain/segment-aware, matching residue-occlusion semantics. Short real-data parity is not proof every production frame is unaffected |
 | HS per-sugar water counts | Existing numerical estimator remains equivalent; new generic hydration compartment/profile identities require deliberate migration or regeneration of that owner/statistics |
 | Historical lipid H-bond molecular IDs | Derived counts/occupancies retain their definition; canonical IDs now use each full bonded molecule's minimum topology atom index, shared across analyses. Do not join historical sequential IDs to new IDs without a topology-derived mapping |
-| Incomplete legacy SDC4 stream chunks | Finish with the original revision or replay into a fresh output. The old monolithic chunk layout is rejected before numerical publication; it is not interpreted as independent completion evidence |
+| Incomplete legacy SDC4 stream chunks | Finish with the original revision or replay into a fresh output. The retired YAML is rejected; old monolithic chunks are not independent completion evidence |
 
 ## Reproducible checks
 
@@ -124,13 +126,14 @@ moiety/species rows are omitted; applicable measured zeros remain. Short-release
 checks establish numerical software parity, not six-replica convergence,
 scientific interpretation or production-scale performance.
 
-Final local validation used Python 3.12 with MDAnalysis 2.11: 1,392 tests passed;
-two optional benchmark tests were deselected by the default repository policy.
-Blocking Ruff checks, wheel/sdist builds and an installed-wheel CLI check outside
-the checkout passed. The expanded HS/selection audit and hydrophobic carbon
-audit and full production-YAML topology preflight passed on both pinned release
-TPRs. The six production replicas and the
-Python-version CI matrix remain outside this local validation.
+The original decomposition passed 1,392 local tests, both topology audits and
+packaging checks. Retirement removes tests for the obsolete adapter and migrates
+scientific references/recovery checks to canonical owners. The current CI check
+validates maintained YAMLs, stable resolved configurations/hashes, and CLI/API
+plan agreement directly; it does not compare with main or normalize retired
+settings. Per-sugar position/type profiles now read generic hydration products
+and use compartment-qualified identities. Full production replicas and the
+Python-version CI matrix remain separate from local short-release evidence.
 
 ## Review regression checks
 

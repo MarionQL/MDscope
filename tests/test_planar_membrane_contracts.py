@@ -135,7 +135,7 @@ def test_normals_and_local_surfaces_share_known_height_fields(tmp_path, shape, w
     before = u.atoms.positions.copy()
     normals.update(u.trajectory.ts, 0)
     mechanism.update(u.trajectory.ts, 0)
-    row = mechanism.rows['timeseries'][0]
+    row = mechanism.component_rows['local_membrane'][0]
     assert row['sdc4_local_thickness_A'] == pytest.approx(32., abs=1e-5)
     for leaf in ('upper', 'lower'):
         assert row[f'sdc4_local_{leaf}_curvature_Ainv'] == pytest.approx(

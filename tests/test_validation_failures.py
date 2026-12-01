@@ -152,7 +152,7 @@ def test_overlapping_analysis_groups_are_valid_distinct_outputs(tmp_path, projec
     (("analyses", "membrane", "msd", "multi_origin_max_lag_frame"), "multi_origin_max_lag_frames"),
     (("analyses", "membrane_order", "tails", "sn1", "carbon_pattrn"), "carbon_pattern"),
     (("analyses", "solvation", "targets", "protein", "site", "selecton"), "selection"),
-    (("analyses", "sdc4_mechanisms", "hs_auto", "glycn_selection"), "glycan_selection"),
+    (("analyses", "motif_environment", "hs_auto", "glycn_selection"), "glycan_selection"),
     (("statistics", "block", "tau_multiplir"), "tau_multiplier"),
     (("statistics", "adaptive_hierarchy", "min_daws"), "min_draws"),
     (("statistics", "families", "profiles", "bootstrp"), "bootstrap"),
@@ -204,7 +204,7 @@ def test_dynamic_yaml_identifiers_remain_supported():
             "solvation": {"targets": {"custom_molecule": {"custom_site": {
                 "selection": "resname ABC", "group_by": "residue"}}},
                 "ion_selections": {"Mg": "resname MG"}},
-            "sdc4_mechanisms": {"motifs": {"custom_regex": "G...G"},
+            "motif_environment": {"motifs": {"custom_regex": "G...G"},
                 "lipid_anchors": {"new_lipid": "resname NEWLIPID"}},
             "coupling_screen": {"enabled": False, "pairs": [["a", "b"]]},
         },

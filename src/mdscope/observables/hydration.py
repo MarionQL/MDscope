@@ -9,11 +9,9 @@ from MDAnalysis.lib.distances import capped_distance
 
 from ..contracts.outputs import (
     GLYCAN_ATTACHMENTS_FILE,
-    HS_SUGAR_HYDRATION_PATH,
     HYDRATION_AGGREGATE_COLUMNS,
     HYDRATION_ATTACHMENT_COLUMNS,
     HYDRATION_COUNT_COLUMNS,
-    HYDRATION_SUGAR_COLUMNS,
     HYDRATION_TARGET_COLUMNS,
 )
 from ..core.glycans import glycan_definition, glycan_sugars
@@ -21,46 +19,62 @@ from ..core.persistence import atomic_parquet, atomic_parquet_parts
 from ..core.sequence import sequence_chain_label
 from .solvation import unique_target_solvent_pairs
 
-OUTPUT = Path(HS_SUGAR_HYDRATION_PATH)
 ATTACHMENTS = GLYCAN_ATTACHMENTS_FILE
 
 
-def temporal_hs_hydration_profiles(repout, cfg, expected_times=None):
-    cutoff = mechanism_settings(cfg).get("hs_sugar_water_cutoff_A")
-    if cutoff is None:
+def temporal_hydration_profiles(repout, cfg, expected_times=None):
+    """Per-sugar unique-water profiles from the independently selected glycans."""
+    spec = cfg.get("analyses", {}).get("hydration", {})
+    compartments = spec.get("glycans") or []
+    if not spec.get("enabled") or not compartments:
         return {}
-    path = repout / OUTPUT
-    if not path.is_file():
-        raise ValueError(f"Missing HS sugar hydration at {path}; run mdscope replicate first")
-    rows = pd.read_parquet(path)
-    if rows.empty or not rows.water_cutoff_A.eq(float(cutoff)).all():
-        raise ValueError(f"HS sugar hydration cutoff changed or data empty at {path}")
-    wide = rows.pivot(index="time_ps", columns=["hs_chain", "sugar_position", "sugar_type"],
-                      values="water_count")
-    times = wide.index.to_numpy(float)
-    values = wide.to_numpy(float)
-    if (not np.isfinite(times).all() or not np.isfinite(values).all()
-            or np.any(values < 0) or np.any(np.diff(times) <= 0)
-            or (expected_times is not None and (times.shape != expected_times.shape or not np.allclose(times, expected_times, rtol=0, atol=1e-6)))):
-        raise ValueError(f"Invalid HS sugar hydration frame grid at {path}")
+    directory = Path(repout) / "extensions/hydration"
+    rows = pd.read_parquet(directory / "counts.parquet")
+    metadata = pd.read_parquet(directory / "target_metadata.parquet")
+    metadata = metadata.loc[metadata.compartment.isin(compartments)]
+    if set(metadata.compartment) != set(compartments) or not metadata.water_cutoff_A.eq(float(spec.get("cutoff_A", 3.5))).all():
+        raise ValueError("Hydration glycan populations or cutoffs changed")
+    keys = ["compartment", "target_id"]
+    rows = rows.loc[rows.compartment.isin(compartments)]
+    expected_targets = pd.MultiIndex.from_frame(metadata[keys])
+    observed_targets = pd.MultiIndex.from_frame(rows[keys].drop_duplicates())
+    if (metadata.duplicated(keys).any() or rows.empty
+            or len(expected_targets.difference(observed_targets))
+            or len(observed_targets.difference(expected_targets))
+            or rows.duplicated(["time_ps", *keys]).any()):
+        raise ValueError("Incomplete or duplicate hydration glycan target coverage")
+    if not rows.water_cutoff_A.eq(float(spec.get("cutoff_A", 3.5))).all():
+        raise ValueError("Hydration measurement cutoffs disagree with configuration/metadata")
+    times = np.sort(rows.time_ps.unique()).astype(float)
+    if (not np.isfinite(times).all()
+            or (expected_times is not None and not np.array_equal(times, expected_times))
+            or rows.groupby(keys).size().ne(len(times)).any()):
+        raise ValueError("Incomplete hydration glycan frame/target coverage")
+    rows = rows.merge(metadata[[*keys, "chain", "sugar_position", "resname"]],
+                      on=keys, how="left", validate="many_to_one")
     out = {}
-    for chain in wide.columns.get_level_values("hs_chain").unique():
-        matrix = wide[chain]
-        out[f"hs_water_by_position__{chain}"] = {
-            "times": times, "values": matrix.to_numpy(float), "reducer": "mean",
-            "positions": np.asarray([pos for pos, _ in matrix.columns]),
-            "labels": np.asarray([f"{pos}:{kind}" for pos, kind in matrix.columns]),
-        }
-        types = matrix.columns.get_level_values("sugar_type")
-        labels = sorted(set(types))
-        out[f"hs_water_by_sugar_type__{chain}"] = {
-            "times": times, "reducer": "mean", "positions": np.arange(len(labels)),
-            "values": np.column_stack([matrix.loc[:, types == kind].mean(axis=1) for kind in labels]),
-            "labels": np.asarray([
-                f"{kind} ({','.join(str(pos) for pos, name in matrix.columns if name == kind)})"
-                for kind in labels
-            ]),
-        }
+    for compartment in compartments:
+        selected = rows.loc[rows.compartment.eq(compartment)]
+        for chain in selected.chain.unique():
+            group = selected.loc[selected.chain.eq(chain)]
+            matrix = group.pivot(index="time_ps", columns=["sugar_position", "resname"], values="water_count").sort_index(axis=1)
+            times, values = matrix.index.to_numpy(float), matrix.to_numpy(float)
+            if (not len(times) or not np.isfinite(times).all() or not np.isfinite(values).all()
+                    or np.any(values < 0) or np.any(np.diff(times) <= 0)
+                    or (expected_times is not None and not np.array_equal(times, expected_times))):
+                raise ValueError("Invalid hydration glycan frame grid or counts")
+            out[f"hydration_water_by_position__{compartment}__{chain}"] = {
+                "times": times, "values": values, "reducer": "mean",
+                "positions": np.asarray([pos for pos, _ in matrix.columns]),
+                "labels": np.asarray([f"{pos}:{kind}" for pos, kind in matrix.columns]),
+            }
+            types = matrix.columns.get_level_values("resname")
+            labels = sorted(set(types))
+            out[f"hydration_water_by_sugar_type__{compartment}__{chain}"] = {
+                "times": times, "reducer": "mean", "positions": np.arange(len(labels)),
+                "values": np.column_stack([matrix.loc[:, types == kind].mean(axis=1) for kind in labels]),
+                "labels": np.asarray([f"{kind} ({','.join(str(pos) for pos, name in matrix.columns if name == kind)})" for kind in labels]),
+            }
     return out
 
 
@@ -76,7 +90,6 @@ class HydrationObserver:
     COUNT_COLUMNS = HYDRATION_COUNT_COLUMNS
     AGGREGATE_COLUMNS = HYDRATION_AGGREGATE_COLUMNS
     ATTACHMENT_COLUMNS = HYDRATION_ATTACHMENT_COLUMNS
-    SUGAR_COLUMNS = HYDRATION_SUGAR_COLUMNS
 
     def __init__(self, universe, cfg, repout, *, cache_dir=None):
         self.u, self.cfg, self.repout = universe, cfg, Path(repout)
@@ -84,10 +97,7 @@ class HydrationObserver:
         analyses = cfg.get("analyses", {})
         spec = analyses.get("hydration", {})
         hs_spec = mechanism_settings(cfg)
-        hs_cutoff = hs_spec.get("hs_sugar_water_cutoff_A")
-        self.hs_enabled = hs_cutoff is not None
-        general = bool(spec.get("enabled", False))
-        if not self.hs_enabled and not general:
+        if not spec.get("enabled", False):
             raise ValueError("HydrationObserver requires an enabled hydration analysis")
         water_sel = (spec.get("water_oxygen_selection")
                      or hs_spec.get("water_oxygen_selection")
@@ -97,44 +107,25 @@ class HydrationObserver:
         self.water = universe.select_atoms(water_sel)
         if not len(self.water) or len(np.unique(self.water.resindices)) != len(self.water):
             raise ValueError("Hydration requires exactly one oxygen per water molecule")
-        if self.hs_enabled and hs_spec.get("water_oxygen_selection"):
-            hs_water = universe.select_atoms(hs_spec["water_oxygen_selection"])
-            if not np.array_equal(self.water.indices, hs_water.indices):
-                raise ValueError(
-                    "Hydration and HS water selections differ; use the same oxygen population")
-
         self.targets = []
         self.site_indices = []
         self.site_owner = []
         self.groups = {}
-        self.sugars = None
-        self.hs_indices = []
-        self.hs_cutoff = float(hs_cutoff) if self.hs_enabled else None
         cutoff = float(spec.get("cutoff_A", 3.5))
-        if general and (not np.isfinite(cutoff) or cutoff <= 0):
+        if not np.isfinite(cutoff) or cutoff <= 0:
             raise ValueError("hydration.cutoff_A must be finite and positive")
-        if self.hs_enabled and (not np.isfinite(self.hs_cutoff) or self.hs_cutoff <= 0):
-            raise ValueError("hs_sugar_water_cutoff_A must be finite and positive")
-
-        # Each glycan definition is its own compartment; SDC4 hs_auto is "hs".
-        glycans = [("hs", hs_spec["hs_auto"], self.hs_cutoff)] if self.hs_enabled else []
-        if general:
-            definitions = cfg.get("selections", {}).get("glycans", {})
-            glycans += [(name, glycan_definition(definitions, name), cutoff)
-                        for name in spec.get("glycans") or ()]
+        definitions = cfg.get("selections", {}).get("glycans", {})
+        glycans = [(name, glycan_definition(definitions, name), cutoff)
+                   for name in spec.get("glycans") or ()]
         self.attachments = []
         for compartment, definition, glycan_cutoff in glycans:
             sugars, sites, owners, attachments = glycan_sugars(universe, definition)
-            if compartment == "hs":
-                self.sugars = sugars
             for i, row in sugars.iterrows():
                 position = int(row.sugar_position)
                 target = self._add(compartment, f"{row.chain}:{position}", row.chain,
                                    position, row.sugar_type, int(row.sugar_resid),
                                    int(row.topology_residue_index),
                                    sites.indices[owners == i], glycan_cutoff)
-                if compartment == "hs":
-                    self.hs_indices.append(target)
                 self._group(compartment, "chain", row.chain, target)
                 self._group(compartment, "sugar_type", f"{row.chain}:{row.sugar_type}", target)
                 self._group(compartment, "total", "all", target)
@@ -149,30 +140,29 @@ class HydrationObserver:
                     n_sugars=len(residues),
                     sugar_types=",".join(residues.sugar_type.astype(str))))
 
-        if general:
-            if spec.get("include_protein", True):
-                protein_sel = spec.get("protein_selection") or cfg.get("selections", {}).get("protein", "protein")
-                protein = universe.select_atoms(protein_sel).select_atoms("not name H*")
-                if not len(protein):
-                    raise ValueError("Hydration protein selection has no heavy atoms")
-                for res in protein.residues:
-                    atoms = protein[protein.resindices == res.ix]
-                    target = self._add("protein", str(res.ix), "", -1, res.resname,
-                                       int(res.resid), int(res.ix), atoms.indices, cutoff)
-                    self._group("protein", "total", "all", target)
-            membrane_sel = (spec.get("membrane_selection")
-                            or hs_spec.get("lipid_contact_selection")
-                            or analyses.get("membrane", {}).get("headgroup_selection"))
-            if spec.get("include_membrane", True) and membrane_sel:
-                membrane = universe.select_atoms(membrane_sel).select_atoms("not name H*")
-                if not len(membrane):
-                    raise ValueError("Hydration membrane selection has no heavy atoms")
-                for res in membrane.residues:
-                    atoms = membrane[membrane.resindices == res.ix]
-                    target = self._add("membrane", str(res.ix), "", -1, res.resname,
-                                       int(res.resid), int(res.ix), atoms.indices, cutoff)
-                    self._group("membrane", "lipid_type", res.resname, target)
-                    self._group("membrane", "total", "all", target)
+        if spec.get("include_protein", True):
+            protein_sel = spec.get("protein_selection") or cfg.get("selections", {}).get("protein", "protein")
+            protein = universe.select_atoms(protein_sel).select_atoms("not name H*")
+            if not len(protein):
+                raise ValueError("Hydration protein selection has no heavy atoms")
+            for res in protein.residues:
+                atoms = protein[protein.resindices == res.ix]
+                target = self._add("protein", str(res.ix), "", -1, res.resname,
+                                   int(res.resid), int(res.ix), atoms.indices, cutoff)
+                self._group("protein", "total", "all", target)
+        membrane_sel = (spec.get("membrane_selection")
+                        or hs_spec.get("lipid_contact_selection")
+                        or analyses.get("membrane", {}).get("headgroup_selection"))
+        if spec.get("include_membrane", True) and membrane_sel:
+            membrane = universe.select_atoms(membrane_sel).select_atoms("not name H*")
+            if not len(membrane):
+                raise ValueError("Hydration membrane selection has no heavy atoms")
+            for res in membrane.residues:
+                atoms = membrane[membrane.resindices == res.ix]
+                target = self._add("membrane", str(res.ix), "", -1, res.resname,
+                                   int(res.resid), int(res.ix), atoms.indices, cutoff)
+                self._group("membrane", "lipid_type", res.resname, target)
+                self._group("membrane", "total", "all", target)
         if not self.targets:
             raise ValueError("Hydration selected no targets")
         # Selecting glycans as membrane residues, or one chain in two glycan
@@ -189,7 +179,7 @@ class HydrationObserver:
         self.sites = universe.atoms[self.site_indices]
         self.owner = np.asarray(self.site_owner, dtype=np.intp)
         self.cutoffs = np.asarray([r["water_cutoff_A"] for r in self.targets], float)
-        self.rows, self.aggregate_rows, self.hs_rows = [], [], []
+        self.rows, self.aggregate_rows = [], []
         self.frames = 0
         self.last_time = None
 
@@ -246,12 +236,6 @@ class HydrationObserver:
                 (frame, t, compartment, level, label, len(indices),
                  n_unique, float(self.cutoffs[indices[0]]), n_sites,
                  n_unique / n_sites))
-        if self.hs_enabled:
-            for index, sugar in zip(self.hs_indices, self.sugars.itertuples(index=False)):
-                self.hs_rows.append((
-                    sugar.chain, int(sugar.sugar_position), sugar.sugar_type,
-                    int(sugar.sugar_resid), int(sugar.oxygen_count),
-                    t, self.hs_cutoff, int(counts[index])))
         self.frames += 1
 
     def flush(self, part):
@@ -260,7 +244,6 @@ class HydrationObserver:
         for name, rows, columns in (
             ("counts", self.rows, self.COUNT_COLUMNS),
             ("aggregates", self.aggregate_rows, self.AGGREGATE_COLUMNS),
-            ("hs", self.hs_rows, self.SUGAR_COLUMNS),
         ):
             if rows:
                 atomic_parquet(cache / f"{name}-{part:06d}.parquet",
@@ -283,8 +266,6 @@ class HydrationObserver:
         products = [(dest / output, sorted(cache.glob(f"{name}-*.parquet")))
                     for name, output in (("counts", "counts.parquet"),
                                          ("aggregates", "aggregate_counts.parquet"))]
-        if self.hs_enabled:
-            products.append((self.repout / OUTPUT, sorted(cache.glob("hs-*.parquet"))))
         for output, parts in products:
             if not parts:
                 raise ValueError(f"Missing hydration cache chunks for {output}")

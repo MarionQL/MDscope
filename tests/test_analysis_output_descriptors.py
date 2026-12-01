@@ -20,7 +20,7 @@ def test_each_persisted_output_has_one_descriptor():
     assert all(descriptor.primary_path or descriptor.named_run
                for descriptor in OUTPUT_DESCRIPTORS.values())
     assert FUSED_OUTPUTS["lipid_enrichment"] == "extensions/lipid_footprint/timeseries.parquet"
-    assert FUSED_OUTPUTS["sdc4_mechanisms"] == "extensions/sdc4_mechanisms/timeseries.parquet"
+    assert FUSED_OUTPUTS["helix_geometry"] == "extensions/helix_geometry/timeseries.parquet"
     assert RUN_SCOPED_OUTPUTS["sasa"] == ("profiles/sasa", "residue_sasa.parquet")
     assert RUN_SCOPED_OUTPUTS["residue_membrane_distance"] == (
         "profiles/residue_membrane_distance", "distance_matrix_A.npy"
@@ -34,8 +34,7 @@ def test_each_persisted_output_has_one_descriptor():
                    "species_timeseries.parquet", "target_summary.parquet",
                    "shell_candidates.parquet")),
     ("hydration", ("aggregate_counts.parquet", "target_metadata.parquet")),
-    ("sdc4_mechanisms", ("selection_audit.json", "lipid_density_maps.npz",
-                         "hs_conditioned_solvation.parquet")),
+    ("molecular_distributions", ("selection_audit.json", "lipid_density_maps.npz")),
 ])
 def test_registry_reads_descriptor_companions(tmp_path, name, companions):
     entry = fused_output(tmp_path, name)
@@ -51,7 +50,7 @@ def test_registry_reads_descriptor_companions(tmp_path, name, companions):
     ("hydration", "glycan_attachments.parquet", {"chain", "protein_atom_index", "n_sugars"}),
     ("membrane_order", "site_mapping.parquet", {"resname", "tail", "carbon_position", "atom_name"}),
     ("lipid_contacts", "matrix.parquet", {"leaflet", "species_a", "species_b", "enrichment"}),
-    ("sdc4_mechanisms", "lipid_density_maps.npz", None),
+    ("molecular_distributions", "lipid_density_maps.npz", None),
 ])
 def test_descriptor_schema_is_registry_schema(tmp_path, name, filename, columns):
     entry = FusedOutput(name, tmp_path / "primary.parquet")
@@ -64,12 +63,12 @@ def test_descriptor_schema_is_registry_schema(tmp_path, name, filename, columns)
 
 
 def test_producers_use_exact_descriptor_column_contracts():
-    from mdscope.observables.hydration import HydrationObserver, ATTACHMENTS, OUTPUT
+    from mdscope.observables.hydration import HydrationObserver, ATTACHMENTS
     from mdscope.mechanisms.residue_occlusion import OCCLUSION_FILE
     from mdscope.observables.solvation import COUNT_COLUMNS
     from mdscope.observables.solvation_common import EPISODE_COLUMNS
     from mdscope.contracts.outputs import (
-        GLYCAN_ATTACHMENTS_FILE, HS_SUGAR_HYDRATION_PATH,
+        GLYCAN_ATTACHMENTS_FILE,
         HYDRATION_COUNT_COLUMNS, RESIDUE_OCCLUSION_FILE,
         SOLVATION_COUNT_COLUMNS, SOLVATION_EPISODE_COLUMNS,
     )
@@ -77,7 +76,6 @@ def test_producers_use_exact_descriptor_column_contracts():
     assert COUNT_COLUMNS is SOLVATION_COUNT_COLUMNS
     assert EPISODE_COLUMNS is SOLVATION_EPISODE_COLUMNS
     assert ATTACHMENTS == GLYCAN_ATTACHMENTS_FILE
-    assert OUTPUT.as_posix() == HS_SUGAR_HYDRATION_PATH
     assert OCCLUSION_FILE == RESIDUE_OCCLUSION_FILE
 
 

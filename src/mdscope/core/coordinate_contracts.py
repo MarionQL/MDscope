@@ -20,7 +20,7 @@ from ..contracts.outputs import MECHANISM_ANALYSES
 RAW_FRAME_CONSUMERS = frozenset({
     *MECHANISM_ANALYSES,
     "fused_membrane", "fused_extensions", "fused_distances",
-    "sdc4_mechanisms", "density", "membrane",
+    "density", "membrane",
 })
 
 

@@ -4,7 +4,6 @@ statistics and figures.
 """
 
 from __future__ import annotations
-from ..config.mechanisms import mechanism_settings
 
 import glob
 import json
@@ -32,12 +31,8 @@ from ..core.progress import stage_progress
 from ..core.provenance import config_hash, environment_metadata
 from ..errors import ConfigError, ReplicateIndexError
 from ..interactions import postprocess_interactions
-from ..mechanisms.residue_occlusion import (
-    OCCLUSION_FILE,
-    residue_environment_pending,
-)
 from ..observables.density_1d import missing_membrane_density_runs
-from ..observables.hydration import temporal_hs_hydration_profiles
+from ..observables.hydration import temporal_hydration_profiles
 from ..observables.lipid_enrichment import (
     footprint_pending,
     summarize_lipid_composition,
@@ -53,8 +48,6 @@ from ..observables.structure_profiles import postprocess_structure_profiles
 from ..registry import analysis_output_plan, fused_output, fused_output_plan, required_artifacts
 from ..statistics.dispatch import analyze_project
 from ..statistics.shared_states import fit_shared_states, publish_shared_states
-from ..mechanisms.fused import complete_residue_occlusion
-from ..config.runs import sdc4_enabled
 from .fused_all import run_fused_only
 from .persisted_inputs import (
     check_artifact as _check_artifact,
@@ -162,6 +155,8 @@ def _mechanism_pending(entry, cfg):
     if not entry.path.is_file():
         return True
     saved = json.loads(audit.read_text())
+    if not isinstance(saved, dict):
+        raise ValueError(f"{audit}: expected a JSON object")
     return saved.get("identity") != measurement_identity(cfg, entry.name)
 
 
@@ -294,11 +289,11 @@ def summarize_replicate(repout: Path, cfg: dict):
 
 def _summary_selection_changed(repout, cfg):
     """Rebuild saved scalar views after selection edits, without opening a trajectory."""
-    from ..config.mechanisms import legacy_mechanisms, mechanism_names
+    from ..config.mechanisms import mechanism_names
     from ..contracts.outputs import MECHANISM_METRIC_OWNERS
     from pyarrow.parquet import read_schema
     path = repout / "summary/timeseries.parquet"
-    if legacy_mechanisms(cfg) or not path.is_file():
+    if not path.is_file():
         return False
     prefixes = tuple(prefix for family, prefix, _, _ in MECHANISM_METRIC_OWNERS if family == "time_series")
     actual = {column for column in read_schema(path).names if column.startswith(prefixes)}
@@ -358,8 +353,7 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
                 audit = json.loads((entry.path.parent / "selection_audit.json").read_text())
                 validation_cfg = deepcopy(cfg)
                 validation_cfg["analyses"][entry.name] = {**audit["settings"], "enabled": True}
-            _validate_analysis_output(entry, validation_cfg, allow_missing_occlusion=True,
-                                      verified=verified_artifacts)
+            _validate_analysis_output(entry, validation_cfg,                                       verified=verified_artifacts)
     streaming_analyses = [
         "rmsd",
         "rmsf",
@@ -402,8 +396,7 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
         if entry in pending_set and entry not in published:
             # Validate the committed companions before marking this output.
             # SDC4 residue occlusion remains a separate completion stage.
-            _validate_analysis_output(entry, cfg, allow_missing_occlusion=True,
-                                      verified=verified_artifacts)
+            _validate_analysis_output(entry, cfg,                                       verified=verified_artifacts)
         key = prefix + "-" + entry.checkpoint_key
         if not state.complete(key):
             if entry.name in MEMBRANE_ANALYSES:
@@ -459,9 +452,7 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
     from ..mechanisms.motif_environment import refresh_saved_sasa
     t0 = perf_counter()
     if (sasa_updated or "sasa" in pending_names) and refresh_saved_sasa(repout, cfg):
-        from ..config.mechanisms import legacy_mechanisms
-        owner = "sdc4_mechanisms" if legacy_mechanisms(cfg) else "motif_environment"
-        entry = fused_output(repout, owner)
+        entry = fused_output(repout, "motif_environment")
         state.mark(prefix + "-" + entry.checkpoint_key, {
             "artifacts": {str(path): _check_artifact(path) for path in required_artifacts(entry, cfg)}})
         stage_timings.append({"stage": "saved-motif-sasa", "seconds": perf_counter() - t0})
@@ -478,12 +469,6 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
             })
             stage_timings.append({"stage": "multi-origin-msd", "seconds": perf_counter() - t0})
     summary_inputs_changed = bool(stage_timings) or _summary_selection_changed(repout, cfg)
-    if sdc4_enabled(cfg) and cfg["analyses"].get("sdc4_mechanisms", {}).get("residue_occlusion"):
-        entry = fused_output(repout, "sdc4_mechanisms")
-        if residue_environment_pending(entry.path.parent / OCCLUSION_FILE, cfg["analyses"]["sdc4_mechanisms"]):
-            t0 = perf_counter()
-            complete_residue_occlusion(rep, cfg, repout)
-            stage_timings.append({"stage": "residue-occlusion", "seconds": perf_counter() - t0})
 
     for entry in registered:
         _validate_analysis_output(entry, cfg, verified=verified_artifacts)
@@ -514,9 +499,9 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
         t0 = perf_counter()
         complete_membrane_density(rep, cfg, repout, density_runs)
         stage_timings.append({"stage": "membrane-density", "seconds": perf_counter() - t0})
-    if mechanism_settings(cfg).get("hs_sugar_water_cutoff_A") is not None:
+    if cfg["analyses"].get("hydration", {}).get("enabled"):
         times = pd.read_parquet(whole, columns=["time_ps"]).time_ps.to_numpy(float)
-        temporal_hs_hydration_profiles(repout, cfg, times)
+        temporal_hydration_profiles(repout, cfg, times)
     if stage_timings:
         atomic_json(repout / "stage_timings.json", {
             "system": rep.system, "replicate": rep.label,

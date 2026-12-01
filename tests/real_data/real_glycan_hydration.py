@@ -1,72 +1,71 @@
-"""Release TPR/XTC parity: SDC4 hs_auto vs an equivalent generic glycan definition.
+"""Pinned-release generic glycan hydration against exhaustive distance references.
 
-Checks the six bond-verified HS attachments and that the generic consumer of
-the fused hydration observer reproduces the SDC4 per-sugar and union counts.
-Bounded smoke evidence; run via `scripts/run_real_data_checks.sh smoke`.
+Checks covalent attachments, per-sugar counts and chain/type unions. This is a
+bounded numerical smoke check, not convergence or production performance.
 """
 import os
 from pathlib import Path
 
 import MDAnalysis as mda
+from MDAnalysis.lib.distances import distance_array
+import numpy as np
 import pandas as pd
 
+from mdscope.config import load_config
+from mdscope.core.glycans import glycan_definition, glycan_sugars
 from mdscope.core.persistence import atomic_json
-from mdscope.core.glycans import discover_covalent_glycans
-from mdscope.observables.hydration import OUTPUT, HydrationObserver
+from mdscope.observables.hydration import HydrationObserver, temporal_hydration_profiles
 
-FRAMES = 20
+FRAMES = 3
 ATTACHMENTS = {"PROA_S39", "PROA_S61", "PROA_S63", "PROB_S309", "PROB_S331", "PROB_S333"}
 
 
 def run():
     data = Path(os.environ.get("MDSCOPE_REAL_DATA", "examples/data")).resolve()
     root = Path(os.environ.get("MDSCOPE_REAL_OUTPUT", "real_test_results")).resolve() / "glycan_hydration"
-    from mdscope.config import load_config
-    from mdscope.config.mechanisms import mechanism_settings
-    production = mechanism_settings(load_config("synd4_full_mechanisms.yaml", check_paths=False))
-    hs = {key: production["hs_auto"][key] for key in
-          ("glycan_selection", "attachment_selection", "min_glycan_residues", "expected_chains")}
-    water = production["water_oxygen_selection"]
-    cutoff = float(production["hs_sugar_water_cutoff_A"])
-    configs = {
-        "sdc4": {"analyses": {"sdc4_mechanisms": {
-            "hs_sugar_water_cutoff_A": cutoff, "water_oxygen_selection": water,
-            "hs_auto": {"enabled": True, **hs}}}},
-        "generic": {"selections": {"glycans": {"heparan_sulfate": hs}},
-                    "analyses": {"hydration": {
-                        "enabled": True, "cutoff_A": cutoff, "water_oxygen_selection": water,
-                        "protein_selection": "protein and resid 1:5", "glycans": ["heparan_sulfate"]}}},
-    }
-    u = mda.Universe(str(data / "carb-sdc4-step7_production.tpr"),
-                     str(data / "carb-sdc4-rep1_test.xtc"))
-    _, _, audit = discover_covalent_glycans(u, hs)
-    assert set(audit) == ATTACHMENTS, sorted(audit)
-    assert {item["protein_atom"] for item in audit.values()} == {"OG"}
-    observers = {name: HydrationObserver(u, cfg, root / name) for name, cfg in configs.items()}
-    for frame, ts in enumerate(u.trajectory[:FRAMES]):
-        for observer in observers.values():
+    cfg = load_config("synd4_full_mechanisms.yaml", check_paths=False)
+    spec = cfg["analyses"]["hydration"]
+    compartment, = spec["glycans"]
+    definition = glycan_definition(cfg["selections"]["glycans"], compartment)
+    universe = mda.Universe(str(data / "carb-sdc4-step7_production.tpr"),
+                           str(data / "carb-sdc4-rep1_test.xtc"))
+    try:
+        sugars, sites, owners, attachments = glycan_sugars(universe, definition)
+        assert set(attachments) == ATTACHMENTS
+        assert {atoms[0].name for atoms in attachments.values()} == {"OG"}
+        observer = HydrationObserver(universe, cfg, root)
+        water = universe.select_atoms(spec["water_oxygen_selection"])
+        expected, expected_unions = [], []
+        for frame, ts in enumerate(universe.trajectory[:FRAMES]):
             observer.update(ts, frame, float(ts.time))
-    for observer in observers.values():
+            groups = {}
+            for index, sugar in sugars.iterrows():
+                distances = distance_array(sites[owners == index].positions, water.positions, box=ts.dimensions)
+                identities = set(np.flatnonzero(np.any(distances <= float(spec["cutoff_A"]), axis=0)))
+                expected.append(dict(time_ps=float(ts.time), target_id=f"{sugar.chain}:{int(sugar.sugar_position)}", water_count=len(identities)))
+                for key in (("chain", sugar.chain), ("sugar_type", f"{sugar.chain}:{sugar.sugar_type}"), ("total", "all")):
+                    groups.setdefault(key, set()).update(identities)
+            expected_unions.extend(dict(time_ps=float(ts.time), level=level, group_id=group, water_count=len(identities))
+                                   for (level, group), identities in groups.items())
         observer.flush(0)
         observer.finalize()
-    tables = {}
-    for name, compartment in (("sdc4", "hs"), ("generic", "heparan_sulfate")):
-        directory = root / name / "extensions/hydration"
-        tables[name] = {
-            product: pd.read_parquet(directory / f"{product}.parquet")
-            .query("compartment == @compartment").drop(columns="compartment").reset_index(drop=True)
-            for product in ("counts", "aggregate_counts", "target_metadata", "glycan_attachments")}
-    for product in tables["sdc4"]:
-        pd.testing.assert_frame_equal(tables["sdc4"][product], tables["generic"][product], check_exact=True)
-    sugars = pd.read_parquet(root / "sdc4" / OUTPUT)
-    assert set(sugars.hs_chain) == ATTACHMENTS and sugars.time_ps.nunique() == FRAMES
-    atomic_json(root / "validation.json", {
-        "attachments": audit, "frames": FRAMES,
-        "sugars": int(len(tables["sdc4"]["target_metadata"])),
-        "exact_parity_products": list(tables["sdc4"]),
-        "limitation": "Short smoke fixture of one HS topology; no other glycan chemistry."})
-    print(f"GLYCAN HYDRATION REAL PARITY: PASS ({len(tables['sdc4']['target_metadata'])} sugars, "
-          f"{FRAMES} frames)", flush=True)
+        directory = root / "extensions/hydration"
+        for filename, reference, keys in (
+            ("counts.parquet", expected, ["time_ps", "target_id"]),
+            ("aggregate_counts.parquet", expected_unions, ["time_ps", "level", "group_id"]),
+        ):
+            actual = pd.read_parquet(directory / filename)
+            actual = actual.loc[actual.compartment.eq(compartment), [*keys, "water_count"]]
+            reference = pd.DataFrame(reference)[[*keys, "water_count"]]
+            pd.testing.assert_frame_equal(actual.sort_values(keys).reset_index(drop=True),
+                                          reference.sort_values(keys).reset_index(drop=True), check_exact=True)
+        profiles = temporal_hydration_profiles(root, cfg)
+        assert len(profiles) == 2 * len(ATTACHMENTS)
+        atomic_json(root / "validation.json", {"frames": FRAMES, "sugars": len(sugars),
+                    "attachments": sorted(attachments), "reference": "exhaustive periodic atom-water distances; unique-water set unions"})
+        print(f"GLYCAN HYDRATION REAL REFERENCE: PASS ({len(sugars)} sugars, {FRAMES} frames)", flush=True)
+    finally:
+        universe.trajectory.close()
 
 
 if __name__ == "__main__":

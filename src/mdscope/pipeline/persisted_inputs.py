@@ -20,10 +20,9 @@ from ..mechanisms.residue_occlusion import (
     IDENTITY_COLUMNS,
     OCCLUSION_FILE,
     WATER_COLUMNS,
-    residue_environment_pending,
 )
 from ..observables.density_1d import missing_membrane_density_runs
-from ..observables.hydration import temporal_hs_hydration_profiles
+from ..observables.hydration import temporal_hydration_profiles
 from ..observables.lipid_enrichment import footprint_pending
 from ..registry import (
     artifact_schema,
@@ -63,20 +62,14 @@ def check_artifact(path: Path, *, verified=None) -> int:
     return size
 
 
-def validate_analysis_output(entry, cfg, *, allow_missing_occlusion=False, verified=None):
+def validate_analysis_output(entry, cfg, *, verified=None):
     """Check enabled primary/companion products before reuse or finalization."""
     try:
         occlusion = entry.path.parent / OCCLUSION_FILE
         from ..config.mechanisms import mechanism_settings
         from ..contracts.outputs import MECHANISM_ANALYSES
         spec = mechanism_settings(cfg, entry.name) if entry.name in MECHANISM_ANALYSES else cfg["analyses"].get(entry.name, {})
-        may_add_occlusion = (
-            entry.name == "sdc4_mechanisms" and spec.get("residue_occlusion")
-            and allow_missing_occlusion and residue_environment_pending(occlusion, spec)
-        )
         for path in required_artifacts(entry, cfg):
-            if may_add_occlusion and path == occlusion:
-                continue
             check_artifact(path, verified=verified)
             if path.suffix == ".parquet":
                 from pyarrow.parquet import read_schema
@@ -132,15 +125,15 @@ def validate_analysis_output(entry, cfg, *, allow_missing_occlusion=False, verif
                 with np.load(path, allow_pickle=False) as profile:
                     if not {"time_ps", "values", "positions", "labels"} <= set(profile.files):
                         raise ValueError(f"{path}: missing order-profile arrays")
-        if entry.name in {"sdc4_mechanisms", "residue_environment", "molecular_distributions"}:
-            if not may_add_occlusion and (entry.name == "residue_environment" or cfg["analyses"]["sdc4_mechanisms"].get("residue_occlusion")):
+        if entry.name in {"residue_environment", "molecular_distributions"}:
+            if entry.name == "residue_environment":
                 columns = set(read_schema(occlusion).names)
                 required = {*IDENTITY_COLUMNS, *FRACTION_COLUMNS}
                 if spec.get("residue_water_cutoff_A") is not None:
                     required.update(WATER_COLUMNS)
                 if not required <= columns:
                     raise ValueError(f"{occlusion}: missing residue occlusion columns")
-            if entry.name in {"sdc4_mechanisms", "molecular_distributions"}:
+            if entry.name == "molecular_distributions":
                 path = entry.path.parent / "lipid_density_maps.npz"
                 with np.load(path, allow_pickle=False) as maps:
                     expected = set(artifact_schema(entry, path)["array_keys"])
@@ -213,13 +206,13 @@ def validate_saved_analysis(entry, cfg, times):
                     raise ValueError(f"{path}: time grid or group coverage disagrees with summary")
         validate_additional_products(entry.path.parent.parent, cfg, times, analysis=entry.name)
         return
+    validate_analysis_output(entry, cfg)
     from ..contracts.outputs import MECHANISM_ANALYSES
     if entry.name in MECHANISM_ANALYSES:
         from ..config.mechanisms import measurement_identity
         audit = json.loads((entry.path.parent / "selection_audit.json").read_text())
         if audit.get("identity") != measurement_identity(cfg, entry.name):
             raise ValueError(f"{entry.name}: scientific settings changed; rerun this analysis")
-    validate_analysis_output(entry, cfg)
     if entry.name in MECHANISM_ANALYSES:
         saved_times = pd.read_parquet(entry.path, columns=["time_ps"])["time_ps"].to_numpy(float)
         if not np.array_equal(saved_times, times):
@@ -227,14 +220,14 @@ def validate_saved_analysis(entry, cfg, times):
     if entry.name == "lipid_enrichment" and footprint_pending(
             entry.path, cfg["analyses"]["lipid_enrichment"]):
         raise ValueError("lipid footprint settings changed; run MDscope with this config")
-    if entry.name in {"hydration", "sdc4_mechanisms"}:
-        temporal_hs_hydration_profiles(entry.path.parents[2], cfg, times)
+    if entry.name == "hydration":
+        temporal_hydration_profiles(entry.path.parents[2], cfg, times)
 
 
 def validate_additional_products(repout, cfg, times, *, analysis=None):
     """Check derived prerequisites not represented by registered primary products."""
-    if analysis is None or analysis in {"hydration", "sdc4_mechanisms"}:
-        temporal_hs_hydration_profiles(repout, cfg, times)
+    if analysis is None or analysis == "hydration":
+        temporal_hydration_profiles(repout, cfg, times)
     if analysis in {None, "density_1d"} and missing_membrane_density_runs(repout, cfg):
         raise ValueError("missing membrane-relative density; run MDscope with this config")
     msd = cfg.get("analyses", {}).get("membrane", {}).get("msd", {})

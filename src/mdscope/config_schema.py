@@ -137,7 +137,9 @@ def option_schema(defaults):
             n_points=None, n_slices=None, n_threads=None)
     sasa["element_radii_A"] = {"*": None}
 
-    mechanism = analyses["sdc4_mechanisms"]
+    from .config.defaults import MECHANISM_DEFAULTS
+    mechanism = deepcopy(MECHANISM_DEFAULTS)
+    _extend(mechanism, enabled=None, label=None)
     _extend(mechanism, sasa_run=None, environment_sasa_run=None,
             motif_lipid_residence=None, accessible_area_enabled=None,
             accessible_area_grid_A=None, protein_footprint_exclusion_A=None,
@@ -152,7 +154,7 @@ def option_schema(defaults):
     from .contracts.outputs import MECHANISM_ANALYSES, MECHANISM_OPTIONS
     _extend(mechanism, glycan_definition=None, cohort_moieties=None, cohorts={"*": None}, motif_roles={"*": None}, lipid_moiety_unions={"*": None}, helix_motif_pattern=None, proline_positions=None, map_reference_direction=None)
     schema["selections"]["mechanisms"] = deepcopy(mechanism)
-    for key in ("enabled", "residue_occlusion", "interprotomer_contacts", "motif_lipid_residence", "hs_sugar_water_cutoff_A", "ceramide_scaffold_pooling"):
+    for key in ("enabled", "label"):
         schema["selections"]["mechanisms"].pop(key, None)
     for name in MECHANISM_ANALYSES:
         analyses[name] = {key: deepcopy(value) for key, value in mechanism.items()

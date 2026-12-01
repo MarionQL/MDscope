@@ -47,11 +47,11 @@ def additional_time_series(repout: Path, cfg):
     The ordering is a persisted summary contract: local environment, lipid
     footprint, bilayer normal, SDC4 and lipid contacts.
     """
-    from ..config.mechanisms import mechanism_names, legacy_mechanisms
+    from ..config.mechanisms import mechanism_names
     output = []
     for name in (
         "local_environment", "lipid_enrichment", "bilayer_normal",
-        *(mechanism_names(cfg) if not legacy_mechanisms(cfg) else ("sdc4_mechanisms",)),
+        *mechanism_names(cfg),
         "lipid_contacts",
     ):
         if not analysis_enabled(cfg, name) and name not in mechanism_names(cfg):

@@ -10,7 +10,6 @@ from ..config import analysis_groups, analysis_runs
 from ..config.runs import structural_selection_requirements
 from ..core.alignment import resolve_structural_atoms, selection_details
 from ..core.glycans import discover_covalent_glycans, glycan_definition, glycan_sugars
-from ..core.sequence import sequence_matches
 from ..errors import ConfigError
 from ..observables.residue_membrane_distance import _without_hydrogens
 from ..observables.sasa import import_freesasa, sasa_instances
@@ -109,108 +108,26 @@ def validate_selections(cfg, base=Path("."), *, systems=None, emit=None):
         raise ConfigError(str(exc)) from exc
 
 
-def _validate_sdc4_topology(universe, cfg, system, emit, counts):
-    """Audit protein-domain and lipid topology selections for SDC4."""
-    from ..config.mechanisms import legacy_mechanisms
-    if not legacy_mechanisms(cfg):
-        from tempfile import TemporaryDirectory
-        from ..mechanisms.fused import build_mechanism_observers
-        with TemporaryDirectory(prefix="mdscope-topology-") as scratch:
-            for observer in build_mechanism_observers(universe, cfg, scratch, cache_dir=scratch):
-                for name in observer.names:
-                    counts[name] = observer.audit
-                    emit(f"    {name}: topology selections validated")
-        return
-    mechanism = mechanism_settings(cfg)
-    if mechanism.get("enabled", False):
-        from ..mechanisms.geometry import validate_protein_domains
-
-        domains = {}
-        for kind in ("tm_chains", "ectodomains"):
-            domains[kind] = {}
-            for label, selection in mechanism[kind].items():
-                atoms = universe.select_atoms(selection)
-                if len(atoms) < 4:
-                    raise ValueError(
-                        f"{system}: SDC4 {kind}.{label} matched only {len(atoms)} atoms"
-                    )
-                domains[kind][label] = atoms
-                emit(f"    SDC4 {kind}.{label}: {len(atoms)} atoms")
-        validate_protein_domains(
-            universe.select_atoms(mechanism.get("protein_selection") or cfg["selections"]["protein"]),
-            domains["tm_chains"], domains["ectodomains"], system=system,
-        )
-        ca = universe.select_atoms(
-            mechanism.get("motif_selection") or
-            cfg["selections"]["protein"] + " and name CA"
-        )
-        motifs = sequence_matches(ca, mechanism.get("motifs") or {"NxIP": "N.IP"})
-        if mechanism.get("require_motifs", True) and not motifs:
-            raise ValueError(f"{system}: no NxIP motif found in topology sequence")
-        emit(f"    SDC4 NxIP motifs: {list(motifs)}")
-        # Share the production matcher so a wrong TM range fails before
-        # expensive trajectory analysis begins.
-        from ..mechanisms.geometry import resolve_helix_motifs
-        mapped, sequences = resolve_helix_motifs(
-            universe, domains["tm_chains"], required=mechanism.get("require_gxxxg", False),
-        )
-        for chain, atoms in mapped.items():
-            emit(f"    SDC4 TM {chain}: sequence={sequences[chain]}, "
-                 f"GGIVG topology residues={sorted(set(map(int, atoms.resindices)))}")
-        lipid_owners = set()
-        for name, selection in mechanism["lipid_anchors"].items():
-            atoms = universe.select_atoms(selection)
-            if not len(atoms):
-                if mechanism.get("allow_absent_species", False):
-                    emit(f"    SDC4 lipid {name}: absent (permitted)")
-                    continue
-                raise ValueError(f"{system}: missing SDC4 lipid {name}")
-            ids = set(map(int, atoms.resindices))
-            if ids & lipid_owners:
-                raise ValueError(f"{system}: overlapping SDC4 lipid anchor selections")
-            lipid_owners.update(ids)
-            emit(f"    SDC4 lipid {name}: {len(ids)} molecules")
-        local_order = mechanism.get("local_order") or {}
-        if local_order.get("enabled"):
-            from ..observables.membrane_order import order_preflight
-            from ..mechanisms.geometry import local_order_options
-            try:
+def _validate_mechanism_topology(universe, cfg, system, emit, counts):
+    """Audit exactly the independently requested topology selections."""
+    from tempfile import TemporaryDirectory
+    from ..mechanisms.fused import build_mechanism_observers
+    with TemporaryDirectory(prefix="mdscope-topology-") as scratch:
+        for observer in build_mechanism_observers(universe, cfg, scratch, cache_dir=scratch):
+            for name in observer.names:
+                counts[name] = observer.audit
+                emit(f"    {name}: topology selections validated")
+            local = observer.spec.get("local_order") or {}
+            if "local_membrane" in observer.names and local.get("enabled"):
+                from ..observables.membrane_order import order_preflight
+                from ..mechanisms.geometry import local_order_options
                 audit = order_preflight(
-                    universe, local_order_options(local_order, cfg["analyses"]["membrane_order"]),
-                    leaflets=False, anchor_residues=lipid_owners)
-            except ValueError as exc:
-                raise ValueError(f"{system}: SDC4 local_order: {exc}") from exc
-            counts["sdc4_local_order"] = audit
-            _emit_order_audit(emit, "SDC4 local_order", audit)
-            if audit["lipids_without_anchor"] == audit["lipids"]:
-                raise ValueError(
-                    f"{system}: no SDC4 local_order lipid is an SDC4 lipid anchor residue; "
-                    "local -S_CH would always be unavailable")
-            if audit["lipids_without_anchor"]:
-                emit(f"    SDC4 local_order: {audit['lipids_without_anchor']} order lipids "
-                     "have no SDC4 lipid anchor and enter only the bulk mean")
-        for name, selection in mechanism.get("ion_selections", {}).items():
-            count = len(universe.select_atoms(selection))
-            if not count:
-                raise ValueError(f"{system}: ion selection {name} matched zero atoms")
-            emit(f"    SDC4 ion {name}: {count} atoms")
-        if (mechanism.get("hs_auto") or {}).get("enabled"):
-            hs, sites, audit = discover_covalent_glycans(
-                universe, mechanism["hs_auto"]
-            )
-            for name, item in audit.items():
-                emit(
-                    f"    HS {name}: {item['glycan_residues']} glycan residues "
-                    f"covalently linked to {item['protein_chain']}:"
-                    f"{item['protein_resid']} {item['protein_atom']}"
-                )
-        elif mechanism.get("hs_chains"):
-            for name, selection in mechanism["hs_chains"].items():
-                if not len(universe.select_atoms(selection)):
-                    raise ValueError(f"{system}: HS chain {name} selection empty")
-        else:
-            emit("    WARNING: SDC4 has no mapped HS chains; HS metrics will be absent")
-
+                    universe, local_order_options(local, cfg["analyses"]["membrane_order"]),
+                    leaflets=False, anchor_residues=set(observer.resindices))
+                counts["local_membrane"]["local_order"] = audit
+                _emit_order_audit(emit, "local_membrane local_order", audit)
+                if audit["lipids_without_anchor"] == audit["lipids"]:
+                    raise ValueError(f"{system}: no local_order lipid has a molecular anchor")
 
 
 def _validate_selections(cfg, base, *, systems, emit):
@@ -331,7 +248,7 @@ def _validate_selections(cfg, base, *, systems, emit):
             except ValueError as exc:
                 raise ValueError(f"{system}: {exc}") from exc
             _emit_order_audit(emit, "membrane_order", counts["membrane_order"])
-        _validate_sdc4_topology(universe, cfg, system, emit, counts)
+        _validate_mechanism_topology(universe, cfg, system, emit, counts)
         for kind in ("bilayer_normal","lipid_enrichment"):
             extension=cfg.get("analyses",{}).get(kind,{})
             if not extension.get("enabled",False):

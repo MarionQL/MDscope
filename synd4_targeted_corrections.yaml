@@ -136,6 +136,7 @@ selections:
     cohort_moieties:
     - ceramide_head
     - ceramide_tail
+    proline_positions: [3, 6]
     motif_roles:
       proline_geometry: proline_hydrophobic
       acidic_sasa: acidic_patch

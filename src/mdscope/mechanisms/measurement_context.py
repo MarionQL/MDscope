@@ -31,9 +31,6 @@ from .geometry import (
 class MechanismMeasurements:
     def __init__(self, universe, cfg, repout, *, names, cache_dir=None):
         self.u, self.cfg, self.repout = universe, cfg, Path(repout)
-        from ..config.mechanisms import legacy_mechanisms
-        if cache_dir is None and legacy_mechanisms(cfg) and any((self.repout / "cache/sdc4_mechanisms").glob("part-*.parquet")):
-            raise ValueError("Legacy SDC4 chunk layout cannot be resumed as independent analyses; finish the incomplete run with its original revision or replay into a fresh output directory")
         self.spec = mechanism_settings(cfg)
         self.names = set(names)
         from ..contracts.outputs import MECHANISM_OPTIONS
@@ -200,7 +197,7 @@ class MechanismMeasurements:
             ca = selected(universe, s.get("motif_selection") or
                           (cfg["selections"]["protein"] + " and name CA"), required=True)
             for key, resindices in sequence_matches(
-                ca, s.get("motifs", {"NxIP": "N.IP"})
+                ca, s.get("motifs", {})
             ).items():
                 atoms = heavy(universe.atoms[np.isin(universe.atoms.resindices, resindices)])
                 if len(atoms):
@@ -212,13 +209,13 @@ class MechanismMeasurements:
         # Prepare backbone torsions for the two prolines in each mapped
         # VVHPLVPL motif. Actual residue indices come from the topology, and
         # missing backbone atoms remain NaN rather than being invented.
-        self.motif_roles = s.get("motif_roles", {"proline_geometry": "proline_hydrophobic", "acidic_sasa": "acidic_patch", "reference": "NxIP"})
+        self.motif_roles = s.get("motif_roles", {})
         self.proline_torsions = {}
         for name, info in self.motifs.items():
             if not name.startswith(self.motif_roles.get("proline_geometry", "") + "_"):
                 continue
             ids = [int(x) for x in info["resindices"]]
-            for j in s.get("proline_positions", [3, 6]):  # zero-based positions in the selected motif
+            for j in s.get("proline_positions", []):  # zero-based positions in the selected motif
                 if j <= 0 or j >= len(ids)-1 or self.u.residues[ids[j]].resname != "PRO":
                     raise ValueError(f"Unexpected proline mapping for {name}")
                 before, current, after = (
@@ -237,10 +234,10 @@ class MechanismMeasurements:
         # Fail explicitly if the functional endpoint was requested but the
         # topology's actual sequence does not contain the motif.
         if needs_motif and s.get("require_motifs", True) and not self.motifs:
-            raise ValueError("No NxIP motif matched; verify the mature SDC4 sequence/chain selections")
+            raise ValueError("No configured sequence motif matched; verify motif definitions and chain selections")
         self.gxxxg, self.gxxxg_sequences = resolve_helix_motifs(
             universe, self.tm if "protein_interface" in self.names else {},
-            pattern=s.get("helix_motif_pattern", "GGIVG"), required=s.get("require_gxxxg", False),
+            pattern=s.get("helix_motif_pattern"), required=s.get("require_gxxxg", False),
         )
         self.local_order = _normal_order_setup(universe, (s.get("local_order") or {}) if "local_membrane" in self.names else {},
                                                cfg["analyses"].get("membrane_order"))

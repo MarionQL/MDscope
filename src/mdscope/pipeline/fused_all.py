@@ -17,7 +17,7 @@ from ..config.runs import membrane_enabled_names as membrane_enabled
 from ..core.persistence import ensure_dir
 from ..core.progress import track
 from ..mechanisms.fused import build_mechanism_observers
-from ..config.mechanisms import mechanism_names, legacy_mechanisms
+from ..config.mechanisms import mechanism_names
 
 from .fused_distance import FusedDistances
 from .fused_extensions import FusedExtensions
@@ -59,8 +59,7 @@ def run_fused_only(rep, cfg, repout, *, only=None, validate_summary_grid=False,
         run_id for run_id in distance_enabled(cfg)
         if wants("residue_membrane_distance", run_id)
     )
-    mechanisms = tuple(name for name in mechanism_names(cfg)
-                       if wants("sdc4_mechanisms") if legacy_mechanisms(cfg)) if legacy_mechanisms(cfg) else tuple(name for name in mechanism_names(cfg) if wants(name))
+    mechanisms = tuple(name for name in mechanism_names(cfg) if wants(name))
     want_sdc4 = bool(mechanisms)
     if not (membrane or selected_extensions or distance or want_sdc4):
         return {}

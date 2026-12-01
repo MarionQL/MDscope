@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from MDAnalysis.lib.distances import capped_distance, self_capped_distance
-from pyarrow.parquet import read_schema
 
 from ..contracts.outputs import RESIDUE_OCCLUSION_FILE
 from ..interactions.interaction_tables import chain_label, residue_label
@@ -18,14 +17,6 @@ WATER_COLUMNS = ("water_count", "polar_atom_count", "water_cutoff_A")
 FRACTION_COLUMNS = tuple(f"{partner}_fraction" for partner in PARTNERS)
 IDENTITY_COLUMNS = ("time_ps", "topology_residue_index", "residue", "heavy_atom_count",
                     "contact_cutoff_A")
-
-
-def residue_environment_pending(path, spec):
-    if not path.is_file():
-        return True
-    return spec.get("residue_water_cutoff_A") is not None and not set(WATER_COLUMNS).issubset(
-        read_schema(path).names
-    )
 
 
 class ResidueOcclusion:

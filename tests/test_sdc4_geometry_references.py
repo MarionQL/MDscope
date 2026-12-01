@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mdscope.core.mechanism_products import read_mechanism_timeseries
 from mdscope.mechanisms.fused import (FusedMechanisms)
 from mdscope.mechanisms.geometry import (_backbone_axis, _local_surface, resolve_helix_motifs)
 
@@ -59,25 +60,32 @@ def _fixture(separation=3., transform="identity"):
         "require_motifs": True, "require_gxxxg": True,
         "local_radius_A": 30., "local_min_lipids": 8, "contact_cutoff_A": 5.,
     }
-    return u, {"selections": {"protein": "protein"}, "analyses": {"sdc4_mechanisms": spec}}
+    spec.pop("enabled")
+    spec["helix_motif_pattern"] = "GGIVG"
+    from mdscope.contracts.outputs import MECHANISM_ANALYSES
+    return u, {"selections": {"protein": "protein", "mechanisms": spec},
+               "analyses": {name: {"enabled": name not in {"residue_environment", "molecular_contacts"}}
+                            for name in MECHANISM_ANALYSES}}
 
 
 def _observe(u, cfg, out):
     obs = FusedMechanisms(u, cfg, out)
     obs.update(u.trajectory.ts, 0)
-    direct = pd.DataFrame(obs.rows["timeseries"])
+    direct = {}
+    for rows in obs.component_rows.values():
+        direct.update(rows[0])
+    direct = pd.DataFrame([direct])
     obs.flush(0); obs.finalize()
-    persisted = pd.read_parquet(out/"extensions/sdc4_mechanisms/timeseries.parquet")
-    pd.testing.assert_frame_equal(persisted, direct)
+    persisted = read_mechanism_timeseries(out)
+    pd.testing.assert_frame_equal(persisted, direct, check_like=True)
     return persisted.iloc[0], obs
 
 
 @pytest.mark.parametrize("separation,tm_pairs,motif_pairs,other_pairs", [(3., 19, 13, 14), (8., 0, 0, 0)])
 @pytest.mark.parametrize("transform", ["identity", "rotate_z", "wrap_translate"])
-@pytest.mark.parametrize("whole_interface", [False, True])
-def test_analytic_dimer_and_membrane_geometry(tmp_path, separation, tm_pairs, motif_pairs, other_pairs, transform, whole_interface):
+def test_analytic_dimer_and_membrane_geometry(tmp_path, separation, tm_pairs, motif_pairs, other_pairs, transform):
     u, cfg = _fixture(separation, transform)
-    cfg["analyses"]["sdc4_mechanisms"]["interprotomer_contacts"] = whole_interface
+    cfg["analyses"]["protein_interface"]["enabled"] = True
     row, obs = _observe(u, cfg, tmp_path)
     assert row.sdc4_tm_crossing_angle_deg == pytest.approx(0., abs=1e-6)
     assert row.sdc4_tm_interface_residue_pairs == tm_pairs
@@ -96,24 +104,22 @@ def test_analytic_dimer_and_membrane_geometry(tmp_path, separation, tm_pairs, mo
     assert row.sdc4_hs_A1_attachment_lipid_contact_pairs == 0
     assert row.sdc4_hs_A1_membrane_contact_state == 0
     assert obs.audit["gxxxg_resindices"] == {"A": list(range(17, 22)), "B": list(range(5, 10))}
-    if whole_interface:
-        pairs = pd.read_parquet(
-            tmp_path / "extensions/sdc4_mechanisms/interprotomer_pair_frames.parquet"
-        )
-        # Ectodomain pairs are included in the complete interface but must
-        # never inflate either TM-only or pre-annotated motif-only summaries.
-        tm_mask = pairs.topology_residue_index_A.isin(range(17, 24)) & (
-            pairs.topology_residue_index_B.isin(range(5, 12))
-        )
-        assert int(tm_mask.sum()) == tm_pairs
-        assert len(pairs) >= tm_pairs
-
+    pairs = pd.read_parquet(
+        tmp_path / "extensions/protein_interface/interprotomer_pair_frames.parquet"
+    )
+    # Ectodomain pairs are included in the complete interface but must
+    # never inflate either TM-only or pre-annotated motif-only summaries.
+    tm_mask = pairs.topology_residue_index_A.isin(range(17, 24)) & (
+        pairs.topology_residue_index_B.isin(range(5, 12))
+    )
+    assert int(tm_mask.sum()) == tm_pairs
+    assert len(pairs) >= tm_pairs
 
 def test_tm_motif_resolver_provides_same_mapping_for_preflight_and_runtime():
     u, cfg = _fixture()
-    selections = cfg["analyses"]["sdc4_mechanisms"]["tm_chains"]
+    selections = cfg["selections"]["mechanisms"]["tm_chains"]
     groups = {key: u.select_atoms(sel) for key, sel in selections.items()}
-    motifs, sequences = resolve_helix_motifs(u, groups, required=True)
+    motifs, sequences = resolve_helix_motifs(u, groups, pattern="GGIVG", required=True)
     assert {key: sorted(set(map(int, atoms.resindices)))
             for key, atoms in motifs.items()} == {
                 "A": list(range(17, 22)), "B": list(range(5, 10)),
@@ -122,33 +128,34 @@ def test_tm_motif_resolver_provides_same_mapping_for_preflight_and_runtime():
 
     u.residues[6].resname = "ALA"
     with pytest.raises(ValueError, match="No GGIVG found in TM chain B"):
-        resolve_helix_motifs(u, groups, required=True)
-    optional, _ = resolve_helix_motifs(u, groups, required=False)
+        resolve_helix_motifs(u, groups, pattern="GGIVG", required=True)
+    optional, _ = resolve_helix_motifs(u, groups, pattern="GGIVG", required=False)
     assert len(optional["A"]) == 5
     assert len(optional["B"]) == 0
 
 
-@pytest.mark.parametrize("whole_interface", [False, True])
-def test_optional_missing_motif_is_unavailable_not_physical_zero(tmp_path, whole_interface):
+def test_optional_missing_motif_is_unavailable_not_physical_zero(tmp_path):
     u, cfg = _fixture(separation=8.)
-    cfg["analyses"]["sdc4_mechanisms"]["interprotomer_contacts"] = whole_interface
+    cfg["analyses"]["protein_interface"]["enabled"] = True
     u.residues[6].resname = "ALA"
-    cfg["analyses"]["sdc4_mechanisms"]["require_gxxxg"] = False
+    cfg["selections"]["mechanisms"]["require_gxxxg"] = False
     row, _ = _observe(u, cfg, tmp_path)
     assert row.sdc4_tm_interface_residue_pairs == 0  # valid mapped chains
     assert row.sdc4_gxxxg_A_to_other_tm_residue_pairs == 0
     assert np.isnan(row.sdc4_gxxxg_B_to_other_tm_residue_pairs)
     assert np.isnan(row.sdc4_gxxxg_interface_atom_contacts)
     assert np.isnan(row.sdc4_gxxxg_interface_residue_pairs)
-    audit = json.loads((tmp_path/"extensions/sdc4_mechanisms/selection_audit.json").read_text())
+    audit = json.loads((tmp_path/"extensions/protein_interface/selection_audit.json").read_text())
     assert audit["gxxxg_status"] == {"A": "valid", "B": "unavailable_missing_motif"}
 
 
 def test_ambiguous_tm_motif_selection_is_rejected(tmp_path):
     u, cfg = _fixture()
-    cfg["analyses"]["sdc4_mechanisms"]["tm_chains"]["A"] = "protein and resindex 5:11 17:23"
+    cfg["selections"]["mechanisms"]["tm_chains"]["A"] = "protein and resindex 5:11 17:23"
+    from mdscope.mechanisms.geometry import resolve_helix_motifs
+    groups = {name: u.select_atoms(selection) for name, selection in cfg["selections"]["mechanisms"]["tm_chains"].items()}
     with pytest.raises(ValueError, match="ambiguous.*GGIVG"):
-        FusedMechanisms(u, cfg, tmp_path)
+        resolve_helix_motifs(u, groups, pattern="GGIVG", required=True)
 
 
 @pytest.mark.parametrize("coords", [np.zeros((4, 3)), [[1,0,0], [-1,0,0], [0,1,0], [0,-1,0]]])
@@ -160,7 +167,7 @@ def test_degenerate_tm_axis_is_unavailable(coords):
 
 def test_sparse_or_rank_deficient_local_surface_is_unavailable(tmp_path):
     u, cfg = _fixture()
-    cfg["analyses"]["sdc4_mechanisms"]["local_radius_A"] = 1.
+    cfg["selections"]["mechanisms"]["local_radius_A"] = 1.
     row, _ = _observe(u, cfg, tmp_path)
     assert np.isnan(row.sdc4_local_thickness_A)
     assert np.isnan(row.sdc4_local_upper_curvature_Ainv)
@@ -170,7 +177,7 @@ def test_sparse_or_rank_deficient_local_surface_is_unavailable(tmp_path):
 @pytest.mark.parametrize("sasa_run", ["default", "isolated"])
 def test_motif_sasa_requires_every_mapped_residue_at_each_time(tmp_path, sasa_run):
     u, cfg = _fixture()
-    cfg["analyses"]["sdc4_mechanisms"]["sasa_run"] = sasa_run
+    cfg["selections"]["mechanisms"]["sasa_run"] = sasa_run
     obs = FusedMechanisms(u, cfg, tmp_path)
     for i in range(3):
         u.trajectory.ts.time = float(i)
@@ -186,7 +193,7 @@ def test_motif_sasa_requires_every_mapped_residue_at_each_time(tmp_path, sasa_ru
                   "topology_residue_index": [12,13,14,15,12,13,14,12,13,14,15],
                   "sasa_nm2": [1.,2.,3.,4.,1.,2.,3.,1.,2.,3.,np.nan]}).to_parquet(folder/"residue_sasa.parquet")
     obs.finalize()
-    data = pd.read_parquet(tmp_path/"extensions/sdc4_mechanisms/timeseries.parquet")
+    data = read_mechanism_timeseries(tmp_path)
     values = data.sdc4_motif_NxIP_A_1_sasa_nm2.to_numpy()
     assert values[0] == 10.
     assert np.isnan(values[1:]).all()
@@ -234,12 +241,12 @@ def test_collapsed_axes_and_hs_have_typed_unavailable_orientation(tmp_path):
 
 def test_missing_hs_is_absent_and_required_empty_mapping_fails(tmp_path):
     u, cfg = _fixture()
-    cfg["analyses"]["sdc4_mechanisms"].update(hs_chains={},hs_attachment_sites={})
+    cfg["selections"]["mechanisms"].update(hs_chains={},hs_attachment_sites={})
     row, obs = _observe(u,cfg,tmp_path/"absent")
     assert not any(str(c).startswith("sdc4_hs_") for c in row.index)
     assert obs.audit["hs_atom_counts"] == {}
-    cfg["analyses"]["sdc4_mechanisms"]["hs_chains"] = {"A1":"resname MISSING"}
-    cfg["analyses"]["sdc4_mechanisms"]["hs_attachment_sites"] = {"A1":"resindex 15"}
+    cfg["selections"]["mechanisms"]["hs_chains"] = {"A1":"resname MISSING"}
+    cfg["selections"]["mechanisms"]["hs_attachment_sites"] = {"A1":"resindex 15"}
     with pytest.raises(ValueError,match="no atoms"):
         FusedMechanisms(u,cfg,tmp_path/"required")
 
@@ -250,7 +257,7 @@ def test_unsupported_planar_geometry_and_short_ectodomain_fail_explicitly(tmp_pa
     with pytest.raises(ValueError,match="orthorhombic"):
         FusedMechanisms(u,cfg,tmp_path/"triclinic")
     u.dimensions = [100.,100.,100.,90.,90.,90.]
-    cfg["analyses"]["sdc4_mechanisms"]["ectodomains"]["A"] = "resindex 12:14"
+    cfg["selections"]["mechanisms"]["ectodomains"]["A"] = "resindex 12:14"
     obs = FusedMechanisms(u,cfg,tmp_path/"short")
     with pytest.raises(ValueError,match="at least 4 CA"):
         obs.update(u.trajectory.ts,0)

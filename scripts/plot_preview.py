@@ -174,10 +174,10 @@ def create_fixture(root: Path):
 
             # Real SDC4 diagnostic renderers consume columns from this
             # *fictional* representative saved table.
-            mechanism_dir = repout / "extensions/sdc4_mechanisms"
+            mechanism_dir = repout / "extensions/motif_environment"
             mechanism_dir.mkdir(parents=True)
             t = np.linspace(0, 6*np.pi, len(times))
-            pd.DataFrame({
+            mechanism_frame = pd.DataFrame({
                 "time_ps": times,
                 "sdc4_ectodomain_A_height_A": 18 + 2*np.sin(t + .35*rep_index),
                 "sdc4_ectodomain_B_height_A": 20 + 2*np.cos(t + .30*rep_index),
@@ -187,7 +187,12 @@ def create_fixture(root: Path):
                     .55 - .05*rep_index + .2*np.cos(t+.3+.2*rep_index), 0, 1),
                 "sdc4_proline_A_1_phi_deg": -90 + 10*rep_index + 40*np.sin(t),
                 "sdc4_proline_A_1_psi_deg": 110 - 9*rep_index + 35*np.cos(t),
-            }).to_parquet(mechanism_dir / "timeseries.parquet", index=False)
+            })
+            helix = repout / "extensions/helix_geometry"
+            helix.mkdir(parents=True)
+            ecto = [column for column in mechanism_frame if column.startswith("sdc4_ectodomain_")]
+            mechanism_frame[["time_ps", *ecto]].to_parquet(helix / "timeseries.parquet", index=False)
+            mechanism_frame.drop(columns=ecto).to_parquet(mechanism_dir / "timeseries.parquet", index=False)
 
             grid = np.linspace(-24., 24., 13)
             mesh_x, mesh_y = np.meshgrid(
@@ -199,14 +204,17 @@ def create_fixture(root: Path):
                                 0.10 + .012*rep_index + layer / 12]).astype(np.float32)
             fold = np.stack([0.85 + .07*rep_index + 0.4*layer,
                              0.95 + .05*rep_index + 0.3*layer]).astype(np.float32)
+            maps_dir = repout / "extensions/molecular_distributions"
+            maps_dir.mkdir(parents=True)
             np.savez_compressed(
-                mechanism_dir / "lipid_density_maps.npz",
+                maps_dir / "lipid_density_maps.npz",
                 species=np.array(["POPC", "DOPC"]),
                 leaflet=np.array(["upper", "lower"]),
                 density_per_nm2=density,
                 enrichment_fold=fold,
                 x_edges_A=grid, y_edges_A=grid,
             )
+            (repout / "extensions/molecular_contacts").mkdir(parents=True)
             pd.DataFrame([
                 {
                     "region": region, "species": lipid, "leaflet": "upper",
@@ -220,7 +228,7 @@ def create_fixture(root: Path):
                 for lidx, lipid in enumerate(("POPC", "DOPC"))
                 for moiety in ("any", "glycan", "ceramide_head", "ceramide_tail")
             ]).to_parquet(
-                mechanism_dir / "lipid_region_specificity.parquet", index=False
+                repout / "extensions/molecular_contacts/lipid_region_specificity.parquet", index=False
             )
 
         vals = 0.24 + 0.025 * system_index + .006 + 0.065 * np.sin(positions / 2.5)
@@ -279,7 +287,7 @@ def create_fixture(root: Path):
     cfg["statistics"]["enabled"] = True
     cfg["analyses"] = {
         "lipid_contacts": {"enabled": True},
-        "sdc4_mechanisms": {"enabled": True},
+        **{name: {"enabled": True} for name in ("helix_geometry", "motif_environment", "molecular_contacts", "molecular_distributions")},
     }
     cfg["plots"]["families"].update({
         family: True for family in (
@@ -375,7 +383,7 @@ def render_preview(root: Path, *, include: list[str] | None = None, presets=None
     cfg, system_repouts = create_fixture(root)
     cfg["plots"]["table_reports_pdf"] = True
     if generic:
-        cfg['analyses']['sdc4_mechanisms']['enabled'] = False
+        cfg['analyses'].update({name: {'enabled': False} for name in ('helix_geometry', 'motif_environment', 'molecular_contacts', 'molecular_distributions')})
         cfg['plots']['families']['sdc4'] = False
     if presets is not None:
         from mdscope.config import DEFAULTS, merge
@@ -389,7 +397,7 @@ def render_preview(root: Path, *, include: list[str] | None = None, presets=None
             for replica in system['replicates']:
                 replica['trajectory'] = 'SYNTHETIC_NO_TRAJECTORY.xtc'
         if generic:
-            cfg['analyses']['sdc4_mechanisms']['enabled'] = False
+            cfg['analyses'].update({name: {'enabled': False} for name in ('helix_geometry', 'motif_environment', 'molecular_contacts', 'molecular_distributions')})
             cfg['plots']['families']['sdc4'] = False
         cfg['plots']['presets'] = list(presets)
         from mdscope.planning import resolve_figure_presets
@@ -417,7 +425,7 @@ def render_preview(root: Path, *, include: list[str] | None = None, presets=None
     figures = sorted(
         path for path in root.rglob("*.png")
         if ("project_summary" in path.parts or
-            ("extensions" in path.parts and "sdc4_mechanisms" in path.parts))
+            ("extensions" in path.parts and any(name in path.parts for name in ("helix_geometry", "motif_environment", "molecular_contacts", "molecular_distributions"))))
     )
     minimum = 1 if include is not None or presets is not None else 15
     if len(figures) < minimum:

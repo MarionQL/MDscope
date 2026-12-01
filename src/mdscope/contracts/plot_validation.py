@@ -205,7 +205,10 @@ def describe_plot(identifier: str, *, table_reports_pdf=False, analysis=None) ->
             "lipid_density_maps.npz" if stem.startswith("lipid_") else
             "timeseries.parquet"
         )
-        source = [f"{parts[1]}/{{replicate}}/extensions/sdc4_mechanisms/{filename}"]
+        owner = ("molecular_contacts" if stem.startswith("lipid_region_") else
+                 "molecular_distributions" if stem.startswith("lipid_") else "motif_environment")
+        analysis = analysis or owner
+        source = [f"{parts[1]}/{{replicate}}/extensions/{owner}/{filename}"]
         destination = f"project_summary/figures/sdc4/{parts[1]}/{stem}.png"
     variant_labels = {
         "timeseries": "Value over time", "distribution": "Replica distributions",
@@ -220,7 +223,7 @@ def describe_plot(identifier: str, *, table_reports_pdf=False, analysis=None) ->
     table_source = parts[-1] in {'bootstrap_table', 'comparison_table'}
     static_owners = {"solvation": "solvation", "diffusion": "membrane",
                      "lipid_enrichment": "lipid_enrichment", "lipid_contacts": "lipid_contacts",
-                     "shared_states": "shared_states", "sdc4": "sdc4_mechanisms"}
+                     "shared_states": "shared_states"}
     analysis = analysis or static_owners.get(family, "unmapped")
     if identifier == "profiles:residue_response:heatmap":
         analysis = "integrative"

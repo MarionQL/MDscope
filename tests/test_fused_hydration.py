@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 from MDAnalysis.coordinates.memory import MemoryReader
 
-from mdscope.observables.hydration import OUTPUT, temporal_hs_hydration_profiles
+from mdscope.observables.hydration import temporal_hydration_profiles
+OUTPUT = "extensions/hydration/counts.parquet"
 from mdscope.config.runs import extensions_enabled_names as enabled_names
 from mdscope.pipeline.fused_extensions import FusedExtensions
 from mdscope.registry import fused_output, required_artifacts
@@ -36,23 +37,15 @@ def _universe():
 
 def _cfg(*, general=True):
     return {
-        "selections": {"protein": "resname SER ALA"},
+        "selections": {"protein": "resname SER ALA", "glycans": {"hs": {
+            "glycan_selection": "resname BXYL BGAL", "attachment_selection": "name OG"}}},
         "trajectory": {"start": 0, "stop": 2, "stride": 1, "chunk_frames": 1},
         "time": {"origin_ps": 10., "dt_ps": 5.},
-        "analyses": {
-            "sdc4_mechanisms": {
-                "hs_sugar_water_cutoff_A": 1.4,
-                "water_oxygen_selection": "name OW",
-                "hs_auto": {"glycan_selection": "resname BXYL BGAL",
-                            "attachment_selection": "name OG"},
-            },
-            "hydration": {
-                "enabled": general, "cutoff_A": 1.4,
-                "water_oxygen_selection": "name OW",
-                "protein_selection": "resname SER ALA",
-                "membrane_selection": "resname POPC POPE",
-            },
-        },
+        "analyses": {"hydration": {
+            "enabled": True, "cutoff_A": 1.4, "glycans": ["hs"],
+            "include_protein": general, "include_membrane": general,
+            "water_oxygen_selection": "name OW", "protein_selection": "resname SER ALA",
+            "membrane_selection": "resname POPC POPE"}},
     }
 
 
@@ -82,7 +75,8 @@ def test_hydration_fused_unique_water_aggregation_and_time_grid(tmp_path):
     assert enabled_names(cfg) == ("hydration",)
     _run(tmp_path, cfg)
     sugar = pd.read_parquet(tmp_path / OUTPUT)
-    assert sugar.sugar_resid.tolist() == [99, 41, 15] * 2
+    sugar = sugar.loc[sugar.compartment.eq("hs")].merge(pd.read_parquet(tmp_path / "extensions/hydration/target_metadata.parquet"), on=["compartment", "target_id"], validate="many_to_one")
+    assert sugar.resid.tolist() == [99, 41, 15] * 2
     assert sugar.water_count.tolist() == [2, 1, 0, 1, 1, 0]
     assert sugar.time_ps.tolist() == [10.] * 3 + [15.] * 3
 
@@ -108,9 +102,9 @@ def test_hydration_fused_unique_water_aggregation_and_time_grid(tmp_path):
     assert len(meta) == 7
     assert set(meta.compartment) == {"hs", "protein", "membrane"}
     times = np.array([10., 15.])
-    profiles = temporal_hs_hydration_profiles(tmp_path, cfg, times)
+    profiles = temporal_hydration_profiles(tmp_path, cfg, times)
     np.testing.assert_array_equal(
-        profiles["hs_water_by_position__PROA_S39"]["values"],
+        profiles["hydration_water_by_position__hs__PROA_S39"]["values"],
         [[2., 1., 0.], [1., 1., 0.]])
 
     from mdscope.statistics.time_series import collect_time_series
@@ -139,7 +133,7 @@ def test_hydration_restart_replays_only_uncommitted_chunks(tmp_path):
             pd.read_parquet(clean / file), pd.read_parquet(resumed / file))
 
 
-def test_legacy_hs_only_does_not_require_general_solvation(tmp_path):
+def test_glycan_only_does_not_require_protein_or_membrane_hydration(tmp_path):
     cfg = _cfg(general=False)
     _run(tmp_path, cfg)
     assert len(pd.read_parquet(tmp_path / OUTPUT)) == 6
@@ -151,11 +145,7 @@ def test_hydration_water_selection_and_box_contract(tmp_path):
     cfg = deepcopy(_cfg())
     u = _universe()
     cfg["analyses"]["hydration"]["water_oxygen_selection"] = "name O1"
-    # Different water oxygen populations must not be silently substituted.
     import pytest
-    with pytest.raises(ValueError, match="water selections differ"):
-        FusedExtensions(u, cfg, tmp_path / "mismatch")
-    cfg["analyses"]["sdc4_mechanisms"]["water_oxygen_selection"] = "name O1"
     with pytest.raises(ValueError, match="targets overlap water selection"):
         FusedExtensions(u, cfg, tmp_path / "overlap")
     cfg = _cfg()

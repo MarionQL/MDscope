@@ -516,7 +516,7 @@ def _delete_named_run(document, name, run_id, *, choices=None):
     if not isinstance(mechanism, dict):
         mechanism = {}
     if name == "sasa":
-        references += [f"sdc4_mechanisms.{key}" for key in ("sasa_run", "environment_sasa_run")
+        references += [f"motif_environment.{key}" for key in ("sasa_run", "environment_sasa_run")
                        if mechanism.get(key) == run_id]
     if references:
         raise ValueError(f"Run {run_id!r} is referenced by {', '.join(references)}; change those references before deletion")
@@ -536,7 +536,7 @@ def _clear_named_runs(document, name, *, choices=None):
     if name == "sasa" and isinstance(mechanism, dict):
         references = [key for key in ("sasa_run", "environment_sasa_run") if mechanism.get(key) in run_ids]
         if references:
-            raise ValueError("Named SASA runs are referenced by sdc4_mechanisms: " + ", ".join(references))
+            raise ValueError("Named SASA runs are referenced by motif_environment: " + ", ".join(references))
     previous = deepcopy(document)
     spec.pop("runs", None)
     _prune_removed_catalog_outputs(previous, document, choices)

@@ -111,14 +111,14 @@ def test_optional_scalar_collection_keeps_missing_files_missing(tmp_path, projec
     path, _ = project("optional_series")
     cfg = load_config(path)
     cfg["analyses"]["lipid_enrichment"]["enabled"] = True
-    cfg["analyses"]["sdc4_mechanisms"]["enabled"] = True
+    cfg["analyses"]["helix_geometry"]["enabled"] = True
     cfg["analyses"].setdefault("lipid_contacts", {})["enabled"] = True
     repout = tmp_path / "replica"
     assert additional_time_series(repout, cfg) == []
 
     expected = [
         (FUSED_OUTPUTS["lipid_enrichment"], "lipid_footprint_value"),
-        ("extensions/sdc4_mechanisms/timeseries.parquet", "sdc4_value"),
+        ("extensions/helix_geometry/timeseries.parquet", "sdc4_value"),
         ("extensions/lipid_contacts/timeseries.parquet", "lipid_contacts_value"),
     ]
     for relative, metric in expected:
@@ -140,11 +140,11 @@ def test_output_plan_uses_lightweight_production_predicates(project):
         distance_enabled_names,
         extensions_enabled_names,
         membrane_enabled_names,
-        sdc4_enabled,
+        mechanisms_enabled,
     )
-    from mdscope.config.runs import sdc4_enabled as sdc4_producer
+    from mdscope.config.runs import mechanisms_enabled as sdc4_producer
 
-    assert sdc4_enabled is sdc4_producer
+    assert mechanisms_enabled is sdc4_producer
 
     path, _ = project("lightweight_predicates")
     cfg = load_config(path)
@@ -152,9 +152,8 @@ def test_output_plan_uses_lightweight_production_predicates(project):
     specs["membrane_order"]["enabled"] = True
     specs["sasa"]["enabled"] = True
     specs["dssp"].update({"enabled": True, "backend": "parallel"})
-    specs["sdc4_mechanisms"].update({
-        "enabled": True, "hs_sugar_water_cutoff_A": 3.5,
-    })
+    specs["helix_geometry"]["enabled"] = True
+    specs["hydration"]["enabled"] = True
     specs["residue_membrane_distance"].update({
         "enabled": True,
         "runs": {"near": {"membrane_selection": "name P"}},
@@ -164,11 +163,11 @@ def test_output_plan_uses_lightweight_production_predicates(project):
     assert "dssp" not in extensions_enabled_names(cfg)
     assert "hydration" in extensions_enabled_names(cfg)
     assert distance_enabled_names(cfg) == ("near",)
-    assert sdc4_enabled(cfg)
+    assert mechanisms_enabled(cfg)
     entries = analysis_output_plan(cfg, Path("__replica__"))
     assert {entry.name for entry in entries} >= {
         "membrane_order", "sasa", "dssp", "hydration",
-        "residue_membrane_distance", "sdc4_mechanisms",
+        "residue_membrane_distance", "helix_geometry",
     }
 
 
@@ -179,7 +178,7 @@ def test_read_only_output_plan_does_not_load_producers():
         "from mdscope.registry import analysis_output_plan\n"
         "cfg = {'analyses': {name: {'enabled': False} for name in (\n"
         "    'membrane_order', 'sasa', 'dssp', 'residue_membrane_distance',\n"
-        "    'sdc4_mechanisms', 'potassium_bridge_audit')}}\n"
+        "    'helix_geometry', 'potassium_bridge_audit')}}\n"
         "analysis_output_plan(cfg, Path('__replica__'))\n"
         "for name in ('mdscope.pipeline.fused_membrane',\n"
         "             'mdscope.pipeline.fused_extensions',\n"

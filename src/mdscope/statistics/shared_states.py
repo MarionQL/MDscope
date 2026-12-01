@@ -119,7 +119,7 @@ def _fit_shared_states(cfg, root, system_repouts):
     validate_state_features(spec)
     sdc4 = spec.get("preset", "sdc4") == "sdc4"
     if sdc4 and not mechanism_settings(cfg).get("enabled", False):
-        raise ValueError("shared_states preset sdc4 requires analyses.sdc4_mechanisms.enabled")
+        raise ValueError("shared_states preset sdc4 requires enabled mechanism analyses")
     features = SDC4_FEATURES if spec.get("features") is None else spec["features"]
     k = int(spec.get("n_states", 3))
     seed = int(spec.get("seed", 2026))
@@ -136,7 +136,7 @@ def _fit_shared_states(cfg, root, system_repouts):
     training = []
     for system, paths in system_repouts.items():
         for repout in paths:
-            path = Path(repout) / "extensions/sdc4_mechanisms/timeseries.parquet"
+            path = Path(repout)
             if sdc4:
                 from ..core.mechanism_products import read_mechanism_timeseries
                 data = read_mechanism_timeseries(repout)

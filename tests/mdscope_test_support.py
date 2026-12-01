@@ -195,7 +195,7 @@ def tiny_cli_project(tmp_path):
                 "salt_bridges", "hydrogen_bonds", "ligand_contacts",
                 "density_1d", "residue_membrane_distance",
                 "bilayer_normal", "lipid_enrichment",
-                "lipid_hydrogen_bonds", "sdc4_mechanisms",
+                "lipid_hydrogen_bonds",
                 "lifetimes",
             )
         }

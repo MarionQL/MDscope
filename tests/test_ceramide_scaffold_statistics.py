@@ -52,7 +52,7 @@ def test_scaffold_contrast_weights_replicas_not_frames_or_molecules(tmp_path):
     assert contact.difference_system2_minus_system1 == pytest.approx(.4)
     assert (contact.n_replicates_1, contact.n_replicates_2) == (2, 2)
 
-    cfg = {"analyses": {"sdc4_mechanisms": {"enabled": True, "motif_lipid_residence": True, "ceramide_scaffold_pooling": True}}}
+    cfg = {"analyses": {"molecular_contacts": {"enabled": True, "cohorts": {"GM1a+BGAL": ["GM1a", "BGAL"], "CER160": ["CER160"]}}}}
     assert write_scaffold_condition_summary(cfg, tmp_path, systems) == 2
     outdir = tmp_path / "project_summary/statistics/ceramide_scaffold"
     assert len(pd.read_parquet(outdir / "replicate_means.parquet")) == 8
@@ -101,7 +101,7 @@ def test_scaffold_missing_source_and_duplicate_frames_fail(tmp_path):
 
 def test_disabled_scaffold_comparison_produces_no_artifacts(tmp_path):
     assert write_scaffold_condition_summary(
-        {"analyses": {"sdc4_mechanisms": {"ceramide_scaffold_pooling": False}}},
+        {"analyses": {"molecular_contacts": {"enabled": False}}},
         tmp_path, {},
     ) == 0
     assert not (tmp_path / "project_summary/statistics/ceramide_scaffold").exists()

@@ -266,7 +266,7 @@ def test_corrected_enrichment_figures_and_inventory(tmp_path):
         "matched_local_composition_enrichment": [1., np.nan],
     }).to_parquet(dest / "lipid_region_specificity.parquet")
     paths = {"carb": [tmp_path / "carb/rep1"]}
-    plot_sdc4_mechanisms({"analyses": {"sdc4_mechanisms": {"enabled": True}}}, tmp_path, paths)
+    plot_sdc4_mechanisms({"analyses": {"motif_environment": {"enabled": True}}}, tmp_path, paths)
     summary_path = (tmp_path / "project_summary/reporting_exports/sdc4"
                     / "carb/rep1/lipid_region_replicate_summary.csv")
     summary = pd.read_csv(summary_path)
@@ -275,7 +275,7 @@ def test_corrected_enrichment_figures_and_inventory(tmp_path):
     assert summary.mean_local_enrichment.item() == 3.
     assert summary.n_matched_enrichment_frames.item() == 1
     inventory = figure_inventory(tmp_path, paths).set_index("figure")
-    prefix = "project_summary/figures/sdc4_mechanisms/"
+    prefix = "project_summary/figures/molecular_contacts/"
     assert inventory.loc[prefix + "primary/sdc4@carb@lipid_region_mean_matched_local_enrichment.png", "kind"] == "primary"
     assert inventory.loc[prefix + "secondary/sdc4@carb@lipid_region_mean_local_enrichment.png", "kind"] == "secondary"
     assert not list(dest.glob("*.png")), "SDC4 PNGs should be condition-level only"
