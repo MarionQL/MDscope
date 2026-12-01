@@ -167,199 +167,267 @@ H-bond occupancy is the fraction of sampled frames with at least one
 matching event. Mean bonds is unique atomic triplets per sampled frame.
 Participation counts either endpoint once per event, including self-pairs.
 Alpha contacts match N(i) to O(i−4) within one mapped chain, with all intervening
-topology positions present. Existing e…23251 tokens truncated…       for item in replicas.to_dict('records'):
-            identity = canonical(_identity(item, keys))
-            for estimator in estimators:
-                value = (_number(item, estimator) if estimator != 'saved'
-                         else _number(item, 'value', 'mean', 'pearson_block_r'))
-                if np.isfinite(value):
-                    support.setdefault((str(item['system']), identity, estimator), set()).add(str(item['replicate']))
-        for kind, table in tables.items():
-            for item in table.to_dict('records'):
-                identity = _identity(item, keys)
-                observable = canonical(identity)
-                owner_family = 'time_series' if family == 'matched_time_series' else family
-                owner_identity = {k:identity.get(k) for k in ('metric','profile','group','interaction_type')}
-                owner_key = (owner_family, canonical(owner_identity))
-                if owner_key not in ownership:
-                    ownership[owner_key] = statistical_variable_owner(cfg, owner_family, identity)
-                analysis, units = ownership[owner_key]
-                if family == 'lipid_contacts':
-                    analysis = 'lipid_contacts'
-                    units = {'enrichment':'ratio','neighbors_per_molecule':'neighbors/molecule',
-                             'pair_count_undirected':'molecular pairs'}.get(identity['metric'],'unspecified')
-                metric = str(identity.get('profile', identity.get('metric', identity.get('mechanism', 'shell_rdf'))))
-                for estimator in estimators:
-                    prefix = '' if estimator == 'saved' else estimator + '_'
-                    value = (_number(item, prefix + 'difference_system2_minus_system1') if kind == 'contrast'
-                             else _number(item, estimator) if estimator != 'saved'
-                             else _number(item, 'value', 'mean', 'pearson_block_r'))
-                    low_names = ([prefix + 'difference_ci_low'] if kind == 'contrast' else
-                                 [prefix + 'ci_low'] if estimator != 'saved' else ['mean_ci_low', 'ci_low'])
-                    high_names = [name.replace('_low', '_high') for name in low_names]
-                    systems = [item.get('system_1'), item.get('system_2')] if kind == 'contrast' else [item.get('system')]
-                    labels = [support.get((str(system), observable, estimator), set()) for system in systems]
-                    counts = list(map(len, labels))
-                    complete = all(set(expected.get(str(system), [])) == found and bool(found)
-                                   for system, found in zip(systems, labels))
-                    status = ('unknown_replica_population' if not expected else 'incomplete_replica_coverage'
-                              if not complete else 'insufficient_replicates' if min(counts, default=0) < settings['min_replicas'] else 'complete')
-                    record = dict(family=family, analysis=analysis, scientific_family=scientific_family(analysis, metric, settings['family_rules']),
-                                  measurement_definition=canonical(manifest.get('measurement_definitions',{}).get(analysis,
-                                    {'analysis':cfg.get('analyses',{}).get(analysis,{}),'selections':cfg.get('selections',{})})),
-                                  metric=metric, observable=observable, estimator=estimator, record_type=kind,
-                                  system=item.get('system'), replicate=item.get('replicate'),
-                                  system_1=item.get('system_1'), system_2=item.get('system_2'), units=units, units_verified=verified_unit(units),
-                                  estimate=value, ci_low=_number(item, *low_names), ci_high=_number(item, *high_names),
-                                  ci_level=_number(item, 'ci_level'), ci_method=item.get('ci_method'),
-                                  ci_status=item.get('ci_status'), reference_value=0. if kind == 'contrast' else np.nan,
-                                  p_value=_number(item, prefix + 'p_value'), q_value=_number(item, prefix + 'q_value'),
-                                  multiple_testing=methods.get('hypothesis_tests', {}).get('multiple_testing', 'fdr_bh') if methods.get('hypothesis_tests', {}).get('enabled', True) else 'none',
-                                  support_status=status, n_replicates_min=min(counts, default=0),
-                                  n_replicates_1=counts[0] if counts else 0,
-                                  n_replicates_2=counts[1] if len(counts)>1 else None,
-                                  expected_replicates_1=len(expected.get(str(systems[0]), [])),
-                                  expected_replicates_2=len(expected.get(str(systems[-1]), [])) if len(systems)>1 else None,
-                                  replica_labels=canonical([sorted(v) for v in labels]),
-                                  source_table=('coverage/contrast_coverage.parquet' if item.get('_coverage_only') is True
-                                                else f'{folder}/{dict(paths)[kind]}.parquet'))
-                    design = manifest.get('methods', {}).get('hypothesis_tests', {}).get('design', 'independent')
-                    if kind == 'contrast' and design == 'paired' and labels[0] != labels[1]:
-                        record['support_status'] = 'unmatched_replica_population'
-                    floor, resolution = permutation_floor(
-                        counts[0] if counts else 0, counts[1] if len(counts)>1 else 0,
-                        n_matched=len(labels[0] & labels[1]) if len(labels)>1 else 0,
-                        tests=manifest.get('methods', {}).get('hypothesis_tests', {}))
-                    record['min_attainable_p'] = floor if kind == 'contrast' else np.nan
-                    record['p_resolution_kind'] = resolution if kind == 'contrast' else 'not_tested'
-                    test_keys = ('profile',) if family == 'profiles' else (
-                        ('interaction_type','metric') if family == 'interactions' else ('hypothesis_family',))
-                    record['hypothesis_family'] = canonical({
-                        'family':family,'estimator':estimator,'system_1':item.get('system_1'),
-                        'system_2':item.get('system_2'), **{k:item.get(k) for k in test_keys}}) if kind == 'contrast' else None
-                    record['saved_diagnostics'] = json.dumps(item, sort_keys=True, default=str)
-                    identity_key = {k: record[k] for k in ('family', 'observable', 'estimator', 'record_type', 'system', 'replicate', 'system_1', 'system_2')}
-                    record['evidence_id'] = sha256(canonical(identity_key).encode()).hexdigest()
-                    record['evidence_category'], record['pointwise_result'], record['adjusted_supported'] = classify(record, settings)
-                    record['category_priority'] = len(CATEGORIES) - CATEGORIES.index(record['evidence_category'])
-                    rows.append(record)
-    if coverage_path.is_file() and not coverage.empty:
-        inventory.append({'family':'coverage','record_type':'coverage','path':'coverage/contrast_coverage.parquet',
-                          'sha256':file_digest(coverage_path),'rows':len(coverage)})
-    from .descriptive_evidence import descriptive_rows
-    extra_rows, extra_inventory = descriptive_rows(dest, manifest, cfg)
-    rows.extend(extra_rows)
-    inventory.extend(extra_inventory)
-    frame = pd.DataFrame(rows) if rows else pd.DataFrame(columns=[
-        'evidence_id', 'family', 'analysis', 'scientific_family', 'record_type', 'observable',
-        'system_1', 'system_2', 'estimator', 'estimate', 'ci_low', 'ci_high', 'ci_level',
-        'p_value', 'q_value', 'pointwise_result', 'evidence_category', 'support_status'])
-    if not frame.empty:
-        if frame.evidence_id.duplicated().any():
-            raise ValueError('Ambiguous repeated statistical identity in saved products')
-        frame = frame.sort_values('evidence_id', ignore_index=True)
-        absolute = {(r['family'], r['observable'], r['estimator'], r['system']): r
-                    for r in frame.loc[frame.record_type.eq('condition')].to_dict('records')}
-        for side in (1, 2):
-            for column in ('estimate', 'ci_low', 'ci_high'):
-                frame[f'condition_{side}_{column}'] = [
-                    absolute.get((r.family, r.observable, r.estimator, getattr(r, f'system_{side}')), {}).get(column, np.nan)
-                    if r.record_type == 'contrast' else np.nan for r in frame.itertuples(index=False)]
-    return frame, inventory, settings
+topology positions present. Existing event files lack a complete donor/acceptor
+eligibility inventory. Verified zero-event frames contribute to every denominator.
+For a static protein-to-protein search, an absent candidate observed elsewhere
+can receive zero only when its donor/hydrogen pair and acceptor were both
+independently observed in that replica. Other unobserved identities remain
+missing. Condition means and contrasts require complete configured replica support, and coverage
+tables distinguish missing input files from a verified empty event table.
+The protein footprint is limited to saved DSSP residue membership, so a DSSP
+subset yields a subset of protein H-bond identities.
 
+Saved DSSP assignments and H-bond event/count tables can be reused via offline
+statistics. Existing intervals and lipid measurements do not require recalculation.
+An optional snapshot reads one explicitly selected frame and is never a trigger
+for numerical reanalysis. Representative SDC4 products and selection eligibility
+still require real-data acceptance in #325.
 
-def ranked_findings(frame, settings):
-    """Filter and order a review view without modifying unfiltered evidence.
+### Independent projects and recovery
 
-    Stable identity breaks ranking ties; order is not an evidence probability.
-    """
-    if frame.empty:
-        return frame.copy()
-    selected = frame.loc[frame.evidence_category.isin(settings['include_categories'])].copy()
-    columns = list(dict.fromkeys([*settings['sort_by'], 'evidence_id']))
-    selected = selected.sort_values(columns, ascending=[c not in {'category_priority', 'n_replicates_min'} for c in columns], kind='stable')
-    return selected.head(settings['max_ranked']) if settings['max_ranked'] is not None else selected
+`mdscope evidence --project /results/a --project /results/b --output /results/combined`
+combines compatible completed saved statistics. It does not pool replicas or
+rerun inference. Conditions, independent replica populations, per-replica topology
+content identities, trajectory-source identity, actual sampling grids, base units
+and inference conventions must agree. Exact duplicate facts must agree, including
+units and measurement definitions. Ambiguity or unknown provenance rejects the
+entire generation before publication.
 
+New numerical executions save `numerical_provenance.json`. Trajectory identity
+uses resolved path, size and modification time; it is not a content checksum and
+unverified relocated copies are deliberately not accepted. Topology bytes are
+hashed; trajectory bytes are not read for attestation. Historical outputs without
+an attestation remain usable for single-project statistics and synthesis, but
+cannot silently acquire integration provenance. Integration does not backfill it.
 
-def write_evidence(statistics_dir, cfg=None):
-    """Publish complete normalized facts plus deterministic review views."""
-    statistics_manifest_digest = file_digest(Path(statistics_dir) / 'manifest.json')
-    frame, inventory, settings = normalize_products(statistics_dir, cfg)
-    if not settings['enabled']:
-        from ..core.persistence import archive_output
-        stale = Path(statistics_dir) / 'evidence'
-        if stale.exists():
-            archive_output(stale, Path(statistics_dir) / '.archives/evidence', 'disabled')
-        atomic_json(stale / 'manifest.json', {'schema_version': 1, 'status': 'disabled', 'settings': settings})
-        return None
-    from .patterns import detect_patterns
-    axis = None
-    axis_path = Path(statistics_dir) / 'figure_inputs/dssp/condition_diversity.parquet'
-    if axis_path.is_file():
-        before = file_digest(axis_path)
-        axis = pd.read_parquet(axis_path, columns=['system', 'topology_residue_index', 'residue', 'chain'])
-        inventory.append({'family': 'dssp', 'record_type': 'topology_axis',
-                          'path': 'figure_inputs/dssp/condition_diversity.parquet',
-                          'sha256': before, 'rows': len(axis)})
-    destination = Path(statistics_dir) / 'evidence'
-    with tempfile.TemporaryDirectory(prefix='.evidence-', dir=Path(statistics_dir)) as temporary:
-        dest = Path(temporary) / 'evidence'
-        atomic_parquet(dest / 'findings.parquet', frame)
-        atomic_parquet(dest / 'ranked_findings.parquet', ranked_findings(frame, settings))
-        atomic_parquet(dest / 'patterns.parquet', detect_patterns(frame, settings, residue_axis=axis))
-        if not frame.empty:
-            for analysis, table in frame.groupby('analysis', sort=True):
-                if not analysis.replace('_', '').isalnum():
-                    raise ValueError(f'Invalid analysis owner {analysis!r}')
-                target = dest / 'families' / f'{analysis}.parquet'
-                previous = destination / 'families' / f'{analysis}.parquet'
-                if previous.is_file() and pd.read_parquet(previous).equals(table.reset_index(drop=True)):
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(previous, target)
-                else:
-                    atomic_parquet(target, table)
-        for source in inventory:
-            path = Path(statistics_dir) / source['path']
-            if not path.is_file() or file_digest(path) != source['sha256']:
-                raise RuntimeError(f'Statistics source changed during synthesis: {path}')
-        if file_digest(Path(statistics_dir) / 'manifest.json') != statistics_manifest_digest:
-            raise RuntimeError('Statistics manifest changed during synthesis')
-        products = {p.relative_to(dest).as_posix():file_digest(p) for p in sorted(dest.rglob('*.parquet'))}
-        atomic_json(dest / 'manifest.json', {'schema_version': 1, 'status': 'complete',
-                    'statistics_manifest_sha256':statistics_manifest_digest,'products':products,
-                    'settings': settings, 'sources': inventory,
-                    'contrast_direction': 'system_2 minus system_1',
-                    'multiple_testing_scope':'saved source-local hypothesis family; no synthesis-level correction',
-                    'pattern_inference': 'exploratory; no aggregate confidence intervals',
-                    'ranking': 'categorical evidence, replica support, canonical identity; not an evidence probability'})
-        with publish_directory(dest, destination, Path(statistics_dir) / '.archives/evidence', 'previous'):
-            pass
-    from ..core.persistence import archive_output
-    legacy = Path(statistics_dir) / 'findings.parquet'
-    if legacy.is_file():
-        archive_output(legacy, Path(statistics_dir) / '.archives/retired_findings', 'findings.parquet')
-    return destination
+Statistics receipts record family-specific saved inputs, estimator code, reader
+settings, independent populations and output integrity. Unchanged families are
+copied into staging with their original timestamps. Missing/corrupt output or a
+changed consumed source rebuilds that family. Synthesis settings do not rerun
+inference. Family evidence tables with identical content retain timestamps.
+Existing figure source receipts therefore become stale only when their consumed
+statistical products change. Matched-window and derived cohort/correlation
+products are regenerated independently; they do not invalidate unrelated families.
 
+Publication uses the existing staging/rollback machinery. An incomplete evidence
+publication is never advertised as completed statistics. Previous products are
+archived, including superseded renderer-side findings; the old standalone
+`statistics/findings.parquet` is no longer a consumer contract.
 
-def read_evidence(statistics_dir):
-    """Admit a completed, source-current product without changing its evidence."""
-    dest = Path(statistics_dir)
-    path = dest / 'evidence/manifest.json'
-    if not path.is_file():
-        raise FileNotFoundError(f'Missing deterministic evidence: {path}. Run mdscope evidence --project {dest}')
-    manifest = json.loads(path.read_text())
-    if manifest.get('status') == 'disabled':
-        return manifest, pd.DataFrame(), pd.DataFrame()
-    if manifest.get('schema_version') != 1 or manifest.get('status') != 'complete':
-        raise ValueError('Evidence publication is incomplete or unsupported')
-    if file_digest(dest / 'manifest.json') != manifest.get('statistics_manifest_sha256'):
-        raise ValueError('Statistics manifest changed; regenerate deterministic evidence')
-    for name, digest in manifest.get('products', {}).items():
-        product = dest / 'evidence' / name
-        if not product.is_file() or file_digest(product) != digest:
-            raise ValueError(f'Invalid evidence product: {product}; regenerate deterministic evidence')
-    for source in manifest['sources']:
-        product = dest / source['path']
-        if not product.is_file() or file_digest(product) != source['sha256']:
-            raise ValueError(f'Stale evidence source: {product}; regenerate deterministic evidence')
-    return manifest, pd.read_parquet(dest / 'evidence/findings.parquet'), pd.read_parquet(dest / 'evidence/ranked_findings.parquet')
+### Reuse
+
+Scientifically unchanged trajectory products and existing contrast CIs remain
+reusable. Run offline statistics once to create receipts, newly added absolute
+condition intervals and normalized evidence. Further synthesis-only changes do
+not require inference or trajectories. Duplicate time-series lipid-pair statistical
+products are superseded by the dedicated molecule-based family. No numerical
+trajectory estimator is changed by this milestone. These checks do not establish
+production convergence or validate full-replica SDC4 conclusions.
+
+Observable units are resolved through the shared producer registry, including atom-pair, residue, molecular and occupancy populations. `units_verified` distinguishes explicit units from unresolved producer metadata. Cross-project integration rejects unresolved observable units; it never treats two unknown unit labels as compatible.
+
+## Plot and statistics controls
+
+```yaml
+plots:
+  enabled: true
+  families: {time_series: false, interactions: false, solvation: true}
+  interaction_exclude_kinds: [lipid_hydrogen_bonds]
+statistics:
+  families:
+    time_series: {enabled: true, bootstrap_draws: 1000}
+    profiles: false
+    interactions: {enabled: true, bootstrap: false, hypothesis_tests: false}
+    solvation_rdfs: true
+  interaction_min_occupancy: 0.20
+  hypothesis_families:
+    primary: [sdc4_motif_NxIP_PROB_1_steric_occlusion_fraction]
+```
+
+| Setting | Meaning |
+|---|---|
+| `families` | Per-family `enabled`, `bootstrap`, `bootstrap_draws` (≥100), `ci`, `hierarchy`, `hypothesis_tests` |
+| `bootstrap: false` | Keep point estimates; intervals and uncomputed directional probabilities become NaN, draws = 0 |
+| `hierarchy.enabled: false` | Retain replica intervals/description; omit system and contrast bootstrap intervals |
+| `block_within_replicate: false` | Block length 1: **assumes** independent frames within each replica |
+| `interaction_min_occupancy: 0.20` | Retain an interaction if occupancy ≥20% in **any** replica; keep zeros from other replicas |
+| `interaction_include_kinds` / `exclude_kinds` | Filter before Parquet loading; exclusions win |
+| `hypothesis_families` | Predefine BH correction families; unlisted metrics are exploratory |
+| `matched_window_ps` | `auto` or `[start, stop]`; preserve a separate full-window series |
+
+Project-wide defaults and accepted option names are exported in the
+[generated reference](USAGE.md#analysis-options-at-a-glance). Important semantics:
+`ci` is strictly between zero and one; bootstrap and Monte Carlo permutation
+draws must be at least 100. Automatic block length uses integrated
+autocorrelation time times `block.tau_multiplier`; explicit lengths and ACF
+lag caps are positive integers. Paired tests require matching replicate
+labels. Permutations enumerate exactly below the configured assignment limit,
+otherwise sample Monte Carlo assignments. BH correction uses declared
+hypothesis families. Reproducible RNG draws require the same NumPy version,
+seed and worker allocation. Family overrides retain the same contracts.
+
+Optional `statistics.families.time_series.adaptive_hierarchy`:
+
+```yaml
+min_draws: 1000
+max_draws: 8000
+batch_size: 500
+stable_checks: 2
+relative_tolerance: 0.05
+```
+
+- It monitors **both** mean/median CI endpoints, with simultaneous rank bands. Require positive absolute or relative tolerance.
+- Status and actual draws are saved; `not_converged` is not silently accepted.
+- This measures Monte Carlo endpoint precision **conditional on the fixed replica bootstrap pools**; it does not create additional independent replicas.
+
+**Statistical safeguards**
+
+- Frames are correlated. Replicas—not frames, bins, ions or lipid molecules—are the condition-level units.
+- Irregular/gapped/nonfinite traces keep finite descriptive means but lose unsupported ACF/temporal CIs; invalid replicas cannot be silently removed from comparisons.
+- Profile positions align by labels; unsupported/missing positions remain unavailable, not zero.
+- RDF pointwise means/SD remain descriptive, regardless of `bootstrap` settings.
+- A 3+3 exact two-sided unpaired permutation test has minimum p = 0.10. CI exclusion is **not** FDR-adjusted significance.
+- Statistics reuse unchanged family products after verifying their consumed inputs and output integrity. Changed products are archived. The active manifest is `running` until complete.
+
+## Selective metric inference
+
+Use exact **saved** metric identities. Omitting `statistics.metric_selection`
+preserves legacy inference; a family set to `[]` skips its statistics without
+disabling raw analyses.
+
+```yaml
+statistics:
+  metric_selection:
+    time_series:
+      - {group: PROA, metric: rmsd_A, ci: true, hypothesis_tests: false}
+      - {metric: membrane_thickness_A, inference: false}
+    interactions:
+      - {kind: salt_bridges, metric: occupancy}
+    profiles:
+      - {profile: rmsf}
+    solvation_rdfs:
+      - {solvent: water, target_class: protein, site_class: acidic}
+    diffusion:
+      - {metric: DOPC}
+    coupling:
+      - {mechanism: membrane_coupling}
+plots:
+  include: ["time_series:rmsd_A:bootstrap_table"]
+```
+
+| Family | Identity | Selectable inference |
+|---|---|---|
+| `time_series` | `group`, `metric` | CI, hypothesis tests |
+| `interactions` | `kind`, optional `interaction`, optional `metric` | CI, hypothesis tests |
+| `profiles` | `profile` | CI, hypothesis tests |
+| `solvation_rdfs` | `solvent`, `target_class`, `site_class` | Shell contrast |
+| `diffusion` | `metric` | Replicate contrast |
+| `coupling` | `mechanism` | Replicate contrast |
+| `lipid_contacts` | `level`, `leaflet`, `species_a`, `species_b`, `metric` | CI |
+
+- Default `inference: true`; `false` keeps descriptive statistics with null CIs/p/q values. The first three families allow separate `ci`/`hypothesis_tests` switches; unsupported combinations fail.
+- Requested identities must exist in saved data; example IDs are illustrative. Omitted interaction identity selects every identity of that kind; omitted metric selects all five interaction statistics. Occupancy screening still applies.
+- `mdscope plan` previews candidates, identity fields, estimator eligibility, conditional files and figure patterns without XTCs. `mdscope.planning.inspect_saved_statistics(root)` reads actual saved schemas/IDs with a bounded identity limit.
+- Analyses, metric inference and figures are independent controls. Replica-level uncertainty and pairing remain unchanged.
+- Selective Monte Carlo streams are identity-stable; changing the hypothesis family can change BH q-values. Reruns archive previous statistics.
+
+## Residue-response discovery
+
+Cross-metric residue-response discovery is a separate exploratory saved-data
+stage. Configure it independently of profile inference and figure selection:
+
+```yaml
+statistics:
+  residue_response:
+    enabled: true
+    profiles: [sasa_mean__isolated, residue_occlusion__any]
+    chains: [PROA, PROB]
+    min_length: 4
+    minimum_cosine: 0.8
+```
+
+- Omitted settings preserve the earlier behavior: enabled, all supported saved
+  residue profiles/chains, minimum length 3 and cosine similarity 0.7.
+- `profiles` and `chains` are exact identity lists. `null` includes all supported
+  available identities; `[]` includes none. Unsupported profile families fail
+  rather than acquiring a fabricated residue interpretation.
+- `min_length` is an integer at least 2; `minimum_cosine` is finite in [0, 1].
+  Changing these settings does not alter the underlying profile contrasts, CIs
+  or physical units. Two complete metrics are still required to form a region.
+- Disabling discovery or selecting no identities archives previous response
+  matrices/regions and records why no current product was produced. The separate
+  older single-profile `residue_regions.parquet` screen retains its own behavior.
+- `residue_response_manifest.json` records effective settings, replica identities,
+  source table names/row counts and completion status. Running/stale/disabled
+  response products are not advertised as current heatmaps. Legacy outputs
+  without this new manifest remain explicitly unverified.
+- Planning exposes effective settings and prerequisites; Studio's Advanced
+  statistics YAML edits the same fields and preserves import/export semantics.
+  Your configured SDC4 motifs and predefined regions remain independent.
+
+Regenerate from saved statistics using the saved manifest's settings, or an
+explicit validated YAML override (no topology/trajectory is opened):
+
+```bash
+mdscope scan-residue-regions RESULTS/project_summary/statistics
+mdscope scan-residue-regions RESULTS/project_summary/statistics --config analysis.yaml
+```
+
+These regions remain exploratory groupings of the same estimated effects.
+Pointwise CI exclusions do not validate discovered region boundaries or provide
+selection-adjusted region intervals.
+
+## Raw within-replica residue correlations
+
+```yaml
+statistics:
+  residue_correlations:
+    enabled: true
+    min_frames: 30
+    pairs: null  # curated hydration/packing/helix/SASA association pairs
+```
+
+This optional saved-data stage reads exact matching `time_ps` and
+`topology_residue_index` records from SDC4 residue occlusion, whole-protomer
+contact, DSSP and configured isolated/environment SASA runs. No trajectory pass
+or bootstrap is performed. Output:
+`project_summary/statistics/residue_correlations/replicate_correlations.parquet`.
+
+- Both raw Pearson `r` and rank-based Spearman `rho` are saved per residue,
+  metric pair and **replica**, with paired-frame counts and time bounds.
+- Missing series, insufficient paired frames and constant measurements are
+  reported explicitly; neither frame interpolation nor zero imputation occurs.
+- `pairs` can be a list of two-element supported metric names, or `[]` for
+  an explicitly empty selection. `null` selects curated defaults.
+- Correlations are descriptive and potentially autocorrelation-driven; they
+  are **not** independent-replica tests, condition effects or causal evidence.
+  Interpret individual replicate time traces before drawing conclusions.
+
+## Deterministic scientific evidence
+
+Statistics write unfiltered scientific-family tables, a ranked review view and
+exploratory patterns from saved estimates. Rendering does not qualify findings.
+
+```yaml
+statistics:
+  synthesis:
+    enabled: true
+    alpha: 0.05
+    min_replicas: 2
+    min_region_length: 3
+    min_families: 2
+    persistence_occupancy: 0.2
+    persistence_lifetime_ps: null
+    include_categories: [adjusted_finding, pointwise_excludes_reference]
+    max_ranked: null
+    family_rules: {}  # metric glob -> scientific family, e.g. sasa_*: accessibility
+    sort_by: [category_priority, n_replicates_min, evidence_id]
+```
+
+Priority and replica counts sort descending; names and final identity ties sort
+ascending. Filters affect only the review view. Original complete tables remain
+available. Region discovery and multimetric scores never create formal region CIs.
+Lipid pair inference selectors belong to `metric_selection.lipid_contacts`;
+`time_series` selectors with `group: lipid_contacts/...` are rejected.
+See [evidence contracts and inventory](#deterministic-saved-data-evidence) for
+categories, source compatibility, missingness and recovery.
