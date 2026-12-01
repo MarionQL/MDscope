@@ -65,11 +65,11 @@ def test_derived_receipt_admission_and_tampering(tmp_path):
     atomic_parquet(path, pd.DataFrame({"value": [1.]}))
     relative = "figure_inputs/dssp/condition_diversity.parquet"
     with pytest.raises(ValueError, match="Missing figure-input receipt"):
-        SavedProducts(root).read(relative)
+        SavedProducts(root, synthetic=True).read(relative)
     receipt = folder / "dependencies.json"
     receipt.write_text(json.dumps({"dependencies": {"schema_version": 2},
                                    "outputs": output_receipt(folder)}))
-    products = SavedProducts(root)
+    products = SavedProducts(root, synthetic=True)
     assert products.read(relative).value.tolist() == [1.]
     assert "figure_inputs/dssp/dependencies.json" in products.digests
     atomic_parquet(path, pd.DataFrame({"value": [2.]}))
