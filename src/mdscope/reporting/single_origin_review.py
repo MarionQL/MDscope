@@ -5,7 +5,6 @@ from matplotlib.lines import Line2D
 import numpy as np
 import pandas as pd
 
-from . import prototype_data as data
 from . import prototype_draw as draw
 from . import prototype_review
 from .replica_products import read_replica

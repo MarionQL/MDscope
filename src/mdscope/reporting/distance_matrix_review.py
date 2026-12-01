@@ -1,6 +1,5 @@
 """Exact saved per-replica residue–membrane distance matrices."""
 
-from pathlib import Path
 from urllib.parse import quote
 
 import matplotlib.pyplot as plt
@@ -9,7 +8,6 @@ import numpy as np
 import pandas as pd
 
 from ..config import analysis_runs, profile_dir
-from . import prototype_data as data
 from . import prototype_draw as draw
 from . import prototype_review
 from .replica_products import (load_saved_array, read_replica,

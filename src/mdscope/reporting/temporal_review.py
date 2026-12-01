@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 
 from ..registry import statistical_variable_owner
-from . import prototype_data as data
 from . import prototype_draw as draw
 from . import prototype_review
 from .replica_products import read_replica, replica_paths, replica_source
