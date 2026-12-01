@@ -213,6 +213,7 @@ jobs:
               ("test_motif_height_basic*", "height", "height-occlusion"),
               ("test_region_summary_basic*", "region-summary", "region-summary"),
               ("test_solvation_trace_basic*", "solvation-traces", "solvation-traces"),
+              ("test_overview_source_basic*", "overview", "scalar-overviews"),
               ("test_mechanistic_scalar_owners*", "mechanisms", "mechanisms"),
               ("test_reference_catalog_selects*", "selected", "reference"),
           ):

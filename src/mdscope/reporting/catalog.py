@@ -46,7 +46,8 @@ COMPOSITIONS = {
     **{name: partial(publish_temporal_review, figure_id=name)
        for name in ("rmsd.temporal", "radius_of_gyration.temporal",
                     "membrane.temporal", "bilayer_normal.temporal",
-                    "dssp.temporal", "lipid_contacts.temporal")},
+                    "dssp.temporal", "lipid_contacts.temporal",
+                    "molecular_distributions.temporal")},
     "molecular_contacts.region_cohort_atlas": publish_contact_review,
     "molecular_contacts.region_summary": publish_contact_summary,
     "potassium_bridge_audit.coordination_rdf": publish_potassium_review,
@@ -70,6 +71,7 @@ COMPOSITIONS = {
     "lipid_contacts.enrichment_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.enrichment_atlas"),
     "lipid_contacts.neighbor_count_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.neighbor_count_atlas"),
     **{identifier: partial(publish_scalar_review, figure_id=identifier) for identifier in (
+        "lipid_contacts.scalar_effects", "molecular_distributions.scalar_effects",
         "rmsd.distribution_effects", "radius_of_gyration.distribution_effects", "membrane.geometry",
         "bilayer_normal.diagnostics", "helix_geometry.orientation", "protein_interface.geometry_effects",
         "glycan_conformation.shape_association", "motif_environment.fingerprint", "local_membrane.local_bulk",

@@ -15,7 +15,7 @@ def prepare_temporal(cfg, products, manifest, systems, owner):
     """Admit only producer-owned columns at their saved replica time grids."""
     tables = []
     sources = ["summary/timeseries.parquet", "summary/group_timeseries.parquet"]
-    if owner in {"bilayer_normal", "lipid_contacts"}:
+    if owner in {"bilayer_normal", "lipid_contacts", "molecular_distributions"}:
         sources.append(f"extensions/{owner}/timeseries.parquet")
     for system, replicate, folder in replica_paths(products, manifest, systems):
         for source_name in sources:
@@ -115,7 +115,7 @@ def publish_temporal_review(cfg, statistics, destination, systems, *, figure_id,
         cfg, statistics, systems, synthetic=synthetic, families=())
     owner = figure_id.split(".", 1)[0]
     if owner not in {"rmsd", "radius_of_gyration", "membrane", "bilayer_normal",
-                     "dssp", "lipid_contacts"}:
+                     "dssp", "lipid_contacts", "molecular_distributions"}:
         raise ValueError(f"Unsupported temporal analysis owner: {owner}")
     values = prepare_temporal(cfg, products, manifest, systems, owner)
     return prototype_review.publish_pages(destination, products, {

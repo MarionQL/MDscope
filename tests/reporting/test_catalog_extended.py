@@ -571,3 +571,53 @@ def test_solvation_trace_basic(extended, tmp_path):
     assert rows.mean_n_solvent.eq(0).any()
     old, = legacy_dispositions(cfg, ["solvation:water_and_ions"])
     assert old["replacement_candidates"] == [identifier]
+
+
+def test_overview_source_basic(extended, tmp_path):
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from mdscope.reporting.prototype_data import D, LOW, HIGH
+
+    root, cfg, systems = extended
+    rep_path = root / "time_series/replicate_statistics.parquet"
+    reps = pd.read_parquet(rep_path)
+    records = []
+    for metric in ("lipid_contact_pair_count", "sdc4_lipid_leaflet_upper_count"):
+        for system in systems:
+            for replicate in ("r1", "r2"):
+                records.append(dict(system=system, replicate=replicate,
+                                    metric=metric, group=None, mean=2.))
+    atomic_parquet(rep_path, pd.concat([reps, pd.DataFrame(records)], ignore_index=True))
+    atomic_parquet(root / "time_series/system_comparisons.parquet", pd.DataFrame([
+        dict(system_1=systems[0], system_2=systems[1], metric=metric, group=None,
+             **{"mean_" + D: .5, "mean_" + LOW: -.1, "mean_" + HIGH: 1.2,
+                "ci_level": .95})
+        for metric in ("lipid_contact_pair_count", "sdc4_lipid_leaflet_upper_count")
+    ]))
+    for system in systems:
+        for replicate in ("r1", "r2"):
+            source = (root.parents[1] / system / replicate /
+                      "extensions/molecular_distributions/timeseries.parquet")
+            atomic_parquet(source, pd.DataFrame({
+                "time_ps": [0., 100., 270.],
+                "sdc4_lipid_leaflet_upper_count": [2., 3., 4.],
+            }))
+    ids = ["lipid_contacts.scalar_effects", "molecular_distributions.scalar_effects",
+           "molecular_distributions.temporal"]
+    out = publish_catalog(cfg, root, tmp_path / "overview", systems, ids, synthetic=True)
+    for identifier in ids:
+        owner = identifier.split(".", 1)[0]
+        assert list((out / owner / identifier).glob("*.png"))
+    mappings = {
+        "overview:lipid_contacts:effects": ids[0],
+        "overview:molecular_distributions:effects": ids[1],
+        "overview:molecular_distributions:distributions": ids[2],
+    }
+    for old, new in mappings.items():
+        record, = legacy_dispositions(cfg, [old])
+        assert record["disposition"] == "consolidated"
+        assert record["replacement_candidates"] == [new]
+    for retired in ("overview:molecular_contacts:effects",
+                    "overview:residue_environment:distributions"):
+        record, = legacy_dispositions(cfg, [retired])
+        assert record["disposition"] == "retired"
+        assert record["replacement_candidates"]

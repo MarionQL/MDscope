@@ -69,18 +69,10 @@ SUMMARY_FIELDS = (
 
 def summary_pages(rows, systems, labels, colors):
     """Replica means only; do not pool trajectories or invent confidence bounds."""
-    values = rows.groupby(["region", "species", "leaflet", "moiety", "system", "replicate"],
-                          sort=True, dropna=False)
     metrics = [field for field in SUMMARY_FIELDS if field in rows]
     for metric in metrics:
-        for moiety, group in rows.groupby("moiety", sort=True, dropna=False):
-            selected = group.groupby(["region", "species", "leaflet"], sort=True).ngroups
-            if not selected:
-                continue
-            summary = (values[metric].agg(["mean", "count"]).reset_index()
-                       .rename(columns={"mean": "saved_frame_mean", "count": "n_finite_frames"}))
-            summary = summary.loc[summary.moiety.eq(moiety)]
-            if summary.saved_frame_mean.notna().sum() == 0:
+        for moiety, summary in rows.groupby("moiety", sort=True, dropna=False):
+            if summary[metric].notna().sum() == 0:
                 continue
             identity = summary[["region", "species", "leaflet"]].drop_duplicates().sort_values(
                 ["region", "species", "leaflet"])
@@ -99,7 +91,7 @@ def summary_pages(rows, systems, labels, colors):
                     for index, (system, color) in enumerate(zip(systems, colors)):
                         replica_values = subset.loc[subset.system.eq(system)]
                         offsets = np.linspace(-.08, .08, len(replica_values)) if len(replica_values) > 1 else [0]
-                        ax.scatter(replica_values.saved_frame_mean,
+                        ax.scatter(replica_values[metric],
                                    i + (.13 if index else -.13) + offsets,
                                    color=color, s=22)
                 ax.set_yticks(range(len(chunk)), labels_by_row)
@@ -134,7 +126,7 @@ def publish_contact_summary(cfg, statistics, destination, systems, *, synthetic=
     summary = summary.merge(counts, on=group, validate="one_to_one")
     return prototype_review.publish_pages(destination, products,
         {"region_replica_descriptive_means": summary, "region_raw_values": raw},
-        [summary_pages(raw, systems, labels, colors)],
+        [summary_pages(summary, systems, labels, colors)],
         {"systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
          "figure_id": "molecular_contacts.region_summary",
          "uncertainty": "descriptive saved frame means; no replica inference"},

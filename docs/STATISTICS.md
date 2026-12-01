@@ -535,3 +535,6 @@ Optional `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` `occupancy_
 
 
 `solvation.count_traces` replaces the previous `solvation:water_and_ions` trace with saved exact replica/time/solvent/site-count rows. It is distinct from shell RDF, hydration coordination and contact survival estimands; missing values are gaps and measured zeros are retained.
+
+
+Legacy overview scalar contrasts with independently saved time-series estimates use `lipid_contacts.scalar_effects` and `molecular_distributions.scalar_effects`; their raw condition-replica time distributions remain in the corresponding temporal compositions. The old molecular-contact and residue-environment overview *candidates* lack a registered separate scalar estimand and are explicitly retired; native saved regional-contact and per-residue scientific products remain covered, not reinterpreted as scalar CIs.

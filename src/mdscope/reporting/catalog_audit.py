@@ -93,6 +93,32 @@ def legacy_dispositions(cfg, identifiers):
         elif identifier == "shared_states:state_sampling_diagnostics":
             direct = ("shared_states.sampling",)
 
+        if identifier.startswith("overview:") and variant in {"effects", "distributions"}:
+            family = {
+                ("hydrogen_bonds", "effects"): ("hydrogen_bonds.atomic_effects",),
+                ("lipid_contacts", "effects"): ("lipid_contacts.scalar_effects",),
+                ("lipid_contacts", "distributions"): ("lipid_contacts.temporal",),
+                ("molecular_distributions", "effects"): ("molecular_distributions.scalar_effects",),
+                ("molecular_distributions", "distributions"): ("molecular_distributions.temporal",),
+            }
+            direct = family.get((owner, variant), direct)
+            if owner in {"molecular_contacts", "residue_environment"}:
+                # No producer-owned time-series scalar estimator is registered
+                # for these authorship candidates; do not invent one. Raw
+                # regional/residue products are retained by their real owners.
+                kept = (("molecular_contacts.region_summary",
+                         "molecular_contacts.region_cohort_atlas")
+                        if owner == "molecular_contacts"
+                        else ("residue_environment.occlusion_hydration",))
+                targets = list(kept)
+                status, reason = "retired", (
+                    "Candidate legacy overview has no canonical saved time-series "
+                    "scalar owner. Native exact region/residue products remain available; "
+                    "never project profile estimates into an invented scalar CI.")
+                rows.append({"legacy_id": identifier, "analysis": owner, "disposition": status,
+                             "replacement_candidates": targets, "reason": reason})
+                continue
+
         if direct is not None and all(name in COMPOSITIONS for name in direct):
             targets = list(direct)
             status, reason = "consolidated", (
