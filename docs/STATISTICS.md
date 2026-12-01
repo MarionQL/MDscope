@@ -511,3 +511,6 @@ Each temporal composition includes saved independent-replica time traces alongsi
 
 
 Registered sequence-profile compositions combine saved condition means, signed contrasts and within-replica violin distributions of profile values across positions, retaining the original native units and every underlying source row. Positions are correlated; these descriptive distributions are not new independent-replica confidence intervals.
+
+
+When canonical density replica profiles are available, `density_1d.profiles` also includes descriptive per-replica physical-bin distributions and a full raw replica CSV export. It does not bootstrap over spatial bins or conflate bins with independent replicas; missing replica products remain explicit.

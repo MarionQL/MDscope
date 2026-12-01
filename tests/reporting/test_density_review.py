@@ -137,3 +137,24 @@ def test_mixed_profile_intervals_use_bands_not_per_bin_labels():
         assert ranges[0][1] < ranges[1][0]
     finally:
         plt.close(fig)
+
+
+def test_density_replica_distributions_use_saved_physical_bins(density_project, tmp_path):
+    cfg, statistics = density_project
+    means = pd.read_parquet(statistics / "profiles/system_profiles.parquet")
+    reps = []
+    for system in ("film", "solution"):
+        for replicate in ("r1", "r2"):
+            frame = means.loc[means.system.eq(system)]
+            reps.append(frame[["system", "profile", "position", "position_label"]].assign(
+                replicate=replicate,
+                value=frame["mean"].to_numpy(float) + (.1 if replicate == "r2" else 0.)))
+    atomic_parquet(statistics / "profiles/replicate_profiles.parquet", pd.concat(reps, ignore_index=True))
+    output = publish_density_review(cfg, statistics, tmp_path / "replica-view",
+                                    ("film", "solution"), synthetic=True)
+    values = pd.read_csv(output / "density_replica_values.csv")
+    assert values.replicate.nunique() == 2
+    assert values.position.nunique() == 159
+    svg = next(output.glob("density_1d.profiles__lab_frame__page-1.svg")).read_text()
+    assert "Replica distribution across physical bins" in svg
+    assert len(list(output.glob("*.png"))) == 2

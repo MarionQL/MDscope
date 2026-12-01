@@ -97,6 +97,12 @@ def legacy_dispositions(cfg, identifiers):
             status, reason = "consolidated", (
                 "Saved replica time traces and within-replica correlated-frame distributions "
                 "share one composition; no statistical inference is rerun.")
+        elif identifier.startswith("profiles:density_1d__") and variant == "distribution":
+            targets = ["density_1d.profiles"]
+            status, reason = "consolidated", (
+                "Exact saved density replica profiles support descriptive per-replica "
+                "physical-bin violins alongside the condition and contrast panels; "
+                "absence of replica values remains explicitly unavailable.")
         elif identifier.startswith("profiles:") and variant == "distribution" and owner in {
                 "rmsf", "sasa", "membrane_order", "residue_membrane_distance",
                 "protein_interface", "residue_environment"}:

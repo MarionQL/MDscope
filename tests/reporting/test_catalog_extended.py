@@ -458,3 +458,13 @@ def test_profile_replica_distribution_has_exact_legacy_mapping():
         assert records[source]["replacement_candidates"] == [target]
     residual = legacy_dispositions(cfg, ["profiles:density_1d__membrane_relative__water:distribution"])
     assert residual[0]["disposition"] == "catalog_pending"
+
+
+def test_density_distribution_legacy_has_saved_replica_composition():
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    cfg = {"systems": {"film": {}, "solution": {}}}
+    records = legacy_dispositions(cfg, [
+        "profiles:density_1d__membrane_relative__water:distribution"])
+    assert records[0]["disposition"] == "consolidated"
+    assert records[0]["replacement_candidates"] == ["density_1d.profiles"]
