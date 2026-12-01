@@ -7,12 +7,12 @@ import yaml
 from mdscope.config import iter_replicates, resolve_config
 from mdscope.pipeline.runner import finalize_project
 from mdscope.studio.model import inspect_results_directory
-from tests.pipeline.saved_input_support import _row, saved_project
+from tests.pipeline.saved_input_support import _row
 
 
 @pytest.mark.parametrize("times", [[0., 0., 2.], [2., 1., 0.], [0., np.nan, 2.], []])
-def test_inventory_and_finalize_reject_invalid_summary_without_mutation(tmp_path, times):
-    doc, cfg, root, rep, summary = saved_project(tmp_path)
+def test_inventory_and_finalize_reject_invalid_summary_without_mutation(tmp_path, times, saved_project):
+    doc, cfg, root, rep, summary = saved_project
     pd.DataFrame({"time_ps": times}).to_parquet(summary)
     snapshot = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
     row = _row(doc, tmp_path, root)
@@ -26,8 +26,8 @@ def test_inventory_and_finalize_reject_invalid_summary_without_mutation(tmp_path
 
 @pytest.mark.parametrize("identity,processed", [(["wrong", "rep1"], 3),
                                               (["condition1", "rep1"], 2)])
-def test_inventory_detects_checkpoint_identity_and_frame_mismatch(tmp_path, identity, processed):
-    doc, cfg, root, rep, summary = saved_project(tmp_path)
+def test_inventory_detects_checkpoint_identity_and_frame_mismatch(tmp_path, identity, processed, saved_project):
+    doc, cfg, root, rep, summary = saved_project
     cache = summary.parent.parent / "cache"
     cache.mkdir()
     np.savez(cache / "stream_checkpoint.npz", replicate_identity=identity, processed=processed)
@@ -36,15 +36,15 @@ def test_inventory_detects_checkpoint_identity_and_frame_mismatch(tmp_path, iden
     assert "checkpoint" in row["reason"]
 
 
-def test_missing_saved_replica_is_reported_instead_of_breaking_inventory(tmp_path):
-    doc, cfg, root, _, _ = saved_project(tmp_path)
+def test_missing_saved_replica_is_reported_instead_of_breaking_inventory(tmp_path, saved_project):
+    doc, cfg, root, _, _ = saved_project
     doc["systems"]["other"] = deepcopy(doc["systems"]["condition1"])
     rows = inspect_results_directory(doc, tmp_path, root)
     assert any(r["condition"] == "other" and r["status"] == "missing" for r in rows)
 
 
-def test_complete_products_without_saved_configuration_have_unknown_provenance(tmp_path):
-    doc, _, root, _, _ = saved_project(tmp_path)
+def test_complete_products_without_saved_configuration_have_unknown_provenance(tmp_path, saved_project):
+    doc, _, root, _, _ = saved_project
     (root / "resolved_config.yaml").unlink()
     row = _row(doc, tmp_path, root)
     assert row["status"] == "unknown"
@@ -155,9 +155,9 @@ def test_registered_companion_schema_accepts_additional_dynamic_columns(tmp_path
     validate_analysis_output(entry, cfg)
 
 
-def test_saved_inventory_and_finalizer_share_companion_schema_verdict(tmp_path):
+def test_saved_inventory_and_finalizer_share_companion_schema_verdict(tmp_path, saved_project):
     """A complete marker cannot promote a schema-incomplete companion to ready."""
-    doc, _, root, rep, _ = saved_project(tmp_path)
+    doc, _, root, rep, _ = saved_project
     doc["analyses"]["sasa"]["atom_sasa_selection"] = "name CA"
     cfg = resolve_config(doc, base=tmp_path)
     (root / "resolved_config.yaml").write_text(yaml.safe_dump(cfg))
@@ -181,3 +181,17 @@ def test_saved_inventory_and_finalizer_share_companion_schema_verdict(tmp_path):
     with pytest.raises(RuntimeError, match="atom_sasa.parquet.*missing columns"):
         finalize_project(tmp_path / "analysis.yaml", cfg=cfg, results_dir=root)
     assert snapshot == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+
+def test_saved_project_copies_keep_numerical_data_and_provenance_isolated(tmp_path, saved_input_tables):
+    from tests.pipeline.saved_input_support import build_saved_project
+
+    _, _, _, _, first = build_saved_project(tmp_path / "first", saved_input_tables)
+    doc, cfg, root, rep, second = build_saved_project(tmp_path / "second", saved_input_tables)
+    assert first.read_bytes() == second.read_bytes() == saved_input_tables[1].read_bytes()
+    first.write_bytes(b"corrupt")
+    assert second.read_bytes() == saved_input_tables[1].read_bytes()
+    assert cfg == resolve_config(doc, base=tmp_path / "second")
+    assert yaml.safe_load((root / "resolved_config.yaml").read_text()) == cfg
+    assert _row(doc, tmp_path / "second", root)["status"] == "verified_existing"

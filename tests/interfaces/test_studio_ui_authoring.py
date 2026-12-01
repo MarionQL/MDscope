@@ -51,8 +51,8 @@ def test_app_global_selection_yaml_deletion_preserves_named_groups(tmp_path, mon
 
     monkeypatch.chdir(tmp_path)
     doc = rmsd_document()
-    doc["selections"]["features"] = "protein"
-    doc["selections"]["groups"] = {"patch": {"selection": "resid 10:20"}}
+    doc["selections"].update(protein="protein", features="protein", alignment="backbone")
+    doc["selections"]["groups"] = {"patch": {"label": "Patch", "selection": "resid 1:5"}}
     at = AppTest.from_file(app.__file__)
     at.session_state["document"] = deepcopy(doc)
     at.run()
@@ -63,6 +63,13 @@ def test_app_global_selection_yaml_deletion_preserves_named_groups(tmp_path, mon
     editor.set_value(yaml.safe_dump(edited, sort_keys=False)).run()
     assert not at.exception
     exported = yaml.safe_load(next(item.value for item in at.code if "analyses:" in item.value))
+    assert "features" not in exported["selections"]
+    assert exported["selections"]["groups"] == doc["selections"]["groups"]
+    assert exported["selections"]["alignment"] == "backbone"
+    at.text_area(key="edit:selections").set_value("protein: protein\n").run()
+    assert not at.exception
+    exported = yaml.safe_load(next(item.value for item in at.code if "analyses:" in item.value))
+    assert "alignment" not in exported["selections"]
     assert "features" not in exported["selections"]
     assert exported["selections"]["groups"] == doc["selections"]["groups"]
 
@@ -129,9 +136,11 @@ def test_app_rejected_global_selection_yaml_preserves_export(tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
     doc = rmsd_document()
     doc["selections"]["groups"] = {"patch": {"selection": "resid 10:20"}}
+    doc["statistics"]["metric_selection"] = {"time_series": [{"metric": "rmsd_A"}]}
     at = AppTest.from_file(app.__file__)
     at.session_state["document"] = deepcopy(doc)
     at.run()
+    assert not at.exception
     before = deepcopy(at.session_state["document"])
     at.text_area(key="edit:selections").set_value("groups:\n  patch: anything").run()
     assert not at.exception
@@ -143,47 +152,7 @@ def test_app_rejected_global_selection_yaml_preserves_export(tmp_path, monkeypat
     ).run()
     assert not at.exception
     assert at.session_state["document"]["selections"] == before["selections"]
-
-
-def test_app_global_selection_key_deletion_preserves_named_groups(tmp_path, monkeypatch):
-    pytest.importorskip('streamlit')
-    from streamlit.testing.v1 import AppTest
-
-    from mdscope.studio import app
-    monkeypatch.chdir(tmp_path)
-    doc = rmsd_document()
-    doc['selections']['protein'] = 'protein'
-    doc['selections']['alignment'] = 'backbone'
-    doc['selections']['groups'] = {'patch': {'label': 'Patch', 'selection': 'resid 1:5'}}
-    at = AppTest.from_file(app.__file__)
-    at.session_state['document'] = deepcopy(doc)
-    at.run()
+    at.text_area(key="edit:selections").set_value("protein: protein\n").run()
     assert not at.exception
-    at.text_area(key='edit:selections').set_value('protein: protein\n').run()
-    assert not at.exception
-    exported = yaml.safe_load(next(item.value for item in at.code if 'analyses:' in item.value))
-    assert 'alignment' not in exported['selections']
-    assert exported['selections']['groups']['patch']['selection'] == 'resid 1:5'
-    assert exported['selections']['groups']['patch']['label'] == 'Patch'
-
-
-def test_app_invalid_global_selections_yaml_does_not_commit_partial_draft(tmp_path, monkeypatch):
-    pytest.importorskip('streamlit')
-    from streamlit.testing.v1 import AppTest
-
-    from mdscope.studio import app
-    monkeypatch.chdir(tmp_path)
-    doc = rmsd_document()
-    doc['selections']['groups'] = {'patch': {'selection': 'resid 1:10'}}
-    doc['statistics']['metric_selection'] = {'time_series': [{'metric': 'rmsd_A'}]}
-    at = AppTest.from_file(app.__file__)
-    at.session_state['document'] = deepcopy(doc)
-    at.run()
-    assert not at.exception
-    before = deepcopy(at.session_state['document'])
-    at.text_area(key='edit:selections').set_value('groups:\n  patch: invalid\n').run()
-    assert not at.exception
-    assert at.session_state['document'] == before
-    at.text_area(key='edit:selections').set_value('protein: protein\n').run()
-    assert not at.exception
-    assert at.session_state['document']['selections']['groups'] == before['selections']['groups']
+    assert at.session_state["document"]["selections"]["groups"] == before["selections"]["groups"]
+    assert at.session_state["document"]["statistics"] == before["statistics"]

@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from runpy import run_path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/architecture_map.py"
 
@@ -73,8 +75,14 @@ def test_command_writes_metadata_and_both_graphs(tmp_path):
     assert review["by_package"]["package_root"]["modules"] == 2
 
 
-def test_current_stats_module_boundaries_are_not_historic_analysis_tree():
-    graph = run_path(str(SCRIPT))["inspect_package"](ROOT / "src/mdscope")
+@pytest.fixture(scope="module")
+def production_graph():
+    """Share the read-only repository graph across independent contract assertions."""
+    return run_path(str(SCRIPT))["inspect_package"](ROOT / "src/mdscope")
+
+
+def test_current_stats_module_boundaries_are_not_historic_analysis_tree(production_graph):
+    graph = production_graph
     assert "mdscope.pipeline.runner" in graph["modules"]
     assert "mdscope.statistics.common" in graph["modules"]
     assert "mdscope.statistics.profiles" in graph["modules"]
@@ -88,9 +96,9 @@ def test_current_stats_module_boundaries_are_not_historic_analysis_tree():
     assert ("mdscope.statistics.time_series", "mdscope.observables.membrane_order") not in imports
 
 
-def test_solvation_postprocessing_does_not_import_the_observer():
+def test_solvation_postprocessing_does_not_import_the_observer(production_graph):
     """The former deferred cycle must not reappear in the static map."""
-    graph = run_path(str(SCRIPT))["inspect_package"](ROOT / "src/mdscope")
+    graph = production_graph
     edges = {tuple(edge) for edge in graph["imports"]}
     solvation = "mdscope.observables.solvation"
     offline = "mdscope.observables.solvation_postprocess"
@@ -146,9 +154,9 @@ def test_package_diagram_is_transitively_reduced_and_lists_exceptions(tmp_path):
     assert "not drawn: `base.kernel` → `mid.helper`" in excepted
 
 
-def test_architecture_doc_package_diagram_is_current():
+def test_architecture_doc_package_diagram_is_current(production_graph):
     namespace = run_path(str(SCRIPT))
-    graph = namespace["inspect_package"](ROOT / "src/mdscope")
+    graph = production_graph
     diagram = namespace["package_dependency_mermaid"](graph, namespace["layering_exceptions"]())
     assert "    contracts -->" not in diagram  # contracts imports nothing from mdscope
     assert not namespace["update_docs"](graph, check=True), (

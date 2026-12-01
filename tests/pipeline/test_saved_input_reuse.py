@@ -8,13 +8,13 @@ from mdscope.config import iter_replicates, resolve_config
 from mdscope.pipeline.runner import _replicate_state_prefix, finalize_project
 from mdscope.registry import analysis_output_plan
 from mdscope.studio.model import inspect_results_directory, new_document
-from tests.pipeline.saved_input_support import _row, saved_project
+from tests.pipeline.saved_input_support import _row
 
 
 @pytest.mark.parametrize("section,key,value", [("trajectory", "stride", 2),
                                               ("time", "origin_ps", 100.)])
-def test_actual_sampling_settings_invalidate_inventory(tmp_path, section, key, value):
-    doc, _, root, _, _ = saved_project(tmp_path)
+def test_actual_sampling_settings_invalidate_inventory(tmp_path, section, key, value, saved_project):
+    doc, _, root, _, _ = saved_project
     changed = deepcopy(doc)
     changed.setdefault(section, {})[key] = value
     row = _row(changed, tmp_path, root)
@@ -22,8 +22,8 @@ def test_actual_sampling_settings_invalidate_inventory(tmp_path, section, key, v
     assert "configuration differs" in row["reason"]
 
 
-def test_reporting_changes_and_saved_only_products_remain_reusable(tmp_path):
-    doc, cfg, root, _, _ = saved_project(tmp_path)
+def test_reporting_changes_and_saved_only_products_remain_reusable(tmp_path, saved_project):
+    doc, cfg, root, _, _ = saved_project
     doc["analyses"]["sasa"]["enabled"] = False
     doc["statistics"]["bootstrap_draws"] = 300
     doc["plots"]["dpi"] = 300
@@ -32,9 +32,9 @@ def test_reporting_changes_and_saved_only_products_remain_reusable(tmp_path):
     assert row["scheduled"] is False
 
 
-def test_saved_only_source_can_feed_offline_statistics_without_changing_yaml(tmp_path, monkeypatch):
+def test_saved_only_source_can_feed_offline_statistics_without_changing_yaml(tmp_path, monkeypatch, saved_project):
     from mdscope.pipeline import runner
-    doc, cfg, root, rep, summary = saved_project(tmp_path)
+    doc, cfg, root, rep, summary = saved_project
     doc["analyses"]["sasa"]["enabled"] = False
     doc["statistics"] = {"enabled": True, "families": {"profiles": True}}
     current = resolve_config(doc, base=tmp_path)
@@ -52,8 +52,8 @@ def test_saved_only_source_can_feed_offline_statistics_without_changing_yaml(tmp
     assert yaml.safe_load((root / "resolved_config.yaml").read_text()) == cfg
 
 
-def test_verified_sibling_run_survives_unrelated_run_settings_change(tmp_path):
-    doc, cfg, root, rep, summary = saved_project(tmp_path)
+def test_verified_sibling_run_survives_unrelated_run_settings_change(tmp_path, saved_project):
+    doc, cfg, root, rep, summary = saved_project
     # Named runs use their own paths/markers and must be compared independently.
     doc["analyses"]["sasa"]["runs"] = {"A": {}, "B": {"probe_radius_A": 1.8}}
     saved = resolve_config(doc, base=tmp_path)
@@ -70,9 +70,9 @@ def test_verified_sibling_run_survives_unrelated_run_settings_change(tmp_path):
     assert by_run["B"]["status"] == "incompatible"
 
 
-def test_saved_catalog_and_exact_export_keep_source_disabled(tmp_path):
+def test_saved_catalog_and_exact_export_keep_source_disabled(tmp_path, saved_project):
     from mdscope.studio.model import review, saved_source_catalog
-    doc, cfg, root, rep, summary = saved_project(tmp_path)
+    doc, cfg, root, rep, summary = saved_project
     doc["analyses"]["sasa"]["enabled"] = False
     doc["statistics"]["enabled"] = True
     doc["statistics"]["metric_selection"] = {"profiles": [{"profile": "sasa_mean"}]}
@@ -106,11 +106,11 @@ def test_streamed_scalar_reuse_tracks_alignment_provenance(tmp_path, project):
 
 @pytest.mark.parametrize("names", [("A", "Z"), ("Z", "A")])
 @pytest.mark.parametrize("enabled", [True, False])
-def test_saved_only_sibling_retains_its_effective_settings_regardless_of_order(tmp_path, names, enabled):
+def test_saved_only_sibling_retains_its_effective_settings_regardless_of_order(tmp_path, names, enabled, saved_project):
     from mdscope.config import analysis_runs
     from mdscope.pipeline.persisted_inputs import configuration_with_saved_sources
     saved_only, current_name = names
-    doc, cfg, root, rep, summary = saved_project(tmp_path)
+    doc, cfg, root, rep, summary = saved_project
     doc["analyses"]["sasa"] = {"enabled": True, "probe_radius_A": 1.4,
                                "runs": {saved_only: {}, current_name: {"probe_radius_A": 2.0}}}
     saved = resolve_config(doc, base=tmp_path)
@@ -229,8 +229,8 @@ def test_integrity_reuse_is_scoped_to_unchanged_files(tmp_path, monkeypatch):
         check_artifact(path, verified=verified)
 
 
-def test_missing_diffusion_does_not_invalidate_independent_saved_sasa(tmp_path):
-    doc, _, root, _, _ = saved_project(tmp_path)
+def test_missing_diffusion_does_not_invalidate_independent_saved_sasa(tmp_path, saved_project):
+    doc, _, root, _, _ = saved_project
     doc["analyses"]["membrane"] = {
         "enabled": True, "axis": "z", "headgroup_selection": "name P",
         "msd": {"enabled": True, "multi_origin": True},

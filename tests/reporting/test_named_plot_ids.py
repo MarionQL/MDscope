@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 from runpy import run_path
+from shutil import copyfile, copytree
 
 import pytest
 import yaml
@@ -14,10 +15,44 @@ from mdscope.reporting.plot_ids import id_from_figure_path
 from mdscope.reporting.plotting import plot_all, plot_interactions
 
 
-def _fake_data(tmp_path):
+@pytest.fixture(scope="module")
+def _preview_template(tmp_path_factory):
     root = Path(__file__).resolve().parents[2]
     functions = run_path(str(root / "scripts" / "plot_preview.py"))
-    return functions["create_fixture"](tmp_path)
+    template = tmp_path_factory.mktemp("named-plot-template")
+    cfg, repouts = functions["create_fixture"](template)
+    return template, cfg, repouts
+
+
+@pytest.fixture
+def _fake_data(_preview_template):
+    """Copy bytes, not links or mutable state; rebase every replica path."""
+    template, cfg, repouts = _preview_template
+
+    def copy_fixture(destination):
+        copytree(template, destination, dirs_exist_ok=True, copy_function=copyfile)
+        return deepcopy(cfg), {
+            system: [destination / path.relative_to(template) for path in paths]
+            for system, paths in repouts.items()
+        }
+
+    return copy_fixture
+
+
+def test_preview_fixture_copies_are_isolated(tmp_path, _fake_data):
+    first, first_paths = _fake_data(tmp_path / "first")
+    second, second_paths = _fake_data(tmp_path / "second")
+    a = first_paths["condition_A"][0] / "summary/timeseries.parquet"
+    b = second_paths["condition_A"][0] / "summary/timeseries.parquet"
+    original = b.read_bytes()
+    assert a.read_bytes() == original
+    a.write_bytes(b"corrupt")
+    first["plots"]["enabled"] = False
+    assert b.read_bytes() == original
+    assert second["plots"]["enabled"] is True
+    third, third_paths = _fake_data(tmp_path / "third")
+    assert (third_paths["condition_A"][0] / "summary/timeseries.parquet").read_bytes() == original
+    assert third["plots"]["enabled"] is True
 
 
 def test_exact_figure_allowlist_preserves_legacy_defaults():
@@ -58,7 +93,7 @@ def test_named_plot_allowlist_is_validated_before_trajectory_work(tmp_path, proj
     assert not root.exists()
 
 
-def test_only_selected_time_series_is_saved(tmp_path):
+def test_only_selected_time_series_is_saved(tmp_path, _fake_data):
     cfg, repouts = _fake_data(tmp_path)
     cfg["plots"]["include"] = ["time_series:rmsd_A:timeseries"]
     plot_all(cfg, tmp_path, repouts)
@@ -69,7 +104,7 @@ def test_only_selected_time_series_is_saved(tmp_path):
         figure.verify()
 
 
-def test_selected_distribution_does_not_write_time_series(tmp_path):
+def test_selected_distribution_does_not_write_time_series(tmp_path, _fake_data):
     cfg, repouts = _fake_data(tmp_path)
     cfg["plots"]["include"] = ["time_series:rmsd_A:distribution"]
     cfg["plots"]["distributions"] = True
@@ -215,7 +250,7 @@ def test_specialized_figure_ids_are_validated():
             validate_plot_ids([item])
 
 
-def test_single_metric_ignores_unselected_solvation_and_lipid_tables(tmp_path):
+def test_single_metric_ignores_unselected_solvation_and_lipid_tables(tmp_path, _fake_data):
     cfg, repouts = _fake_data(tmp_path)
     for paths in repouts.values():
         for rep in paths:
@@ -236,7 +271,7 @@ def test_single_metric_ignores_unselected_solvation_and_lipid_tables(tmp_path):
     ]
 
 
-def test_selected_lipid_contact_time_series_still_reads_needed_matrix(tmp_path):
+def test_selected_lipid_contact_time_series_still_reads_needed_matrix(tmp_path, _fake_data):
     import pandas as pd
 
     cfg, repouts = _fake_data(tmp_path)
@@ -258,7 +293,7 @@ def test_selected_lipid_contact_time_series_still_reads_needed_matrix(tmp_path):
     assert produced == ["time_series@enrichment__group_lipid_contacts_upper_POPC_DOPC@timeseries.png"]
 
 
-def test_individual_dpi_changes_only_selected_visual_resolution(tmp_path):
+def test_individual_dpi_changes_only_selected_visual_resolution(tmp_path, _fake_data):
     root_base, root_hires = tmp_path / "base", tmp_path / "hires"
     cfg, repouts = _fake_data(root_base)
     cfg["plots"]["include"] = ["time_series:rmsd_A:timeseries"]
@@ -319,7 +354,7 @@ def test_describe_plot_uses_declared_renderers_and_saved_input_contracts():
         describe_plot("sdc4:condition_A:unsupported")
 
 
-def test_figure_preview_manifest_can_describe_exact_output_ids(tmp_path):
+def test_figure_preview_manifest_can_describe_exact_output_ids(tmp_path, _fake_data):
     from mdscope.reporting.plot_ids import id_from_figure_path
 
     cfg, repouts = _fake_data(tmp_path)
@@ -332,7 +367,7 @@ def test_figure_preview_manifest_can_describe_exact_output_ids(tmp_path):
     assert record["destination"] == "project_summary/figures/rmsd/secondary/time_series@rmsd_A@timeseries.png"
 
 
-def test_single_time_series_does_not_read_unselected_statistics(tmp_path):
+def test_single_time_series_does_not_read_unselected_statistics(tmp_path, _fake_data):
     cfg, repouts = _fake_data(tmp_path)
     stat = tmp_path / "project_summary/statistics/time_series/replicate_statistics.parquet"
     stat.write_bytes(b"invalid statistics file that must remain unread")
@@ -341,7 +376,7 @@ def test_single_time_series_does_not_read_unselected_statistics(tmp_path):
     assert (tmp_path / "project_summary/figures/rmsd/secondary/time_series@rmsd_A@timeseries.png").exists()
 
 
-def test_single_profile_does_not_read_unselected_contrast(tmp_path):
+def test_single_profile_does_not_read_unselected_contrast(tmp_path, _fake_data):
     cfg, repouts = _fake_data(tmp_path)
     contrast = tmp_path / "project_summary/statistics/profiles/system_comparisons.parquet"
     contrast.write_bytes(b"invalid contrast that must remain unread")
@@ -350,7 +385,7 @@ def test_single_profile_does_not_read_unselected_contrast(tmp_path):
     assert (tmp_path / "project_summary/figures/membrane_order/primary/profiles@lipid_order__POPC__sn1@profile.png").exists()
 
 
-def test_selected_occupancy_skips_event_presence_and_lifetimes(tmp_path):
+def test_selected_occupancy_skips_event_presence_and_lifetimes(tmp_path, _fake_data):
     cfg, repouts = _fake_data(tmp_path)
     for reps in repouts.values():
         for rep in reps:
@@ -363,7 +398,7 @@ def test_selected_occupancy_skips_event_presence_and_lifetimes(tmp_path):
             "project_summary/figures/salt_bridges/primary/interactions@salt_bridges@occupancy_heatmap.png").is_file()
 
 
-def test_selected_interaction_kind_honors_explicit_exclusion(tmp_path):
+def test_selected_interaction_kind_honors_explicit_exclusion(tmp_path, _fake_data):
     cfg, repouts = _fake_data(tmp_path)
     cfg["plots"]["include"] = ["interactions:salt_bridges:occupancy_heatmap"]
     cfg["plots"]["interaction_exclude_kinds"] = ["salt_bridges"]
@@ -371,7 +406,7 @@ def test_selected_interaction_kind_honors_explicit_exclusion(tmp_path):
     assert not list((tmp_path / "project_summary/figures").rglob("*.png"))
 
 
-def test_sdc4_condition_figures_keep_replica_traces_separate(tmp_path, monkeypatch):
+def test_sdc4_condition_figures_keep_replica_traces_separate(tmp_path, monkeypatch, _fake_data):
     from mdscope.reporting import sdc4_condition_figures as module
     from mdscope.reporting.sdc4_figures import plot_sdc4_mechanisms
 
@@ -409,7 +444,7 @@ def test_sdc4_condition_figures_keep_replica_traces_separate(tmp_path, monkeypat
             assert (repout / "extensions/motif_environment/timeseries.parquet").is_file()
 
 
-def test_condition_sdc4_missing_replica_is_visible_not_silently_averaged(tmp_path, monkeypatch):
+def test_condition_sdc4_missing_replica_is_visible_not_silently_averaged(tmp_path, monkeypatch, _fake_data):
     from mdscope.reporting import sdc4_condition_figures as module
     from mdscope.reporting.sdc4_figures import plot_sdc4_mechanisms
 
