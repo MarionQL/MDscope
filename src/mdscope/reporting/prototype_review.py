@@ -80,7 +80,18 @@ def publish_review(cfg, statistics, destination, systems, *, synthetic=False, re
                         if synthetic:
                             fig.text(.99, .006, "SYNTHETIC FIXTURE · SIMULATION RESULTS UNAVAILABLE",
                                      ha="right", fontsize=8)
-                        fig.savefig(staging / f"{name}.png", dpi=200)
+                        # Agg versions differ in truncating a floating-point canvas extent.
+                        # Round to the intended raster size, then nudge the inch conversion
+                        # upward by one ULP so truncation cannot drop a pixel.
+                        import numpy as np
+
+                        original_size = fig.get_size_inches().copy()
+                        pixels = np.rint(original_size * 200)
+                        try:
+                            fig.set_size_inches(np.nextafter(pixels / 200, np.inf))
+                            fig.savefig(staging / f"{name}.png", dpi=200)
+                        finally:
+                            fig.set_size_inches(original_size)
                         fig.savefig(staging / f"{name}.svg", metadata={"Date": None})
                     finally:
                         plt.close(fig)
