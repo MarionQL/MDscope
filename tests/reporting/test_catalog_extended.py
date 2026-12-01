@@ -321,7 +321,7 @@ def test_legacy_density_profiles_are_reconciled_without_false_retention():
         assert rows[identifier]["analysis"] == "density_1d"
         assert rows[identifier]["disposition"] == "consolidated"
         assert rows[identifier]["replacement_candidates"] == ["density_1d.profiles"]
-    assert rows[names[2]]["disposition"] == "catalog_pending"
+    assert rows[names[2]]["disposition"] == "consolidated"
     assert rows[names[3]]["disposition"] == "consolidated"
     assert rows[names[3]]["replacement_candidates"] == ["rmsd.temporal"]
 
@@ -457,7 +457,7 @@ def test_profile_replica_distribution_has_exact_legacy_mapping():
         assert records[source]["disposition"] == "consolidated"
         assert records[source]["replacement_candidates"] == [target]
     residual = legacy_dispositions(cfg, ["profiles:density_1d__membrane_relative__water:distribution"])
-    assert residual[0]["disposition"] == "catalog_pending"
+    assert residual[0]["disposition"] == "consolidated"
 
 
 def test_density_distribution_legacy_has_saved_replica_composition():
