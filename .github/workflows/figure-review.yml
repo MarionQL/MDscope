@@ -197,6 +197,7 @@ jobs:
           for test, artifact, name in (
               ("test_catalog_resolves_exact_*", "catalog", "density"),
               ("test_dssp_review_preserves_un*", "review", "dssp"),
+              ("test_dssp_replica_basic*", "dssp-replicas", "dssp-replica"),
               ("test_render_all_lipid_metric*", "review", "lipid"),
               ("test_scalar_catalog_renders_*", "scalar-review", "scalar"),
               ("test_sequence_catalog_keeps_*", "sequence-review", "sequence"),

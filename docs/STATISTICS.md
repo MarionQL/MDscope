@@ -523,3 +523,6 @@ Optional `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` `occupancy_
 
 
 `motif_environment.ramachandran` retains saved paired φ/ψ trajectories from decomposed `extensions/motif_environment/timeseries.parquet` with exact named group, replica, condition and frame identity, rather than projecting them onto independent scalar distributions. The points are descriptive, not independent frame-based inference, and original angles/times are exported exactly.
+
+
+`dssp.replica_distributions` consolidates saved H/E/C per-replica occupancy distributions across residues, admitting only saved positions with complete frame support when a current derived DSSP coverage product is available. Missing coverage is never reinterpreted as measured zero, and positions are not treated as independent inference samples.

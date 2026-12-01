@@ -9,6 +9,7 @@ import numpy as np
 
 from ..contracts.sequence_annotations import sequence_annotations
 from ..statistics.secondary_structure import METRICS
+from .prototype_data import STATES
 from . import prototype_data as data
 from . import prototype_draw as draw
 from . import prototype_review
@@ -115,3 +116,77 @@ def publish_diversity_review(cfg, statistics, destination, systems, *, synthetic
         {"systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
          "sequence_annotations": annotations}, manifest.state,
         code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))
+
+
+def dssp_replica_distribution_pages(rows, systems, labels, colors):
+    """Show residue-occupancy distributions independently by replicate and state."""
+    fig, axes = plt.subplots(3, 1, figsize=(11, 8.8), layout="constrained")
+    fig.get_layout_engine().set(rect=(0, .11, 1, .89))
+    for state, ax in zip(STATES, axes):
+        profile = f"dssp_{state}_occupancy"
+        data = rows.loc[rows.profile.eq(profile)]
+        ticks = []
+        for system, color, label in zip(systems, colors, labels):
+            for replica, values in data.loc[data.system.eq(system)].groupby("replicate", sort=True):
+                valid = values.display_value.dropna().to_numpy(float)
+                ticks.append((f"{label} / {replica}", valid, color))
+        for index, (label, values, color) in enumerate(ticks, 1):
+            if len(values) < 2:
+                ax.scatter(values, [index] * len(values), s=18, color=color)
+            else:
+                artist = ax.violinplot([values], positions=[index], vert=False,
+                                       showmedians=True, showextrema=False)
+                for body in artist["bodies"]:
+                    body.set_facecolor(color)
+                    body.set_alpha(.28)
+                artist["cmedians"].set_color(color)
+        ax.set(xlim=(-.025, 1.025), xlabel="Occupancy fraction across saved positions")
+        ax.set_yticks(range(1, len(ticks) + 1), [name for name, _, _ in ticks])
+        ax.set_ylim(.5, max(len(ticks) + .5, 1.5))
+        ax.set_title(state.title(), loc="left", fontweight="bold")
+        ax.grid(axis="x", alpha=.15)
+    fig.suptitle("Secondary structure · Independent replica occupancy distributions\n"
+                 "Spatial positions are correlated; descriptive, no new confidence interval",
+                 fontweight="bold")
+    yield "dssp.replica_distributions__page-1", fig
+
+
+def publish_dssp_replicas(cfg, statistics, destination, systems, *, synthetic=False):
+    systems, labels, colors, products, manifest = prototype_review.review_inputs(
+        cfg, statistics, systems, synthetic=synthetic, families=("profiles",))
+    rows = products.read("profiles/replicate_profiles.parquet")
+    required = {"system", "replicate", "profile", "position_label", "value"}
+    if not required <= set(rows):
+        raise ValueError("Saved DSSP replica occupancy identity incomplete")
+    rows = rows.loc[rows.system.isin(systems)
+                    & rows.profile.isin([f"dssp_{state}_occupancy" for state in STATES])].copy()
+    if rows.empty or rows.duplicated(
+            ["system", "replicate", "profile", "position_label"]).any():
+        raise ValueError("Missing or duplicate saved DSSP replica occupancy identity")
+    if (rows.value.dropna().lt(0).any() or rows.value.dropna().gt(1).any()):
+        raise ValueError("Saved DSSP occupancy fraction outside [0,1]")
+    coverage = products.read("figure_inputs/dssp/replica_diversity.parquet", optional=True)
+    if coverage.empty and not synthetic:
+        raise ValueError("Missing saved DSSP replica frame coverage")
+    rows["display_value"] = rows.value
+    if not coverage.empty:
+        key = ["system", "replicate", "residue"]
+        if not set(key + ["n_frames", "n_frames_observed"]) <= set(coverage):
+            raise ValueError("Saved DSSP replica coverage identity incomplete")
+        if coverage.duplicated(key).any():
+            raise ValueError("Duplicate saved DSSP replica frame coverage")
+        valid = coverage.assign(complete=(coverage.n_frames.gt(0)
+                                          & coverage.n_frames_observed.eq(coverage.n_frames)))
+        rows = rows.merge(valid[key + ["complete"]],
+                          left_on=["system", "replicate", "position_label"],
+                          right_on=key, how="left", validate="many_to_one")
+        if rows.complete.isna().any() and not synthetic:
+            raise ValueError("Saved DSSP replica position missing frame coverage")
+        rows["display_value"] = rows.value.where(rows.complete.eq(True))
+    return prototype_review.publish_pages(
+        destination, products, {"dssp_replica_values": rows},
+        [dssp_replica_distribution_pages(rows, systems, labels, colors)],
+        {"systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
+         "figure_id": "dssp.replica_distributions",
+         "uncertainty": "descriptive spatial occupancy; no new interval"},
+        manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))

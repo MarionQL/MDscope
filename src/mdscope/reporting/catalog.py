@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from ..core.persistence import atomic_json, publish_directory
 from .density_review import publish_density_review
-from .dssp_diversity_review import publish_diversity_review
+from .dssp_diversity_review import publish_diversity_review, publish_dssp_replicas
 from .prototype_review import publish_lipid_review, publish_reference
 from .scalar_review import publish_scalar_review
 from .sequence_review import publish_sequence_review
@@ -63,6 +63,7 @@ COMPOSITIONS = {
     "density_1d.profiles": publish_density_review,
     "dssp.state_profiles": partial(publish_reference, figure_id="dssp.state_profiles"),
     "dssp.diversity_regions": publish_diversity_review,
+    "dssp.replica_distributions": publish_dssp_replicas,
     "lipid_contacts.enrichment_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.enrichment_atlas"),
     "lipid_contacts.neighbor_count_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.neighbor_count_atlas"),
     **{identifier: partial(publish_scalar_review, figure_id=identifier) for identifier in (

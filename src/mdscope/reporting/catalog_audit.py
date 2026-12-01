@@ -93,6 +93,11 @@ def legacy_dispositions(cfg, identifiers):
             status, reason = "publication_pending", (
                 "Full statistical rows must migrate into canonical #323 family tables; "
                 "no existing table renderer is a permanent replacement.")
+        elif identifier.startswith("profiles:dssp_") and variant == "distribution":
+            targets = ["dssp.replica_distributions"]
+            status, reason = "consolidated", (
+                "Saved H/E/C per-replica occupancy values across residues are retained "
+                "as descriptive positional distributions; incomplete frame coverage is omitted.")
         elif identifier.startswith("time_series:") and variant == "autocorrelation":
             targets = ["quality_control.autocorrelation"]
             status, reason = "consolidated", (
