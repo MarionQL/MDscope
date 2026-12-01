@@ -1,5 +1,315 @@
 # Validation and migration
 
+## Check policy
+
+Run checks for changed behavior after a coherent milestone; do not repeat heavy checks for small edits.
+
+| Change | Local evidence | Before merge |
+|---|---|---|
+| Docs/comments | Links/examples; compile changed executable snippets | Automatic Python checks; no heavy dispatch |
+| Studio/planning/schema metadata | Studio/planner/config tests; check against actual producer | Python matrix; real data only if execution/preflight changes |
+| Kernels/selections/coordinates/streaming/recovery | Independent references and entry-point/restart tests | Python matrix + relevant local real-data check |
+| Statistics | Reference/family/dispatcher tests; missingness/replica checks | Python matrix; real data where the affected path requires it |
+| Figures/routing/layout/labels | Inspect production-renderer synthetic previews | Python matrix + dispatched figure review |
+| Packaging/dependencies/CLI | Installed import/CLI outside checkout | Matrix, wheel and sdist checks |
+| Performance/hot paths | Numerical parity, representative comparison | Relevant benchmark; record CPU, RSS and I/O |
+
+### Efficient iteration
+
+- Inspect the existing branch/PR and reuse valid prior checks before planning additional work. Keep an installed environment and cached pinned assets when available.
+- Batch related fixes and run the smallest relevant numerical, integration or recovery tests first. Use CI for the complete Python matrix; do not run a second complete local suite merely to duplicate hosted checks.
+- Push coherent changes, record exact revision, commands and outcomes, and leave pending hosted validation explicit. Diagnose subsequent CI failures from the failed assertions and their producer contracts; do not repeatedly rebuild an already validated milestone.
+- Review documentation in every PR. Regenerate the package diagram with `python scripts/architecture_map.py --write-docs` when dependencies change and verify with `--check-docs`. Keep human-maintained explanations for scientific assumptions, lifecycle guarantees and decisions, not mechanically derived inventories. See [Architecture](ARCHITECTURE.md#inspecting-the-code-graph).
+
+### Development commands
+
+```bash
+python -m pip install -e '.[test]'  # add sasa for native FreeSASA
+python -m pytest -q tests          # default excludes benchmark tests
+ruff check src tests scripts      # CI-blocking E9/F rules
+ruff check --select F,I,C90,SIM,RET,UP .
+vulture . --exclude ".venv,venv,.git,build,dist" --min-confidence 80
+git ls-files -z '*.sh' | xargs -0 shellcheck
+pytest -q -s -m benchmark tests/test_performance_benchmarks.py
+```
+
+- Review broader Ruff/Vulture findings within scope; remove confirmed dead code after checking callers and public contracts.
+- Intentional re-exports: `import name as name`.
+- Keep shell/checksum files LF (`.gitattributes`); Slurm rejects CRLF. On Windows, write with `newline="\n"`.
+
+### Automation
+
+Current configuration contracts are checked with `python scripts/check_config_contracts.py`: maintained YAML resolution, stable resolved hashes, and CLI/API plan agreement. Retired analysis interfaces are rejected rather than normalized against main. `--output DIR` exports the checked plans, defaults and accepted option schema; CI publishes them as `mdscope-config-reference`. These are generated from existing owners, not a second registry. The architecture artifact includes a static source index; the architecture diagram has an existing staleness test.
+
+- `MDscope checks`: Python 3.11–3.13, 3.11 minimum dependencies, packaging and `bash -n` for tracked shell scripts. Superseded runs cancel.
+- The 3.11 job runs blocking Ruff E9/F, plus review-only broader Ruff/Vulture diagnostics on PR-changed Python files; investigate candidates before deleting dynamic callers. It publishes `mdscope-coverage` (no minimum).
+- Workflows use `contents: read`; external actions are SHA-pinned and updated by Dependabot. Review release notes before merging bumps.
+- Figure review: Actions → MDscope figure review → Run workflow → PR branch. Review instructions: [Contributing](ARCHITECTURE.md#visual-review).
+- `MDscope real-data regression`: add PR label `real-data-test` (remove/reapply to rerun), or manually dispatch on a branch. Label events run the current PR code; ordinary pushes do not run this job. SHA-pinned actions, read-only permissions, two numerical threads, 35-minute limit and uploaded logs/results.
+- This job checks short-release SHA256 pins separately in `tests/data/short_release_data.sha256`, then exercises both TPRs, fused/independent SASA/DSSP, raw correlations, offline finalization and saved-data plotting. Full-resolution pins remain unchanged. Other scientific audits remain manual; no scheduled production computation.
+- PR path filters see the cumulative diff, so a later docs-only push cannot reliably suppress earlier code-related jobs.
+
+### Real GROMACS checks
+
+```bash
+python -m pip install -e '.[sasa]'  # Linux/WSL or ARC; no Windows FreeSASA wheel
+scripts/run_real_data_checks.sh smoke
+# Other checks: hbond solvation performance finalization box-sweep box-clearance all
+```
+
+- Full inputs belong in git-ignored `examples/data/`; outputs default to git-ignored `real_test_results/`. Overrides: `MDSCOPE_REAL_DATA`, `MDSCOPE_REAL_OUTPUT`.
+- The runner checks full inputs against `tests/data/real_test_data.sha256`.
+- [GitHub test-data assets](https://github.com/MarionQL/MDscope/releases/tag/v0.1.0) include restored short XTCs (41/40 frames, 50 ns spacing). They differ from the full-resolution checksum pins and cannot establish full performance/release validation. Do not replace the pins with short-input hashes.
+- For derived smoke iteration, `python scripts/stride_real_data.py --stride 5` writes `examples/data/stride5/`, `provenance.json` and `SHA256SUMS`. Use `MDSCOPE_REAL_DATA=examples/data/stride5`; only `smoke`/`hbond` are allowed. Short inputs do not replace full-data merge evidence.
+- Record commit, environment, command, result and input qualification in the PR. Full benchmark windows must fit the source trajectory.
+
+### Evidence reuse
+
+- Reuse passed evidence while relevant code, dependencies and inputs are unchanged.
+- After edits, rerun affected checks; broaden for failures, integration changes or unresolved risks. CI covers the Python matrix; targeted success alone does not warrant repeating the full local suite.
+- Docs/UI-only edits do not invalidate unchanged numerical evidence. Numerical or visual changes invalidate their affected evidence.
+- Report failed, skipped, unavailable and resource-blocked checks explicitly; none counts as a pass. Required checks remain merge obligations.
+- Before changing workflow filters, check required statuses. Never bypass a relevant failure with skip markers or weaker assertions.
+
+## Scientific audit
+
+Numerical oracles and short release tests exist; **six-production-replica convergence and biological conclusions remain unverified**. A passing numerical test is not evidence of physical mechanism.
+
+### Priority findings
+
+| Area | Established | Still unresolved |
+|---|---|---|
+| Lipid specificity | Matched local contact numerator/denominator corrected (PR #117); old unmatched metric retained separately | Six-replica effect and lipid-size/area/cutoff sensitivity |
+| Residence | Observed span, interval-imputed duration, frame occupancy, censoring separated | Microscopic lifetime between saved frames; irregular-time occupancy |
+| Solvation RDF | Correctly labeled **full-cell** reference; optional aqueous-slab reference | Solvent-excluded shell volume, real bulk plateau |
+| SASA | Isolated-atom FreeSASA crash corrected analytically; sphere/cap oracles | Radii, topology element assignment and whole-target PBC |
+| Shared states | Replica-balanced k-means; missing-feature/gap diagnostics | k/seed/feature stability, metastability, causality, nonrandom missingness |
+| Time statistics | Invalid/gapped/irregular traces retain descriptive means but not unsupported temporal CIs | Missingness bias, low independent-replica count |
+| Solvation memory | Event extraction streamed; survival risk-count computation batched | Other bridge/survival/SASA derivatives still materialize tables |
+| Leaflets and MSD | Fixed cohorts distinguished from dynamic leaflets; direct-sum/PBC/drift tests | Flip-flop, stride aliasing, long-lag fit and finite-size effects |
+| Membrane geometry | Planar/PBC reference tests and unsupported-box errors | Strongly curved/tilted cells, headgroup-height mismatch |
+| Local bilayer normals | Whole-box-shift PBC invariance on every real-data frame; hard-cutoff ties (a neighbour within 2.5e-4 Å, ~10× measured float32 shift error, of the 15 Å cutoff) reported separately (#250) | Per-lipid tilt is discontinuous at the cutoff: one neighbour crossing it moved a ~16-neighbour tilt by ~1° (carb test data, 250 ns). Ensemble means are robust; per-lipid tilts and their tails are cutoff-sensitive |
+| Lipid tail naming | Tail mappings checked against topology elements/bonds; per-species/tail coverage in `mdscope validate`; corrected default and optional `charmm36` preset use sn-1=C3x, sn-2=C2x (#272) | **Pre-#272 saved outputs retain reversed identities** (legacy `sn1`=C2x/sn-2, `sn2`=C3x/sn-1); rerun in fresh output directory. PSM/ceramide sphingosine and n_acyl tails are mapped separately by the opt-in charmm36 preset (#276), not pooled into sn chains |
+| H bonds and bridges | Bond-verified molecule IDs, geometry thresholds | Protonation/chemical assignments; proximity is not cooperativity |
+
+### Other model assumptions
+
+The [scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts) and [analysis guide](MEASUREMENTS.md#scientific-analyses)
+define estimators and reference models. Remaining model-specific risks include:
+
+- Density in oblique or undulating cells; fitting/mass/geometry dependence of structural metrics.
+- Force-field names, bonds and oxygen-site assumptions for glycans. Linear attachment-relative numbering does not generalize to branched chains; real non-SDC4 glycan chemistry remains unverified.
+- SDC4 motif, attachment and glycolipid identities are specific to the audited release topologies.
+- Historical outputs may predate numerical corrections. Follow the [migration and reuse policy](#migration-and-numerical-reuse); never replace missing corrected fields with zero.
+
+### Verification coverage
+
+CI uploads an `mdscope-coverage` report on the Python 3.11 job; line coverage is not a scientific-validity score.
+
+#### Hand-tested mutations
+
+Six **isolated code-copy** changes were caught by numerical assertions, not import failures. This is **not** a global mutation score.
+
+| Deliberate error | Test |
+|---|---|
+| Omit particle normalization in FFT MSD | `test_multi_origin_msd.py::test_fft_matches_independent_direct_sum` |
+| Omit minimum-image step | `test_core_geometry_contracts.py::test_minimum_image_matches_independent_mdanalysis_reference` |
+| All lipids assigned lower leaflet | `test_physical_validation.py::test_anchor_groups_vectorized_mapping` |
+| Reverse isolated/environment SASA subtraction | `test_scientific_reference_oracles.py::test_sasa_burial_subtraction_and_exact_reference_identity` |
+| Reverse paired bootstrap labels | `test_publication_references.py::test_nonconstant_paired_hierarchy_preserves_labels_and_draws` |
+| Replace unavailable enrichment with zero | `test_scientific_reference_oracles.py::test_composition_reference_two_species_and_missing_denominator` |
+
+Real FreeSASA sphere/cap geometry and fake-FreeSASA streaming parity verify **different** contracts.
+
+#### Highest-value remaining checks
+
+| Gap | Next check |
+|---|---|
+| Subprocess CLI code not covered in parent process | Trace spawned executions before inferring missing verification |
+| SDC4/HS chemistry and selection preflight | Both pinned TPRs passed expanded audit in [PR #308](https://github.com/MarionQL/MDscope/pull/308); repeat on rebuilt or production topologies |
+| Non-SDC4 glycan topologies | Audit a real N-/O-glycoprotein TPR/PSF (naming, linkage atoms, branches) |
+| Long-event and large interaction memory | Measure peak RSS, output size, wall time on real six-replica work |
+| Convergence/sensitivity | Inspect independent replicas, time windows, cutoff, RDF and diffusion behavior |
+| Completed-stage artifact failure | Existing restart tests inject missing/corrupt companions; extend to newly introduced products |
+| Irregular/missing time grids | Existing missingness oracles cover core contracts; extend to new estimators and test production support |
+| Scientific interpretation | Challenge physical assumptions with independent reference models |
+
+### Six-replica acceptance on ARC
+
+Use a **fresh output directory** for changed estimators. Do not replace historical results.
+
+```bash
+git pull origin main
+python -m pip install -e '.[test,sasa]'
+python - <<'PY'
+from pathlib import Path
+import yaml
+cfg = yaml.safe_load(Path("synd4_full_mechanisms.yaml").read_text())
+cfg["project"]["output"] = "results_scientific_validation_<date>"
+Path("synd4_scientific_validation.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+PY
+mdscope validate synd4_scientific_validation.yaml
+mkdir -p slurm-out/mdscope
+sbatch slurm/run_mdscope.sh synd4_scientific_validation.yaml
+# Submit slurm/finalize_mdscope.sh with an afterok dependency on the returned job ID.
+```
+
+Review across **all six** trajectories:
+1. Matched/legacy enrichment, anchor populations, cutoff/footprint sensitivity and per-replica agreement.
+2. Observed/imputed duration by censor state and physical stride; compare time-based gap limits.
+3. RDF aqueous references, hydration/SASA, K steric/null controls and shell stability.
+4. Shared-state missing fractions, seed/k/feature sensitivity and transitions.
+5. Diffusion lag windows, initial/dynamic leaflets, trajectory provenance.
+6. Full event-table/finalizer peak memory, runtime and interaction scaling.
+
+Do not pool frames as independent replicas. Historical issue closure does not replace unverified six-replica evidence.
+
+## Release validation
+
+### Portable numerical project
+
+From an installed checkout (`python -m pip install -e '.[test]'`):
+
+```bash
+export MDSCOPE_STATS_WORKERS=1
+python tests/validation_fixture.py create /tmp/mdscope-validation
+mdscope validate /tmp/mdscope-validation/validation.yaml
+mdscope run /tmp/mdscope-validation/validation.yaml
+python tests/validation_fixture.py verify /tmp/mdscope-validation
+```
+
+- The destination must be **new**; the generator refuses to overwrite inputs.
+- Keep generated PDB, DCD, YAML and `reference.json` together (YAML uses relative paths).
+- Verification uses **saved numerical outputs**, without reopening trajectories.
+- Eight synthetic frames; analyze **0,2,4,6**. The 45-atom model is not an equilibrated or chemically complete MD system.
+- Independent values: `tests/data/validation_reference.json` and [SDC4 fixtures](#sdc4-scientific-reference-fixtures).
+
+| Product | Expected independent result | Tolerance |
+|---|---|---|
+| Scalar time series | 0/2/4/6 ps, bilayer 32 Å, TM angle 0°, ectodomain 12 Å, HS 6 Å | 1e−5 |
+| Bilayer normals | Flat plane, 0°; all 18 anchors supported | 1e−6 |
+| Density | 9 anchors/occupied 5 Å bin, 9/50,000 Å⁻³, total 18 | 1e−12 |
+| Local enrichment | 7/9 lipid anchors/leaflet in 15 Å; one-species fold 1 | 1e−12 |
+| RDF pairs | 6 CA–water pairs/frame within 6 Å → 24 total | 1e−12 counts |
+| Chain A residue distances | 20,16,12,8,4,4,8,12,16,12,8,4 Å | 1e−5 Å |
+| Chain B distances | `sqrt(h²+(3+0.03×frame)²)` for A distances `h` | 1e−5 Å |
+
+Density centers: −32.5/+32.5 Å (uncentered box-midpoint reference). RDF bins **at exact edges** can differ by backend rounding; check total counts. DCD float32/time arithmetic motivates tolerances.
+
+The fixture covers fused structural/membrane/SDC4/solvation/distance observers and 100-draw statistics, **not** native FreeSASA/DSSP or between-replica uncertainty.
+
+### Release checklist
+
+- [ ] Record commit, Python/NumPy/MDAnalysis/FreeSASA versions, seed, worker allocation, commands, elapsed time, peak RSS, skips.
+- [ ] Run `pytest -q tests` and the portable oracle; keep independent mathematical/PBC/chemical/failure references.
+- [ ] Build wheel/sdist and install/test **outside checkout** for Python 3.11–3.13, plus the minimum-dependency job ([Architecture](ARCHITECTURE.md#architecture)).
+- [ ] Run native FreeSASA sphere/cap/periodic tests; document optional skips.
+- [ ] Check crash/restart parity, companion artifact identity, and non-destructive input failures.
+- [ ] Review coordinate provenance, units, topology identities, leaflet definitions, sampling/censoring and missing-vs-zero.
+- [ ] Run the local real-data checks (`scripts/run_real_data_checks.sh all` on the full `examples/data/` files), then separately all six production replicas and sensitivity/convergence.
+- [ ] Cite [`CITATION.cff`](../CITATION.cff) with actual version/commit and comply with the repository [MIT License](../LICENSE) (retain copyright and license notice).
+
+**Local investigation budget:** ~1 minute / 512 MiB for the tiny reference project with `MDSCOPE_STATS_WORKERS=1`. These are guidance, **not** timed CI assertions or production throughput predictions. Optional profiler: `pytest -q -s -m benchmark tests/test_performance_benchmarks.py`.
+
+Record resource-blocked checks as **unverified**, never passed. A short reference run cannot support manuscript-level claims.
+
+### Supported environments
+
+| Source of truth | Contents |
+|---|---|
+| `pyproject.toml` `[project].dependencies` | Tested **minimum** versions (floors). Upper bounds only for a demonstrated incompatibility. |
+| CI `python-checks (3.11, minimum dependencies)` | Installs every direct dependency at its floor (`uv --resolution lowest-direct`) and runs the suite. |
+| CI `mdscope-tested-env-*` artifacts | Exact `pip freeze` of each tested job: the lock solution for that commit. Commit no hand-maintained lock. |
+| `environment.yml` | Representative conda-forge environment with the same floors; not solver-tested in CI. |
+
+- Bootstrap/permutation draws use seeded `numpy.random.Generator`; pin NumPy and worker allocation (`MDSCOPE_STATS_WORKERS`) for reproducibility. Distribution streams can change across NumPy releases (NEP 19).
+- Save the tested-environment artifact with results. Exact small permutation enumeration is version-independent.
+
+### Software releases and artifact identity
+
+| Artifact | How obtained | Contains | Identifies code by |
+|---|---|---|---|
+| Repository checkout | `git clone`, `git checkout <tag or SHA>` | `src/mdscope`, `pyproject.toml`, `scripts/`, tests, docs, examples | commit SHA (`git rev-parse HEAD`) |
+| sdist (`mdscope-X.Y.Z.tar.gz`) | `python -m build` | `src/mdscope`, `tests/`, `pyproject.toml`, README, LICENSE; no `scripts/`, `docs/` or examples | version + tag commit + SHA-256 |
+| Wheel (`mdscope-X.Y.Z-py3-none-any.whl`) | `python -m build` / `pip install` | installed `mdscope` package and `.dist-info` only; no `pyproject.toml`, `scripts/` or tests by design | version + tag commit + SHA-256 |
+
+Test-data assets are not software releases. Input availability and full-versus-short qualification: [Check policy](#real-gromacs-checks).
+
+**Release procedure** (software releases use `vX.Y.Z` tags; never reuse data tags):
+
+1. On an up-to-date `main` commit whose CI passed, set `__version__` in `src/mdscope/__init__.py` (the single version source) and `version:` in `CITATION.cff`; `tests/test_package_contract.py` and CI fail if they disagree.
+2. Complete the checklist above; record skips as unverified.
+3. `git tag -a vX.Y.Z -m "MDscope X.Y.Z"` on that commit and push the tag.
+4. From a clean checkout of the tag: `python -m build`, then `sha256sum dist/*` (CI also writes both to the job summary).
+5. Create a GitHub release for `vX.Y.Z` with the wheel, sdist and checksums, and release notes naming the commit, supported Python versions and tested-environment artifact. Only cite `vX.Y.Z` or a commit SHA as MDscope software.
+
+## SDC4 scientific reference fixtures
+
+These are **synthetic geometry and restart tests**, not force-field simulations or convergence evidence.
+
+### Reference geometry
+
+`tests/test_sdc4_geometry_references.py`: **45 atoms**, cubic **100 Å** box; chain B precedes A in topology order and repeats some lipid/HS residue numbers.
+
+| Part | Coordinates / selection |
+|---|---|
+| Protein A/B | Ectodomain CA: z=36,32,28,24,20 Å; TM CA: z=12,8,4,0,−4,−8,−12 Å |
+| TM sequence | GGIVGAA; x_A=0, x_B=3 Å (contact) or 8 Å (separated) |
+| Lipid anchors | Nine POPC P atoms per leaflet; x,y ∈ {−10,0,10} Å; z=±16 Å |
+| HS_A | z=26,30 Å; protein attachment at z=24 Å |
+| Water | One oxygen at z=29 Å |
+
+#### Independent expectations
+
+| Observable | Reference | Boundary |
+|---|---|---|
+| TM crossing | 0° | Collapsed/tied PCA axes → unavailable |
+| TM residue contact pairs ≤5 Å | 19 close; 0 separated | Cutoff equality included |
+| GGIVG–GGIVG | 13 close; 0 separated | Missing optional motif → NaN, **not** 0 |
+| GGIVG to complete opposite TM | 14 close; 0 separated | Multiple motif matches → error |
+| Ectodomain height / tilt | 12 Å / 0° | Fewer than 4 CA sites → error |
+| Local thickness / flat curvature | 32 Å / 0 Å⁻¹ | Sparse/degenerate surface → NaN |
+| Quadratic curvature | 0.03 Å⁻¹ | Small-slope proxy |
+| HS extension / two-site Rg | 6 Å / 2 Å | Collapsed chain: zero extension, unavailable orientation |
+| Baseline HS/attachment lipid contacts | 0 | Lowered variant: 2 HS atom pairs, 1 attachment pair |
+| Four-residue NxIP SASA | 10 nm² (=1+2+3+4) | Missing/nonfinite site → unavailable |
+
+- Tilted A ectodomain: **45°**, same height. Tilted B TM axis: **60°** crossing and **−1** handedness under defined reference axes.
+- Shift HS/attachment down 10 Å: one contacting lipid, membrane-contact state 1; extension remains 6 Å.
+- Lattice wrapping, translation and 90° rotation about z preserve applicable scalars. Tilting a membrane relative to the *fixed z reference* does **not**.
+- Validate both direct observer rows and saved Parquet outputs. Unsupported SDC4 triclinic local geometry must fail explicitly.
+
+### Restart and finalization
+
+`tests/test_mixed_observer_restart.py`: eight synthetic PDB/DCD frames sampled at stride 2, comparing clean chunk-size-3 execution against interrupted chunk-size-1/2 runs.
+
+| Injected failure | Must preserve |
+|---|---|
+| During a frame | Committed data; replay uncommitted work |
+| After writing a part | Detect/prune only uncommitted parts |
+| Before checkpoint replacement | Consistent checkpoint/part boundary |
+| Missing/corrupt committed part; copied checkpoint | Fail without overwriting existing outputs |
+| Offline finalize after input deletion | Never reopen trajectory; retain replica identity and tables |
+| Unequal replica lengths / absent species | Equal replica weighting, missing values not zero |
+
+Tests compare RMSD/RMSF/Rg, density, normals, lipid contacts, SDC4, solvation and multiple named profile runs. Final Parquet agreement uses rtol/atol 1e−9; map/matrix arrays are exact. Solvation `shell_stability.parquet` is *chunk-dependent* and not expected to match under changed chunk boundaries.
+
+#### Checkpoint contract
+
+- `cache/stream_checkpoint.npz` records inventory version, (system, replica) ID, sorted relative file paths, size and mtime-ns fingerprints.
+- Verify before pruning or constructing restart observers. Remove only owned uncommitted chunks; never unrelated data.
+- Incomplete legacy checkpoints lack proof of committed specialized outputs: start fresh. **Completed** legacy results can still be finalized offline.
+- These fingerprints are metadata, **not** content hashes; matching size+mtime does not certify bytes.
+
+### Analytical references
+
+- Real FreeSASA heterogeneous spheres/caps: for R=3.1 Å, d=4 Å and r=element radius + 1.4 Å, `h = R − (d²+R²−r²)/(2d)`; exposed area `(4πR²−2πRh)/100` nm². Tolerance **0.006 nm²** at 20,000 surface points.
+- `test_publication_references.py`: exactly **16** two-stage temporal/replica outcomes, scripted paired-label permutations, BH/permutation and numerical RNG references; unpinned cross-version RNG bitstreams are not promised.
+- Exact two-sided independent 3+3 permutation: smallest p-value **0.10**.
+- Additional independent chemistry, lipid PBC/area and residence oracles: `test_scientific_reference_oracles.py`, `test_lipid_contact_matrices.py`.
+
+**Production gate still open:** all six ARC trajectories need chain/motif identities, chemical selections, matched windows, cutoffs, convergence and replicate agreement checked. [Release checklist](#release-validation).
+
 ### Practical validation and performance
 
 1. Validate **both topologies** first: actual atom names, six HS attachments, intact lipid fragments, one anchor/molecule, target overlaps, water/ion identities and frame timing.
