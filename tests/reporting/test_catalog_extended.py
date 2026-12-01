@@ -578,6 +578,7 @@ def test_overview_source_basic(extended, tmp_path):
     from mdscope.reporting.prototype_data import D, LOW, HIGH
 
     root, cfg, systems = extended
+    cfg["analyses"]["lipid_contacts"] = {"enabled": True}
     rep_path = root / "time_series/replicate_statistics.parquet"
     reps = pd.read_parquet(rep_path)
     records = []
