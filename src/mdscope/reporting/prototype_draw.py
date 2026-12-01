@@ -57,6 +57,34 @@ def _ci_key(codes):
         f"{code} = {level * 100:g}% · {method}" for (level, method), code in codes.items())
 
 
+def draw_profile_intervals(ax, x, rows, *, codes, color=GREY, alpha=.27):
+    """Draw saved interval bands without joining incompatible definitions or gaps."""
+    if len(codes) <= 1:
+        ax.fill_between(x, rows.low.to_numpy(float), rows.high.to_numpy(float),
+                        color=color, alpha=alpha)
+    else:
+        for position, row in zip(x, rows.itertuples()):
+            if not np.isfinite(row.low) or not np.isfinite(row.high):
+                continue
+            ax.vlines(position, row.low, row.high, color=color, lw=.8)
+            ax.annotate(_ci_code(row, codes), (position, row.high), fontsize=8,
+                        xytext=(0, 2), textcoords="offset points", ha="center")
+
+
+def draw_profile_evidence(ax, x, rows, colors, *, directional=True):
+    """Distinguish saved pointwise support, absent uncertainty and adjusted tests."""
+    statuses = [("no_ci", "white", "o")]
+    if directional:
+        statuses += [("negative", colors[0], "v"), ("positive", colors[1], "^")]
+    for status, color, mark in statuses:
+        hit = rows.evidence_status.eq(status)
+        ax.scatter(x[hit], rows.effect[hit], s=17, color=color, marker=mark,
+                   edgecolors="black" if status == "no_ci" else color, lw=.6, zorder=3)
+    hit = rows.adjusted.eq(True) & rows.effect.notna()
+    ax.scatter(x[hit], rows.effect[hit], s=42, marker="D", facecolors="none",
+               edgecolors="black", lw=.8, zorder=4)
+
+
 def _marker(label, color="black", marker="o", open_marker=False):
     return Line2D([], [], marker=marker, color=color, ls="none", label=label,
                   markerfacecolor="white" if open_marker else color)
@@ -170,25 +198,9 @@ def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annot
                     left.plot(grid, curve.display_mean.reindex(grid), color=color, lw=2.2)
                 left.set(ylim=(-.03, 1.03), ylabel="Occupancy")
                 right.axhline(0, color=GREY, lw=.8, ls="--")
-                if len(codes) <= 1:
-                    right.fill_between(grid, q.low, q.high, color=GREY, alpha=.27)
-                else:
-                    # Identify individual bounds rather than interpolating a band
-                    # across incompatible uncertainty definitions.
-                    for row in q.loc[q.low.notna()].itertuples():
-                        code = _ci_code(row, codes)
-                        right.vlines(row.Index, row.low, row.high, color=GREY, lw=.8)
-                        right.annotate(code, (row.Index, row.high), fontsize=8,
-                                       xytext=(0, 2), textcoords="offset points", ha="center")
+                draw_profile_intervals(right, grid, q, codes=codes)
                 right.plot(grid, q.effect, color="#657982", lw=.8)
-                for status, color, mark in [("negative", colors[0], "v"), ("positive", colors[1], "^"),
-                                            ("no_ci", "white", "o")]:
-                    hit = q.evidence_status.eq(status)
-                    right.scatter(grid[hit], q.effect[hit], s=17, color=color, marker=mark,
-                                  edgecolors="black" if status == "no_ci" else color, lw=.6, zorder=3)
-                hit = q.adjusted.eq(True) & q.effect.notna()
-                right.scatter(grid[hit], q.effect[hit], s=42, marker="D", facecolors="none",
-                              edgecolors="black", lw=.8, zorder=4)
+                draw_profile_evidence(right, grid, q, colors)
                 for row in regions.loc[regions.chain.eq(chain) & regions.profile.eq(profile)
                                        & regions.start.le(end) & regions.end.ge(start)].itertuples():
                     right.axvspan(max(start, row.start) - .5, min(end, row.end) + .5,

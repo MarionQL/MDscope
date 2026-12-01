@@ -116,6 +116,24 @@ class SavedProducts:
         return table.assign(source_path=path, source_row=np.arange(len(table)))
 
 
+def absolute_profile_intervals(rows):
+    """Prepare display bounds for supported condition estimates without altering source values."""
+    table = rows.copy()
+    table["low"] = table["mean_ci_low"]
+    table["high"] = table["mean_ci_high"]
+    valid = (np.isfinite(table["mean"]) & np.isfinite(table.low) & np.isfinite(table.high)
+             & table.ci_level.between(0, 1, inclusive="neither"))
+    if table.low.gt(table.high).any():
+        raise ValueError("Reversed saved absolute CI bounds")
+    if "incomplete_replica_support" in table:
+        valid &= ~table.incomplete_replica_support.eq(True)
+    if "ci_status" in table:
+        valid &= table.ci_status.isna()
+    table[["low", "high"]] = table[["low", "high"]].where(valid, axis=0)
+    table["evidence_status"] = np.where(valid, "includes_zero", "no_ci")
+    return table
+
+
 def contrast(rows, systems, keys, prefix=""):
     """Select one comparison and orient only the display fields and bounds."""
     first, second = systems

@@ -84,8 +84,11 @@ def density_pages(means, comparisons, grid, systems, labels, colors, cfg):
                     x[slots] = positions
                 else:
                     x = positions
+                absolute_rows = data.absolute_profile_intervals(window)
+                absolute_codes = draw._ci_codes(absolute_rows)
                 for system, color in zip(systems, colors):
-                    curve = window.loc[window.system.eq(system)].set_index("position").reindex(x)
+                    curve = absolute_rows.loc[absolute_rows.system.eq(system)].set_index("position").reindex(x)
+                    draw.draw_profile_intervals(absolute, x, curve, codes=absolute_codes, color=color, alpha=.18)
                     absolute.plot(x, curve["mean"], color=color, lw=1.6)
                     incomplete = curve.incomplete_replica_support.eq(True)
                     absolute.scatter(x[incomplete], curve.loc[incomplete, "mean"], color=color,
@@ -98,24 +101,16 @@ def density_pages(means, comparisons, grid, systems, labels, colors, cfg):
                     values = interval_rows.set_index("position").reindex(x)
                     difference.plot(x, values.effect, color="black", lw=1)
                     codes = draw._ci_codes(interval_rows)
-                    for level_method, code in codes.items():
-                        level, method = level_method
-                        methods = values.get("ci_method", pd.Series(index=values.index, dtype=object))
-                        mask = values.ci_level.eq(level) & methods.fillna("method not saved").eq(method)
-                        style = {"hatch": "/" * min(int(code), 4)} if len(codes) > 1 else {}
-                        difference.fill_between(x, values.low.where(mask), values.high.where(mask),
-                                                color=draw.GREY, alpha=.35, **style)
-                    missing = values.evidence_status.eq("no_ci")
-                    difference.scatter(x[missing], values.effect[missing], facecolors="white",
-                                       edgecolors="black", s=18, lw=.6, zorder=3)
-                    adjusted = values.adjusted.eq(True)
-                    difference.scatter(x[adjusted], values.effect[adjusted], facecolors="none",
-                                       edgecolors="black", s=24, marker="D", lw=.7, zorder=4)
+                    draw.draw_profile_intervals(difference, x, values, codes=codes)
+                    draw.draw_profile_evidence(difference, x, values, colors, directional=False)
                     if codes:
                         difference.set_title(draw._ci_key(codes) if len(codes) > 1
                                              else draw._ci_label(interval_rows), loc="right", fontsize=10)
                 difference.axhline(0, ls="--", color=draw.GREY, lw=.8)
                 absolute.set_title(str(label), loc="left", fontweight="bold")
+                if absolute_codes:
+                    absolute.set_title(draw._ci_key(absolute_codes) if len(absolute_codes) > 1
+                                       else draw._ci_label(absolute_rows), loc="right", fontsize=10)
                 for ax, unit in ((absolute, row.units), (difference, f"Δ {row.units}")):
                     ax.set_ylabel(unit)
                     ax.set_xlabel(f"{row.axis} relative to membrane center (Å)" if row.relative else f"{row.axis} (Å)")

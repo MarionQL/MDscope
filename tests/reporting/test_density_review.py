@@ -27,13 +27,13 @@ def density_project(tmp_path):
             if index == 77:
                 continue
             value = (4 + target_index) * np.exp(-((position - target_index * 3) / (5 + target_index)) ** 2)
-            comparison = .15 * np.sin(position / 6)
+            comparison = value * .1
             key = dict(profile=f"density_1d__lab_frame__{target}", position=position, position_label=str(position))
             for system, mean in (("film", value), ("solution", value * 1.1)):
                 means.append(dict(**key, system=system, mean=mean, median=mean,
                                   n_replicates=3, n_replicates_observed=2 if index == 79 else 3,
                                   n_replicates_temporal_valid=2 if index == 79 else 3,
-                                  mean_ci_low=np.nan, mean_ci_high=np.nan, bootstrap_draws=100, ci_level=.95))
+                                  mean_ci_low=mean * .9, mean_ci_high=mean * 1.1, bootstrap_draws=100, ci_level=.95))
             comparisons.append({**key, "system_1": "film", "system_2": "solution",
                                 D: comparison, LOW: np.nan if index == 79 else comparison - .05,
                                 HIGH: np.nan if index == 79 else comparison + .07,
@@ -71,3 +71,19 @@ def test_density_grid_mismatch_is_rejected(density_project):
     atomic_parquet(path, rows)
     with pytest.raises(ValueError, match="Inconsistent saved density coordinates"):
         prepare_density(cfg, SavedProducts(statistics, synthetic=True), ("film", "solution"))
+
+
+
+def test_absolute_profile_bounds_and_missing_support(density_project):
+    from mdscope.reporting.prototype_data import absolute_profile_intervals
+
+    cfg, statistics = density_project
+    means, comparisons, _ = prepare_density(cfg, SavedProducts(statistics, synthetic=True), ("film", "solution"))
+    means["incomplete_replica_support"] = means.n_replicates_observed.lt(3)
+    prepared = absolute_profile_intervals(means)
+    assert prepared.loc[means.incomplete_replica_support, "low"].isna().all()
+    assert prepared.loc[~means.incomplete_replica_support, "low"].notna().all()
+    paired = means.pivot(index=["profile", "position_label"], columns="system", values="mean")
+    expected = paired.solution - paired.film
+    actual = comparisons.set_index(["profile", "position_label"]).effect
+    np.testing.assert_allclose(actual.sort_index(), expected.sort_index())
