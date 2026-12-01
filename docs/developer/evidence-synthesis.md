@@ -129,3 +129,5 @@ not require inference or trajectories. Duplicate time-series lipid-pair statisti
 products are superseded by the dedicated molecule-based family. No numerical
 trajectory estimator is changed by this milestone. These checks do not establish
 production convergence or validate full-replica SDC4 conclusions.
+
+Observable units are resolved through the shared producer registry, including atom-pair, residue, molecular and occupancy populations. `units_verified` distinguishes explicit units from unresolved producer metadata. Cross-project integration rejects unresolved observable units; it never treats two unknown unit labels as compatible.

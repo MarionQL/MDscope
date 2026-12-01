@@ -86,6 +86,8 @@ def integrate_projects(projects, output, cfg=None):
         context = current
         frame, inventory, _ = normalize_products(source, cfg)
         if not frame.empty:
+            if not frame.units_verified.all():
+                raise ValueError('Saved-project integration requires verified observable units')
             if (frame.analysis.eq('shared_states').any() and
                     ('shared_model_identity' not in frame or frame.loc[frame.analysis.eq('shared_states'),'shared_model_identity'].isna().any())):
                 raise ValueError('Shared-state integration requires a verified fitted-model identity')

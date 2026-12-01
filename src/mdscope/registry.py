@@ -435,7 +435,7 @@ def statistical_variable_owner(cfg, family, identity):
     from .contracts.statistics import (
         DYNAMIC_VARIABLE_OWNERS,
         GROUP_VARIABLE_UNITS,
-        INTERACTION_METRICS,
+        INTERACTION_METRICS, saved_metric_unit,
     )
     config = merge(DEFAULTS, cfg)
     variable = str(identity.get('profile' if family == 'profiles' else 'metric', ''))
@@ -451,7 +451,7 @@ def statistical_variable_owner(cfg, family, identity):
     from .contracts.outputs import MECHANISM_METRIC_OWNERS
     for owner_family, prefix, owner, unit in MECHANISM_METRIC_OWNERS:
         if family == owner_family and variable.startswith(prefix):
-            return owner, unit
+            return owner, saved_metric_unit(variable, unit)
     descriptors = (configured_profile_variables(config, include_optional=True)
                    if family == 'profiles' else scalar_contracts(config, include_figures=False))
     key = 'profile' if family == 'profiles' else 'metric'
@@ -467,7 +467,7 @@ def statistical_variable_owner(cfg, family, identity):
             return analysis, GROUP_VARIABLE_UNITS.get(variable, 'unspecified')
     for owner_family, prefix, analysis, unit in DYNAMIC_VARIABLE_OWNERS:
         if family == owner_family and variable.startswith(prefix):
-            return analysis, unit
+            return analysis, saved_metric_unit(variable, unit)
     return 'unmapped', 'unspecified'
 
 

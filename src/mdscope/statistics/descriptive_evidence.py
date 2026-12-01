@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from .evidence import canonical, file_digest
+from ..contracts.statistics import saved_metric_unit, verified_unit
 
 _SOURCES = (
     ('ceramide_scaffold/condition_comparisons.parquet', 'molecular_contacts',
@@ -55,6 +56,7 @@ def descriptive_rows(dest, manifest, cfg):
                       else (item.get('n_replicates_1'),item.get('n_replicates_2')))
             observable = canonical(identity)
             key = canonical([relative,observable,left,right])
+            units = saved_metric_unit(str(identity.get('endpoint',identity.get('metric',''))),unit)
             rows.append(dict(evidence_id=sha256(key.encode()).hexdigest(), family=owner,
                 analysis=owner, scientific_family='molecular_cohort' if owner=='molecular_contacts' else 'shared_state',
                 measurement_definition=canonical(manifest.get('measurement_definitions',{}).get(owner,
@@ -63,7 +65,7 @@ def descriptive_rows(dest, manifest, cfg):
                 metric=identity.get('metric',identity.get('endpoint','state_population')),
                 observable=observable,estimator='saved_descriptive',record_type='descriptive',
                 system=None,replicate=None,system_1=left,system_2=right,
-                units=unit,estimate=item.get(value,np.nan),ci_low=np.nan,ci_high=np.nan,
+                units=units,units_verified=verified_unit(units),estimate=item.get(value,np.nan),ci_low=np.nan,ci_high=np.nan,
                 ci_level=np.nan,ci_method=None,ci_status='no_joint_inference',reference_value=np.nan,
                 p_value=np.nan,q_value=np.nan,multiple_testing='none',support_status=item.get('status','descriptive'),
                 n_replicates_min=min((v if v is not None else 0) for v in counts),

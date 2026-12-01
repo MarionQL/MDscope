@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from ..contracts.evidence import CATEGORIES, synthesis_settings, interval_result
-from ..contracts.statistics import CONTRAST_SOURCES
+from ..contracts.statistics import CONTRAST_SOURCES, verified_unit
 from ..core.persistence import atomic_json, atomic_parquet, publish_directory
 from ..core.provenance import file_digest as file_digest
 from ..registry import statistical_variable_owner
@@ -186,7 +186,7 @@ def normalize_products(statistics_dir, cfg=None):
                                     {'analysis':cfg.get('analyses',{}).get(analysis,{}),'selections':cfg.get('selections',{})})),
                                   metric=metric, observable=observable, estimator=estimator, record_type=kind,
                                   system=item.get('system'), replicate=item.get('replicate'),
-                                  system_1=item.get('system_1'), system_2=item.get('system_2'), units=units,
+                                  system_1=item.get('system_1'), system_2=item.get('system_2'), units=units, units_verified=verified_unit(units),
                                   estimate=value, ci_low=_number(item, *low_names), ci_high=_number(item, *high_names),
                                   ci_level=_number(item, 'ci_level'), ci_method=item.get('ci_method'),
                                   ci_status=item.get('ci_status'), reference_value=0. if kind == 'contrast' else np.nan,

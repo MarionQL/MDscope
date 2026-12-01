@@ -280,3 +280,37 @@ def test_shared_state_model_identity_prevents_cross_model_integration(tmp_path):
             scaler_median=[0.],scaler_sd=[1.],centroids_standardized=[[index],[1.]])))
         sources.append(dest)
     with pytest.raises(ValueError,match='Conflicting'):integrate_projects(sources,tmp_path/'combined')
+
+
+@pytest.mark.parametrize('metric,unit',[
+    ('sdc4_hs_chain_lipid_contact_atom_pairs','atom pairs'),
+    ('sdc4_hs_chain_lipid_contact_residue_count','residues'),
+    ('sdc4_hs_chain_lipid_contact_molecules','lipid molecules'),
+    ('sdc4_hs_chain_lipid_contact_lipids','lipid residues'),
+    ('sdc4_hs_chain_membrane_contact_state','fraction'),
+    ('sdc4_order_POPC_upper_near_minus_SCH_available_fraction','fraction'),
+    ('sdc4_order_POPC_upper_near_minus_SCH','-S_CH'),
+    ('sdc4_tm_crossing_angle_deg','degrees'),
+    ('sdc4_local_A_curvature_Ainv','1/angstrom'),
+    ('sdc4_motif_patch_glycan_contacts','atom pairs'),
+])
+def test_producer_units_distinguish_physical_populations(metric,unit):
+    from mdscope.registry import statistical_variable_owner
+    from mdscope.contracts.statistics import verified_unit
+    actual=statistical_variable_owner({},'time_series',{'metric':metric})[1]
+    assert actual==unit and verified_unit(actual)
+
+
+def test_integration_rejects_unknown_observable_units(tmp_path):
+    from mdscope.statistics.projects import integrate_projects
+    sources=[]
+    for name in ('a','b'):
+        source=saved(tmp_path/name);attest(source)
+        for path in (source/'profiles').glob('*.parquet'):
+            frame=pd.read_parquet(path);frame['profile']='unknown_observable';frame.to_parquet(path)
+        # Distinct old profiles would now have duplicate identities; keep a
+        # single original metric while testing the unit boundary independently.
+        for path in (source/'profiles').glob('*.parquet'):
+            frame=pd.read_parquet(path);frame=frame.drop_duplicates([c for c in ('system','replicate','system_1','system_2','profile','position_label') if c in frame]);frame.to_parquet(path)
+        sources.append(source)
+    with pytest.raises(ValueError,match='units'):integrate_projects(sources,tmp_path/'out')
