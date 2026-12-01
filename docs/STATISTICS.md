@@ -532,3 +532,6 @@ Optional `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` `occupancy_
 
 
 `motif_environment.height_occlusion_joint` pairs already-saved helix-geometry ectodomain heights and motif steric-occlusion fractions only at identical replica/time keys, with chain identity parsed from saved metric names rather than fixed chain numbering. It preserves raw joint points and rejects duplicate or nonmonotonic frame identity without recomputing correlations.
+
+
+`solvation.count_traces` replaces the previous `solvation:water_and_ions` trace with saved exact replica/time/solvent/site-count rows. It is distinct from shell RDF, hydration coordination and contact survival estimands; missing values are gaps and measured zeros are retained.

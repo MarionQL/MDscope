@@ -84,6 +84,8 @@ def legacy_dispositions(cfg, identifiers):
             direct = ("molecular_contacts.region_summary",)
         elif identifier == "diffusion:diffusion_coefficients":
             direct = ("membrane.single_origin_diffusion",)
+        elif identifier == "solvation:water_and_ions":
+            direct = ("solvation.count_traces",)
         elif identifier == "solvation:contact_survival":
             direct = ("solvation.residence_survival",)
         elif identifier == "shared_states:state_populations":

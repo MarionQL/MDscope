@@ -14,7 +14,7 @@ from .interaction_review import publish_interaction_review
 from .saved_curves import publish_rdf_review
 from .temporal_review import publish_temporal_review
 from .spatial_review import publish_spatial_review
-from .survival_review import publish_survival_review
+from .survival_review import publish_survival_review, publish_solvation_traces
 from .hbond_review import publish_hbond_review
 from .independent_review import publish_independent_review
 from .single_origin_review import publish_single_origin_review
@@ -56,6 +56,7 @@ COMPOSITIONS = {
     "shared_states.sampling": partial(publish_state_review, figure_id="shared_states.sampling"),
     "molecular_distributions.spatial_atlas": publish_spatial_review,
     "solvation.residence_survival": publish_survival_review,
+    "solvation.count_traces": publish_solvation_traces,
     **{identifier: partial(publish_hbond_review, figure_id=identifier)
        for identifier in ("hydrogen_bonds.connectivity", "hydrogen_bonds.participation")},
     "solvation.rdf_profiles": publish_rdf_review,

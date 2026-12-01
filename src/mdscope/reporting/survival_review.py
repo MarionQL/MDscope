@@ -1,6 +1,8 @@
 """Censoring-aware saved contact survival curves."""
 
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+import numpy as np
 import pandas as pd
 
 from . import prototype_data as data
@@ -57,3 +59,66 @@ def publish_survival_review(cfg, statistics, destination, systems, *, synthetic=
         [survival_pages(rows, systems, labels, colors)], {
             "systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
         }, manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))
+
+
+def solvation_count_pages(rows, systems, labels, colors):
+    """Plot observed solvent counts with independent replica/time identity."""
+    labels_by_target = ["solvent", "target_class", "site_class"]
+    groups = list(rows.groupby(labels_by_target, sort=True, dropna=False))
+    for offset in range(0, len(groups), 4):
+        chosen = groups[offset:offset + 4]
+        fig, axes = plt.subplots(len(chosen), 1,
+                                 figsize=(11, 2.45 * len(chosen) + 1.2),
+                                 layout="constrained", squeeze=False)
+        fig.get_layout_engine().set(rect=(0, .12, 1, .88))
+        for ax, (identity, cohort) in zip(axes.flat, chosen):
+            for system, color in zip(systems, colors):
+                for replica, curve in cohort.loc[cohort.system.eq(system)].groupby(
+                        "replicate", sort=True):
+                    curve = curve.sort_values("time_ps")
+                    ax.plot(curve.time_ps / 1000., curve.mean_n_solvent, color=color,
+                            alpha=.65, lw=1.)
+            ax.set_title(" · ".join(map(str, identity)), fontweight="bold", loc="left")
+            ax.set(xlabel="Simulation time (ns)", ylabel="Mean solvent count",
+                   ylim=(0, None))
+            ax.grid(axis="y", alpha=.17)
+        fig.suptitle("Solvation · Water and ion count time series\n"
+                     "Saved independent replica traces · descriptive, no frame-level CI",
+                     fontweight="bold")
+        fig.legend(handles=[Line2D([], [], color=color, label=label)
+                            for color, label in zip(colors, labels)],
+                   frameon=False, ncol=len(systems), loc="lower center",
+                   bbox_to_anchor=(.5, .02))
+        yield f"solvation.count_traces__page-{offset // 4 + 1}", fig
+
+
+def publish_solvation_traces(cfg, statistics, destination, systems, *, synthetic=False):
+    systems, labels, colors, products, manifest = prototype_review.review_inputs(
+        cfg, statistics, systems, synthetic=synthetic, families=())
+    tables = []
+    for system, replicate, folder in replica_paths(products, manifest, systems):
+        source = folder / "extensions/solvation/species_timeseries.parquet"
+        if not replica_source(products, source):
+            continue
+        table = read_replica(products, source)
+        required = {"time_ps", "solvent", "target_class", "site_class", "mean_n_solvent"}
+        if not required <= set(table):
+            raise ValueError("Saved solvent-count trace identity incomplete")
+        table = table.copy().assign(system=system, replicate=replicate)
+        if table.duplicated(["time_ps", "solvent", "target_class", "site_class"]).any():
+            raise ValueError("Duplicate saved solvent-count frame identity")
+        if (not np.isfinite(table.time_ps).all()
+                or table.mean_n_solvent.dropna().lt(0).any()
+                or np.isinf(table.mean_n_solvent.to_numpy(float)).any()):
+            raise ValueError("Invalid saved solvent-count physical value")
+        tables.append(table)
+    if not tables:
+        raise ValueError("No saved solvent-count time series")
+    rows = pd.concat(tables, ignore_index=True)
+    return prototype_review.publish_pages(destination, products,
+        {"solvation_replica_count_traces": rows},
+        [solvation_count_pages(rows, systems, labels, colors)], {
+            "systems": systems, "labels": labels, "colors": colors,
+            "synthetic": synthetic, "figure_id": "solvation.count_traces",
+            "uncertainty": "descriptive time series; no inferred frame independence",
+        }, manifest.state, code=(__file__, draw.__file__, prototype_review.__file__))

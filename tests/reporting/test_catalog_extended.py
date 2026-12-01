@@ -545,3 +545,29 @@ def test_region_summary_basic(extended, tmp_path):
                     "lipid_region_moiety_contact_fraction"):
         row, = legacy_dispositions(cfg, [f"sdc4:film:{variant}"])
         assert row["replacement_candidates"] == ids
+
+
+def test_solvation_trace_basic(extended, tmp_path):
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    root, cfg, systems = extended
+    for system in systems:
+        for replicate in ("r1", "r2"):
+            source = root.parents[1] / system / replicate / "extensions/solvation/species_timeseries.parquet"
+            atomic_parquet(source, pd.DataFrame({
+                "time_ps": [0., 100., 290., 700.],
+                "solvent": ["water"] * 4,
+                "target_class": ["protein"] * 4,
+                "site_class": ["polar"] * 4,
+                "mean_n_solvent": [0., 2., 4., 1.],
+            }))
+    identifier = "solvation.count_traces"
+    out = publish_catalog(cfg, root, tmp_path / "solvation-traces", systems,
+                          [identifier], synthetic=True)
+    folder = out / "solvation" / identifier
+    assert len(list(folder.glob("*.png"))) == 1
+    rows = pd.read_csv(folder / "solvation_replica_count_traces.csv")
+    assert set(rows.time_ps) == {0., 100., 290., 700.}
+    assert rows.mean_n_solvent.eq(0).any()
+    old, = legacy_dispositions(cfg, ["solvation:water_and_ions"])
+    assert old["replacement_candidates"] == [identifier]
