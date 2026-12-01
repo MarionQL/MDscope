@@ -276,7 +276,7 @@ def test_namespace_unit_notes_do_not_mix_incompatible_effects(tmp_path, monkeypa
         return original(ax, rows, unit=unit)
     monkeypatch.setattr(overview, 'draw_effect_intervals', inspect)
     overview.plot_overviews(cfg, tmp_path, {})
-    assert sorted(captured) == [(1, '1/Å'), (1, 'degrees'), (1, 'Å')]
+    assert sorted(captured) == [(1, '1/angstrom'), (1, 'angstrom'), (1, 'degrees')]
     assert len(list((tmp_path/'project_summary/figures').rglob('*.png'))) == 3
 
 

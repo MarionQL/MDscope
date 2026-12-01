@@ -777,6 +777,16 @@ def main():
                     options=correction, index=correction.index(tests.get("multiple_testing", "fdr_bh")),
                     format_func=lambda v: "Benjamini–Hochberg FDR" if v == "fdr_bh" else "None",
                     disabled=not tests["enabled"], key="stats:fdr")
+                with st.expander("Deterministic scientific evidence"):
+                    from mdscope.contracts.evidence import synthesis_settings
+                    synthesis = synthesis_settings(doc)
+                    edited = yaml_editor("Evidence filters, scientific families and ranking", synthesis,
+                                         "stats:synthesis") or {}
+                    stats['synthesis'] = edited
+                    synthesis_settings(doc)
+                    st.caption("Saved estimates only. Pointwise intervals and adjusted tests remain distinct. "
+                               "Patterns are exploratory and carry no aggregate confidence intervals. "
+                               "Full unfiltered findings, family tables and patterns are saved under statistics/evidence/.")
                 with st.expander("Advanced: resampling, test design and backend settings"):
                     controls = yaml_editor("Advanced statistics YAML",
                         {key: val for key, val in stats.items() if key not in

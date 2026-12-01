@@ -112,6 +112,7 @@ def test_saved_only_source_can_feed_offline_statistics_without_changing_yaml(tmp
     def consume(effective, *args, **kwargs):
         seen["sasa"] = effective["analyses"]["sasa"]["enabled"]
     monkeypatch.setattr(runner, "analyze_project", consume)
+    monkeypatch.setattr("mdscope.statistics.evidence.write_evidence", lambda *args: None)
     monkeypatch.setattr(runner, "fit_shared_states", lambda *a: None)
     monkeypatch.setattr("mdscope.reporting.report.generate_report", lambda path, **kwargs: path / "Findings.md")
     runner.finalize_project(tmp_path / "analysis.yaml", cfg=current, results_dir=root)
@@ -456,7 +457,7 @@ def test_missing_diffusion_does_not_invalidate_independent_saved_sasa(tmp_path):
     assert not (root / "project_summary").exists()
 
 
-@pytest.mark.parametrize("failing_stage", ["statistics", "shared_states", "diffusion_summary", "multi_origin_summary", "findings"])
+@pytest.mark.parametrize("failing_stage", ["statistics", "shared_states", "diffusion_summary", "multi_origin_summary", "evidence", "findings"])
 def test_failed_finalization_keeps_previous_project_summary(tmp_path, monkeypatch, failing_stage):
     from mdscope.pipeline import runner
 
@@ -481,6 +482,8 @@ def test_failed_finalization_keeps_previous_project_summary(tmp_path, monkeypatc
 
     for stage, name in stages.items():
         monkeypatch.setattr(runner, name, fail if stage == failing_stage else check_previous)
+    monkeypatch.setattr("mdscope.statistics.evidence.write_evidence",
+                        fail if failing_stage == "evidence" else check_previous)
     monkeypatch.setattr("mdscope.reporting.report.generate_report",
                         fail if failing_stage == "findings" else check_previous)
     with pytest.raises(RuntimeError, match="injected finalization failure"):

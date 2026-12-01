@@ -60,13 +60,13 @@ def _identity(frame, keys):
 
 
 def _interval_status(low, high):
-    if not (np.isfinite(low) and np.isfinite(high)) or low > high:
-        return "unavailable_ci"
-    if low > 0:
-        return "above_zero"
-    if high < 0:
-        return "below_zero"
-    return "includes_zero"
+    from ..contracts.evidence import interval_result
+    result = interval_result(low, high)
+    if result == 'missing_uncertainty':
+        return 'unavailable_ci'
+    if result == 'includes_reference':
+        return 'includes_zero'
+    return 'above_zero' if low > 0 else 'below_zero'
 
 
 def write_contrast_coverage(dest: Path, systems, families):

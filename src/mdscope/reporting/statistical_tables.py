@@ -15,6 +15,7 @@ import pandas as pd
 from ..config import plot_enabled
 from ..contracts.plot_validation import safe_plot_stem
 from ..contracts.statistics import STATISTICS_CANDIDATES
+from ..contracts.evidence import interval_result
 from ..registry import statistical_variable_owner
 from .figure_inventory import current_statistics, statistics_status
 from .table_reports import (
@@ -151,11 +152,10 @@ def collect_statistical_reports(cfg, root):
                     low, high = f'{prefix}_ci_low', f'{prefix}_ci_high'
                     if low in data and high in data:
                         lo, hi = data[low], data[high]
-                        data[f'{prefix}_ci_excludes_zero'] = (np.isfinite(lo) & np.isfinite(hi) &
-                            (lo <= hi) & ((lo > 0) | (hi < 0)))
+                        data[f'{prefix}_ci_excludes_zero'] = [interval_result(a, b) == 'excludes_reference' for a, b in zip(lo, hi)]
                 for q in ('q_value', 'mean_q_value', 'median_q_value'):
                     if q in data:
-                        data[f'{q}_below_alpha'] = np.isfinite(data[q]) & (data[q] < alpha)
+                        data[f'{q}_below_alpha'] = np.isfinite(data[q]) & (data[q] <= alpha)
                 flag = 'mean_difference_ci_excludes_zero' if family == 'time_series' else 'difference_ci_excludes_zero'
                 data['ci_excludes_zero'] = data.get(flag, False)
                 q = 'mean_q_value_below_alpha' if family == 'time_series' else 'q_value_below_alpha'
@@ -233,7 +233,7 @@ def _pages(frame, title, path, identifiers, *, alpha=.05, columns_per_page=7):
                             text.set_color('#c62828')
                         elif chosen[c].endswith('q_value') and bool(value.get(f'{chosen[c]}_below_alpha', False)):
                             text.set_weight('bold')
-                fig.text(.035, .035, f'Red: finite ordered contrast CI strictly excludes zero. Bold q: q < {alpha:g}. These are separate criteria. N/A: unavailable.\nDelta = condition 2 - condition 1. Intervals use the saved ci_level; no inference is recomputed. Full precision and source identities: companion CSV.', fontsize=9, color='#465565')
+                fig.text(.035, .035, f'Red: finite ordered contrast CI strictly excludes zero. Bold q: q ≤ {alpha:g}. These are separate criteria. N/A: unavailable.\nDelta = condition 2 - condition 1. Intervals use the saved ci_level; no inference is recomputed. Full precision and source identities: companion CSV.', fontsize=9, color='#465565')
                 add_table_page(fig, path, identifier=identifiers[0], source_ids=identifiers)
             finally:
                 plt.close(fig)

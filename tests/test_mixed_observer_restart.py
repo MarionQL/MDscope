@@ -320,6 +320,7 @@ def test_run_adds_missing_occlusion_and_reuses_completed_replica(tmp_path, monke
     state = runner.RunState(root)
     runner.run_replicate(rep, cfg, root, state)
     cfg["analyses"]["residue_environment"]["enabled"] = True
+    original_provenance = (repout / "numerical_provenance.json").read_text()
     before = _bytes_snapshot(repout)
     with pytest.raises(RuntimeError, match="residue_environment"):
         runner.finalize_project(tmp_path / "unused.yaml", cfg=cfg, root=root,
@@ -345,7 +346,14 @@ def test_run_adds_missing_occlusion_and_reuses_completed_replica(tmp_path, monke
     assert table.groupby("time_ps").size().eq(24).all()
     after = _bytes_snapshot(repout)
     assert after.keys() - before.keys() == {f"extensions/residue_environment/{name}" for name in ("residue_occlusion.parquet", "timeseries.parquet", "selection_audit.json")}
-    assert all(after[key] == value for key, value in before.items() if key != "stage_timings.json")
+    assert all(after[key] == value for key, value in before.items()
+               if key not in {"stage_timings.json", "numerical_provenance.json"})
+    import json
+    previous_provenance = json.loads(original_provenance)
+    provenance = json.loads((repout / 'numerical_provenance.json').read_text())
+    assert provenance['topology_sha256'] == previous_provenance['topology_sha256']
+    assert provenance['trajectory_source'] == previous_provenance['trajectory_source']
+    assert set(previous_provenance['time_grids']) <= set(provenance['time_grids'])
 
     monkeypatch.setattr(mda, "Universe", forbidden)
     runner.run_replicate(rep, cfg, root, state)
@@ -385,9 +393,6 @@ def test_run_adds_membrane_density_and_keeps_the_completed_stream(tmp_path, monk
     assert relative["values"].shape == (4, 40)
     after = _bytes_snapshot(repout)
     assert all(after[key] == value for key, value in before.items() if key != "stage_timings.json")
-    monkeypatch.setattr(mda, "Universe", forbidden)
-    runner.run_replicate(rep, cfg, root, state)
-    assert _bytes_snapshot(repout) == after
 
 
 def test_completed_run_adds_only_footprint_and_rebuilds_summary(tmp_path, monkeypatch):

@@ -133,6 +133,8 @@ def validate_metric_selection(stats):
                     "statistics.metric_selection.time_series entries require a nonempty "
                     "metric and optional nonempty group"
                 )
+            if str(entry.get('group') or '').startswith('lipid_contacts/'):
+                raise ValueError('Lipid pair inference belongs to statistics.metric_selection.lipid_contacts; remove the duplicate time_series selector')
             key = (entry.get("group"), entry["metric"])
             if key in seen:
                 raise ValueError(f"Duplicate statistics.metric_selection.time_series: {key!r}")
@@ -184,10 +186,10 @@ STATISTICS_CANDIDATES = {
                      "system_interaction_metrics.parquet",
                      "system_interaction_comparisons.parquet"),
     "solvation_rdfs": ("replicate_rdf.parquet", "system_rdf.parquet",
-                      "replicate_rdf_shells.parquet", "rdf_shell_comparisons.parquet"),
+                      "replicate_rdf_shells.parquet", "system_statistics.parquet", "rdf_shell_comparisons.parquet"),
     "diffusion": ("replicate_common_lag_slopes.parquet",
-                  "common_lag_comparisons.parquet"),
-    "coupling": ("replicate_correlations.parquet", "system_comparisons.parquet"),
+                  "system_statistics.parquet", "common_lag_comparisons.parquet"),
+    "coupling": ("replicate_correlations.parquet", "system_statistics.parquet", "system_comparisons.parquet"),
     "lipid_contacts": ("replicate_statistics.parquet", "system_statistics.parquet",
                        "system_comparisons.parquet"),
 }
@@ -273,3 +275,49 @@ SCALAR_CONTRAST_EXCLUSIONS = {
 }
 # QC remains accessible through saved tables and individual diagnostic plots.
 SCALAR_CONTRAST_QC = frozenset({"bilayer_normal_valid_fraction", "bilayer_normal_leaflet_changes"})
+
+
+def saved_metric_unit(metric, declared):
+    """Resolve producer-declared suffix units without guessing chemical counts.
+
+    Count suffixes distinguish atom pairs, residues, molecules and contact
+    states. Unspecified definitions remain explicitly unverified.
+    """
+    if metric.endswith(('_fraction', '_occupancy', '_contact_state')):
+        return 'fraction'
+    if declared == 'unspecified' or 'see ' in declared or 'producer-defined' in declared:
+        exact = {'interprotomer_contact_occupancy':'fraction',
+                 'interprotomer_partner_count':'residue partners',
+                 'interprotomer_atom_contact_fraction':'fraction',
+                 # These local-environment producers collapse atom hits to
+                 # topology-residue pairs, not unique ions or atom pairs.
+                 'local_hs_ion_contacts_count':'residue pairs',
+                 'local_hs_lipid_contact_pairs_count':'residue pairs'}
+        if metric in exact:
+            return exact[metric]
+        for suffix, unit in (
+            ('_water_per_heavy_atom','water molecules/heavy atom'),
+            ('_water_count','water molecules'), ('_hydration_water_count','water molecules'),
+            ('_residue_pairs','residue pairs'), ('_atom_pairs','atom pairs'),
+            ('_contact_pairs','atom pairs'), ('_pairs_count','atom pairs'),
+            ('_glycan_contacts','atom pairs'), ('_hs_contacts_during_contact','atom pairs'),
+            ('_lipid_contacts','atom pairs'), ('_contact_chains','glycan chains'),
+            ('_contact_residues','residues'), ('_neighbor_residues','residues'),
+            ('_residue_count','residues'), ('_residues_count','residues'),
+            ('_lipid_contact_lipids','lipid residues'), ('_lipid_contact_molecules','lipid molecules'),
+            ('_n_lipids','lipid molecules'), ('_molecules_count','molecules'),
+            ('_Ainv','1/angstrom'), ('_A2','angstrom^2'), ('_A','angstrom'),
+            ('_nm2','nm^2'), ('_deg','degrees'), ('_cos','dimensionless'),
+            ('_anisotropy','dimensionless'), ('_handedness','dimensionless'),
+            ('_SCH','-S_CH'), ('_area_density_ratio','ratio'),
+        ):
+            if metric.endswith(suffix):
+                return unit
+        if '_ion_' in metric and metric.endswith('_count'):
+            return 'ions'
+    return declared
+
+
+def verified_unit(unit):
+    return isinstance(unit,str) and bool(unit) and unit != 'unspecified' and not any(
+        marker in unit for marker in ('see ', 'producer-defined', 'endpoint-defined', ' or '))

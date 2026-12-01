@@ -183,6 +183,9 @@ def option_schema(defaults):
     ))
 
     stats = schema["statistics"]
+    from .contracts.evidence import DEFAULT_SYNTHESIS
+    stats['synthesis'] = {key: ({'*': None} if key == 'family_rules' else None)
+                          for key in DEFAULT_SYNTHESIS}
     _extend(stats, bootstrap=None, scalar_window_ps=None,
             matched_window_ps=None, interaction_min_occupancy=None,
             interaction_include_kinds=None, interaction_exclude_kinds=None,

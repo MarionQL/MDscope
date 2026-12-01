@@ -95,8 +95,10 @@ def test_disabled_families_hide_stale_catalog_and_findings(tmp_path):
     pd.DataFrame([dict(family='time_series',observable='{"metric":"stale_metric"}',status='above_zero',
                        difference_system2_minus_system1=1.,ci_low=.5,ci_high=1.5,
                        source_table='time_series/system_comparisons.parquet')],columns=COLUMNS).to_parquet(root/'coverage/contrast_coverage.parquet')
+    from mdscope.statistics.evidence import write_evidence
+    write_evidence(root)
     generate_report(root)
-    assert pd.read_parquet(root/'findings.parquet').empty
+    assert pd.read_parquet(root/'evidence/findings.parquet').empty
 
 
 def test_saved_statistics_catalog_covers_every_family(tmp_path):
