@@ -3,6 +3,7 @@
 import json
 
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.patches import Rectangle
 import numpy as np
@@ -89,28 +90,53 @@ def publish_response_review(cfg, statistics, destination, systems, *, synthetic=
         }, manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))
 
 
-def qc_pages(rows, systems, labels, colors):
-    """Show saved sampling diagnostics per metric without calculating convergence."""
-    columns = [column for column in ("n_frames", "effective_sample_size", "block_length_frames",
-                                      "duration_ps", "n_blocks", "n_replicates_observed") if column in rows]
+def qc_pages(rows, systems, labels, colors, *, figure_id="quality_control.replica_sampling"):
+    """Compare the same saved measurement/replica identities across conditions.
+
+    Never use input row positions as scientific x coordinates: row orders
+    can differ between conditions and overlap when measurements agree.
+    """
+    columns = [column for column in (
+        "n_frames", "effective_sample_size", "block_length_frames",
+        "duration_ps", "n_blocks", "n_replicates_observed") if column in rows]
     if not columns:
         raise ValueError("No saved numeric sampling diagnostics")
-    for start in range(0, len(columns), 4):
-        selected = columns[start:start + 4]
-        fig, axes = plt.subplots(2, 2, figsize=(11, 7), layout="constrained")
-        fig.get_layout_engine().set(rect=(0, .06, 1, .94))
-        for ax, column in zip(axes.flat, selected):
-            for system, color, label in zip(systems, colors, labels):
-                curve = rows.loc[rows.system.eq(system)]
-                ax.scatter(np.arange(len(curve)), curve[column], color=color, label=label, s=15, alpha=.7)
-            ax.set_title(column.replace("_", " "), loc="left", fontweight="bold")
-            ax.set_xlabel("Saved measurement row")
-            ax.grid(axis="y", alpha=.2)
-        for ax in list(axes.flat)[len(selected):]:
-            ax.set_visible(False)
-        axes.flat[0].legend(frameon=False)
-        fig.suptitle("Quality control · Replica sampling", fontweight="bold")
-        yield f"quality_control.replica_sampling__page-{start // 4 + 1}", fig
+    identity = [column for column in ("metric", "group", "replicate") if column in rows]
+    if not identity:
+        raise ValueError("Sampling diagnostics lack named measurement or replica identities")
+    frame = rows.loc[rows.system.isin(systems)].copy()
+    def key(row):
+        return tuple("" if pd.isna(value) else str(value) for value in row)
+    frame["_identity"] = [key(row) for row in frame[identity].itertuples(index=False, name=None)]
+    if frame.duplicated(["system", "_identity"]).any():
+        raise ValueError("Duplicate saved sampling diagnostic identity")
+    identities = sorted(set(frame["_identity"]))
+    for start in range(0, len(identities), 12):
+        batch = identities[start:start + 12]
+        for cstart in range(0, len(columns), 3):
+            metrics = columns[cstart:cstart + 3]
+            fig, axes = plt.subplots(1, len(metrics),
+                                     figsize=(max(6, len(metrics) * 4.5),
+                                              max(3.5, 2.5 + .37 * len(batch))),
+                                     sharey=True, squeeze=False, layout="constrained")
+            fig.get_layout_engine().set(rect=(0, .09, 1, .91))
+            ypos = np.arange(len(batch))
+            for ax, column in zip(axes.flat, metrics):
+                for index, (system, color) in enumerate(zip(systems, colors)):
+                    selected = frame.loc[frame.system.eq(system)].set_index("_identity")
+                    values = selected[column].reindex(batch)
+                    ax.scatter(values.to_numpy(float), ypos + (.12 if index else -.12),
+                               color=color, label=labels[index], s=32)
+                ax.set_title(column.replace("_", " ").title(), loc="left", fontweight="bold")
+                ax.set_xlabel("Time (ps)" if column == "duration_ps" else "Count")
+                ax.grid(axis="x", alpha=.2)
+                ax.set_yticks(ypos, [" · ".join(value for value in row if value) for row in batch])
+                ax.set_ylim(len(batch) - .5, -.5)
+            fig.suptitle("Quality control · Replica sampling", fontweight="bold")
+            fig.legend(handles=[Line2D([], [], marker="o", ls="none", color=color, label=label)
+                                for color, label in zip(colors, labels)],
+                       frameon=False, ncol=len(labels), loc="lower center", bbox_to_anchor=(.5, .02))
+            yield f"{figure_id}__page-{start // 12 + 1}_{cstart // 3 + 1}", fig
 
 
 def publish_qc_review(cfg, statistics, destination, systems, *, synthetic=False):

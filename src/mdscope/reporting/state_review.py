@@ -26,7 +26,7 @@ def publish_state_review(cfg, statistics, destination, systems, *, synthetic=Fal
             diagnostics["block_length_frames"] = diagnostics.block_frames
         return prototype_review.publish_pages(destination, products, {
             "state_sampling_values": diagnostics, "shared_centroids": centroids,
-        }, [qc_pages(diagnostics, systems, labels, colors)], {
+        }, [qc_pages(diagnostics, systems, labels, colors, figure_id=figure_id)], {
             "systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
         }, manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))
     comparisons_path = folder / "full_population_comparisons.parquet"

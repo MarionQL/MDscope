@@ -254,3 +254,29 @@ def test_saved_rdf_rejects_overlapping_radius_bins(extended, tmp_path):
     with pytest.raises(ValueError, match="Overlapping saved RDF bins"):
         publish_catalog(cfg, root, tmp_path / "bad-rdf", systems,
                         ["solvation.rdf_profiles"], synthetic=True)
+
+
+
+def test_replica_qc_uses_named_identity_not_input_row_order():
+    import matplotlib.pyplot as plt
+    from mdscope.reporting.integrative_review import qc_pages
+
+    records = pd.DataFrame([
+        dict(system="film", replicate="r1", metric="rmsd_A", group=None, n_frames=100, duration_ps=1000),
+        dict(system="solution", replicate="r2", metric="rmsd_A", group=None, n_frames=120, duration_ps=1200),
+        dict(system="solution", replicate="r1", metric="rmsd_A", group=None, n_frames=100, duration_ps=1000),
+        dict(system="film", replicate="r2", metric="rmsd_A", group=None, n_frames=120, duration_ps=1200),
+    ])
+    name, figure = next(qc_pages(records, ("film", "solution"),
+                                 ("Film", "Solution"), ("#006971", "#aa4b26")))
+    try:
+        assert name.startswith("quality_control.replica_sampling__page")
+        assert "Saved measurement row" not in figure.axes[0].get_xlabel()
+        assert {"rmsd_A · r1", "rmsd_A · r2"} == {
+            tick.get_text() for tick in figure.axes[0].get_yticklabels()}
+        offsets = [collection.get_offsets() for collection in figure.axes[0].collections]
+        assert len(offsets) == 2
+        # Identical values remain distinguishable by condition, not occluded.
+        assert offsets[0][0, 1] != offsets[1][0, 1]
+    finally:
+        plt.close(figure)
