@@ -470,3 +470,23 @@ the condition population, sequence order and saved region endpoints. Lipid
 neighbors per molecule are directed from the row's reference to the column's
 neighbor. Only validated symmetric enrichment and unique molecular counts
 can use triangular display.
+
+Catalog extensions preserve descriptive H-bond occupancy and multiplicity without
+adding confidence intervals. Saved atomic interaction intervals use their original
+interaction kind, identity and metric. RDF bands denote replica SD and exclude
+incomplete replica support from the band. Spatial density and enrichment remain
+separate replica maps in the saved coordinate basis. Diffusion intervals retain
+the saved common-lag fit identity, and coupling intervals retain exact x/y pairs.
+Shared-state populations retain the common fitted centroid table and sampling
+diagnostics. The residue-response atlas exports raw effects and plots the saved
+standardized effect without clipping. Pointwise support stays distinct from
+adjusted evidence and exploratory region selection.
+
+Replica maps share color limits only when the saved axis edges, rotation,
+reference direction and density units agree. Missing expected replica products
+are recorded as null dependencies, exported in coverage, and disclosed on the
+page. Rendering a selected pair excludes other configured systems.
+Potassium output includes a saved chemical-site bridge fingerprint and exports
+same-ion frame counts, topology/site metadata and peak candidates. Supported
+residue findings use saved pointwise and adjusted evidence with exploratory
+region outlines; none imply region-level inference.

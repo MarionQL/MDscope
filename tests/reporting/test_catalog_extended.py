@@ -1,0 +1,233 @@
+"""Producer-shaped saved products for the remaining catalog families."""
+
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mdscope.config.defaults import DEFAULTS, merge
+from mdscope.core.persistence import atomic_json, atomic_npz, atomic_parquet
+from mdscope.reporting.catalog import publish_catalog
+from mdscope.reporting.hbond_review import prepare_hbonds
+from mdscope.reporting.prototype_data import D, LOW, HIGH, SavedProducts
+
+
+@pytest.fixture
+def extended(tmp_path):
+    root = tmp_path / "project_summary/statistics"
+    systems = ("film", "solution")
+    population = {s: ["r1", "r2"] for s in systems}
+    atomic_json(root / "manifest.json", {"status": "complete", "families": {}, "methods": {},
+                "replica_population": population, "replicate_paths": [f"{s}/{r}" for s in systems for r in population[s]]})
+
+    def write(path, rows):
+        atomic_parquet(root / path, pd.DataFrame(rows))
+
+    rdf = []
+    for system in systems:
+        for i in range(12):
+            rdf.append(dict(system=system, solvent="water", target_class="protein", site_class="polar",
+                            r_inner_A=float(i), r_outer_A=float(i + 1), mean_g_bulk=1 + np.exp(-i / 3),
+                            sd_g_bulk=.1, n_replicates=2, expected_replicates=2, complete_replica_coverage=i != 4))
+    write("solvation/system_rdf.parquet", rdf)
+    write("solvation/replicate_rdf.parquet", [dict(row, replicate="r1", g_bulk=row["mean_g_bulk"]) for row in rdf])
+    for family, replica_file, comparison_file, identity, value in (
+        ("diffusion", "replicate_common_lag_slopes", "common_lag_comparisons", {"metric": "lipid_xy"}, "value"),
+        ("coupling", "replicate_correlations", "system_comparisons", {"mechanism": "association", "x": "angle", "y": "water"}, "pearson_block_r"),
+    ):
+        write(f"{family}/{replica_file}.parquet", [
+            dict(identity, system=s, replicate=r, **{value: .4 if s == systems[0] else .5})
+            for s in systems for r in population[s]])
+        write(f"{family}/{comparison_file}.parquet", [
+            dict(identity, system_1=systems[0], system_2=systems[1], **{D: .1, LOW: -.1, HIGH: .2, "ci_level": .95})])
+    for name, keys in (
+        ("pairs", {"residue_1": "X:ALA1", "residue_2": "X:SER7", "scope": "intrachain"}),
+        ("pair_chemistry", {"residue_1": "X:ALA1", "residue_2": "X:SER7", "scope": "intrachain", "chemistry": "backbone_backbone"}),
+        ("participation", {"residue": "X:ALA1", "category": "backbone"}),
+        ("alpha", {"donor_residue": "X:SER7"}),
+    ):
+        write(f"figure_inputs/hydrogen_bonds/condition_{name}.parquet", [
+            dict(keys, system=s, occupancy=.2 if s == systems[0] else .3, mean_bonds=.5,
+                 n_replicates_observed=2, n_replicates_expected=2) for s in systems])
+        write(f"figure_inputs/hydrogen_bonds/{name}_contrasts.parquet", [
+            dict(keys, system_1=systems[0], system_2=systems[1],
+                 occupancy_system2_minus_system1=.1, mean_bonds_system2_minus_system1=0.)])
+    write("figure_inputs/hydrogen_bonds/replica_coverage.parquet", [
+        dict(system=s, replicate=r, status="static_roles_attested", n_frames=20) for s in systems for r in population[s]])
+    response = [dict(system_1=systems[0], system_2=systems[1], chain="X", resid=i, profile=p,
+                     position_label=f"X:ALA{i}", standardized_effect=np.sin(i / 4), ci_excludes_zero=i % 3 == 0,
+                     difference_system2_minus_system1=.1, difference_ci_low=-.1, difference_ci_high=.2, region_id=None)
+                for i in range(1, 42) for p in ("rmsf", "sasa_mean")]
+    write("profiles/residue_response_matrix.parquet", response)
+    write("profiles/residue_response_regions.parquet", [])
+    write("time_series/replicate_statistics.parquet", [
+        dict(system=s, replicate=r, metric="rmsd_A", group=None, n_frames=100, duration_ps=1000.,
+             block_length_frames=5, mean=.3) for s in systems for r in population[s]])
+    for s in systems:
+        for r in population[s]:
+            path = tmp_path / s / r
+            atomic_npz(path / "extensions/molecular_distributions/lipid_density_maps.npz",
+                       species=np.array(["L1"]), leaflet=np.array(["upper"]), x_edges_A=np.linspace(-10, 10, 6),
+                       y_edges_A=np.linspace(-10, 10, 6), density_per_nm2=np.ones((1, 5, 5)),
+                       enrichment_fold=np.ones((1, 5, 5)), nframes=np.array(20))
+            atomic_json(path / "extensions/molecular_distributions/selection_audit.json", {
+                "schema_version": 1, "map_rotation": "common local xy basis",
+                "map_density_units": "lipids/nm^2; no protein excluded-area correction",
+                "settings": {"map_reference_direction": [1., 0.]},
+            })
+            atomic_json(path / "extensions/potassium_bridge_audit/topology_audit.json", {
+                "schema_version": 1, "same_ion_identity": "topology atom index",
+            })
+            atomic_parquet(path / "extensions/potassium_bridge_audit/chemical_sites.parquet",
+                           pd.DataFrame({"site": ["motif_X"], "atom_index": [1]}))
+            atomic_parquet(path / "extensions/potassium_bridge_audit/bridge_frames.parquet",
+                           pd.DataFrame({"frame": [0], "time_ps": [0.], "acid_patch": ["motif_X"],
+                                         "hs_chain": ["G1"], "eligible_ions": [2], "bridging_ions": [1]}))
+            atomic_parquet(path / "extensions/potassium_bridge_audit/rdf_peak_candidates.parquet",
+                           pd.DataFrame({"kind": ["K-water"], "first_peak_A": [3.]}))
+            atomic_parquet(path / "extensions/solvation/survival.parquet", pd.DataFrame({
+                "solvent": ["water"] * 5, "target_id": ["X:ALA1"] * 5, "duration_ps": np.arange(5.) * 10,
+                "survival_probability": [1., .8, .6, .3, .1]}))
+            atomic_parquet(path / "extensions/potassium_bridge_audit/rdf.parquet", pd.DataFrame({
+                "kind": ["K-water"] * 10, "r_inner_A": np.arange(10.), "r_outer_A": np.arange(1., 11.),
+                "g_box": 1 + np.exp(-np.arange(10.)), "pair_count": np.arange(10)}))
+            atomic_parquet(path / "extensions/potassium_bridge_audit/bridge_summary.parquet", pd.DataFrame({
+                "acid_patch": ["motif_X"], "hs_chain": ["G1"], "occupancy": [.2]}))
+    for system in systems:
+        for replica in population[system]:
+            directory = tmp_path / system / replica / "extensions/molecular_contacts"
+            atomic_parquet(directory / "lipid_region_specificity.parquet", pd.DataFrame({
+                "time_ps": np.arange(8.) * 10, "region": ["motif_X"] * 8,
+                "species": ["L1"] * 8, "leaflet": ["upper"] * 8, "moiety": ["any"] * 8,
+                "contact_fraction": np.linspace(0, .5, 8),
+                "matched_local_contact_fraction": np.linspace(0, .7, 8),
+                "matched_local_composition_enrichment": np.linspace(.7, 1.5, 8),
+            }))
+    from mdscope.statistics.evidence import file_digest
+    snapshot = tmp_path / "project_summary/density_snapshots/example"
+    atomic_parquet(snapshot / "points.parquet", pd.DataFrame({
+        "target": ["membrane"] * 20, "y_A": np.linspace(-10, 10, 20), "z_A": np.sin(np.arange(20.)) * 4,
+    }))
+    atomic_parquet(snapshot / "selections.parquet", pd.DataFrame({"target": ["membrane"], "selection": ["name P"]}))
+    atomic_json(snapshot / "manifest.json", {
+        "schema_version": 1, "system": systems[0], "replicate": "r1", "run": "bilayer", "frame": 0,
+        "trajectory_time_ps": 0., "outputs": {
+            name: file_digest(snapshot / name) for name in ("points.parquet", "selections.parquet")
+        },
+    })
+    state_folder = tmp_path / "project_summary/shared_states"
+    atomic_parquet(state_folder / "replicate_populations.parquet", pd.DataFrame([
+        dict(system=system, replicate=replica, state=state, fraction=.4 if state == 0 else .6,
+             frames=40 if state == 0 else 60, total_frames=100)
+        for system in systems for replica in population[system] for state in (0, 1)
+    ]))
+    atomic_parquet(state_folder / "system_populations.parquet", pd.DataFrame([
+        dict(system=system, state=state, mean_replicate_fraction=.4 if state == 0 else .6)
+        for system in systems for state in (0, 1)
+    ]))
+    atomic_parquet(state_folder / "state_centroids.parquet", pd.DataFrame({"state": [0, 1], "rmsd_A": [.2, .8]}))
+    atomic_parquet(state_folder / "sampling_diagnostics.parquet", pd.DataFrame([
+        dict(system=system, replicate=replica, frames=100, missing_feature_frames=0)
+        for system in systems for replica in population[system]
+    ]))
+    atomic_parquet(state_folder / "full_population_comparisons.parquet", pd.DataFrame([
+        dict(state=state, system_1=systems[0], system_2=systems[1], **{D: 0., LOW: -.1, HIGH: .1, "ci_level": .95})
+        for state in (0, 1)
+    ]))
+    cfg = merge(DEFAULTS, {"systems": dict.fromkeys(systems, {})})
+    return root, cfg, systems
+
+
+def test_extended_saved_catalog_renders_and_reverses(extended, tmp_path):
+    root, cfg, systems = extended
+    ids = ("solvation.rdf_profiles", "membrane.diffusion", "coupling_screen.associations",
+           "hydrogen_bonds.connectivity", "hydrogen_bonds.participation",
+           "molecular_distributions.spatial_atlas", "solvation.residence_survival",
+           "integrative.residue_response", "quality_control.replica_sampling",
+           "potassium_bridge_audit.coordination_rdf", "shared_states.populations",
+           "density_1d.snapshot", "molecular_contacts.region_cohort_atlas", "shared_states.sampling")
+    out = publish_catalog(cfg, root, tmp_path / "catalog", systems[::-1], ids, synthetic=True)
+    assert len(list(out.rglob("*.png"))) >= len(ids)
+    for identifier in ids:
+        folder = out / identifier.split(".")[0] / identifier
+        assert list(folder.glob("*.png")) and list(folder.glob("*.csv"))
+    diffusion = pd.read_csv(out / "membrane/membrane.diffusion/contrast_values.csv").iloc[0]
+    assert (diffusion.effect, diffusion.low, diffusion.high) == (-.1, -.2, .1)
+    tables = prepare_hbonds(SavedProducts(root, synthetic=True), systems[::-1], "participation")
+    assert tables["alpha_contrasts"].display_occupancy.iloc[0] == -.1
+    assert tables["alpha_contrasts"].display_mean_bonds.iloc[0] == 0.
+
+
+def test_mechanistic_scalar_owners_use_native_units(extended, tmp_path):
+    from mdscope.registry import statistical_variable_owner
+
+    root, cfg, systems = extended
+    cfg["analyses"]["bilayer_normal"]["enabled"] = True
+    examples = {
+        "bilayer_normal.diagnostics": ("bilayer_normal_valid_fraction", None, "fraction"),
+        "helix_geometry.orientation": ("sdc4_tm_crossing_angle_deg", None, "degrees"),
+        "protein_interface.geometry_effects": ("sdc4_tm_interface_residue_pairs", None, "residue pairs"),
+        "glycan_conformation.shape_association": ("sdc4_hs_G1_extension_A", None, "angstrom"),
+        "motif_environment.fingerprint": ("sdc4_motif_example_hydration_water_count", None, "water molecules"),
+        "local_membrane.local_bulk": ("sdc4_local_thickness_A", None, "angstrom"),
+        "local_environment.composition_fingerprint": ("local_hs_ion_contacts_count", None, "residue pairs"),
+        "lipid_enrichment.shell_atlas": ("lipid_footprint_L1_upper_0_5A_area_density_ratio", None, "ratio"),
+        "solvation.bridges": ("bridge_present_fraction", "solvation_bridges/water/protein/polar", "fraction"),
+        "solvation.coordination": ("mean_n_solvent", "solvation/water/protein/polar", "molecules"),
+        "hydration.compartment_site_profiles": ("unique_water_count", "hydration/protein/residue/X:ALA1", "molecules"),
+    }
+    replicas, contrasts = [], []
+    for identifier, (metric, group, units) in examples.items():
+        assert statistical_variable_owner(cfg, "time_series", {"metric": metric, "group": group}) == (
+            identifier.split(".")[0], units)
+        for system in systems:
+            for replica in ("r1", "r2"):
+                replicas.append(dict(system=system, replicate=replica, metric=metric, group=group, mean=.5,
+                                     n_frames=100, duration_ps=1000., block_length_frames=5))
+        contrasts.append(dict(system_1=systems[0], system_2=systems[1], metric=metric, group=group,
+                              mean_difference_system2_minus_system1=0., mean_difference_ci_low=-.1,
+                              mean_difference_ci_high=.1, ci_level=.95))
+    atomic_parquet(root / "time_series/replicate_statistics.parquet", pd.DataFrame(replicas))
+    atomic_parquet(root / "time_series/system_comparisons.parquet", pd.DataFrame(contrasts))
+    out = publish_catalog(cfg, root, tmp_path / "mechanisms", systems, examples, synthetic=True)
+    assert len(list(out.rglob("*.png"))) == len(examples)
+
+
+def test_catalog_owner_coverage_and_cache(extended, tmp_path):
+    import json
+
+    from mdscope.reporting.catalog_audit import analysis_coverage, legacy_dispositions
+
+    root, cfg, systems = extended
+    coverage = analysis_coverage(cfg)
+    assert len(coverage) == 32 and not any(row["status"] == "missing" for row in coverage)
+    before = pd.read_parquet(root / "diffusion/replicate_common_lag_slopes.parquet")
+    out = publish_catalog(cfg, root, tmp_path / "one", systems,
+                          ["membrane.diffusion", "coupling_screen.associations"], synthetic=True)
+    assert json.loads((out / "catalog.json").read_text())["saved_table_reads"] == 4
+    pd.testing.assert_frame_equal(before, pd.read_parquet(root / "diffusion/replicate_common_lag_slopes.parquet"))
+    ids = ["time_series:rmsd_A:timeseries", "profiles:rmsf:system_difference",
+           "interactions:ligand_residue:occupancy_heatmap"]
+    records = legacy_dispositions(cfg, ids)
+    assert len(records) == len(ids)
+    assert records[-1]["disposition"] in {"retained", "consolidated"}
+
+
+
+def test_replica_population_subset_and_missing_receipts(extended, tmp_path):
+    import json
+
+    root, cfg, systems = extended
+    manifest = json.loads((root / "manifest.json").read_text())
+    manifest["replica_population"]["third"] = ["r1"]
+    manifest["replicate_paths"].append("third/r1")
+    atomic_json(root / "manifest.json", manifest)
+    source = root.parents[1] / systems[0] / "r2/extensions/solvation/survival.parquet"
+    source.unlink()
+    out = publish_catalog(cfg, root, tmp_path / "subset", systems, ["solvation.residence_survival"], synthetic=True)
+    folder = out / "solvation/solvation.residence_survival"
+    receipt = json.loads((folder / "dependencies.json").read_text())
+    assert any(name.endswith("survival.parquet") and value is None
+               for name, value in receipt["dependencies"]["inputs"].items())
+    assert (folder / "missing_expected_sources.csv").is_file()
+    assert "replica_products.py" in receipt["dependencies"]["code"]

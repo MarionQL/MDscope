@@ -45,7 +45,7 @@ def test_directed_neighbors_use_full_tiles_and_undirected_counts_keep_symmetry()
 
 def test_render_all_lipid_metric_and_level_pages(tmp_path):
     from mdscope.core.persistence import atomic_parquet
-    from mdscope.reporting.prototype_review import publish_lipid_review
+    from mdscope.reporting.catalog import publish_catalog
     from mdscope.statistics.lipid_contacts import METRICS
 
     root = tmp_path / "statistics"
@@ -69,9 +69,10 @@ def test_render_all_lipid_metric_and_level_pages(tmp_path):
     atomic_parquet(root / "lipid_contacts/system_statistics.parquet", pd.DataFrame(means))
     atomic_parquet(root / "lipid_contacts/system_comparisons.parquet", pd.DataFrame(contrasts))
     cfg = {"systems": {"film": {}, "solution": {}}}
-    out = publish_lipid_review(cfg, root, tmp_path / "review", ("film", "solution"), synthetic=True)
-    assert len(list(out.glob("*.png"))) == len(list(out.glob("*.svg"))) == 13
-    assert len(list(out.glob("*.csv"))) == 12
+    out = publish_catalog(cfg, root, tmp_path / "review", ("film", "solution"),
+                          ["lipid_contacts.enrichment_atlas", "lipid_contacts.neighbor_count_atlas"], synthetic=True)
+    assert len(list(out.rglob("*.png"))) == len(list(out.rglob("*.svg"))) == 13
+    assert len(list(out.rglob("*.csv"))) == 12
 
 
 def test_triangle_rejects_mixed_mirrored_uncertainty_methods():

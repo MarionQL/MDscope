@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from mdscope.core.persistence import atomic_parquet
-from mdscope.reporting.dssp_diversity_review import prepare_diversity, publish_diversity_review
+from mdscope.reporting.dssp_diversity_review import prepare_diversity
 from mdscope.reporting.prototype_data import SavedProducts
 from mdscope.statistics.figure_inputs import DSSP, FRAME_GRID, _write_dssp
 
@@ -43,9 +43,12 @@ def test_dssp_review_preserves_unequal_grids_and_saved_regions(tmp_path):
     assert regions.display_start.min() == 1 and not regions.empty
     assert (comparisons.display_replica_disagreement.dropna()
             == -comparisons.replica_disagreement.dropna()).all()
-    review = publish_diversity_review(cfg, root, tmp_path / "review", ("solution", "film"), synthetic=True)
-    assert len(list(review.glob("*.png"))) == 2
-    svg = (review / "dssp.diversity_regions__X__page-1.svg").read_text()
+    from mdscope.reporting.catalog import publish_catalog
+
+    review = publish_catalog(cfg, root, tmp_path / "review", ("solution", "film"),
+                             ["dssp.diversity_regions"], synthetic=True)
+    assert len(list(review.rglob("*.png"))) == 2
+    svg = next(review.rglob("dssp.diversity_regions__X__page-1.svg")).read_text()
     assert "Synthetic site" in svg and "Descriptive contrast" in svg
     assert "pointwise CI" not in svg
 

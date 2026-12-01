@@ -445,3 +445,10 @@ Visual review does not certify scientific validity.
 - Missing/corrupt required companions must produce safe failure or reconstruction **without destroying valid outputs**.
 - Checkpoint fingerprints use metadata, not a cryptographic content guarantee. Parquet footer integrity is not proof every data page or chemical selection is correct.
 - Streaming contact-episode extraction is bounded; **other** finalization stages may still materialize tables. Do not infer production memory from toy tests.
+
+The replacement catalog shares receipt-checked readers, profile interval/evidence
+primitives and a bounded 64 MiB table cache scoped to one catalog render. Each
+composition exports its original scientific identities. The catalog receipt
+records physical reads and cache hits. `catalog_audit` generates owner coverage
+and explicit legacy retention/consolidation records from existing planning and
+registry contracts.

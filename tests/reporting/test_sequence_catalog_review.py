@@ -16,6 +16,8 @@ def test_sequence_catalog_keeps_named_profiles_and_exact_saved_values(tmp_path):
         "residue_membrane_distance": {"enabled": True},
     }})
     specs = {
+        "residue_environment.occlusion_hydration": "residue_occlusion__protein",
+        "protein_interface.contact_atlas": "interprotomer_contact_occupancy",
         "rmsf.residue_profile": "rmsf",
         "sasa.residue_accessibility": "sasa_mean",
         "sasa.burial": "sasa_buried_nm2__local",
@@ -41,7 +43,7 @@ def test_sequence_catalog_keeps_named_profiles_and_exact_saved_values(tmp_path):
     for filename, rows in [("system_profiles", means), ("system_comparisons", contrasts), ("replicate_profiles", replicas)]:
         atomic_parquet(root / f"profiles/{filename}.parquet", pd.DataFrame(rows))
     out = publish_catalog(cfg, root, tmp_path / "sequence-review", systems[::-1], specs, synthetic=True)
-    assert len(list(out.rglob("*.png"))) == 6
+    assert len(list(out.rglob("*.png"))) == 8
     for identifier, profile in specs.items():
         folder = out / identifier.split(".")[0] / identifier
         values = pd.read_csv(folder / "contrast_values.csv")

@@ -11,22 +11,30 @@ from . import prototype_draw as draw
 from . import prototype_review
 
 
-def prepare_scalars(cfg, products, systems, owner):
+def prepare_scalars(cfg, products, systems, owner, *, bridges=False):
     """Select exact metric and group identities using canonical producer ownership."""
     rep = products.read("time_series/replicate_statistics.parquet")
     raw = products.read("time_series/system_comparisons.parquet", optional=True)
     keys = ["metric", "group"]
+    rep["group"] = rep.group.astype("string")
+    if not raw.empty:
+        raw["group"] = raw.group.astype("string")
     identities = pd.concat([table[keys] for table in (rep, raw) if not table.empty]).drop_duplicates()
     owned = []
     for metric, group in identities.itertuples(index=False, name=None):
         analysis, unit = statistical_variable_owner(cfg, "time_series", {
             "metric": metric, "group": group if pd.notna(group) else None,
         })
-        if analysis == owner:
+        bridge_group = isinstance(group, str) and group.startswith("solvation_bridges/")
+        if owner == "solvation" and bridge_group != bridges:
+            continue
+        qc = metric in {"bilayer_normal_valid_fraction", "bilayer_normal_leaflet_changes"}
+        if analysis == owner and (owner != "bilayer_normal" or qc):
             owned.append((metric, group, unit))
     if not owned:
         raise ValueError(f"No saved scalar identities for {owner}")
     index = pd.DataFrame(owned, columns=[*keys, "units"])
+    index["group"] = index.group.astype("string")
     replica = rep.loc[rep.system.isin(systems)].merge(index, on=keys, validate="many_to_one")
     differences = raw
     if not raw.empty:
@@ -92,7 +100,7 @@ def scalar_pages(replica, differences, identities, systems, labels, colors, figu
             right.set_ylim(-.5, .5)
             right.set_xlabel(f"Δ {display_unit}")
         title = {"rmsd": "RMSD", "radius_of_gyration": "Radius of gyration",
-                 "membrane": "Membrane geometry"}.get(figure_id.split(".", 1)[0], figure_id.split(".", 1)[0].replace("_", " ").title())
+                 "membrane": "Membrane diffusion" if figure_id == "membrane.diffusion" else "Membrane geometry"}.get(figure_id.split(".", 1)[0], figure_id.split(".", 1)[0].replace("_", " ").title())
         fig.suptitle(f"{title}\n"
                      f"Replica distributions | Condition contrast · {draw._direction(labels)}",
                      fontweight="bold")
@@ -108,7 +116,7 @@ def publish_scalar_review(cfg, statistics, destination, systems, *, figure_id, s
     systems, labels, colors, products, manifest = prototype_review.review_inputs(
         cfg, statistics, systems, synthetic=synthetic, families=("time_series",))
     owner = figure_id.split(".", 1)[0]
-    replica, differences, identities = prepare_scalars(cfg, products, systems, owner)
+    replica, differences, identities = prepare_scalars(cfg, products, systems, owner, bridges=figure_id == "solvation.bridges")
     pages = scalar_pages(replica, differences, identities, systems, labels, colors, figure_id)
     return prototype_review.publish_pages(destination, products, {
         "replica_values": replica, "contrast_values": differences, "scalar_identities": identities,

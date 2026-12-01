@@ -11,10 +11,35 @@ from .prototype_review import publish_lipid_review, publish_reference
 from .scalar_review import publish_scalar_review
 from .sequence_review import publish_sequence_review
 from .interaction_review import publish_interaction_review
+from .saved_curves import publish_rdf_review
+from .spatial_review import publish_spatial_review
+from .survival_review import publish_survival_review
+from .hbond_review import publish_hbond_review
+from .independent_review import publish_independent_review
+from .integrative_review import publish_qc_review, publish_response_review
+from .state_review import publish_state_review
+from .potassium_review import publish_potassium_review
+from .contact_review import publish_contact_review
+from .snapshot_review import publish_snapshot_review
+from .prototype_data import saved_read_session
 
 # The owner is part of the stable ID. Keep the legacy production registry live
 # until cutover; the replacement dispatcher and its clients use this catalog.
 COMPOSITIONS = {
+    "density_1d.snapshot": publish_snapshot_review,
+    "molecular_contacts.region_cohort_atlas": publish_contact_review,
+    "potassium_bridge_audit.coordination_rdf": publish_potassium_review,
+    "integrative.residue_response": publish_response_review,
+    "quality_control.replica_sampling": publish_qc_review,
+    "shared_states.populations": publish_state_review,
+    "shared_states.sampling": partial(publish_state_review, figure_id="shared_states.sampling"),
+    "molecular_distributions.spatial_atlas": publish_spatial_review,
+    "solvation.residence_survival": publish_survival_review,
+    **{identifier: partial(publish_hbond_review, figure_id=identifier)
+       for identifier in ("hydrogen_bonds.connectivity", "hydrogen_bonds.participation")},
+    "solvation.rdf_profiles": publish_rdf_review,
+    **{identifier: partial(publish_independent_review, figure_id=identifier)
+       for identifier in ("membrane.diffusion", "coupling_screen.associations")},
     "bilayer_normal.angle_effects": partial(publish_reference, figure_id="bilayer_normal.angle_effects"),
     "density_1d.profiles": publish_density_review,
     "dssp.state_profiles": partial(publish_reference, figure_id="dssp.state_profiles"),
@@ -23,10 +48,15 @@ COMPOSITIONS = {
     "lipid_contacts.neighbor_count_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.neighbor_count_atlas"),
     **{identifier: partial(publish_scalar_review, figure_id=identifier) for identifier in (
         "rmsd.distribution_effects", "radius_of_gyration.distribution_effects", "membrane.geometry",
+        "bilayer_normal.diagnostics", "helix_geometry.orientation", "protein_interface.geometry_effects",
+        "glycan_conformation.shape_association", "motif_environment.fingerprint", "local_membrane.local_bulk",
+        "local_environment.composition_fingerprint", "lipid_enrichment.shell_atlas",
+        "solvation.coordination", "solvation.bridges", "hydration.compartment_site_profiles",
     )},
     **{identifier: partial(publish_sequence_review, figure_id=identifier) for identifier in (
         "rmsf.residue_profile", "sasa.residue_accessibility", "sasa.burial", "membrane_order.tail_profiles",
-        "residue_membrane_distance.sequence_profile",
+        "residue_membrane_distance.sequence_profile", "residue_environment.occlusion_hydration",
+        "protein_interface.contact_atlas",
     )},
     **{identifier: partial(publish_interaction_review, figure_id=identifier) for identifier in (
         "salt_bridges.interaction_atlas", "lipid_hydrogen_bonds.interaction_atlas",
@@ -52,11 +82,15 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *, synthe
     with TemporaryDirectory(prefix=".catalog-review-", dir=destination.parent) as temporary:
         staging = Path(temporary) / "figures"
         staging.mkdir()
-        for identifier in figure_ids:
-            owner, _ = identifier.split(".", 1)
-            COMPOSITIONS[identifier](cfg, statistics, staging / owner / identifier,
-                                     systems, synthetic=synthetic)
-        atomic_json(staging / "catalog.json", {"figure_ids": figure_ids})
+        with saved_read_session() as reads:
+            for identifier in figure_ids:
+                owner, _ = identifier.split(".", 1)
+                COMPOSITIONS[identifier](cfg, statistics, staging / owner / identifier,
+                                         systems, synthetic=synthetic)
+            atomic_json(staging / "catalog.json", {
+                "figure_ids": figure_ids, "saved_table_reads": reads["reads"],
+                "saved_table_cache_hits": reads["hits"], "cache_limit_bytes": reads["max_bytes"],
+            })
         with publish_directory(staging, destination, destination.parent / ".archives", destination.name):
             pass
     return destination

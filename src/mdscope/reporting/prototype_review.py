@@ -119,12 +119,23 @@ def publish_pages(destination, products, tables, pages, presentation, statistics
     with TemporaryDirectory(prefix=".composition-review-", dir=destination.parent) as temp:
         staging = Path(temp) / "review"
         staging.mkdir()
+        from . import replica_products, scalar_review
+        modules = set(code) | {__file__, data.__file__, draw.__file__,
+                               replica_products.__file__, scalar_review.__file__}
+        missing_sources = [source for source, digest in products.digests.items()
+                           if digest is None and source.startswith("../")]
+        if missing_sources:
+            import pandas as pd
+            tables = {**tables, "missing_expected_sources": pd.DataFrame({"source": missing_sources, "status": "missing"})}
         for name, table in tables.items():
             table.to_csv(staging / f"{name}.csv", index=False)
         with plt.rc_context(draw.STYLE):
             for composition in pages:
                 for name, fig in composition:
                     try:
+                        if missing_sources:
+                            fig.text(.01, .006, f"Missing expected replica products: {len(missing_sources)}; see coverage export",
+                                     fontsize=8, ha="left")
                         if presentation["synthetic"]:
                             fig.text(.99, .006, "SYNTHETIC FIXTURE · SIMULATION RESULTS UNAVAILABLE",
                                      ha="right", fontsize=8)
@@ -149,7 +160,7 @@ def publish_pages(destination, products, tables, pages, presentation, statistics
             "dependencies": {
                 "inputs": products.digests, "statistics_state": statistics_state,
                 "presentation": presentation,
-                "code": {Path(module).name: file_digest(Path(module)) for module in code},
+                "code": {Path(module).name: file_digest(Path(module)) for module in modules},
             },
             "outputs": output_receipt(staging),
         })

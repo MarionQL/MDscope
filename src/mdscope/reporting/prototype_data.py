@@ -1,6 +1,23 @@
 """Prepare the #321 review compositions from saved statistics and topology."""
 
 import json
+from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_READ_SESSION = ContextVar("figure_read_session", default=None)
+
+
+@contextmanager
+def saved_read_session(max_bytes=64 * 1024 * 1024):
+    """Bound repeated table reads within one selected catalog generation."""
+    session = {"cache": OrderedDict(), "bytes": 0, "reads": 0, "hits": 0, "max_bytes": max_bytes}
+    token = _READ_SESSION.set(session)
+    try:
+        yield session
+    finally:
+        _READ_SESSION.reset(token)
+
 
 import numpy as np
 import pandas as pd
@@ -109,7 +126,23 @@ class SavedProducts:
         digest = file_digest(source)
         if path in self.digests and self.digests[path] != digest:
             raise ValueError(f"Saved product changed during read: {path}")
-        table = pd.read_parquet(source)
+        session = _READ_SESSION.get()
+        key = (str(source.resolve()), digest)
+        if session is not None and key in session["cache"]:
+            table = session["cache"].pop(key)
+            session["cache"][key] = table
+            session["hits"] += 1
+        else:
+            table = pd.read_parquet(source)
+            if session is not None:
+                session["reads"] += 1
+                size = int(table.memory_usage(deep=True).sum())
+                if size <= session["max_bytes"]:
+                    while session["bytes"] + size > session["max_bytes"] and session["cache"]:
+                        _, removed = session["cache"].popitem(last=False)
+                        session["bytes"] -= int(removed.memory_usage(deep=True).sum())
+                    session["cache"][key] = table
+                    session["bytes"] += size
         if file_digest(source) != digest:
             raise ValueError(f"Saved product changed during read: {path}")
         self.digests[path] = digest

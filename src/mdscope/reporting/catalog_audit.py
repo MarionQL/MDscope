@@ -1,0 +1,54 @@
+"""Generate coverage and legacy dispositions from the two live selection contracts."""
+
+from ..registry import figure_descriptor
+from .catalog import COMPOSITIONS
+
+CONTROLS = {
+    "alignment": "Execution control; fitting provenance stays in numerical exports and structural QC.",
+    "lifetimes": "Cross-cutting duration control; saved duration metrics remain in interaction owner compositions.",
+}
+
+
+def analysis_coverage(cfg):
+    """Require all supported analyses to have an implemented owner or explicit control role."""
+    from ..config.defaults import DEFAULTS
+    from ..config_schema import option_schema
+
+    owners = {name.split(".", 1)[0] for name in COMPOSITIONS}
+    return [{"analysis": analysis,
+             "compositions": sorted(name for name in COMPOSITIONS if name.split(".", 1)[0] == analysis),
+             "status": "implemented" if analysis in owners else "control" if analysis in CONTROLS else "missing",
+             "reason": CONTROLS.get(analysis)}
+            for analysis in sorted(option_schema(DEFAULTS)["analyses"])]
+
+
+def legacy_dispositions(cfg, identifiers):
+    """Assign every supplied exact old ID a concrete cutover disposition."""
+    rows = []
+    for identifier in sorted(set(identifiers)):
+        descriptor = figure_descriptor(cfg, identifier)
+        owner = descriptor["analysis"]
+        if owner in {"ligand_residue", "ligand_atom_residue", "ligand_atom_atom"}:
+            owner = "ligand_contacts"
+        targets = sorted(name for name in COMPOSITIONS if name.split(".", 1)[0] == owner)
+        variant = identifier.split(":")[-1]
+        if variant in {"bootstrap_table", "comparison_table"}:
+            status, reason = "retained", "Full statistical table exports remain available; report consolidation is #323."
+        elif variant in {"timeseries", "autocorrelation", "distance_heatmap", "lifetime_distribution"}:
+            status, reason = "retained", "Optional trace, spatial-time or episode diagnostic remains available through its existing entry point until cutover review."
+        elif variant in {"effects", "distributions", "profile", "system_difference"}:
+            scientific = [target for target in targets if target.endswith((
+                ".distribution_effects", ".geometry", ".residue_profile", ".state_profiles",
+                ".residue_accessibility", ".tail_profiles", ".sequence_profile", ".angle_effects"))]
+            if scientific:
+                targets = scientific
+                status, reason = "consolidated", "Saved scalar/profile estimates retain their scientific owner, units and signed comparison."
+            else:
+                targets = []
+                status, reason = "retained", "Specialist view retained until its exact estimand has an accepted composition."
+        else:
+            targets = []
+            status, reason = "retained", "Existing specialist view retained with its exact identity; requires explicit cutover review."
+        rows.append({"legacy_id": identifier, "analysis": owner, "disposition": status,
+                     "replacement_candidates": targets, "reason": reason})
+    return rows

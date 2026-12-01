@@ -305,3 +305,12 @@ def test_mixed_interval_definitions_are_explicit(saved):
         assert all("[" in tick.get_text() for tick in fig.axes[0].get_yticklabels())
     finally:
         plt.close(fig)
+
+
+def test_reference_catalog_selects_each_composition(saved, tmp_path):
+    from mdscope.reporting.catalog import publish_catalog
+
+    cfg = {"systems": dict.fromkeys(SYSTEMS, {})}
+    ids = ["bilayer_normal.angle_effects", "dssp.state_profiles", "lipid_contacts.enrichment_atlas"]
+    out = publish_catalog(cfg, saved, tmp_path / "selected", SYSTEMS, ids, synthetic=True)
+    assert len(list(out.rglob("*.png"))) == 3

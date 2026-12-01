@@ -182,7 +182,10 @@ jobs:
             tests/reporting/test_dssp_diversity_review.py \
             tests/reporting/test_scalar_catalog_review.py \
             tests/reporting/test_sequence_catalog_review.py \
-            tests/reporting/test_lipid_catalog_review.py
+            tests/reporting/test_lipid_catalog_review.py \
+            tests/reporting/test_interaction_catalog.py \
+            tests/reporting/test_catalog_extended.py \
+            tests/reporting/test_reporting_replacement.py
           python - <<'PY'
           import os
           import shutil
@@ -196,6 +199,10 @@ jobs:
               ("test_render_all_lipid_metric*", "review", "lipid"),
               ("test_scalar_catalog_renders_*", "scalar-review", "scalar"),
               ("test_sequence_catalog_keeps_*", "sequence-review", "sequence"),
+              ("test_interaction_catalog_pres*", "review", "interactions"),
+              ("test_extended_saved_catalog_r*", "catalog", "extended"),
+              ("test_mechanistic_scalar_owners*", "mechanisms", "mechanisms"),
+              ("test_reference_catalog_selects*", "selected", "reference"),
           ):
               sources = {path.resolve() for path in (temp / "catalog-fixtures").glob(f"{test}/{artifact}")}
               source, = sources

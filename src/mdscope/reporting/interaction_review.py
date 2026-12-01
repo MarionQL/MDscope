@@ -38,7 +38,8 @@ def prepare_interactions(cfg, products, systems, figure_id):
     for table in (replicas, differences):
         table["units"] = [
             statistical_variable_owner(cfg, "interactions", {
-                "interaction_type": owner, "metric": metric})[1] for metric in table.metric
+                "interaction_type": kind, "metric": metric})[1]
+            for kind, metric in zip(table.interaction_type, table.metric)
         ]
         table["group"] = table.interaction_type + " · " + table.interaction
     replicas["mean"] = replicas.value

@@ -112,7 +112,7 @@ def sequence_pages(absolute, differences, coordinates, systems, labels, colors, 
                 "sasa.burial": "Buried solvent-accessible surface area",
                 "membrane_order.tail_profiles": "Lipid tail order",
                 "residue_membrane_distance.sequence_profile": "Residue–membrane distance",
-            }[figure_id]
+            }.get(figure_id, figure_id.replace("_", " "))
             fig.suptitle(f"{title} · {profile}", fontweight="bold")
             handles = [Line2D([], [], color=c, label=l) for c, l in zip(colors, labels)]
             if not delta_rows.empty and delta_rows.evidence_status.eq("no_ci").any():
