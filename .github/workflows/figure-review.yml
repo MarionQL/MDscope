@@ -1,6 +1,6 @@
 name: MDscope figure review
 
-# Dispatch when required by docs/developer/check-policy.md.
+# Dispatch when required by docs/VALIDATION.md#check-policy.
 on:
   pull_request:
     paths:

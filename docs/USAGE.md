@@ -1,8 +1,80 @@
-# Configuration
+# Usage
+
+## Synthetic quickstart
+
+> **Synthetic fixture, not MD evidence.** These trajectories are generated
+> coordinates of a 45-atom toy model with a built-in offset. They exercise the
+> pipeline; they say nothing about any protein, membrane or biological system.
+
+Runs install → two conditions × three replicas → `findings.md` in seconds,
+without trajectories or the real-data release.
+
+```bash
+git clone https://github.com/MarionQL/MDscope.git && cd MDscope
+python -m pip install -e '.[test]'
+python tests/validation_fixture.py quickstart ../mdscope-quickstart
+mdscope validate ../mdscope-quickstart/quickstart.yaml
+mdscope run ../mdscope-quickstart/quickstart.yaml
+python -c "import pandas as pd; print(pd.read_parquet('../mdscope-quickstart/results/project_summary/statistics/evidence/ranked_findings.parquet').drop(columns='source_table').to_string())"
+```
+
+- **A checkout is required.** The generator reuses the analytic test geometry
+  (`tests/test_sdc4_geometry_references.py`) and is deliberately not packaged,
+  so the wheel ships no test fixtures. `[test]` provides `pytest` for that import.
+- Run from the checkout root. Output goes beside the checkout, in a new or
+  empty directory; the YAML uses paths relative to it.
+- `tests/test_synthetic_quickstart.py` executes this block (after its clone and
+  install lines) in the automatic Python checks.
+
+### Design
+
+Both conditions share `synthetic.pdb`. Each replica has 20 frames in which
+chain B is translated along x, away from chain A, by the condition offset plus
+seeded jitter in [0, 0.2) Å:
+
+| System | Offset | Expected |
+|---|---|---|
+| `synthetic_reference` | 0 Å | CA-chain separation ≈ 3.1 Å |
+| `synthetic_displaced` | 1 Å | separation ≈ 4.1 Å |
+
+Only alignment, RMSD, RMSF and radius of gyration run. Project name
+`synthetic_quickstart_fixture` and the system names mark every output as synthetic.
+
+### Expected outputs
+
+| Path under `../mdscope-quickstart/` | Content |
+|---|---|
+| `results/project_summary/statistics/findings.md` | Coverage per family and the comparisons whose interval excludes zero |
+| `results/project_summary/statistics/evidence/ranked_findings.parquet` | Those comparisons, one row per estimator |
+| `results/project_summary/statistics/coverage/contrast_coverage.parquet` | Every registered comparison, including `includes_zero` and unavailable rows |
+| `results/project_summary/statistics/time_series/system_comparisons.parquet` | Full time-series contrasts with permutation p/q values |
+| `results/synthetic_displaced/rep1/summary/timeseries.parquet` | Per-frame `time_ps`, `rmsd_A`, `radius_of_gyration_A` for one replica |
+
+### Interpret the Parquet tables
+
+`evidence/ranked_findings.parquet` columns: `family`, `observable` (JSON identity, here
+`metric`), `system_1`/`system_2`, `estimator` (`mean`/`median`), `pointwise_result`,
+`estimate` (system 2 minus system 1, source units), `ci_low`/`ci_high`,
+`ci_level`, `p_value`, `q_value`, `source_table`.
+
+| Row | Expected | Why |
+|---|---|---|
+| `radius_of_gyration_A`, both estimators | `excludes_reference`, ≈ +0.058 Å | Analytic: `sqrt(var_z + (4.1/2)²) − sqrt(var_z + (3.1/2)²)`, with `var_z` the variance of the 24 CA z coordinates |
+| `rmsd_A` (coverage only) | `includes_zero` | RMSD is relative to each replica's first frame, which already carries the offset |
+| RMSF profiles (coverage only) | `includes_zero` | Per-atom fluctuations come from the same jitter in both conditions |
+| `p_value` 0.1, `q_value` 0.2 | Floor, not weak data | Three versus three replicas allow only 20 permutation assignments; FDR then adjusts |
+
+An interval excluding zero is a pointwise statement about these replicas. For
+real projects follow the [interpretation checks](../README.md#interpret-cautiously),
+the [result paths](#find-and-interpret-results) and, for numerical
+verification against independent references, the
+[portable validation project](VALIDATION.md#portable-numerical-project).
+
+## Configuration
 
 Use [`synd4_full_mechanisms.yaml`](../synd4_full_mechanisms.yaml) for the complete, maintained SDC4 configuration. The examples below show **patterns**, not validated selections for another topology.
 
-## Config paths, output location and relocation
+### Config paths, output location and relocation
 
 - Relative `project.output`, topology, trajectory and `msd_trajectory` paths resolve from the **YAML directory**, not the shell directory. Absolute paths stay unchanged.
 - `mdscope validate` and `mdscope plan` show the resolved output; JSON plans expose `resolved_output_directory` without reading trajectories.
@@ -11,7 +83,7 @@ Use [`synd4_full_mechanisms.yaml`](../synd4_full_mechanisms.yaml) for the comple
 - An absolute output path survives YAML relocation only if relative inputs still resolve correctly; edits to those strings may still invalidate the hash.
 - Move a YAML with its relative directory tree only for a **new project in fresh output**. Changing `project.output` is not a saved-product migration; no automated migration is provided.
 
-## Frames, time and coordinate cache
+### Frames, time and coordinate cache
 
 ```yaml
 trajectory: {start: null, stop: null, stride: 1, chunk_frames: 1000}
@@ -26,42 +98,30 @@ cache: {aligned_coordinates: true, dtype: float32}
 | `time.dt_ps`, `time.origin_ps` | When `dt_ps` is set, time = `origin_ps + i · dt_ps` for the *i*-th **analyzed** frame (after `stride`); otherwise the trajectory's own times are used and a trajectory without usable times fails |
 | `cache.aligned_coordinates`, `cache.dtype` | Save fitted feature coordinates (`float32` by default) for RMSF and reuse. Enabling it requires the primary streaming pass |
 
-## Analysis options at a glance
+### Analysis options at a glance
 
-For a machine-readable reference derived from the current checkout, run
-`python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference`.
-This exports accepted option structure, defaults and verified schema-only plans
-for maintained YAMLs (including registered outputs, units where specified, and
-conditional statistics/figure candidates). The Python 3.11 CI job publishes the
-same `mdscope-config-reference` artifact. Plans contain environment-specific
-resolved paths; neither a schema nor a plan verifies topology chemistry, saved
-results, or convergence. Use the examples and scientific contracts below for
-meaning and constraints.
+Generate the accepted option schema, defaults and maintained-YAML output plans:
 
-| Feature | YAML key | Output / rule |
-|---|---|---|
-| Protein groups | `selections.groups` | Shared frame pass; `summary/group_timeseries.parquet` |
-| Multiple density/distance/SASA instances | `analyses.<name>.runs` | Each named run has distinct selection, ID and files |
-| Optional figures | `plots.enabled`, `plots.families` | Offline `mdscope plotting`; no trajectory reread |
-| Statistics families | `statistics.families` | Override specific estimators and CI settings |
-| Interaction screening | `statistics.interaction_min_occupancy` | Filter *statistical identities*, not saved events |
-| Matched analysis window | `statistics.matched_window_ps` | Additional matched-time statistics |
-| Automatic HS identification | `selections.glycans` + `selections.mechanisms.glycan_definition` | Requires covalent bond topology |
-| Glycan chains for hydration | `selections.glycans` + `analyses.hydration.glycans` | Requires covalent bond topology; [below](#shared-glycan-definitions) |
+`python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference`
 
-## YAML contract for generalization
+CI publishes the same `mdscope-config-reference` artifact. Plans include registered outputs, units where specified and conditional statistics/figures, not verified chemistry or convergence.
 
-- Expose new user-selectable science in the shared validated YAML and CLI; Studio uses the same configuration. Internal extraction alone needs no new option.
-- Declare defaults, schema, units, ranges and semantic validation. Preserve omitted versus explicit-empty selections; reject unsupported options.
-- Configure selections, motif/chain scope, lipid naming, glycan attachments and supported physical references through implemented fields. Named runs work only for analyses that support them.
-- Preserve scientific estimators, configured motifs, domains, glycan identities, lipid chemistry and reference models. The retired `analyses.sdc4_mechanisms` interface is rejected; use the independent analyses and shared definitions.
-- Resolve presets/overrides once. Expose effective settings, prerequisites and provenance; preserve Studio import/export. Groups/presets must not enable unrelated work.
-- Verify non-SDC4 behavior and applicable SDC4 numerical references. Keep every maintained `synd4_*.yaml` configuration loading and round-tripping; document necessary migrations and equivalent requested work.
-- Examples must use implemented keys. Schema validity and naming presets do not validate chemistry, geometry or numerical parity.
+| Control | Key |
+|---|---|
+| Protein groups | `selections.groups` |
+| Named density/distance/SASA runs | `analyses.<name>.runs` |
+| Figures | `plots.enabled`, `plots.families` |
+| Inference | [Statistics](STATISTICS.md#plot-and-statistics-controls) |
+| Bonded glycan definitions | `selections.glycans`; see [glycans](#shared-glycan-definitions) |
 
-Existing controls include groups, analysis-specific selections, membrane-order tail mappings, SDC4 domain/HS/motif/lipid definitions, metric selection and exact figure IDs. These are not universal keys. Shared motifs/states and residue-response controls are documented below.
+### YAML contract for generalization
 
-### Groups vs named runs
+- New user-selectable science uses shared YAML/CLI/Studio validation: declare defaults, units, ranges and semantic constraints; distinguish omitted from empty selections and reject unsupported keys.
+- Resolve presets once; expose effective selections, prerequisites and provenance. Definitions must not enable unrelated work. Preserve scientific estimands and reference models.
+- Use implemented analysis-specific controls, not universal keys. The retired `analyses.sdc4_mechanisms` key fails validation.
+- Verify generic and SDC4 references, maintained YAML round trips and Studio export; document migrations. Schema validation cannot certify chemistry or numerical parity.
+
+#### Groups vs named runs
 
 ```yaml
 selections:
@@ -85,7 +145,7 @@ analyses:
 - Density, residue–membrane distance and SASA support named `runs`. Do **not** add `runs` to RMSD/Rg.
 - Membrane-relative density uses the midpoint of circular leaflet centers. Use **one comparable anchor per lipid**, a half-width divisible by the bin width and no `center_selection`. The half-width must fit within half the current normal box length. A different reference needs a new run ID.
 
-## Lipid-tail naming for -S_CH
+### Lipid-tail naming for -S_CH
 
 `analyses.membrane_order` owns the acyl-tail naming; SDC4 `local_order` uses the
 same `tails`/`lipid_overrides` with its own lipid selection.
@@ -150,13 +210,11 @@ analyses:
         positions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
 ```
 
-## Shared motifs and saved-feature states
+### Shared motifs and saved-feature states
 
 A shared definition discovers topology membership; it never enables an analysis
-or assigns biological function. Solvation is the first generic measurement
-consumer. Existing inline solvation sequences and SDC4 motif settings keep their
-identities and numerical semantics. Other consumers must explicitly adopt the
-shared resolver before accepting motif references.
+or assigns biological function. Consumers must explicitly support shared motif references; inline definitions
+retain their own scope and numerical semantics.
 
 ```yaml
 selections:
@@ -193,7 +251,7 @@ analyses:
 - Preview with `mdscope validate` or Studio preflight. `mdscope plan` exposes motif definitions, state inputs and source prerequisites.
 - Hydration/bridge/lipid identities remain templates until saved readers verify them. Preflight reports ordered residue indices/numbers/names, segments and chain labels.
 
-### Motif identity and consumers
+#### Motif identity and consumers
 
 - Membership uses topology residue indices within contiguous selected fragments/segments. Unknown/modified residues cannot match wildcards.
 - `sequence`: uppercase standard amino acids. `pattern`: consuming Python regex. Chain labels use chainID, then segid.
@@ -212,7 +270,7 @@ analyses:
 | `solvation_bridges` | Existing bridge-pair group identity from the saved scalar catalog; supported numerical bridge column |
 | `lipid_contacts` | `lipid_contacts/<leaflet>/<species_a>/<species_b>`; `neighbors_per_molecule` or `enrichment` |
 
-### State fitting and outputs
+#### State fitting and outputs
 
 - Generic mode (`preset: null`) requires nonempty features exactly matching `feature_sources` aliases; it does not enable SDC4. Each source declares product, exact group/metric and units. Units are declarations, not conversions or chemical validation.
 - Readers match saved time-series statistics. Features within a replica require the **same finite, unique time grid**; no interpolation, nearest-time or row-position joins. Replica lengths/windows may differ.
@@ -223,7 +281,7 @@ analyses:
 - `project_summary/shared_states/model.json` records sources, units, preset, scaling, complete windows and training counts. Successful reruns archive old results under `project_summary/archive/shared_states*`; preparation failures preserve them.
 - SDC4 conditioning products require the SDC4 preset. Clusters do not establish metastability, causation or convergence.
 
-## Shared glycan definitions
+### Shared glycan definitions
 
 A definition discovers covalently attached glycan chains from **topology bonds**;
 like a motif, it enables nothing. `analyses.hydration` is the generic consumer.
@@ -262,7 +320,7 @@ analyses:
   sugars, before running. The SDC4 YAMLs configure the shared `sdc4_hs` definition
   with `min_glycan_residues: 3` and `expected_chains: 6`.
 
-## SASA environments
+### SASA environments
 
 ```yaml
 analyses:
@@ -290,7 +348,7 @@ analyses:
 
 Default geometric radii (Å): H 1.20; C 1.70; N 1.55; O 1.52; P/S 1.80; F 1.47; Cl 1.75; Br 1.85; I 1.98. Ambiguous atom-name inference must be resolved in the topology.
 
-## Select individual figures
+### Select individual figures
 
 When both `plots.include` and `plots.presets` are absent, the existing family-level plot switches are unchanged. To produce **only** specific supported figures, provide exact plot IDs:
 
@@ -320,7 +378,7 @@ Per-figure `plots.options.<plot ID>` accepts `dpi` (integer 50–600), `title` (
 - Data-dependent metrics/runs/species/systems are verified against existing products, not syntax alone.
 - Explicit solvation IDs need no extra family opt-in. `plots.include: []` disables all figures.
 
-### Analysis-first tiers and presets
+#### Analysis-first tiers and presets
 
 ```yaml
 plots:
@@ -338,12 +396,12 @@ plots:
 - PNG destinations are `project_summary/figures/<analysis>/<tier>/<encoded-ID>.png`. `@` separates reversibly encoded ID components; named runs, groups and conditions retain their exact plot identity. Companion pages append `@page_…`; there is no top-N display cutoff. Unknown saved metrics remain explicitly `unmapped`; residue-response screens are `integrative`.
 - `mdscope plotting CONFIG.yaml` expands presets against saved products. `mdscope plan CONFIG.yaml --format json` exposes configured/saved candidates and prerequisites. `figure_coverage.json` records requested/rendered/unavailable products; `preset_selection.json` records expansion and omissions. No trajectories, bootstrap or FDR run during plotting.
 - Figure publication stages renderers together, validates PNGs, then publishes figures/provenance with rollback. Successfully replaced selected legacy images and obsolete pages are archived; unrelated files survive. Numerical Parquet/NPY/NPZ locations are unchanged. Source fingerprints and display options detect newly stale PNGs; historical products retain their unverified status.
-- See the [figure organization guide](developer/figure-organization.md) for renderer coverage and reproducible previews.
+- See the [figure organization guide](ARCHITECTURE.md#figure-organization-and-validation) for renderer coverage and reproducible previews.
 
-### Saved scalar contrast forests
+#### Saved scalar contrast forests
 
-`overview:<analysis>:effects` reads saved mean contrasts from time-series,
-interaction, common-lag diffusion, RDF shell and coupling statistics. For example:
+Use `overview:<analysis>:effects` to display saved mean contrasts, or
+`presets: [primary]` to discover eligible plots. For example:
 
 ```yaml
 plots:
@@ -352,46 +410,23 @@ plots:
             "overview:solvation:effects", "overview:coupling_screen:effects"]
 ```
 
-Use `presets: [primary]` instead of `include` to discover eligible saved plots.
-Older configurations with neither key retain their existing output; `include: []`
-remains an explicit opt-out. Studio exposes these same IDs and source prerequisites.
-Selecting a forest does not select a numerical table report or run statistics.
+Direction is condition 2 minus condition 1. Diamonds identify finite intervals
+excluding zero, not FDR significance. Units, estimands, confidence metadata
+and coverage stay distinct; missing uncertainty is never invented.
+See the [forest contract](ARCHITECTURE.md#scalar-contrast-product-audit--302)
+for eligible products, facets, pagination, unavailable intervals and provenance.
 
-- Direction is always saved condition 2 minus condition 1, using configured display
-  names. Capped intervals and estimates retain full saved precision. Diamonds
-  identify finite ordered CIs strictly excluding zero; circles include/touch zero
-  or have explicitly unavailable CIs. Neither marker asserts FDR significance.
-- Units, normalization, cutoff, estimand, condition pair, confidence level and saved
-  method define separate pages. Missing method/level are explicitly unspecified;
-  rendering never infers them from current bootstrap settings. Pages retain all
-  rows, in stable identity order, up to 24 rows per page with wrapped labels.
-- Bilayer-normal upper/lower angular means and SD share a degree axis. Valid fraction
-  and leaflet changes remain in tables and diagnostic figures. Native positional,
-  residue and lipid-pair matrix CIs retain their existing visualizations. Shared-state
-  populations have no saved contrast CI product and are not converted into forests.
-- `figure_coverage.json` includes `scalar_contrasts`: source paths, full exact row
-  identities/values, ownership, availability and exclusion reasons. Unknown units
-  stay isolated; disabled/incomplete inference never becomes a zero-width interval.
-  Finite estimates with unavailable CIs remain visible; entirely unavailable pages
-  are omitted. Selected obsolete pages and empty figure folders retire only after
-  successful atomic publication; unrelated artifacts survive.
+#### Compact statistics-table PDFs
 
-### Compact statistics-table PDFs
+Set `plots.table_reports_pdf: true` to consolidate selected saved statistical
+tables into a PDF and full-precision CSV per analysis. Exact table IDs and
+family switches still select the source rows; `bootstrap_tables: false` omits
+bootstrap/diagnostic sections without disabling comparison tables.
+The default false retains individual table PNGs. See the
+[table-report contract](ARCHITECTURE.md#compact-statistics-table-pdfs)
+for paths, interpretation, pagination and publication/recovery.
 
-- `plots.table_reports_pdf: true` publishes one paginated PDF and full-precision CSV per analysis under `project_summary/figures/<analysis>/secondary/statistics_tables.*`. Reports read saved Parquet statistics only; plot-only runs need no trajectories and perform no inference.
-- Historical `*:bootstrap_table` / `*:comparison_table` IDs select exact source rows within the consolidated report. Selecting multiple IDs produces one report with all selected sources; it does not expand to sibling metrics. `bootstrap_tables: false` suppresses descriptive/bootstrap and diagnostic sections while keeping comparisons. `table_reports_pdf: false` (the unchanged default) retains legacy per-metric PNGs. Enable PDF mode for consolidated reports.
-- Comparison tables join condition means/CIs and available replica support on exact saved identities. Separate sections retain condition/replica summaries and saved diagnostics. Integrated autocorrelation, effective N and block summaries are included; full lag curves remain in their original Parquet and dedicated autocorrelation plots rather than being copied into PDF tables. Unregistered metrics remain visible under `unmapped`; no top-N filter is applied. Lipid order has pointwise six-column tail/leaflet contrast-CI matrices, with N-acyl/sphingosine kept separate from sn1/sn2. Absent/unselected entries are N/A, not zero.
-- Red contrast intervals strictly exclude zero (finite, ordered bounds); bold q values fall below `statistics.hypothesis_tests.alpha` (default `0.05`). These criteria are distinct. PDF values are rounded for display; classification and CSV use full precision. The interval's saved `ci_level` is included; no fixed confidence level is assumed.
-- PDF, CSV and manifest publish together with rollback; prior reports and selected old table PNGs are archived after rendering succeeds. The manifest records every source ID and input digest. Inventory rejects changed/missing sources or damaged companions. Incomplete/invalid statistics cannot replace existing reports. Legacy statistics without a publication manifest retain the existing unverified policy.
-- `plots.bootstrap_tables` controls bootstrap pages; comparison pages remain eligible independently. Exact includes and family switches still apply; saved statistics are required.
-- After successful PDF publication, superseded table PNGs move to `.archives/figure_tables/`. Other figures and full-precision Parquet remain unchanged.
-- Each PDF's `statistics_tables.manifest.json` records ordered page identities, count, completion and digest. Inventory includes PDFs and PNGs; `formats=('png',)` restricts it.
-- Rerenders archive each superseded PDF/manifest together under `.archives/figure_tables/pdf_reports/<figure directory>/<UTC timestamp>/`.
-- Empty/unselected/disabled sessions archive stale PDFs and leave a manifest with status, old identities and archive path. Repeated runs preserve that state without archiving twice; `include_rejected=True` exposes it. Inventory paths are project-relative POSIX paths.
-- Publication failure preserves the previous PDF/metadata. Use one table-report writer per project; overlapping plotting sessions are unsupported.
-- `plots.enabled: false` renders nothing; inventory marks its products disabled. PDFs are presentation, not numerical exports.
-
-### Suppressing uninformative lipid-footprint traces
+#### Suppressing uninformative lipid-footprint traces
 
 A lipid-footprint metric whose available sampled values are **all exactly
 zero** across every configured condition and replicate produces no descriptive
@@ -406,7 +441,7 @@ Previously generated PNGs for the suppressed metric are moved into
 Full-precision numerical statistics, Parquet outputs and bootstrap/comparison
 table reports remain available regardless of figure suppression.
 
-### Time-series rolling averages
+#### Time-series rolling averages
 
 Use a trailing window measured in saved `time_ps`, not a fixed frame count:
 
@@ -421,116 +456,7 @@ plots:
 - Smooth each replica independently; exclude nonfinite values. Entirely missing windows stay missing.
 - Display only: distributions, ACFs, bootstrap/CIs and saved measurements are unchanged.
 
-## Plot and statistics controls
-
-```yaml
-plots:
-  enabled: true
-  families: {time_series: false, interactions: false, solvation: true}
-  interaction_exclude_kinds: [lipid_hydrogen_bonds]
-statistics:
-  families:
-    time_series: {enabled: true, bootstrap_draws: 1000}
-    profiles: false
-    interactions: {enabled: true, bootstrap: false, hypothesis_tests: false}
-    solvation_rdfs: true
-  interaction_min_occupancy: 0.20
-  hypothesis_families:
-    primary: [sdc4_motif_NxIP_PROB_1_steric_occlusion_fraction]
-```
-
-| Setting | Meaning |
-|---|---|
-| `families` | Per-family `enabled`, `bootstrap`, `bootstrap_draws` (≥100), `ci`, `hierarchy`, `hypothesis_tests` |
-| `bootstrap: false` | Keep point estimates; intervals and uncomputed directional probabilities become NaN, draws = 0 |
-| `hierarchy.enabled: false` | Retain replica intervals/description; omit system and contrast bootstrap intervals |
-| `block_within_replicate: false` | Block length 1: **assumes** independent frames within each replica |
-| `interaction_min_occupancy: 0.20` | Retain an interaction if occupancy ≥20% in **any** replica; keep zeros from other replicas |
-| `interaction_include_kinds` / `exclude_kinds` | Filter before Parquet loading; exclusions win |
-| `hypothesis_families` | Predefine BH correction families; unlisted metrics are exploratory |
-| `matched_window_ps` | `auto` or `[start, stop]`; preserve a separate full-window series |
-
-Project-wide statistics settings (each family can override `bootstrap_draws`, `ci` and `hierarchy`):
-
-| Key | Default | Meaning |
-|---|---|---|
-| `statistics.enabled` | `true` | Run offline statistics at finalization |
-| `bootstrap_draws` | 2000 | Bootstrap draws (≥ 100) |
-| `ci` | 0.95 | Interval level, strictly between 0 and 1 |
-| `seed` | 2026 | Seed for bootstrap and permutation draws; reproducible only with the same NumPy version and `MDSCOPE_STATS_WORKERS` |
-| `block.method` / `length` | `moving` / `auto` | Moving-block bootstrap within each replica; `auto` derives the length from the autocorrelation time, or set an integer ≥ 1 |
-| `block.tau_multiplier`, `block.max_acf_lag` | 2.0, `null` | Block length = multiplier × integrated autocorrelation time; optional ACF lag cap (≥ 1) |
-| `hierarchy.block_within_replicate`, `hierarchy.resample_replicates` | `true`, `true` | Two-stage resampling: frames within replicas, then replicas |
-| `hypothesis_tests.design` | `independent` | `paired` requires identical replicate labels across systems |
-| `hypothesis_tests.method`, `permutation_draws`, `exact_max_assignments` | `permutation`, 10000, 100000 | Exact enumeration when the assignments fit under the limit, Monte Carlo permutation (≥ 100 draws) otherwise |
-| `hypothesis_tests.multiple_testing` | `fdr_bh` | Benjamini–Hochberg within each `hypothesis_families` family, or `none` |
-
-Optional `statistics.families.time_series.adaptive_hierarchy`:
-
-```yaml
-min_draws: 1000
-max_draws: 8000
-batch_size: 500
-stable_checks: 2
-relative_tolerance: 0.05
-```
-
-- It monitors **both** mean/median CI endpoints, with simultaneous rank bands. Require positive absolute or relative tolerance.
-- Status and actual draws are saved; `not_converged` is not silently accepted.
-- This measures Monte Carlo endpoint precision **conditional on the fixed replica bootstrap pools**; it does not create additional independent replicas.
-
-**Statistical safeguards**
-
-- Frames are correlated. Replicas—not frames, bins, ions or lipid molecules—are the condition-level units.
-- Irregular/gapped/nonfinite traces keep finite descriptive means but lose unsupported ACF/temporal CIs; invalid replicas cannot be silently removed from comparisons.
-- Profile positions align by labels; unsupported/missing positions remain unavailable, not zero.
-- RDF pointwise means/SD remain descriptive, regardless of `bootstrap` settings.
-- A 3+3 exact two-sided unpaired permutation test has minimum p = 0.10. CI exclusion is **not** FDR-adjusted significance.
-- Statistics reuse unchanged family products after verifying their consumed inputs and output integrity. Changed products are archived. The active manifest is `running` until complete.
-
-## Selective metric inference
-
-Use exact **saved** metric identities. Omitting `statistics.metric_selection`
-preserves legacy inference; a family set to `[]` skips its statistics without
-disabling raw analyses.
-
-```yaml
-statistics:
-  metric_selection:
-    time_series:
-      - {group: PROA, metric: rmsd_A, ci: true, hypothesis_tests: false}
-      - {metric: membrane_thickness_A, inference: false}
-    interactions:
-      - {kind: salt_bridges, metric: occupancy}
-    profiles:
-      - {profile: rmsf}
-    solvation_rdfs:
-      - {solvent: water, target_class: protein, site_class: acidic}
-    diffusion:
-      - {metric: DOPC}
-    coupling:
-      - {mechanism: membrane_coupling}
-plots:
-  include: ["time_series:rmsd_A:bootstrap_table"]
-```
-
-| Family | Identity | Selectable inference |
-|---|---|---|
-| `time_series` | `group`, `metric` | CI, hypothesis tests |
-| `interactions` | `kind`, optional `interaction`, optional `metric` | CI, hypothesis tests |
-| `profiles` | `profile` | CI, hypothesis tests |
-| `solvation_rdfs` | `solvent`, `target_class`, `site_class` | Shell contrast |
-| `diffusion` | `metric` | Replicate contrast |
-| `coupling` | `mechanism` | Replicate contrast |
-| `lipid_contacts` | `level`, `leaflet`, `species_a`, `species_b`, `metric` | CI |
-
-- Default `inference: true`; `false` keeps descriptive statistics with null CIs/p/q values. The first three families allow separate `ci`/`hypothesis_tests` switches; unsupported combinations fail.
-- Requested identities must exist in saved data; example IDs are illustrative. Omitted interaction identity selects every identity of that kind; omitted metric selects all five interaction statistics. Occupancy screening still applies.
-- `mdscope plan` previews candidates, identity fields, estimator eligibility, conditional files and figure patterns without XTCs. `mdscope.planning.inspect_saved_statistics(root)` reads actual saved schemas/IDs with a bounded identity limit.
-- Analyses, metric inference and figures are independent controls. Replica-level uncertainty and pairing remain unchanged.
-- Selective Monte Carlo streams are identity-stable; changing the hypothesis family can change BH q-values. Reruns archive previous statistics.
-
-## Preview the work without analyzing a trajectory
+### Preview the work without analyzing a trajectory
 
 ```bash
 mdscope plan analysis.yaml                    # schema-only; no TPR/XTC required
@@ -545,7 +471,7 @@ mdscope plan analysis.yaml --check-inputs     # require TPR and trajectory paths
 - The catalog is partial: some raw/cache outputs, exact schemas and plot IDs are unregistered. Listed families remain conditional on saved inputs; they do not guarantee results or CIs.
 - Run `mdscope validate` before production.
 
-## Validate before long runs
+### Validate before long runs
 
 Unknown YAML option names, including nested analysis and statistics options, now fail with a dotted path and a suggested correction when available. This check also applies to disabled analyses. System, group, species, motif, solvation-site and named-run identifiers remain user-defined; their option fields are still validated.
 
@@ -563,81 +489,9 @@ Preflight first confirms optional backends required by enabled analyses (FreeSAS
 - `report STATISTICS_DIR` requires a complete manifest and contrast coverage.
 - Use `statistics.block.*`; retired aliases, `analyses.autocorrelation` and `analyses.distribution_statistics` are unsupported.
 
-[Scientific estimators](analyses.md) · [Workflow and restart](workflows.md) · [Scientific contracts](developer/scientific-contracts.md)
+[Scientific estimators](MEASUREMENTS.md#scientific-analyses) · [Workflow and restart](#workflows-and-saved-results) · [Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts)
 
-## Residue-response discovery
-
-Cross-metric residue-response discovery is a separate exploratory saved-data
-stage. Configure it independently of profile inference and figure selection:
-
-```yaml
-statistics:
-  residue_response:
-    enabled: true
-    profiles: [sasa_mean__isolated, residue_occlusion__any]
-    chains: [PROA, PROB]
-    min_length: 4
-    minimum_cosine: 0.8
-```
-
-- Omitted settings preserve the earlier behavior: enabled, all supported saved
-  residue profiles/chains, minimum length 3 and cosine similarity 0.7.
-- `profiles` and `chains` are exact identity lists. `null` includes all supported
-  available identities; `[]` includes none. Unsupported profile families fail
-  rather than acquiring a fabricated residue interpretation.
-- `min_length` is an integer at least 2; `minimum_cosine` is finite in [0, 1].
-  Changing these settings does not alter the underlying profile contrasts, CIs
-  or physical units. Two complete metrics are still required to form a region.
-- Disabling discovery or selecting no identities archives previous response
-  matrices/regions and records why no current product was produced. The separate
-  older single-profile `residue_regions.parquet` screen retains its own behavior.
-- `residue_response_manifest.json` records effective settings, replica identities,
-  source table names/row counts and completion status. Running/stale/disabled
-  response products are not advertised as current heatmaps. Legacy outputs
-  without this new manifest remain explicitly unverified.
-- Planning exposes effective settings and prerequisites; Studio's Advanced
-  statistics YAML edits the same fields and preserves import/export semantics.
-  Your configured SDC4 motifs and predefined regions remain independent.
-
-Regenerate from saved statistics using the saved manifest's settings, or an
-explicit validated YAML override (no topology/trajectory is opened):
-
-```bash
-mdscope scan-residue-regions RESULTS/project_summary/statistics
-mdscope scan-residue-regions RESULTS/project_summary/statistics --config analysis.yaml
-```
-
-These regions remain exploratory groupings of the same estimated effects.
-Pointwise CI exclusions do not validate discovered region boundaries or provide
-selection-adjusted region intervals.
-
-## Raw within-replica residue correlations
-
-```yaml
-statistics:
-  residue_correlations:
-    enabled: true
-    min_frames: 30
-    pairs: null  # curated hydration/packing/helix/SASA association pairs
-```
-
-This optional saved-data stage reads exact matching `time_ps` and
-`topology_residue_index` records from SDC4 residue occlusion, whole-protomer
-contact, DSSP and configured isolated/environment SASA runs. No trajectory pass
-or bootstrap is performed. Output:
-`project_summary/statistics/residue_correlations/replicate_correlations.parquet`.
-
-- Both raw Pearson `r` and rank-based Spearman `rho` are saved per residue,
-  metric pair and **replica**, with paired-frame counts and time bounds.
-- Missing series, insufficient paired frames and constant measurements are
-  reported explicitly; neither frame interpolation nor zero imputation occurs.
-- `pairs` can be a list of two-element supported metric names, or `[]` for
-  an explicitly empty selection. `null` selects curated defaults.
-- Correlations are descriptive and potentially autocorrelation-driven; they
-  are **not** independent-replica tests, condition effects or causal evidence.
-  Interpret individual replicate time traces before drawing conclusions.
-
-## Existing results and readiness
+### Existing results and readiness
 
 - Studio and offline finalization share registered-product, time-grid, checkpoint identity/frame-count and prerequisite checks.
 - Reuse requires compatible scientific settings and completed stages. Reporting labels/options or source revision alone do not invalidate data; changed sampling, source identity, selections or run settings do.
@@ -653,7 +507,7 @@ mdscope statistics analysis.yaml --results-dir PATH
 mdscope plotting analysis.yaml --results-dir PATH
 ```
 
-## Independent mechanism analyses
+### Independent mechanism analyses
 
 SDC4 domain/glycan/motif/lipid definitions now live in `selections.mechanisms`;
 shared covalent glycan definitions live in `selections.glycans`. Select each
@@ -687,7 +541,7 @@ interface plus TM/motif reductions. Generic membrane-relative measurements
 currently require the validated z-normal reference, with orthorhombic local
 surfaces/maps. Unsupported references fail explicitly.
 
-The complete [inventory, contracts and reuse policy](developer/mechanism-decomposition.md)
+The complete [measurement inventory](MEASUREMENTS.md#independent-molecular-mechanism-measurements) and [reuse policy](VALIDATION.md#migration-and-numerical-reuse)
 explains the eight switches, preserved historical metric names, corrected
 bonded lipid ownership, density carbon selection and recovery boundaries.
 
@@ -697,31 +551,227 @@ otherwise default to true to preserve existing general hydration behavior.
 Lipid H-bond `species_selections` can explicitly label bonded multi-residue
 species in other force fields; molecular IDs remain full-topology identities.
 
-## Deterministic scientific evidence
+## Workflows and saved results
 
-Statistics write unfiltered scientific-family tables, a ranked review view and
-exploratory patterns from saved estimates. Rendering does not qualify findings.
+### Run a full SDC4 analysis
 
-```yaml
-statistics:
-  synthesis:
-    enabled: true
-    alpha: 0.05
-    min_replicas: 2
-    min_region_length: 3
-    min_families: 2
-    persistence_occupancy: 0.2
-    persistence_lifetime_ps: null
-    include_categories: [adjusted_finding, pointwise_excludes_reference]
-    max_ranked: null
-    family_rules: {}  # metric glob -> scientific family, e.g. sasa_*: accessibility
-    sort_by: [category_priority, n_replicates_min, evidence_id]
+`synd4_full_mechanisms.yaml` configures two membrane conditions and **six replicas**; its output directory is separate from `synd4_baseline.yaml`.
+
+```bash
+python -m pip install -e '.[sasa]'
+mdscope validate synd4_full_mechanisms.yaml
+mdscope run synd4_full_mechanisms.yaml
+
+# On an array/HPC run, process replicas first; then:
+mdscope finalize synd4_full_mechanisms.yaml
+
+# Recalculate from saved replica outputs, no XTC reread:
+mdscope statistics synd4_full_mechanisms.yaml
+mdscope plotting synd4_full_mechanisms.yaml
 ```
 
-Priority and replica counts sort descending; names and final identity ties sort
-ascending. Filters affect only the review view. Original complete tables remain
-available. Region discovery and multimetric scores never create formal region CIs.
-Lipid pair inference selectors belong to `metric_selection.lipid_contacts`;
-`time_series` selectors with `group: lipid_contacts/...` are rejected.
-See [evidence contracts and inventory](developer/evidence-synthesis.md) for
-categories, source compatibility, missingness and recovery.
+- `run`: replica processing and numerical finalization.
+- `replicate --index N`: one replica, no project finalization.
+- Saved-data recomputation: [commands below](#recompute-statistics-and-figures-without-rereading-trajectories).
+
+### Environment variables
+
+Scientific settings belong in YAML; these variables control logging, resources, environment setup and test tooling.
+
+| Variable | Reader | Default when unset | Effect |
+|---|---|---|---|
+| `MDSCOPE_DEBUG` | CLI | Disabled | `1` re-raises expected user-input errors with traceback |
+| `MDSCOPE_PROGRESS_EVERY_PERCENT` | `core/progress.py`, Slurm replicate runner | `1` | Percentage steps for progress when total work is known |
+| `MDSCOPE_PROGRESS_EVERY_FRAMES` | `core/progress.py` | `25` | Frame steps for progress with unknown total |
+| `MDSCOPE_PROFILE` | `core/profiling.py`, interaction statistics; Slurm and real-data scripts | Off in Python; `1` in replicate/real-data scripts | Collect wall-time profiling data |
+| `MDSCOPE_STATS_WORKERS` | `statistics/common.py`, statistics Slurm script | `SLURM_CPUS_PER_TASK` when available; otherwise module default | Worker count for supported statistics operations |
+| `MDSCOPE_ORDER_FINALIZE_MEMORY_MB` | `pipeline/fused_membrane.py` | `256` | Memory budget (MiB) for lipid-order finalization |
+| `MDSCOPE_ENV_SETUP` | `slurm/job_env.sh` | ARC example Miniconda `mdanalysis` environment | Path to a shell setup script; `none` uses inherited environment |
+| `MDSCOPE_REAL_DATA` | `scripts/run_real_data_checks.sh` | `examples/data` | Real test-data directory |
+| `MDSCOPE_REAL_OUTPUT` | `scripts/run_real_data_checks.sh` | `real_test_results` | Destination for real-data checks |
+| `MDSCOPE_HBOND_BENCH_FRAMES` | Real-data H-bond benchmark via `scripts/run_real_data_checks.sh` | `8` | H-bond benchmark frame count |
+| `MDSCOPE_BOX_FRAMES` | `scripts/run_real_data_checks.sh` | `40` (box sweep), `200` (clearance) | Frame cap for optional box-geometry checks |
+| `PYTHONUNBUFFERED` | Slurm and real-data shell scripts / Python runtime | `1` in scripts | Flush Python log output promptly |
+
+`SLURM_CPUS_PER_TASK` and `SLURM_ARRAY_TASK_*` are scheduler-provided
+settings, not MDscope-specific environment variables.
+
+### Slurm jobs
+
+- Submit `slurm/{run,finalize,statistics,plotting}_mdscope.sh` from the checkout with validated YAML; each sources `slurm/job_env.sh`.
+- Install once in the job environment with `python -m pip install -e '.[sasa]'`; jobs never install packages.
+- Jobs verify importability and log version, source path and commit; setup failures exit with instructions.
+
+| Setting | ARC example (script default) | Other sites |
+|---|---|---|
+| Account, partition | `#SBATCH -A bevanlab`, `-p normal_q` | `sbatch -A ACCOUNT -p PARTITION ...`; command-line flags override `#SBATCH` lines |
+| Environment | Miniconda env `mdanalysis` | `MDSCOPE_ENV_SETUP=/path/setup.sh` (bash file sourced by the job) or `MDSCOPE_ENV_SETUP=none` (keep the environment exported by `sbatch`) |
+| Replica array | `--array=0-5` (six replicas of `synd4_full_mechanisms.yaml`) | `--array=0-<N-1>`, N from the schema-only plan |
+
+`slurm/run_mdscope.sh` runs one task per YAML replicate, indexed in plan order; the plan reads no topology or trajectory:
+
+```bash
+N=$(mdscope plan CONFIG.yaml --format json | python -c 'import json,sys; print(len(json.load(sys.stdin)["replicates"]))')
+sbatch -A ACCOUNT -p PARTITION --array=0-$((N-1)) slurm/run_mdscope.sh CONFIG.yaml
+```
+
+Every task repeats this derivation and exits before analysis, printing the expected `--array` range, unless the submitted array is exactly `0..N-1` (`SLURM_ARRAY_TASK_MIN/MAX/COUNT`). Reprocess one failed replica with `mdscope replicate CONFIG.yaml --index I` in its own job, not with a partial array.
+
+The statistics job reports its current stage and elapsed time in `slurm-out/mdscope/mdscope_statistics-<jobid>.out`. Long stages print a heartbeat every minute. Set `progress.enabled: false` to suppress progress messages.
+
+Metric-level inference controls: [Configuration](STATISTICS.md#selective-metric-inference).
+
+### Data flow
+
+See [Architecture](ARCHITECTURE.md#data-flow) for shared execution,
+specialized passes and offline processing. A schema-only `mdscope plan`
+lists the selected work and registered outputs. Protein fitting never rotates
+source-frame membrane measurements. Protein H bonds/DSSP use MDAnalysis private
+`_single_frame` interfaces: rerun real-data parity after backend upgrades.
+Fixed and dynamic leaflet populations differ; see
+[Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts).
+
+### Restart and file retention
+
+Keep restart caches until the stream completion marker is written. Parts are under `<replica>/cache/fused_{membrane,extensions,distance}/`; timing files are `fused_*_timings.json` and `stage_timings.json`. Archives consume disk.
+
+Use one finalization/plotting writer per project. Failed publication preserves prior outputs, but an unfinished attempt must be finalized before reuse. See [recovery contracts](ARCHITECTURE.md#replica-execution-and-recovery).
+
+### SDC4 topology checkpoints
+
+- Audit both topologies: water/ions, lipid anchors, HS attachments, configured motifs and analysis frames. Release-specific identities and measurements: [SDC4 analyses](MEASUREMENTS.md#syndecan-4-sdc4-mechanisms).
+- The YAML owns the enabled measurement list and atom selectors. Preflight audits both GGIVG TM sequences through the same resolver as runtime; `require_gxxxg: true` fails early when either is missing. Validate rebuilt topologies.
+- Geometry/SASA assumptions: [Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts).
+- Adding fused measurements to completed runs replays only missing outputs in one shared pass. Re-finalize statistics afterwards.
+
+### Find and interpret results
+
+| Path under `project.output` | Read it for |
+|---|---|
+| `<system>/<replica>/summary/` | Scalar metrics, diffusion and per-replica summaries |
+| `<system>/<replica>/profiles/` | RMSF, density, SASA, membrane order, residue distances |
+| `<system>/<replica>/interactions/` | Events, occupancy, residence/lifetimes |
+| `<system>/<replica>/extensions/` | Solvation, lipid neighbors/footprint, SDC4/HS and K audits |
+| `project_summary/statistics/findings.md` | Fast review of valid interval exclusions and coverage |
+| `project_summary/statistics/evidence/findings.parquet` | Full unfiltered estimates, uncertainty, categories, support and provenance |
+| `project_summary/statistics/evidence/ranked_findings.parquet` | Configured deterministic review view |
+| `project_summary/statistics/evidence/patterns.parquet` | Exploratory patterns linked to their exact member findings |
+| `project_summary/statistics/coverage/contrast_coverage.parquet` | All registered comparisons, including unavailable status |
+| `project_summary/statistics/output_inventory.parquet` | Saved products and Parquet row counts |
+| `project_summary/shared_states/` | Model, frame assignments and replica populations |
+
+```bash
+mdscope report /path/to/project_summary/statistics
+mdscope scan-residue-regions /path/to/project_summary/statistics
+```
+
+- Region scan: ≥3 consecutive residues on the same chain, finite in **every** expected replica, with nonoverlapping replica ranges and consistent direction; requires ≥2 replicas per condition. It is exploratory, **not** a simultaneous CI.
+- RDF-shell contrasts average saved curves using shell volumes; multi-origin diffusion contrasts refit shared supported lag windows. Require complete replica coverage.
+- Matched scalar windows: `statistics.matched_window_ps: auto` or `[start,stop]`. Coupling requires a common regular grid. HS episodes retain censoring.
+- Relative membrane position and lipid density maps have distinct reference/area conventions; do not infer binding affinity from proximity.
+- Three independent replicas per condition give limited permutation resolution; inspect temporal stability and each replicate before interpreting biological contrasts.
+
+### Recompute statistics and figures without rereading trajectories
+
+When replica products are complete, statistics, residue-response regions, lipid-contact matrices and figures are recomputed from saved data only:
+
+```bash
+mdscope statistics analysis.yaml            # validates/reuses unchanged families
+mdscope plotting analysis.yaml
+mdscope scan-residue-regions RESULTS/project_summary/statistics   # residue-response tables from a complete export
+mdscope statistics analysis.yaml --results-dir PATH   # finalize results stored elsewhere
+```
+
+Changing `analyses.lipid_contacts.classes` or `statistics.residue_response` settings affects only these offline products, not the per-frame observers. Rerun the replica pipeline only for genuinely missing measurement products. Definitions of these products: [Analyses](STATISTICS.md#residue-response-heatmap) and [lipid contacts](MEASUREMENTS.md#lipid-contact-classes-and-statistics).
+
+[Configuration](#configuration) · [Analysis definitions](MEASUREMENTS.md#scientific-analyses) · [Scientific audit](VALIDATION.md#scientific-audit)
+
+#### Clean rerun after residue identity corrections
+
+Use a new `project.output`; do not combine historical residue profiles with corrected producers. From the updated checkout and activated ARC environment:
+
+```bash
+git switch main
+git pull --ff-only origin main
+python -m pip install -e '.[sasa]'
+python - <<'PYCONFIG'
+from pathlib import Path
+import yaml
+cfg = yaml.safe_load(Path("synd4_full_mechanisms.yaml").read_text())
+cfg["project"]["output"] = "results_residue_identity_clean"
+Path("synd4_residue_identity_clean.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+PYCONFIG
+mdscope validate synd4_residue_identity_clean.yaml
+mdscope plan synd4_residue_identity_clean.yaml --check-topology
+mkdir -p slurm-out/mdscope
+analysis_job=$(sbatch --parsable slurm/run_mdscope.sh synd4_residue_identity_clean.yaml)
+finalize_job=$(sbatch --parsable --dependency=afterok:"${analysis_job}" slurm/finalize_mdscope.sh synd4_residue_identity_clean.yaml)
+sbatch --dependency=afterok:"${finalize_job}" slurm/plotting_mdscope.sh synd4_residue_identity_clean.yaml
+```
+
+The analysis job runs the replica array; dependent finalize computes statistics, then the plotting job renders saved products. If statistics fails, fix the reported cause and resubmit only finalize. For a separate plotting rerun: `mdscope plotting synd4_residue_identity_clean.yaml`. Check configured topology/trajectory paths and ensure the new output directory is unused before submitting.
+
+Independent saved projects can be combined with `mdscope evidence --project A
+--project B --output combined`. Unknown or incompatible provenance is rejected;
+see [saved-data evidence](STATISTICS.md#deterministic-saved-data-evidence).
+
+## MDscope Studio
+
+Optional local YAML authoring; free, no account or results required.
+
+```bash
+pip install -e '.[studio]'
+mdscope-studio
+```
+
+- Open Streamlit's localhost URL; VS Code port forwarding also works.
+- Save exported YAML in the configuration directory chosen in Studio. Relative input/output paths resolve there.
+- Studio reads topology and explicitly requested saved results; it runs no trajectories, inference or production rendering.
+- Previews are **ILLUSTRATIVE — NO MD RESULTS**. Figure entries show production IDs/destinations, not computed example plots.
+
+### Author a configuration
+
+1. **Project & systems:** project, conditions, replicas, paths, sampling and reusable groups.
+2. **Selections & analyses:** global/analysis settings and named runs. Group fitting belongs under RMSD. Group RMSD intersects `selections.features`; group Rg intersects its own selection. Group filters retain the global scalar.
+3. **Statistics:** choose inference and exact metric identities.
+4. **Figures:** browse analysis → primary/secondary/tertiary; use **Use primary baseline**, then optionally **Add secondary details** or **Add tertiary diagnostics**. Statistical-type controls and exact IDs remain available. New projects stay opt-in.
+5. **Review & export:** run explicit production preflight when topology-verified export is enabled. Background metadata does not replace it.
+
+#### Topology inspection
+
+- Nonblocking background parsing shows atom/residue counts, SegIDs, chain IDs, residue names, previews and group matches.
+- Group edits reuse cached topology; changed topology path/file revision invalidates it. No XTC is loaded.
+- Protein/features/alignment defaults are checked only when consumed by enabled analyses. Supported lipid-only and explicit nonprotein solvation configurations require no protein.
+- Structural analyses restore their selection requirements. Successful preflight does not establish trajectory atom order, every observer's chemistry or convergence.
+
+### Editor coverage
+
+| Capability | Interface |
+|---|---|
+| Project settings, groups, RMSD/Rg, selection provenance | Guided; groups support add/duplicate/rename/delete |
+| Supported analysis options | Backend controls plus Advanced YAML |
+| Named SASA/density/residue-distance runs | Add/delete, inherited option panels |
+| RMSD/Rg inference | Guided variables; other families use exact selectors |
+| Figures | Shared catalog, exact IDs, descriptive/statistical prerequisites |
+| Artifact schemas | Registered columns, row grain and axes; unknown shapes remain unknown |
+| Statistics previews | Writer-verified base schemas for six families |
+| Option help | Backend semantics, references and units |
+| Post-run figure editor | Deferred |
+
+### Import and export
+
+- New inference/figure defaults are off; inactive scalar figures are removed.
+- Imported legacy all-variable/all-figure switches survive no-op export until the corresponding hierarchy is edited; no separate Legacy/Exact mode.
+- Explicit figures override conflicting legacy family/variant switches; unrelated switches survive.
+- YAML comments/formatting do not survive export. Review before replacing an existing configuration.
+- Wide previews show guaranteed columns only; topology-dependent dimensions/metrics and variable JSON keys are not invented.
+- Exact dynamic identities are checked against saved data during backend execution.
+
+### Inspect existing results
+
+- Inspection is explicit and read-only, using execution's persisted-input validator.
+- Statistics/Figures show replica coverage and validation reasons. Scheduled work is distinct from verified products; incomplete data, scientific-setting mismatches and unknown provenance cannot authorize reuse.
+- Draft/results-path changes invalidate inspection; refresh it. Saved-only inputs do not enable trajectory analyses in exported YAML.
+- Verified raw RMSF supports static figures. Temporal RMSF inference additionally needs matching feature-atom metadata and the complete aligned-coordinate cache; finalization rechecks it before replacing results.
+
+Settings and reuse rules: [Configuration](#existing-results-and-readiness).

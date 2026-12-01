@@ -1,31 +1,33 @@
 # MDscope agent guide
 
-Read the guides relevant to the change:
+Read only relevant sections, then inspect implementation and tests. Expand reading when another scientific or execution contract is affected.
 
-| Task | Source of truth |
+| Task | Start here |
 |---|---|
-| Scope, modularity, GitHub Flow, reviews | [Contributing](docs/developer/contributing.md) |
-| Ownership, execution, recovery | [Architecture](docs/developer/architecture.md) |
-| Architecture decisions and compatibility gates | [ADR-0002](docs/developer/adr/0002-evidence-first-architecture.md) |
-| Coordinates, PBC, units, identities, estimators | [Scientific contracts](docs/developer/scientific-contracts.md) |
-| Known scientific limits and verification gaps | [Scientific audit](docs/developer/scientific-audit.md) |
-| Checks, commands and evidence reuse | [Check policy](docs/developer/check-policy.md) |
-| SDC4 numerical references | [SDC4 fixtures](docs/developer/sdc4-fixtures.md) |
-| Generalization with SDC4 compatibility | [YAML contract](docs/configuration.md#yaml-contract-for-generalization) |
-| User settings and execution | [Configuration](docs/configuration.md) · [Analyses](docs/analyses.md) · [Workflows](docs/workflows.md) |
+| Add/refactor a measurement | [Adding an analysis](docs/ARCHITECTURE.md#adding-an-analysis), [estimators](docs/MEASUREMENTS.md#choose-an-observable) |
+| Fix execution/restart | [Replica execution and recovery](docs/ARCHITECTURE.md#replica-execution-and-recovery) |
+| Change figures/Studio | [Reporting and Studio](docs/ARCHITECTURE.md#reporting-and-studio) |
+| Change YAML/CLI/HPC | [Configuration](docs/USAGE.md#configuration), [workflows](docs/USAGE.md#workflows-and-saved-results) |
+| Change inference/evidence | [Statistics](docs/STATISTICS.md#replicate-statistics-and-identity) |
+| Validate/migrate results | [Validation](docs/VALIDATION.md#check-policy), [migration](docs/VALIDATION.md#migration-and-numerical-reuse) |
+| Review design/scope | [Cohesion and scope](docs/ARCHITECTURE.md#cohesion-and-scope) |
 
 ## Delivery
 
-- Complete the authorized milestone across implementation, integration, tests and issue tracking. Small commits are review units, not stopping points.
-- Stop for a real blocker or user decision, not an arbitrary patch size or number of passing tests.
-- Use a focused branch and PR; do not commit directly to `main`.
-- Report executed evidence, failures, skips and production limits. Numerical agreement does not establish physical interpretation or convergence.
+- Inspect active PRs and prior evidence; resume rather than repeat. Use focused branches and PRs, not direct main commits.
+- Complete the authorized milestone, integration, tests and issue tracking; stop only for a real blocker or decision.
+- Reuse environments, pinned assets and valid evidence. Batch coherent changes; run targeted checks locally, delegate the full matrix to CI, and report exact revision and pending checks without waiting. Never weaken scientific or recovery gates.
+- Reuse canonical implementations; avoid speculative abstractions, duplicate registries and dependencies. Preserve units, populations, coordinate frames, missingness, provenance and recovery.
+- Every PR updates affected implementation, architecture, usage and scientific sections or explains why none change. Document recalculation requirements and unresolved limits. Report executed evidence, failures, skips and production limits; numerical agreement is not convergence.
+- Write meaningful estimator and public/recovery docstrings, not signature paraphrases. Use the generated advisory documentation review to identify gaps.
 
-## Efficient execution and documentation
+## Deterministic inspection
 
-- Inspect active branches, PRs and prior validation before starting; resume incomplete work instead of repeating completed investigations.
-- Reuse existing environments, pinned assets, fixtures and relevant evidence. Batch coherent changes; avoid repeated installs, repository-wide scans, redundant narration and speculative refactoring.
-- Run focused local checks under the [check policy](docs/developer/check-policy.md); delegate the full matrix to CI. Push tested coherent changes and report the exact revision and pending checks without waiting for hosted CI. Never weaken a scientific or recovery gate to save time.
-- Before every PR, review the applicable architecture, implementation, configuration, output and scientific documentation against changed behavior. Update affected sections in the same PR, or explain why no documentation changes are needed. Preserve migration/recalculation requirements and unresolved scientific limitations.
-- Regenerate the existing architecture diagram with `python scripts/architecture_map.py --write-docs` after dependency changes; use `--check-docs` to verify it. Use generated catalogs and static source inspection for mechanically derivable facts; do not maintain parallel inventories by hand.
-- Write concise docstrings for non-obvious scientific estimators, public contracts and execution/recovery boundaries. Explain units, populations, assumptions, missingness and side effects when relevant; do not paraphrase signatures or bulk-add boilerplate.
+```bash
+python scripts/architecture_map.py --output /tmp/mdscope-architecture
+python scripts/architecture_map.py --check-docs --check-links
+python scripts/architecture_map.py --docs-section 'docs/STATISTICS.md#replicate-statistics-and-identity'
+python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference
+```
+
+Use `--docs-section FILE` to list headings, or `FILE#ANCHOR` to retrieve just that section. Use generated source locations, signatures, dependencies, documentation-review candidates, YAML schema/defaults and output plans. Regenerate the architecture diagram with `--write-docs` after dependency changes. Never commit duplicate inventories.

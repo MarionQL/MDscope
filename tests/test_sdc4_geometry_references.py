@@ -1,6 +1,6 @@
 """Analytic SDC4 geometry, mapping failure, and persisted-output references.
 
-Coordinates and expected values are specified in docs/developer/sdc4-fixtures.md.
+Coordinates and expected values are specified in docs/VALIDATION.md.
 No MDscope helper constructs the expected physical values.
 """
 import json

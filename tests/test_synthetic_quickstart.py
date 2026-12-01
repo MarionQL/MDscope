@@ -1,4 +1,4 @@
-"""Execute the command block of docs/quickstart.md so the walkthrough stays current."""
+"""Execute the command block of docs/USAGE.md so the walkthrough stays current."""
 import json
 import re
 import shlex
@@ -11,7 +11,7 @@ import pandas as pd
 from mdscope_test_support import mdscope_executable
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT/"docs/quickstart.md"
+DOC = ROOT/"docs/USAGE.md"
 DESTINATION = "../mdscope-quickstart"
 # CI's checkout and editable install stand in for these two documented lines.
 SETUP = [

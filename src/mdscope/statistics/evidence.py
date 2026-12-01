@@ -246,6 +246,10 @@ def normalize_products(statistics_dir, cfg=None):
 
 
 def ranked_findings(frame, settings):
+    """Filter and order a review view without modifying unfiltered evidence.
+
+    Stable identity breaks ranking ties; order is not an evidence probability.
+    """
     if frame.empty:
         return frame.copy()
     selected = frame.loc[frame.evidence_category.isin(settings['include_categories'])].copy()

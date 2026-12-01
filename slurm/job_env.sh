@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Job-start environment shared by the MDscope Slurm batch scripts; sourced
 # from the submission checkout. Jobs never install MDscope: install it once
-# into the environment selected here. See docs/workflows.md#slurm-jobs.
+# into the environment selected here. See docs/USAGE.md#slurm-jobs.
 
 # MDSCOPE_ENV_SETUP: unset/empty = ARC example (Miniconda env "mdanalysis"),
 # "none" = use the environment inherited from sbatch, otherwise a bash file
@@ -15,7 +15,7 @@ mdscope_activate_env() {
         if [[ ! -f "${conda_sh}" ]]; then
             echo "ERROR: ARC default environment not found (${conda_sh})." >&2
             echo "Set MDSCOPE_ENV_SETUP to an activation script, or to 'none'" \
-                 "to use the submitting environment (see docs/workflows.md#slurm-jobs)." >&2
+                 "to use the submitting environment (see docs/USAGE.md#slurm-jobs)." >&2
             return 2
         fi
         # shellcheck source=/dev/null
@@ -41,7 +41,7 @@ print(mdscope.__version__, platform.python_version(), pathlib.Path(mdscope.__fil
 ERROR: MDscope is not importable by `python` in the job environment.
 Jobs do not install MDscope. Before submitting, activate the job environment
 and install once from the checkout:  python -m pip install -e '.[sasa]'
-Select that environment with MDSCOPE_ENV_SETUP (see docs/workflows.md#slurm-jobs).
+Select that environment with MDSCOPE_ENV_SETUP (see docs/USAGE.md#slurm-jobs).
 EOF
         return 3
     fi

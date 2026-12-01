@@ -3,7 +3,7 @@
 
 ``--output DIR`` writes the JSON inventory (including declaration locations,
 signatures and existing docstrings) and DOT graphs; ``--write-docs``
-regenerates the package-dependency diagram in docs/developer/architecture.md
+regenerates the package-dependency diagram in docs/ARCHITECTURE.md
 and ``--check-docs`` fails if it is stale (a test runs the check).
 
 No MDscope import, trajectory I/O, or third-party graph packages are required.
@@ -15,6 +15,8 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
+from urllib.parse import unquote, urlsplit
 import platform
 import subprocess
 from importlib import metadata
@@ -78,6 +80,44 @@ def source_index(modules: dict, trees: dict, root: Path) -> dict:
             "symbols": symbols,
         }
     return index
+
+
+def documentation_review(index: dict) -> dict:
+    """Count indexed documentation and list review candidates, not quality scores.
+
+    Priority is a coarse package-role heuristic, never a requirement to add
+    docstrings or a claim that private symbols lack scientific significance.
+    """
+    groups = {}
+    candidates = []
+    for module, entry in sorted(index.items()):
+        path = entry["path"]
+        role = path.split("/")[0] if "/" in path else "package_root"
+        priority = ("scientific_or_recovery" if role in {
+            "core", "observables", "interactions", "mechanisms", "statistics",
+            "pipeline", "systems"} else "interface_or_support")
+        counts = groups.setdefault(role, {
+            "modules": 0, "documented_modules": 0,
+            "declarations": 0, "documented_declarations": 0,
+        })
+        counts["modules"] += 1
+        counts["documented_modules"] += int(bool(entry["docstring"]))
+        if not entry["docstring"]:
+            candidates.append({"module": module, "symbol": None, "path": path,
+                               "line": 1, "priority": priority})
+        for name, symbol in sorted(entry["symbols"].items()):
+            counts["declarations"] += 1
+            counts["documented_declarations"] += int(bool(symbol["docstring"]))
+            if not symbol["docstring"] and all(
+                    not part.startswith("_") for part in name.split(".")):
+                candidates.append({"module": module, "symbol": name, "path": path,
+                                   "line": symbol["line"], "priority": priority})
+    candidates.sort(key=lambda row: (
+        row["priority"] != "scientific_or_recovery", row["path"], row["line"],
+        row["symbol"] or ""))
+    return {"by_package": groups, "candidates": candidates,
+            "limitations": "Counts include direct indexed declarations only; "
+                           "candidates omit private names and are not quality scores."}
 
 
 def inspect_package(root: Path) -> dict:
@@ -256,7 +296,7 @@ def git_revision(repo_root: Path) -> str | None:
 
 
 REPO = Path(__file__).resolve().parents[1]
-ARCHITECTURE_DOC = REPO / "docs/developer/architecture.md"
+ARCHITECTURE_DOC = REPO / "docs/ARCHITECTURE.md"
 LAYERING_TEST = REPO / "tests/test_import_layering.py"
 BEGIN = ("<!-- BEGIN GENERATED package dependencies; "
          "regenerate with: python scripts/architecture_map.py --write-docs -->")
@@ -352,6 +392,95 @@ def update_docs(graph: dict, path: Path = ARCHITECTURE_DOC, *, check: bool = Fal
     return updated != text
 
 
+
+def documentation_index(repo: Path) -> dict:
+    """Index ATX headings and inline local Markdown links outside fenced code.
+
+    External URLs, reference-style links and HTML anchors are not validated.
+    Section ranges include descendants; character counts include headings.
+    """
+    repo = repo.resolve()
+    paths = sorted({*repo.glob("*.md"), *(repo / "docs").rglob("*.md"),
+                    *(repo / ".github").glob("*.md")})
+    documents = {}
+    for path in paths:
+        name = path.relative_to(repo).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        sections, links, used = [], [], set()
+        fence = None
+        for number, line in enumerate(lines, 1):
+            marker = re.match(r"^\s{0,3}(\x60{3,}|~{3,})", line)
+            if marker:
+                token = marker[1]
+                if fence is None:
+                    fence = token
+                elif token[0] == fence[0] and len(token) >= len(fence):
+                    fence = None
+                continue
+            if fence is not None:
+                continue
+            heading = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
+            if heading:
+                level, title = len(heading[1]), heading[2]
+                title = re.sub(r"\s+#+$", "", title)
+                base = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+                anchor, suffix = base, 1
+                while anchor in used:
+                    anchor = f"{base}-{suffix}"
+                    suffix += 1
+                used.add(anchor)
+                sections.append({"title": title, "anchor": anchor, "level": level,
+                                 "start_line": number})
+            for match in re.finditer(r"\[[^\]\n]*\]\(([^)\s]+)\)", line):
+                url = match[1]
+                parsed = urlsplit(url)
+                if parsed.scheme or parsed.netloc:
+                    continue
+                target = (path.parent / unquote(parsed.path)).resolve() if parsed.path else path
+                try:
+                    relative = target.relative_to(repo).as_posix()
+                except ValueError:
+                    relative = None
+                links.append({"line": number, "url": url, "target": relative,
+                              "anchor": unquote(parsed.fragment),
+                              "exists": relative is not None and target.exists()})
+        for i, section in enumerate(sections):
+            stop = next((other["start_line"] - 1 for other in sections[i+1:]
+                         if other["level"] <= section["level"]), len(lines))
+            section["end_line"] = stop
+            section["characters"] = sum(map(len, lines[section["start_line"]-1:stop]))
+        documents[name] = {"sections": sections, "links": links,
+                           "characters": sum(map(len, lines)), "incoming": []}
+    broken = []
+    for name, document in documents.items():
+        for link in document["links"]:
+            target = documents.get(link["target"])
+            if not link["exists"] or (target is not None and link["anchor"] and
+                    not any(s["anchor"] == link["anchor"] for s in target["sections"])):
+                broken.append({"source": name, **link})
+            if target is not None and link["target"] != name:
+                target["incoming"].append({"source": name, "line": link["line"],
+                                           "anchor": link["anchor"]})
+    return {"documents": documents, "broken_links": broken}
+
+
+def read_documentation_section(repo: Path, reference: str, index: dict) -> str:
+    """Retrieve an indexed heading and its subtree, or list headings for a file."""
+    path, _, anchor = reference.partition("#")
+    document = index["documents"].get(path)
+    if document is None:
+        raise ValueError(f"Unknown documentation file: {path}")
+    if not anchor:
+        return "\n".join(
+            f"{path}#{s['anchor']}  (lines {s['start_line']}-{s['end_line']})"
+            for s in document["sections"]) + "\n"
+    section = next((s for s in document["sections"] if s["anchor"] == anchor), None)
+    if section is None:
+        raise ValueError(f"Unknown documentation section: {reference}")
+    lines = (repo / path).read_text(encoding="utf-8").splitlines(keepends=True)
+    return "".join(lines[section["start_line"]-1:section["end_line"]])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package-root", type=Path, default=REPO / "src/mdscope")
@@ -362,7 +491,26 @@ def main() -> int:
                       help=f"Regenerate the package diagram in {ARCHITECTURE_DOC.name}")
     docs.add_argument("--check-docs", action="store_true",
                       help="Exit 1 if the package diagram in the docs is out of date")
+    parser.add_argument("--docs-section", metavar="FILE[#ANCHOR]",
+                        help="List headings or print one section; no source scan")
+    parser.add_argument("--check-links", action="store_true",
+                        help="Validate local inline Markdown links and heading anchors")
     args = parser.parse_args()
+    if args.docs_section or args.check_links:
+        index = documentation_index(REPO)
+        if args.docs_section:
+            try:
+                print(read_documentation_section(REPO, args.docs_section, index), end="")
+            except ValueError as exc:
+                parser.error(str(exc))
+        if args.check_links:
+            for link in index["broken_links"]:
+                print(f"{link['source']}:{link['line']}: {link['url']}")
+            if index["broken_links"]:
+                return 1
+            print("Local documentation links: current")
+        if not (args.output or args.write_docs or args.check_docs):
+            return 0
     root = args.package_root.resolve()
     if not (root / "__init__.py").is_file():
         parser.error(f"Not a Python package: {root}")
@@ -396,6 +544,19 @@ def main() -> int:
     (args.output / "architecture.json").write_text(
         json.dumps(graph, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    index = documentation_index(REPO)
+    (args.output / "documentation_index.json").write_text(
+        json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    nodes = sorted(index["documents"])
+    edges = sorted({(name, link["target"]) for name, doc in index["documents"].items()
+                    for link in doc["links"] if link["target"] in index["documents"]
+                    and link["target"] != name})
+    write_dot(args.output / "documentation.dot", "documentation_references", nodes, edges)
+    review = documentation_review(graph["source_index"])
+    (args.output / "documentation_review.json").write_text(
+        json.dumps(review, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(f"Documentation review candidates: {len(review['candidates'])}")
     print(f"Modules: {len(graph['modules'])}; import edges: {len(graph['imports'])}; "
           f"resolved call edges: {len(graph['calls'])}; "
           f"import SCCs: {len(graph['cycles'])}")

@@ -10,7 +10,7 @@
 #SBATCH --output=slurm-out/mdscope/%x-%A_%a.out
 #SBATCH --error=slurm-out/mdscope/%x-%A_%a.err
 # ARC defaults above suit the six-replica synd4_full_mechanisms.yaml; override
-# them on the sbatch command line (docs/workflows.md#slurm-jobs).
+# them on the sbatch command line (docs/USAGE.md#slurm-jobs).
 
 set -euo pipefail
 

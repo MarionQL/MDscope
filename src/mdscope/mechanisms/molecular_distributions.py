@@ -6,6 +6,13 @@ from MDAnalysis.lib.distances import minimize_vectors
 from .geometry import (_vector)
 
 def measure(self, frame, row):
+    """Accumulate leaflet/species anchor histograms in the TM-relative xy frame.
+
+    Counts and full-leaflet number-density references use one anchor per
+    molecule and the orthorhombic box area in Å². No excluded-area correction
+    is applied. Coincident lateral TM centers cannot define a map direction.
+    Mutates map accumulators rather than writing a per-frame scalar.
+    """
     box = frame.get("box")
     tm_centers = frame.get("tm_centers")
     midpoint = frame.get("midpoint")

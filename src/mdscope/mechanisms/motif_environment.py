@@ -14,6 +14,13 @@ from .mechanistic_common import nearest, unit
 from .geometry import (_center, _contacts, _proline_rama_region, _vector)
 
 def measure(self, frame, row):
+    """Append motif contacts, occlusion, hydration and selected torsions.
+
+    Occlusion is the union of contacted target heavy atoms divided by the
+    selected target size, not SASA burial. Partner fractions can overlap.
+    Distances are Å and torsions degrees; missing backbone atoms yield NaN.
+    Optionally retain contact pairs and molecule events for shared consumers.
+    """
     box = frame.get("box")
     t = frame["time_ps"]
     midpoint = frame.get("midpoint")

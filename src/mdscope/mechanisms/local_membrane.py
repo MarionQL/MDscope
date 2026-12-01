@@ -7,6 +7,13 @@ from .geometry import (_id, _leaflet_plane_height,
                        _local_surface, _order_by_residue, _vector)
 
 def measure(self, frame, row):
+    """Append local leaflet geometry and optional lipid-order summaries.
+
+    Heights and thickness use comparable anchor populations (Å); curvature
+    is a small-slope quadratic proxy (Å^-1). Insufficient anchors or invalid
+    fits yield NaN. Order averages sites within each lipid before averaging
+    lipids; unsupported near/far cohorts remain NaN.
+    """
     box = frame.get("box")
     anchors = frame.get("anchors")
     leaf = frame.get("leaf")

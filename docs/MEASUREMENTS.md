@@ -1,8 +1,10 @@
-# Scientific analyses
+# Scientific measurements
 
-**Start with [the full SDC4 YAML](../synd4_full_mechanisms.yaml)** for real selections and [Configuration](configuration.md) for syntax. This page defines **what measurements mean**, where their data live, and what they **cannot** establish.
+## Scientific analyses
 
-## Choose an observable
+**Start with [the full SDC4 YAML](../synd4_full_mechanisms.yaml)** for real selections and [Configuration](USAGE.md#configuration) for syntax. This page defines **what measurements mean**, where their data live, and what they **cannot** establish.
+
+### Choose an observable
 
 | Question | Analysis | Main interpretation |
 |---|---|---|
@@ -16,12 +18,12 @@
 
 **Units:** coordinates/contact cutoffs in Å; SASA in nm²; MSD in Å²; diffusion in nm²/ns. Frame time is in ps unless identified otherwise. Three independent simulations per condition constrain inference even with thousands of frames.
 
-## Membrane and lipid observables
+### Membrane and lipid observables
 
 | Measurement | Definition | Important assumption |
 |---|---|---|
 | APL, thickness | Projected periodic area/lipid; separation of selected leaflet anchors | Approximately planar membrane, comparable anchor chemistry |
-| Lipid `-S_CH` | Bonded C–H orientational order by configured tail/site, species and initial leaflet | Requires bonded all-atom hydrogens; fixed initial leaflet assignment; [tail naming](configuration.md#lipid-tail-naming-for--s_ch) |
+| Lipid `-S_CH` | Bonded C–H orientational order by configured tail/site, species and initial leaflet | Requires bonded all-atom hydrogens; fixed initial leaflet assignment; [tail naming](USAGE.md#lipid-tail-naming-for--s_ch) |
 | Local bilayer normal | Plane fit to neighboring **same-leaflet** anchors; deviation from global axis (degrees) | Measures local tilt/undulation, **not** elastic modulus |
 | Leaflet composition enrichment | Local species mole fraction / same-leaflet reference fraction | Defined populations; unavailable species must stay absent |
 | Protein footprint enrichment | Lipid anchors in bands outside projected protein-disk union; species counts per accessible area | Geometric disk/slab/grid model, **not** binding affinity |
@@ -29,7 +31,7 @@
 | Lipid–lipid hydrogen bonds | MDAnalysis donor/acceptor geometry; bonded same-molecule contacts excluded | Donor/protonation chemistry and complete connectivity |
 | Lipid contact matrices | Unique bonded molecule pairs in each leaflet | Random-mixing normalization, not size-corrected affinity |
 
-### Geometry and chemistry
+#### Geometry and chemistry
 
 - Choose **one anchor per physical lipid**. Ceramide-based GM1a/BGAL may span multiple topology residues; do not count every sugar as a lipid.
 - Normals, enrichment and lipid contacts use circular leaflet geometry and allow **in-plane** periodic shear; shear through the configured normal fails.
@@ -56,7 +58,7 @@ allow_absent_species: true
 
 These counts and identifiers are **release-specific**. Revalidate rebuilt TPRs; `resname BGAL` alone also matches some HS sugars. For bonded lipid H bonds, select complete molecules (phospholipids/cholesterol **or** glycosphingolipid chain IDs). Incomplete bond topology invalidates molecule-level exclusions.
 
-### Lipid neighbors and enrichment
+#### Lipid neighbors and enrichment
 
 For species A/B on an instantaneous leaflet, the unique undirected pair count `C_AB` excludes self-pairs; AB and BA table rows represent the same contacts.
 
@@ -66,18 +68,14 @@ For species A/B on an instantaneous leaflet, the unique undirected pair count `C
 - Absent population/reference → NaN; an available pair with zero contacts gives zero when the leaflet has other contacts.
 - Output: `extensions/lipid_contacts/{matrix,timeseries}.parquet` and `selection_audit.json`. Heatmaps average **replicas equally** and mask absent species. With completed lipid-contact statistics, species/class matrices and leaflet-separated difference heatmaps use hierarchical block-bootstrap pointwise intervals; a CI excluding zero is exploratory, **not** FDR-significant evidence. Without completed contact statistics, legacy species-only figures remain descriptive.
 
-For matched local SDC4 lipid specificity, `A_s` is the number of species-s anchors within a chosen local disk and `C_s` is the **subset of those same molecules** contacting the protein:
-
-| Metric | Formula |
-|---|---|
-| Matched local contact fraction | `C_s / A_s` |
-| Matched local composition fold | `(C_s / ΣC) / (A_s / ΣA)` |
-
-No contacts anywhere → undefined fold; present species → zero contact fraction. Legacy **unmatched** local enrichment is kept separately; it cannot replace the corrected matched measure. See [Scientific contracts](developer/scientific-contracts.md).
+For matched local lipid specificity, use the same molecular-anchor population
+for availability and contact numerators. The formulas, undefined-denominator
+rules and legacy distinction are defined in the
+[scientific contracts](#local-lipid-composition-and-residence).
 
 Other lipid outputs: `extensions/bilayer_normal/`, `extensions/lipid_footprint/`, `interactions/lipid_hydrogen_bonds/`. Framewise ratios enter ordinary replicate-aware statistics. Check grid resolution, slab width, disk radius and anchor chemistry before interpreting small differences.
 
-### Lipid hydrogen-bond heatmap
+#### Lipid hydrogen-bond heatmap
 
 - Rows are unordered lipid species pairs; columns are independent replicas.
 - Values are sums of individual bond occupancies, equivalent to mean simultaneous atom-level H-bonds per sampled frame. They may exceed one and are not abundance-normalized.
@@ -85,7 +83,7 @@ Other lipid outputs: `extensions/bilayer_normal/`, `extensions/lipid_footprint/`
 - Zero denotes no observed pair bonds when both species participate in other saved bonds in that replica. Gray denotes an unobserved species or unavailable data; occupancy tables alone do not prove species absence.
 - The existing figure ID and filename are retained. Individual bond occupancies and lifetimes remain available in the replica tables.
 
-### Lipid-contact classes and statistics
+#### Lipid-contact classes and statistics
 
 
 - Input: per-frame unique undirected bonded-molecule pairs by species/leaflet in `extensions/lipid_contacts/matrix.parquet`. Multiple atom contacts count once; these are geometric contacts, not lipid H bonds.
@@ -100,25 +98,19 @@ Other lipid outputs: `extensions/bilayer_normal/`, `extensions/lipid_footprint/`
 |---|---|
 | Replica/system statistics and contrasts | `project_summary/statistics/lipid_contacts/{replicate_statistics,system_statistics,system_comparisons}.parquet`; `level` distinguishes species/classes |
 | Contrast coverage | Shared statistics coverage audit |
-| Heatmaps | `project_summary/figures/lipid_contacts/lipid_contact_{matrix,difference}_...` and `lipid_contact_class_{matrix,difference}_...`; one per leaflet/metric |
+| Heatmaps | Canonical analysis/tier destinations from `mdscope plan`; one per leaflet/metric |
 
 Difference-map dots mark pointwise CI exclusion, **not FDR significance**. Comparable panels share color scales.
 
-## Syndecan-4 (SDC4) mechanisms
+### Syndecan-4 (SDC4) mechanisms
 
-The eight independent mechanism analyses join the **shared source-coordinate pass**. `analyses.shared_states` fits **one** model across saved replicas during offline finalization. Its default `sdc4` preset selects the SDC4 geometry model; `preset: null` selects explicit generic saved scalar features without SDC4 (see [configuration](configuration.md#shared-motifs-and-saved-feature-states)). Validate topology selections before running.
+The eight independent mechanism analyses join the **shared source-coordinate pass**. `analyses.shared_states` fits **one** model across saved replicas during offline finalization. Its default `sdc4` preset selects the SDC4 geometry model; `preset: null` selects explicit generic saved scalar features without SDC4 (see [configuration](USAGE.md#shared-motifs-and-saved-feature-states)). Validate topology selections before running.
 
-| Endpoint | Reported quantities | Interpret with care |
-|---|---|---|
-| Protein residues (full protomers) | Per-residue protein/HS/lipid occlusion, water coordination, SASA and secondary structure | Primary site-discovery data, not a claim of binding affinity or causal coupling |
-| Ectodomain | Height, outward tilt, membrane-contact state and contact fraction | Terminal orientation assumes ordered CA selection; not full flexible-surface fitting |
-| TM dimer | Crossing angle, handedness and full interprotomer residue-pair contacts | GGIVG is an optional annotation/subset of the same interface; PCA axes can become unavailable |
-| Predefined motifs | Optional focused contact, occlusion, exposure and proline torsion summaries | Hypothesis-driven views, not the source of discovered important residues |
-| Individual HS chains | Attachment orientation, extension, Rg, anisotropy, lipid contact and membrane proximity | Bond topology; compact-chain minimum image; branches need appropriate endpoints |
-| Hydration/ions | Unique oxygen/ion neighbors, per-residue states and conditioned means | Coordination, **not** electrostatic free energy |
-| Local membrane | Thickness, quadratic curvature, local `-S_CH` | Comparable phosphate anchors, planar/small-slope approximation |
-| Lipid density maps | TM-centered, per-leaflet maps, molecule density and fold | Maps do **not** divide by protein-excluded accessible area |
-| Shared states | Replica-balanced standardized k-means; population, transitions and first/second-half diagnostics | Geometric clusters, not validated metastable states or thermodynamic free energies |
+The [measurement inventory](#measurement-inventory-and-ownership)
+defines the independently selectable estimators, units and missingness.
+Use residue-wide measurements for discovery and predefined motifs for focused
+hypotheses. Geometric contacts, occlusion, coordination and clustered states
+do not by themselves establish affinity, causal coupling or metastability.
 
 **Release topology:** each protomer has three **covalently attached** HS chains. Attachments: PROA **S39/S61/S63**, PROB **S309/S331/S333**. HS sugars share protein chain IDs, so `hs_auto` follows the **bonded glycan components**, requiring one protein attachment per chain. Rebuilt topologies need re-auditing. The audited six-replica release reports **GGIVG in both protomers**, at topology residue indices PROA 152–156 and PROB 422–426. These are zero-based topology indices, not YAML `resid` selections. A missing required motif indicates a topology/selection mismatch and should fail validation, not be treated as a missing biological motif.
 
@@ -136,7 +128,7 @@ The eight independent mechanism analyses join the **shared source-coordinate pas
 
 - If current `any`-moiety data disappear for a replica/region, stale display CSVs move to `.archives/project_summary/reporting_exports/`.
 
-### Whole-protomer contacts and individual TM tilt
+#### Whole-protomer contacts and individual TM tilt
 
 With `analyses.protein_interface.enabled: true`, the configured protein
 selection is partitioned by the **two TM chain identities**; the full protein
@@ -189,7 +181,7 @@ one unambiguous chemically distinct cohort with complete replica coverage.
 There is no bootstrap or condition-level significance claim; sparse local
 availability remains explicit. The per-replica raw fractions remain available.
 
-### Protein residue water and HS sugar hydration
+#### Protein residue water and HS sugar hydration
 
 | Analysis | Measurement | Output |
 |---|---|---|
@@ -201,7 +193,7 @@ availability remains explicit. The per-replica raw fractions remain available.
 - No polar atoms means unavailable coordination. Conditional CIs preserve missing frames and require multiple supported temporal blocks.
 - The fused hydration observer adds no trajectory pass. Reuse checks cutoff/frame-grid compatibility; change cutoffs with fresh output or controlled regeneration.
 
-## Hydration of protein residues, HS sugars and membrane sites
+### Hydration of protein residues, HS sugars and membrane sites
 
 `analyses.hydration` shares the existing fused frame loop and unique-water
 counting kernel. It does **not** fit coordinates or reread the trajectory.
@@ -221,7 +213,7 @@ analyses:
 `membrane_selection` selects the **hydration sites**, not merely the lipid
 species. Prefer an explicitly audited chemistry-specific selection; avoid
 comparing different oxygen/site populations as if they were identical.
-`glycans` lists [shared glycan definitions](configuration.md#shared-glycan-definitions)
+`glycans` lists [shared glycan definitions](USAGE.md#shared-glycan-definitions)
 measured per sugar, chain and definition with `cutoff_A`.
 `include_protein` and `include_membrane` independently control those target
 populations. A glycan-only run sets both to false. The water population and
@@ -244,9 +236,9 @@ and chemistry of selected sites; compare matched selections and use
 `n_sites` from metadata for site-normalized analyses. Times are ps,
 cutoffs Å, and all measurements use source coordinates with PBC.
 
-## Single- and multi-origin diffusion
+### Single- and multi-origin diffusion
 
-### Single-origin membrane MSD
+#### Single-origin membrane MSD
 
 `analyses.membrane.msd.enabled: true` uses the shared frame pass. The lateral 2D Einstein relation is `MSD = 4Dt`, so:
 
@@ -254,7 +246,7 @@ cutoffs Å, and all measurements use source coordinates with PBC.
 
 Per-replicate fits and R² are descriptive, not formal independent-replica uncertainty; output: `summary/diffusion_coefficients.parquet` and `project_summary/diffusion/`.
 
-### Optional multi-origin MSD
+#### Optional multi-origin MSD
 
 ```yaml
 analyses:
@@ -274,7 +266,7 @@ analyses:
 - Fit diagnostics read **saved** curves. Earlier/later overlapping windows report D, R², log–log slope and origin support: ≥10 origins or 10% of sampled frames (whichever larger). Heuristic flags: D spread >25% or exponent >0.20 from 1.
 - Neither a high R² nor a screen pass establishes asymptotic diffusion. Interframe PBC aliasing, correlated origins, finite size, drift, wrapping and long-lag support remain checks.
 
-## Solvation: water and ions
+### Solvation: water and ions
 
 `analyses.solvation` shares the fused **raw-frame** pass. One sparse periodic search per solvent class/frame provides target counts and RDF histograms. Targets and ion species must be nonoverlapping selections; choose `group_by: residue`, `fragment` or bond-derived `hs_chain` appropriately.
 
@@ -306,7 +298,7 @@ analyses:
 | `options.water_hbond_bridges: true` | Two different water H each donate to a distinct acceptor (angle ≥150°, O···A ≤3.5 Å defaults) | Conservative subset; excludes target-donor→water bridges |
 | `grid_frames` | Three ordered noncollinear atoms per selected site for moving-frame 3D water density | Maps depend on local coordinate frame and sampled sphere |
 
-### RDF normalization, exposure and sampling
+#### RDF normalization, exposure and sampling
 
 - **Historical `rdf.parquet:g_bulk`:** solvent count / full instantaneous periodic-cell volume. It is **not** corrected for protein, lipid or glycan excluded volume.
 - Optional `analyses.solvation.aqueous_reference` uses an orthorhombic membrane-centered **excluded slab** and writes `g_aqueous_reference` separately. For box length `L`, half-width `h`: accessible reference *geometric* volume `V × (1 − 2h/L)`. It does **not** correct the inaccessible part of individual radial shells.
@@ -315,7 +307,7 @@ analyses:
 - `hydration_sasa.parquet` joins saved per-residue SASA at exact times; missing constituent residues → NaN, not partial SASA. This is contextual exposure, not a correction to RDF.
 - Contact episodes and Kaplan–Meier survival represent **sampled observations**; left-censored episodes excluded, right-censored at risk. Frame/episode counts are **not independent replicas**.
 
-### Saved solvation products
+#### Saved solvation products
 
 Under `extensions/solvation/`:
 
@@ -331,7 +323,7 @@ Species class averages weight **each configured target equally per frame**; a si
 
 Existing temporal/replica bootstrap processes `species_timeseries` (`mean_n_solvent`, `hydrated_fraction`). RDF project mean/SD per bin is descriptive; shell-averaged replica contrasts require full support. No new trajectory pass is needed for statistical reuse of these outputs.
 
-## Bridge evidence and potassium-specific audit
+### Bridge evidence and potassium-specific audit
 
 A geometric bridge requires **the same solvent entity** near both configured targets in the *same frame*. It does **not** imply a chemically qualified bridge or cooperativity.
 
@@ -359,7 +351,7 @@ Use actual `target_id` strings from `target_residues.parquet`; example IDs are p
 - Episode finalization streams frame-ordered contact identities and keeps active episode state; some survival/bridge/SASA joins still have non-bounded-memory stages.
 - Molecular null tests and distinct K contact-vs-solvent-separated shell boundaries need independent chemistry and spatial evidence.
 
-### Potassium bridge release audit
+#### Potassium bridge release audit
 
 `analyses.potassium_bridge_audit` performs a **separate** per-replica pass, saving results under `extensions/potassium_bridge_audit/`. Run a release topology/trajectory check directly with:
 
@@ -377,56 +369,170 @@ python scripts/audit_potassium_bridges.py \
 - Compare eligible-ion populations and observed-versus-shifted reference under identical steric rules. This is geometric sensitivity, **not** insertion energy or chemical binding free energy.
 - Release files have only one trajectory per condition; use independent production replicas for condition inference.
 
-## Residue-response heatmap
+### Independent domain, glycan and environment measurements
 
+See [independent measurement inventory](#independent-molecular-mechanism-measurements) for estimators, units and owners, and [migration](VALIDATION.md#migration-and-numerical-reuse) for reuse constraints.
 
-The ordinary profile statistics phase now writes
-`project_summary/statistics/profiles/residue_response_matrix.parquet` and
-`residue_response_regions.parquet` when saved residue-profile contrasts exist.
-These are **descriptive, data-selected regions**, not functional sequence
-motifs or independently tested region-level confidence intervals.
+## Independent molecular mechanism measurements
 
-- Per-residue contrasts retain their original units and the pointwise
-  confidence bounds produced by the existing hierarchical bootstrap.
-- `standardized_effect` divides each point estimate by the **median
-  positive within-residue replica SD** for that profile (pooled across
-  systems and positions). Undefined scales remain missing, not zero.
-- Neighboring residue fingerprint vectors are joined only within the
-  same chain and consecutive residue numbers, with at least two shared
-  finite metrics and cosine similarity >= 0.7. Regions require at least
-  three residues and two wholly observed metrics.
-- The heatmap shades standardized changes (clipped to ±3 for display),
-  marks pointwise CI exclusions as dots, and outlines **exploratory**
-  contiguous regions. No inference is performed after selecting regions.
-- Existing profile exports use residue display labels. Ambiguous duplicate
-  labels fail; authoritative cross-system topology-index mappings and
-  out-of-sample region validation are follow-ups in #203.
+`selections.mechanisms` contains reusable topology definitions. The eight
+`analyses` switches below select numerical products independently. Definitions
+never activate measurements. Maintained SDC4 YAMLs supply the biological
+sequences, attachment chemistry, membrane anchors and interpretation roles.
+The old `analyses.sdc4_mechanisms` configuration is retired and rejected, including
+disabled entries. There is no YAML adapter, duplicate aggregate publisher or
+monolithic completion API. Read-only saved-product readers can still consume
+unchanged historical numerical files; these readers do not enable execution.
 
-Heatmaps are saved under `project_summary/figures/profiles/residue_response/` (figure ID `profiles:residue_response:heatmap`). Settings: [configuration](configuration.md#residue-response-discovery).
+### Measurement inventory and ownership
 
-## Practical validation and performance
+Every original scalar namespace is retained so saved statistical selectors and
+scientific figures keep their identities. The historical `sdc4_` prefix is an
+output identity, not a protein requirement. In this inventory `c` is a configured
+protein domain, `g` a covalently identified or explicit glycan, `m` a sequence
+motif, `s` a lipid species, and `L` a leaflet. Positions/cutoffs are Å, time ps;
+all measurements use unfitted source coordinates and periodic geometry.
 
-1. Validate **both topologies** first: actual atom names, six HS attachments, intact lipid fragments, one anchor/molecule, target overlaps, water/ion identities and frame timing.
-2. Run small standard solvation windows; inspect per-species counts, RDF shape, reference density, SASA and cutoff stability. Then activate limited kinetics/bridge sites.
-3. Record total observer throughput, RSS and Parquet bytes on representative real frames. Optional benchmarks: `scripts/benchmark_solvation_real.py` (real frames) and `scripts/benchmark_lipid_contacts.py` (`batch_atoms` memory/time trade-off).
-4. Check all individual replicas, frame windows, direct measured zeros versus missing fields, blocked/censored episodes and small-n test resolution.
-5. Use [Scientific audit](developer/scientific-audit.md) for **measured** historical microbenchmarks; they do not predict six-replica runtime.
+| Selectable analysis | Original measurement(s) | Inputs / estimator | Units and missingness |
+|---|---|---|---|
+| `helix_geometry` | `ectodomain_c_height_A`, `tilt_deg` | Selected domain center relative to comparable leaflet anchors; terminal 10% CA centers define orientation | Å, degrees; <4 CA is an error |
+| | `ectodomain_c_membrane_contact_state`, `lipid_contact_atom_fraction`, `lipid_contact_residue_count` | Capped domain-selection/lipid-heavy-atom query; state, distinct contacting target atoms / selected atoms, distinct lipid topology residues | Bernoulli, fraction, residues; selected CA remain CA, not silently expanded |
+| | `tm_crossing_angle_deg`, `tm_crossing_handedness` | Sequence-oriented PCA axes, ordered helix pair and minimum-image separation | degrees, sign; degenerate PCA → NaN |
+| | `tm_c_tilt_global_deg`, `tilt_local_deg`, `local_normal_deviation_deg` | PCA axis versus fixed z or two fitted local leaflet normals | degrees; sparse/degenerate local normals → NaN |
+| `protein_interface` | `tm_interface_residue_pairs`; `gxxxg_c_to_other_tm_residue_pairs`; `gxxxg_interface_atom_contacts`, `interface_residue_pairs` | Reduce the existing complete interprotomer contact table by selected domains and configured helix motif | residue pairs or atom pairs, explicitly distinct; absent optional motif → NaN |
+| | Interprotomer pair/residue frames and summaries | Existing `InterprotomerContacts`: observed residue pairs, minimum distance, atom-pair count; complete target residue rows with contacting atom fraction, partner count and any-contact state | Å, counts, fractions; occupancy denominator is every sampled frame |
+| `glycan_conformation` | `hs_g_orientation_cos`, `extension_A`, `vertical_extension_A`, `lateral_extension_A` | Attachment-to-distal-terminus minimum-image vector; distal end chosen against attachment | cosine, Å; zero vector orientation → NaN |
+| | `radius_of_gyration_A`, `shape_anisotropy`, `vertical_span_A` | Equal-heavy-atom centered gyration tensor in the attachment image, eigenvalues and z range | Å, dimensionless; collapsed anisotropy → NaN; this is not mass-weighted protein Rg |
+| | `attachment_relative_tm_x/y/z_A` | Glycan attachment displacement from configured TM-pair midpoint | Å |
+| | `lipid_contact_atom_pairs`, `lipid_contact_lipids`, `attachment_lipid_contact_pairs`, `membrane_contact_state` | Glycan/lipid and attachment/lipid capped queries | atom pairs, **residues** for historical `lipid_contact_lipids`, Bernoulli |
+| | New `lipid_contact_residue_count`, `lipid_contact_molecules` | Explicit residue count and bonded molecular-owner count | residues versus molecules; never inferred from one another |
+| | `hydration_water_count`, `hydration_water_per_heavy_atom`, `ion_*_count` | Unique selected water oxygens / glycan heavy atoms; unique selected monatomic ions | entities, entities/heavy atom; not oxygen-site hydration or RDF |
+| | `hs_conditioned_solvation.parquet` | Within-replica mean hydration and ion count conditioned on measured membrane-contact state | descriptive means and contributing frames; no independent-frame significance test |
+| `residue_environment` | Protein, glycan, lipid and union occluded fractions | Existing `ResidueOcclusion`; unique contacted target heavy atoms / residue heavy atoms; same-polymer near neighbors excluded | fractions; full residue/time grid includes measured zeros |
+| | Polar-atom water coordination and support | Unique waters near residue N/O sites; selected polar/heavy atom counts and both cutoffs persisted | water entities, site counts, Å; zero sites is explicit support, not fabricated hydration |
+| `motif_environment` | `motif_m_steric_occlusion_fraction`; protein/glycan/lipid occluded atom fractions; protein-neighbor residues | Capped queries on mapped motif heavy atoms, union of touched target atoms, same-polymer neighbor exclusion | fractions, residue counts; geometric occlusion, not SASA or affinity |
+| | `glycan_contacts`, `lipid_contacts`; `hs_contact_residues`, `hs_contact_chains`, `hs_g_contact_state`, `hs_any_contact_state` | Atom-pair counts, distinct glycan residues/chains and per-chain/union Bernoulli traces | pairs, residues, chains, states kept distinct |
+| | `hydration_water_count` | Unique selected water oxygens near motif heavy atoms | entities; distinct from polar-site residue hydration |
+| | `proline_*_phi_deg`, `psi_deg`, `rama_region` | Configured role and sequence positions, existing periodic dihedral kernel and operational Ramachandran bins | degrees/category; missing backbone → NaN / `missing`; not DSSP |
+| | `leaflet_relative_height_A`, `axis_normal_cos`, `to_*_min_distance_A`, `to_HS_min_distance_A` | Motif center relative to selected leaflet, end-to-end CA orientation, same-chain reference motif/glycan minimum distances | Å, cosine; no inferred PROA/PROB identity |
+| | Motif SASA; acidic oxygen isolated/environment/buried SASA; sidechain-carbon SASA | Exact residue/time or atom/time joins to existing saved SASA runs; isolated minus environment burial | nm²; incomplete residue membership → NaN; no second FreeSASA calculation |
+| `local_membrane` | `local_L_n_lipids`, `height_A`, `curvature_Ainv`, `local_thickness_A` | Comparable anchors in a TM-centered xy disk; leaflet mean heights; conditioned quadratic height fit; upper minus lower | molecules, Å, Å⁻¹; insufficient coverage/rank → NaN |
+| | `local_minus_SCH`, `bulk_minus_SCH`; `order_s_L_near/far_n_lipids`, `near/far_minus_SCH`, `near_minus_far_SCH` | Existing membrane-order tail/site mapping; bonded C–H vectors; equal-site means within each lipid then equal-lipid means in each cohort | −S_CH, molecule counts; missing cohorts → NaN; distinct from a site-weighted profile |
+| | Residue surface-site height, nearest lipid distance/atom/molecule/species | Local leaflet plane at selected CA plus exact small residue/lipid distance matrix, bonded ownership | Å and explicit topology identities; identities remain outside scalar inference |
+| `molecular_contacts` | Region/species/leaflet/moiety specificity, residue contact rows | Shared motif query or region capped query reduced to bonded molecules; molecule's anchor defines leaflet and availability | contacted/available molecules, Å; absent species remain absent; inapplicable moieties omitted |
+| | Whole-leaflet, legacy unmatched local, corrected matched local fractions/enrichments | Matched local numerator and denominator use the same anchor population; composition share divided by availability share | fractions/folds; zero denominator or undefined composition → NaN |
+| | Accessible area and local number density | Existing leaflet-specific projected protein exclusion grid in region disk | nm², molecules/nm²; operational projected area, not affinity/free area |
+| | Motif/region events; continuous and intermittent residence | Existing sampled contact-episode reducer, explicit all-frame denominator, censor flags; intermittent gap=1 sampled frame | ps, frame occupancy, observed/imputed durations remain separate |
+| | Molecular cohort comparisons | Configured species cohorts; pool numerator/denominator before ratios, then equal-replica descriptive condition summaries | molecule counts and fractions; no invented CI/p/q |
+| `molecular_distributions` | `lipid_leaflet_changes`; counts, density, bulk density, enrichment maps | Molecular anchors in the ordered TM-pair xy frame (or explicit fixed map direction); histogram and leaflet full-area reference | counts, lipids/nm², folds; absent bulk → NaN; no accessible-area correction |
+| Existing `hydration` | Former SDC4 sugar hydration | Shared `selections.glycans.sdc4_hs`, existing oxygen-site/unique-water kernel and compartment aggregates | entities/site; same estimator, generic compartment/profile namespace |
 
-## Adding an analysis
+Canonical outputs are `extensions/<analysis>/timeseries.parquet` and that
+owner's registered companions. The detailed contact owner legitimately has a
+frame-grid-only scalar primary. Audit JSON records effective selections and a
+scientific identity specific to the owner. Historical companion filenames and
+scalar labels are retained where existing saved-data consumers use them.
 
-Where each piece goes and how to test it: [Architecture → Adding an analysis](developer/architecture.md#adding-an-analysis). Cheap per-frame observables join the shared pass; do not add a custom bootstrap or a frame-pooled hypothesis test.
+### Consolidation and execution
 
-[Workflows](workflows.md) · [Scientific contracts](developer/scientific-contracts.md) · [Scientific audit](developer/scientific-audit.md)
+Compatible owners share one topology context and source-frame pass; distinct overrides get separate contexts within that pass. Existing contact, occlusion, membrane-order, glycan, sequence, SASA, episode and inference kernels are reused. `core.molecules` owns bonded lipid identity; `core.chemical_sites` owns terminal anionic-oxygen chemistry.
 
+Do not substitute heavy-atom glycan hydration for sugar-oxygen hydration, CA contacts for whole-residue contacts, equal-lipid order for site-weighted profiles, or geometric occlusion for SASA. Map bins and descriptive conditioned means have no invented inference.
 
+Per-owner fingerprints exclude unrelated options; missing owners replay selectively, preserving completed siblings. Incompatible trajectory/topology/structural settings retain the project guard. See [recovery](ARCHITECTURE.md#replica-execution-and-recovery).
 
-## Independent domain, glycan and environment measurements
+## Scientific and numerical contracts
 
-The former SDC4 mechanism bundle is independently selectable as
-`helix_geometry`, `protein_interface`, `glycan_conformation`,
-`residue_environment`, `motif_environment`, `local_membrane`,
-`molecular_contacts` and `molecular_distributions`. Existing `hydration` owns
-per-sugar water coordination. Shared definitions do not enable measurements.
-See the [complete measurement inventory and numerical reuse policy](developer/mechanism-decomposition.md)
-for estimators, units, selections, persisted products and existing consumers.
-Scientific figure layouts are unchanged.
+These are regression invariants, **not** proof of sampling convergence or biological mechanism. Inspect [Scientific audit](VALIDATION.md#scientific-audit) for unresolved limitations.
+
+### Coordinate provenance and periodic geometry
+
+| Role | Source | Allowed use |
+|---|---|---|
+| `source` | Primary XTC, **before** fitting | Membrane, contacts, solvation, local lipid/HS geometry |
+| `msd_source` | Optional independent `msd_trajectory` | MSD only; topology/order, frames and time stamps must match primary |
+| `fitted` | Derived protein-aligned NumPy arrays | Structural RMSD and other fit-defined metrics; **never diffusion** |
+
+- `source` means **as loaded**, not necessarily unprocessed. Pre-rotated/recentered XTC can bias membrane observables even when MDscope itself never rotates the frames.
+- Minimum-image incremental lipid steps assume intersample motion is unaliased; this is **not** guaranteed whole-molecule unwrapping.
+- `pipeline/streaming.py` evaluates physical observers before protein fitting; `core/trajectory_sources.py` synchronizes optional MSD input.
+- Coordinate positions/cutoffs use **Å**; MDAnalysis box dimensions are three lengths and three angles.
+
+#### Similar helpers with different scientific meanings
+
+| Contract | Preserve |
+|---|---|
+| `core.geometry.minimum_image_displacements` | Shared triclinic displacement kernel, validated box and shape; caller dtype policy matters |
+| `core.lipid_geometry.lateral_distance` | **All-pairs** N×M lateral matrix, orthorhombic only |
+| `mechanistic_common.planar_distances` / `core.lipid_geometry.lateral_distances` | Point-to-anchor lateral distances; different projection/shape and PBC policies |
+| `AnchorTracker.positions` | Molecule-owner, PBC-aware center; not the same as simple arithmetic COG |
+| `observables.msd._residue_centers` | Mass-weighted COM, with missing-mass COG fallback |
+| `core.lipid_geometry.classify_leaflets` / `core.leaflet_partition.median_leaflet_mask` | Periodic circular grouping vs fixed median cohorts |
+| Heavy-atom policies | Element-aware/name-based hydrogen inference differ for incomplete topologies |
+| Motif matching | Chain identity and overlapping/nonoverlapping regex matches are separate contracts |
+| Sparse contact wrappers | Selection-local atom-pair indices, optional exclusions, count vs pair output, precision |
+
+**Do not deduplicate** pointwise vs pairwise, mass-weighted vs equal-weight, dynamic vs fixed leaflets, or different missing/invalid policies solely because functions look similar. Validate geometry against independent MDAnalysis/direct-sum references and actual TPRs.
+
+### Measurements and estimands
+
+| Measurement | Definition | Essential limitation |
+|---|---|---|
+| Single-origin lateral MSD | Mean squared displacement from integrated minimum-image steps (Å²) | Drift, unwrap aliasing and fit-window sensitivity |
+| Multi-origin MSD | FFT average over available origins; separate on-disk second pass | Origins/lag bins are correlated; fewer origins at long lag |
+| Diffusion | `D (nm²/ns) = 2.5 × lateral MSD slope (Å²/ps)` from `MSD = 4Dt` | Descriptive slope; high R² does **not** prove diffusion |
+| Contacts | MDAnalysis capped search; indices local to selected AtomGroups, collapsed by **topology resindex**, not repeating `resid` | PBC requires current box; chemistry and selection are external inputs |
+| H bonds | Donor–acceptor cutoff and D–H···A angle; lipid bond graph excludes same molecule | Charge/protonation and acceptor guess need validation |
+| SASA | Probe-inflated geometric surface, nm²; environment burial = isolated minus occluded | Element radii, whole target, compatible frames and compact periodic target |
+| Lipid order | `-S_CH` from bonded C–H vectors, by tail/site/leaflet | Initial cohort vs dynamic leaflet semantics |
+| Local bilayer geometry | Projected lipid-anchor heights/tilt/quadratic small-slope curvature | Planar approximation; mixed headgroup heights are not interchangeable |
+| Solvation counts | Distinct solvent entities near selected atoms; per target | Different polar atom numbers/site sizes confound raw counts |
+| Solvation RDF | Pair density relative to **full-cell** selected solvent density | Excluded protein/HS/bilayer volume biases `g(r)`; no intrinsic binding interpretation |
+| Shared states | Replica-balanced standardized k-means of geometric features | Geometric clusters, **not** validated metastable or causal states |
+
+#### Membrane geometry and populations
+
+- Circular leaflet observers require the configured normal perpendicular to lateral cell vectors; **in-plane shear** may be supported, normal-direction shear fails.
+- SDC4 height maps, projected footprint enrichment and certain local maps require **orthorhombic** boxes (and their configured axis limits). Curved/overhanging bilayers need another surface model.
+- Initial median APL/MSD cohorts, initial order leaflets and dynamic enrichment/normals are **different populations**. Do not reinterpret one as another.
+- One ceramide anchor per bonded GM1a/BGAL molecule; the glycan residues can share names with HS. Validate TPR chemical selections and missing species.
+- PBC lipid footprint uses a leaflet-specific projected protein disk union; accessible area is grid quadrature, **not** molecular free area or affinity.
+
+### Local lipid composition and residence
+
+For species `s` in local region `R` and leaflet `L`:
+
+`A_s` = available molecular anchors inside the prescribed disk; `C_s` = those **same molecules** making contact.
+
+| Metric | Definition | Missingness |
+|---|---|---|
+| Matched contact fraction | `C_s / A_s` | Species absent → NaN |
+| Matched composition fold | `(C_s / ΣC) / (A_s / ΣA)` | No contacts in any species → NaN |
+| Original whole-leaflet fold | Contact fraction relative to whole leaflet species population | Different denominator; keep distinct |
+| Legacy unmatched local fold | Historical comparison only | Do **not** substitute for corrected matched fold |
+
+One molecule counts once even if it has multiple bonded glycan residues. A frame with no contacts has contact fraction **zero** for present species but undefined composition enrichment. Corrected summary columns: `mean_matched_local_contact_fraction`, `mean_matched_local_enrichment`. Old outputs without them remain missing, not fabricated from legacy columns. Contact folds are **not** affinity.
+
+For a sampled contact starting at `i`, ending at `j`:
+- **Observed span:** `t[j] - t[i]`.
+- **Interval-imputed duration:** span + next observation interval; at trajectory end use the median interval. One-observation trajectories have unavailable imputation.
+- Lipid `duration_ps` uses the **imputed** convention; solvation `duration_ps` uses **observed span**. `sampled_duration_ps`, `observed_span_ps` and `duration_convention` disambiguate.
+- `occupancy_fraction`: molecule's contacting frames / total frames; `episode_contact_fraction`: episode contacting frames / total frames. Neither is time-weighted on irregular sampling.
+- Intermittent gaps admit at most configured **absent frames**, whose elapsed time is part of the episode span. Left/right boundary censoring remains explicit.
+- Kaplan–Meier survival excludes left-censored origins, retains right-censored at-risk observations and handles ties. Temporal undersampling means true physical lifetimes remain unresolved.
+
+### Solvation/bridge evidence
+
+| Evidence | Means | Does **not** mean |
+|---|---|---|
+| `rdf.parquet:g_bulk` | Historical full-cell normalized RDF | Solvent-excluded-volume corrected bulk RDF |
+| Optional `g_aqueous_reference` | Density from a specified membrane-excluded orthorhombic slab | Shell-accessible-volume corrected RDF or measured true bulk |
+| Geometric bridge | **Same solvent/ion identity** near two distinct targets in the same frame | H-bond-qualified or cooperative bridge |
+| `water_hbond_bridges` | Two different H on a water each donate to a target acceptor | All possible donor–acceptor bridge orientations |
+| Pair shift-reference | Up to 100 deterministic nonzero shared temporal offsets; relative occupancy | Confidence interval, p-value, spatial control or cooperativity |
+| Spatial ion reference | In-plane translations retaining ion heights/relative arrangements | Sterically valid ion placement or free-energy null |
+
+- Configured pair traces include **all** sampled frames and measured zeros. Unknown/untracked pair → error, not zero. Irregular or fewer than four frames → shift reference unavailable.
+- Aqueous-region density uses `V_reference = V_cell (1 − 2h/L)` for axis length `L` and slab half-width `h`; unsupported rotations/triclinic or empty region are unavailable/fail explicitly. A hemisphere remains half-occupied even at correct reference density.
+- A bridge shift breaks **time alignment**, not crowding. The steric K audit adds geometry/exclusion sensitivity but no insertion free energies.
+- Radial bins, cutoff candidate minima, and sampled survival curves are not independent evidence of chemical binding.

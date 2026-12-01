@@ -10,6 +10,13 @@ import numpy as np
 
 
 def lipid_ownership(universe, atoms, species_selections=None):
+    """Map full bonded fragments to topology-stable owners and species.
+
+    Arrays cover the full topology; unselected fragments retain -1/empty
+    sentinels. A selected atom brings its entire bonded fragment into the
+    map. Each fragment needs exactly one species label; missing bonds or
+    ambiguous species fail rather than guessing molecular identities.
+    """
     owners = np.full(len(universe.atoms), -1, dtype=np.int64)
     species = np.full(len(universe.atoms), "", dtype=object)
     anchor_species = {}

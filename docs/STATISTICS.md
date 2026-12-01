@@ -1,0 +1,380 @@
+# Statistics and evidence
+
+## Residue-response heatmap
+
+The ordinary profile statistics phase now writes
+`project_summary/statistics/profiles/residue_response_matrix.parquet` and
+`residue_response_regions.parquet` when saved residue-profile contrasts exist.
+These are **descriptive, data-selected regions**, not functional sequence
+motifs or independently tested region-level confidence intervals.
+
+- Per-residue contrasts retain their original units and the pointwise
+  confidence bounds produced by the existing hierarchical bootstrap.
+- `standardized_effect` divides each point estimate by the **median
+  positive within-residue replica SD** for that profile (pooled across
+  systems and positions). Undefined scales remain missing, not zero.
+- Neighboring residue fingerprint vectors are joined only within the
+  same chain and consecutive residue numbers, with at least two shared
+  finite metrics and cosine similarity >= 0.7. Regions require at least
+  three residues and two wholly observed metrics.
+- The heatmap shades standardized changes (clipped to ±3 for display),
+  marks pointwise CI exclusions as dots, and outlines **exploratory**
+  contiguous regions. No inference is performed after selecting regions.
+- Existing profile exports use residue display labels. Ambiguous duplicate
+  labels fail; authoritative cross-system topology-index mappings and
+  out-of-sample region validation are follow-ups in #203.
+
+Heatmaps are saved under `project_summary/figures/profiles/residue_response/` (figure ID `profiles:residue_response:heatmap`). Settings: [configuration](#residue-response-discovery).
+
+## Replicate statistics and identity
+
+- `core.sequence.residue_label` uses the residue's first topology atom: nonblank `chainID`, then `segid`, then `?`, followed by `:RESNAMEresid`. Atom and residue callers share this owner. Topology indices remain separate identifiers; repeated residue numbers in PROA/PROB stay distinct.
+- Released TPRs have atom chainIDs `PROA`/`PROB` and segids `seg_0_PROA`/`seg_1_PROB`. Rerun trajectory analysis into a fresh output directory after this label correction; mixed historical/new labels are rejected, never reconciled.
+- Raw residue correlations join exact saved `(time_ps, topology_residue_index)` observations, validate labels across sources and reject duplicate observations. They run before bootstrap families, use no trajectories or condition inference, and report constant/insufficient series explicitly.
+- Unsupported mean/median/quantile slices remain NaN without invoking an empty reduction. Measured zeros remain zero; partial descriptive support does not imply temporal uncertainty. Profile `n_replicates` counts available tables; `n_replicates_observed` counts finite points and `n_replicates_temporal_valid` counts supported temporal series at each position. Full configured-replica support is still required for CIs.
+
+- Condition-level independent units = **simulation replicas**. Paired inference matches replica labels; irregular/missing trajectory frames are not independent resamples.
+- Scalar/profile/interactions: block within replica, hierarchy across replicas, exact/Monte Carlo permutations and BH FDR when configured. RDF bins are descriptive mean/SD; shell-integrated RDF and shared-lag diffusion use **replica-level** contrasts.
+- Nonfinite/gapped/irregular series retain supported descriptive points but **not** unsupported temporal CIs or ACFs. Missing required replicas/coordinates cannot be silently omitted.
+- A 3+3 unpaired two-sided exact permutation has 20 assignments, minimum p = 0.10. A bootstrap percentile CI excluding zero is **not** FDR-significant evidence.
+- Compare common units, labels, molecular identities, chemical references, frame windows and normalization before interpreting a difference.
+
+## Deterministic saved-data evidence
+
+`statistics/evidence.py` owns normalization, evidence categories and ranking;
+`statistics/patterns.py` owns exploratory pattern detection. Reports and Studio
+consume these saved products. Neither synthesis nor rendering performs inference,
+opens a trajectory, or uses a language model.
+
+### Statistical inventory and consolidation
+
+The exhaustive machine-readable writer catalog remains
+`contracts.statistics.STATISTICS_CANDIDATES`, `CONTRAST_SOURCES` and
+`STATISTICS_METRIC_CONTRACTS`. These define actual saved products, rather than
+assuming every analysis provides every kind of uncertainty.
+
+| Registered analyses | Canonical statistics | Estimator / uncertainty |
+|---|---|---|
+| alignment | QC only | No independent scientific hypothesis |
+| rmsd, radius_of_gyration | time_series | Replica summaries; temporal blocks, hierarchical condition/contrast CIs; replica permutation, BH |
+| rmsf, density_1d | profiles | Saved aligned positional estimates; positional temporal/hierarchical uncertainty; permutation/BH where enabled |
+| membrane | time_series, diffusion | APL/thickness scalar statistics; common-lag diffusion per replica; equal-replica absolute and contrast percentile CIs |
+| membrane_order, residue_membrane_distance, dssp, sasa | profiles and applicable time_series | Exact saved profile/scalar definitions; no averaging of residue CIs into region CIs |
+| bilayer_normal | time_series QC | Validity/leaflet-change diagnostics; descriptive interpretation |
+| lipid_enrichment | time_series, saved shell/leaflet products | Explicit shell, denominator, leaflet and species identities; no pooling of distinct definitions |
+| lipid_hydrogen_bonds, salt_bridges, ligand_contacts, hydrogen_bonds | interactions | Occupancy, event rates, observed lifetimes; temporal/hierarchical intervals and replica tests |
+| helix_geometry, glycan_conformation, motif_environment, local_membrane | time_series and applicable interactions | Existing scalar/interaction estimators, unchanged |
+| protein_interface, residue_environment | time_series and profiles | Exact residue labels and scalar metrics; saved uncertainty only |
+| molecular_contacts | time_series; ceramide_scaffold descriptive comparisons | Equal-replica cohort means; cohort/region discoveries carry no invented CI/p/q |
+| molecular_distributions | time_series and saved spatial distributions | Scalar comparisons where saved; spatial maps remain descriptive without a saved inferential estimator |
+| potassium_bridge_audit | time_series / saved audit | Audit and available scalar summaries; no new inferential estimator |
+| shared_states | Saved populations and conditioned endpoints | Exploratory fitted-model observations; original intervals retained in source diagnostics, not promoted to joint/selective inference |
+| solvation | time_series, solvation_rdfs, applicable interactions | Coordination/bridging and residence use existing infrastructure; RDF bins descriptive; shell-volume-weighted per-replica RDF means and percentile CIs |
+| hydration | time_series and profiles | Unique-water / per-site estimates use existing temporal/hierarchical infrastructure |
+| lifetimes | interactions consumers | Uses observed episode products; no independent duplicate inference family |
+| coupling_screen (saved-feature option) | coupling | Block Pearson association; equal-replica condition and contrast percentile CIs, exploratory association |
+| lipid_contacts (registered separately by the membrane configuration) | lipid_contacts | Molecule-unique species/class pair counts, neighbors per molecule, enrichment; temporal/hierarchical CIs |
+
+Species-pair lipid inference is now owned solely by `lipid_contacts`, rather than
+also bootstrapping the scalar view in `time_series`. Raw scalar views still serve
+feature consumers. Exact duplicate time-series lipid selectors are rejected with
+a migration instruction. Distinct mean/median, full/matched-window, positional,
+interaction and RDF-bin/shell estimands are retained as distinct quantities.
+
+RDF shells, common-lag diffusion and coupling share
+`replicate_condition_statistics` / `replicate_mean_contrasts`; they do not each
+implement another condition bootstrap. Their absolute CIs describe between-replica
+variation, not unmeasured trajectory or fitted-model uncertainty. Unselected
+inference retains descriptive condition means. There are no fabricated p/q values
+for families without a hypothesis-test implementation.
+
+### Products and semantics
+
+Under `project_summary/statistics/evidence/`:
+
+| Product | Contract |
+|---|---|
+| `findings.parquet` | All normalized replica, condition, contrast and explicitly descriptive observations, unfiltered |
+| `families/<analysis>.parquet` | One full table per scientific analysis owner; contrast rows join each condition's estimate and saved CI |
+| `ranked_findings.parquet` | Configured review view; filtering never deletes the full table |
+| `patterns.parquet` | Pattern identity, scientific-family count and member evidence IDs; no aggregate confidence interval |
+| `manifest.json` | Schema, completed publication, settings, source paths/content identities and interpretation |
+
+Identities retain system/replica labels, exact observable JSON, estimator, units,
+source table and producer definition. Condition contrast direction is always
+system 2 minus system 1. `saved_diagnostics` preserves original source fields,
+including available sampling, window, block, missingness and fit diagnostics.
+Finite replica identities establish coverage; scheduled replicas alone do not.
+Missing species and missing uncertainty stay missing, never zero.
+
+`pointwise_result` distinguishes excluded/included references from missing
+uncertainty. `evidence_category` additionally distinguishes a valid saved
+BH-adjusted finding (`q <= alpha`) from a pointwise interval statement and a
+purely descriptive observation. Absolute values are descriptive; positive RMSD
+is not a finding against zero. A supported contrast requires the complete
+expected finite replica population, minimum replica support, valid declared CI
+level and ordered finite bounds. Paired designs require matching labels.
+An adjusted test is a separate fact; its validity is not inferred from a CI.
+
+Patterns include same-direction contiguous residue runs, complementary DSSP
+redistribution, family-aware residue hotspots, interaction fingerprints,
+shell/leaflet enrichment, frame-occupancy persistence, and descriptive cohort
+contrasts. Discovery is exploratory. Secondary-structure redistribution requires
+all three complementary states and a near-zero sum of their contrasts. Multiple
+correlated definitions and alternative estimators contribute one scientific
+family to hotspot eligibility. Occupancy persistence is explicitly named as
+frame occupancy; it is not a kinetic lifetime. Lifetime labels require an
+explicit configured lifetime threshold and a saved lifetime estimate.
+
+Ranking uses configured categorical evidence priority, observed replica support,
+and stable identity ties. It never compares raw effect magnitudes across units
+or presents a metric count as a probability of scientific support.
+
+### Independent projects and recovery
+
+`mdscope evidence --project /results/a --project /results/b --output /results/combined`
+combines compatible completed saved statistics. It does not pool replicas or
+rerun inference. Conditions, independent replica populations, per-replica topology
+content identities, trajectory-source identity, actual sampling grids, base units
+and inference conventions must agree. Exact duplicate facts must agree, including
+units and measurement definitions. Ambiguity or unknown provenance rejects the
+entire generation before publication.
+
+New numerical executions save `numerical_provenance.json`. Trajectory identity
+uses resolved path, size and modification time; it is not a content checksum and
+unverified relocated copies are deliberately not accepted. Topology bytes are
+hashed; trajectory bytes are not read for attestation. Historical outputs without
+an attestation remain usable for single-project statistics and synthesis, but
+cannot silently acquire integration provenance. Integration does not backfill it.
+
+Statistics receipts record family-specific saved inputs, estimator code, reader
+settings, independent populations and output integrity. Unchanged families are
+copied into staging with their original timestamps. Missing/corrupt output or a
+changed consumed source rebuilds that family. Synthesis settings do not rerun
+inference. Family evidence tables with identical content retain timestamps.
+Existing figure source receipts therefore become stale only when their consumed
+statistical products change. Matched-window and derived cohort/correlation
+products are regenerated independently; they do not invalidate unrelated families.
+
+Publication uses the existing staging/rollback machinery. An incomplete evidence
+publication is never advertised as completed statistics. Previous products are
+archived, including superseded renderer-side findings; the old standalone
+`statistics/findings.parquet` is no longer a consumer contract.
+
+### Reuse
+
+Scientifically unchanged trajectory products and existing contrast CIs remain
+reusable. Run offline statistics once to create receipts, newly added absolute
+condition intervals and normalized evidence. Further synthesis-only changes do
+not require inference or trajectories. Duplicate time-series lipid-pair statistical
+products are superseded by the dedicated molecule-based family. No numerical
+trajectory estimator is changed by this milestone. These checks do not establish
+production convergence or validate full-replica SDC4 conclusions.
+
+Observable units are resolved through the shared producer registry, including atom-pair, residue, molecular and occupancy populations. `units_verified` distinguishes explicit units from unresolved producer metadata. Cross-project integration rejects unresolved observable units; it never treats two unknown unit labels as compatible.
+
+## Plot and statistics controls
+
+```yaml
+plots:
+  enabled: true
+  families: {time_series: false, interactions: false, solvation: true}
+  interaction_exclude_kinds: [lipid_hydrogen_bonds]
+statistics:
+  families:
+    time_series: {enabled: true, bootstrap_draws: 1000}
+    profiles: false
+    interactions: {enabled: true, bootstrap: false, hypothesis_tests: false}
+    solvation_rdfs: true
+  interaction_min_occupancy: 0.20
+  hypothesis_families:
+    primary: [sdc4_motif_NxIP_PROB_1_steric_occlusion_fraction]
+```
+
+| Setting | Meaning |
+|---|---|
+| `families` | Per-family `enabled`, `bootstrap`, `bootstrap_draws` (≥100), `ci`, `hierarchy`, `hypothesis_tests` |
+| `bootstrap: false` | Keep point estimates; intervals and uncomputed directional probabilities become NaN, draws = 0 |
+| `hierarchy.enabled: false` | Retain replica intervals/description; omit system and contrast bootstrap intervals |
+| `block_within_replicate: false` | Block length 1: **assumes** independent frames within each replica |
+| `interaction_min_occupancy: 0.20` | Retain an interaction if occupancy ≥20% in **any** replica; keep zeros from other replicas |
+| `interaction_include_kinds` / `exclude_kinds` | Filter before Parquet loading; exclusions win |
+| `hypothesis_families` | Predefine BH correction families; unlisted metrics are exploratory |
+| `matched_window_ps` | `auto` or `[start, stop]`; preserve a separate full-window series |
+
+Project-wide defaults and accepted option names are exported in the
+[generated reference](USAGE.md#analysis-options-at-a-glance). Important semantics:
+`ci` is strictly between zero and one; bootstrap and Monte Carlo permutation
+draws must be at least 100. Automatic block length uses integrated
+autocorrelation time times `block.tau_multiplier`; explicit lengths and ACF
+lag caps are positive integers. Paired tests require matching replicate
+labels. Permutations enumerate exactly below the configured assignment limit,
+otherwise sample Monte Carlo assignments. BH correction uses declared
+hypothesis families. Reproducible RNG draws require the same NumPy version,
+seed and worker allocation. Family overrides retain the same contracts.
+
+Optional `statistics.families.time_series.adaptive_hierarchy`:
+
+```yaml
+min_draws: 1000
+max_draws: 8000
+batch_size: 500
+stable_checks: 2
+relative_tolerance: 0.05
+```
+
+- It monitors **both** mean/median CI endpoints, with simultaneous rank bands. Require positive absolute or relative tolerance.
+- Status and actual draws are saved; `not_converged` is not silently accepted.
+- This measures Monte Carlo endpoint precision **conditional on the fixed replica bootstrap pools**; it does not create additional independent replicas.
+
+**Statistical safeguards**
+
+- Frames are correlated. Replicas—not frames, bins, ions or lipid molecules—are the condition-level units.
+- Irregular/gapped/nonfinite traces keep finite descriptive means but lose unsupported ACF/temporal CIs; invalid replicas cannot be silently removed from comparisons.
+- Profile positions align by labels; unsupported/missing positions remain unavailable, not zero.
+- RDF pointwise means/SD remain descriptive, regardless of `bootstrap` settings.
+- A 3+3 exact two-sided unpaired permutation test has minimum p = 0.10. CI exclusion is **not** FDR-adjusted significance.
+- Statistics reuse unchanged family products after verifying their consumed inputs and output integrity. Changed products are archived. The active manifest is `running` until complete.
+
+## Selective metric inference
+
+Use exact **saved** metric identities. Omitting `statistics.metric_selection`
+preserves legacy inference; a family set to `[]` skips its statistics without
+disabling raw analyses.
+
+```yaml
+statistics:
+  metric_selection:
+    time_series:
+      - {group: PROA, metric: rmsd_A, ci: true, hypothesis_tests: false}
+      - {metric: membrane_thickness_A, inference: false}
+    interactions:
+      - {kind: salt_bridges, metric: occupancy}
+    profiles:
+      - {profile: rmsf}
+    solvation_rdfs:
+      - {solvent: water, target_class: protein, site_class: acidic}
+    diffusion:
+      - {metric: DOPC}
+    coupling:
+      - {mechanism: membrane_coupling}
+plots:
+  include: ["time_series:rmsd_A:bootstrap_table"]
+```
+
+| Family | Identity | Selectable inference |
+|---|---|---|
+| `time_series` | `group`, `metric` | CI, hypothesis tests |
+| `interactions` | `kind`, optional `interaction`, optional `metric` | CI, hypothesis tests |
+| `profiles` | `profile` | CI, hypothesis tests |
+| `solvation_rdfs` | `solvent`, `target_class`, `site_class` | Shell contrast |
+| `diffusion` | `metric` | Replicate contrast |
+| `coupling` | `mechanism` | Replicate contrast |
+| `lipid_contacts` | `level`, `leaflet`, `species_a`, `species_b`, `metric` | CI |
+
+- Default `inference: true`; `false` keeps descriptive statistics with null CIs/p/q values. The first three families allow separate `ci`/`hypothesis_tests` switches; unsupported combinations fail.
+- Requested identities must exist in saved data; example IDs are illustrative. Omitted interaction identity selects every identity of that kind; omitted metric selects all five interaction statistics. Occupancy screening still applies.
+- `mdscope plan` previews candidates, identity fields, estimator eligibility, conditional files and figure patterns without XTCs. `mdscope.planning.inspect_saved_statistics(root)` reads actual saved schemas/IDs with a bounded identity limit.
+- Analyses, metric inference and figures are independent controls. Replica-level uncertainty and pairing remain unchanged.
+- Selective Monte Carlo streams are identity-stable; changing the hypothesis family can change BH q-values. Reruns archive previous statistics.
+
+## Residue-response discovery
+
+Cross-metric residue-response discovery is a separate exploratory saved-data
+stage. Configure it independently of profile inference and figure selection:
+
+```yaml
+statistics:
+  residue_response:
+    enabled: true
+    profiles: [sasa_mean__isolated, residue_occlusion__any]
+    chains: [PROA, PROB]
+    min_length: 4
+    minimum_cosine: 0.8
+```
+
+- Omitted settings preserve the earlier behavior: enabled, all supported saved
+  residue profiles/chains, minimum length 3 and cosine similarity 0.7.
+- `profiles` and `chains` are exact identity lists. `null` includes all supported
+  available identities; `[]` includes none. Unsupported profile families fail
+  rather than acquiring a fabricated residue interpretation.
+- `min_length` is an integer at least 2; `minimum_cosine` is finite in [0, 1].
+  Changing these settings does not alter the underlying profile contrasts, CIs
+  or physical units. Two complete metrics are still required to form a region.
+- Disabling discovery or selecting no identities archives previous response
+  matrices/regions and records why no current product was produced. The separate
+  older single-profile `residue_regions.parquet` screen retains its own behavior.
+- `residue_response_manifest.json` records effective settings, replica identities,
+  source table names/row counts and completion status. Running/stale/disabled
+  response products are not advertised as current heatmaps. Legacy outputs
+  without this new manifest remain explicitly unverified.
+- Planning exposes effective settings and prerequisites; Studio's Advanced
+  statistics YAML edits the same fields and preserves import/export semantics.
+  Your configured SDC4 motifs and predefined regions remain independent.
+
+Regenerate from saved statistics using the saved manifest's settings, or an
+explicit validated YAML override (no topology/trajectory is opened):
+
+```bash
+mdscope scan-residue-regions RESULTS/project_summary/statistics
+mdscope scan-residue-regions RESULTS/project_summary/statistics --config analysis.yaml
+```
+
+These regions remain exploratory groupings of the same estimated effects.
+Pointwise CI exclusions do not validate discovered region boundaries or provide
+selection-adjusted region intervals.
+
+## Raw within-replica residue correlations
+
+```yaml
+statistics:
+  residue_correlations:
+    enabled: true
+    min_frames: 30
+    pairs: null  # curated hydration/packing/helix/SASA association pairs
+```
+
+This optional saved-data stage reads exact matching `time_ps` and
+`topology_residue_index` records from SDC4 residue occlusion, whole-protomer
+contact, DSSP and configured isolated/environment SASA runs. No trajectory pass
+or bootstrap is performed. Output:
+`project_summary/statistics/residue_correlations/replicate_correlations.parquet`.
+
+- Both raw Pearson `r` and rank-based Spearman `rho` are saved per residue,
+  metric pair and **replica**, with paired-frame counts and time bounds.
+- Missing series, insufficient paired frames and constant measurements are
+  reported explicitly; neither frame interpolation nor zero imputation occurs.
+- `pairs` can be a list of two-element supported metric names, or `[]` for
+  an explicitly empty selection. `null` selects curated defaults.
+- Correlations are descriptive and potentially autocorrelation-driven; they
+  are **not** independent-replica tests, condition effects or causal evidence.
+  Interpret individual replicate time traces before drawing conclusions.
+
+## Deterministic scientific evidence
+
+Statistics write unfiltered scientific-family tables, a ranked review view and
+exploratory patterns from saved estimates. Rendering does not qualify findings.
+
+```yaml
+statistics:
+  synthesis:
+    enabled: true
+    alpha: 0.05
+    min_replicas: 2
+    min_region_length: 3
+    min_families: 2
+    persistence_occupancy: 0.2
+    persistence_lifetime_ps: null
+    include_categories: [adjusted_finding, pointwise_excludes_reference]
+    max_ranked: null
+    family_rules: {}  # metric glob -> scientific family, e.g. sasa_*: accessibility
+    sort_by: [category_priority, n_replicates_min, evidence_id]
+```
+
+Priority and replica counts sort descending; names and final identity ties sort
+ascending. Filters affect only the review view. Original complete tables remain
+available. Region discovery and multimetric scores never create formal region CIs.
+Lipid pair inference selectors belong to `metric_selection.lipid_contacts`;
+`time_series` selectors with `group: lipid_contacts/...` are rejected.
+See [evidence contracts and inventory](#deterministic-saved-data-evidence) for
+categories, source compatibility, missingness and recovery.
