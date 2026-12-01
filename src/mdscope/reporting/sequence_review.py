@@ -77,7 +77,7 @@ def sequence_pages(absolute, differences, coordinates, systems, labels, colors, 
             # Add blank display sites between nonconsecutive saved indices.
             discontinuities = np.flatnonzero(np.diff(positions) > 1)
             x = np.sort(np.r_[positions, positions[discontinuities] + .5])
-            if profile_replicas.empty:
+            if profile_replicas.empty or page != 1:
                 fig, (left, right) = plt.subplots(2, 1, figsize=(11, 6.8),
                                                   sharex=True, layout="constrained")
                 distribution = None

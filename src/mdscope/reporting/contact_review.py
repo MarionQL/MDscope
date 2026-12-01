@@ -1,6 +1,7 @@
 """Saved frame-resolved region contact and enrichment fingerprints."""
 
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 import pandas as pd
 
 from . import prototype_data as data
@@ -79,6 +80,8 @@ def summary_pages(rows, systems, labels, colors):
             summary = (values[metric].agg(["mean", "count"]).reset_index()
                        .rename(columns={"mean": "saved_frame_mean", "count": "n_finite_frames"}))
             summary = summary.loc[summary.moiety.eq(moiety)]
+            if summary.saved_frame_mean.notna().sum() == 0:
+                continue
             identity = summary[["region", "species", "leaflet"]].drop_duplicates().sort_values(
                 ["region", "species", "leaflet"])
             tuples = list(identity.itertuples(index=False, name=None))
@@ -108,6 +111,11 @@ def summary_pages(rows, systems, labels, colors):
                 fig.suptitle(f"Molecular contacts · {str(moiety)} · {metric}\n"
                              "Each dot: one saved independent replica; no inferred CI",
                              fontweight="bold")
+                fig.legend(handles=[
+                    Line2D([], [], marker="o", ls="none", color=color, label=label)
+                    for color, label in zip(colors, labels)],
+                    ncol=len(labels), frameon=False, loc="lower center",
+                    bbox_to_anchor=(.5, .02))
                 yield (f"molecular_contacts.region_summary__{metric}__"
                        f"{str(moiety)}__page-{start // 18 + 1}"), fig
 
@@ -117,8 +125,8 @@ def publish_contact_summary(cfg, statistics, destination, systems, *, synthetic=
         cfg, statistics, systems, synthetic=synthetic, families=())
     raw = prepare_contact_rows(products, manifest, systems)
     metrics = [field for field in SUMMARY_FIELDS if field in raw]
-    if not metrics:
-        raise ValueError("No saved regional contact fields for descriptive summary")
+    if not metrics or not raw[metrics].notna().any().any():
+        raise ValueError("No finite saved regional contact values for descriptive summary")
     group = ["system", "replicate", "region", "species", "leaflet", "moiety"]
     # Keep zero-valued observations and frame support explicit.
     summary = raw.groupby(group, sort=True, dropna=False)[metrics].mean().reset_index()
