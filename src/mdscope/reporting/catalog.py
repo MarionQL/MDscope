@@ -9,6 +9,7 @@ from .density_review import publish_density_review
 from .dssp_diversity_review import publish_diversity_review
 from .prototype_review import publish_lipid_review, publish_reference
 from .scalar_review import publish_scalar_review
+from .sequence_review import publish_sequence_review
 
 # The owner is part of the stable ID. Keep the legacy production registry live
 # until cutover; the replacement dispatcher and its clients use this catalog.
@@ -21,6 +22,10 @@ COMPOSITIONS = {
     "lipid_contacts.neighbor_count_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.neighbor_count_atlas"),
     **{identifier: partial(publish_scalar_review, figure_id=identifier) for identifier in (
         "rmsd.distribution_effects", "radius_of_gyration.distribution_effects", "membrane.geometry",
+    )},
+    **{identifier: partial(publish_sequence_review, figure_id=identifier) for identifier in (
+        "rmsf.residue_profile", "sasa.residue_accessibility", "sasa.burial", "membrane_order.tail_profiles",
+        "residue_membrane_distance.sequence_profile",
     )},
 }
 
