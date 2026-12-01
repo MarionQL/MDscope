@@ -124,4 +124,4 @@ def publish_temporal_review(cfg, statistics, destination, systems, *, figure_id,
         "systems": systems, "labels": labels, "colors": colors,
         "figure_id": figure_id, "synthetic": synthetic,
         "uncertainty": "descriptive only; no time-frame independent inference",
-    }, manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))
+    }, manifest.state, code=(__file__, draw.__file__, prototype_review.__file__))

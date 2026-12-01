@@ -59,4 +59,4 @@ def publish_autocorrelation_review(cfg, statistics, destination, systems, *, syn
         "systems": systems, "labels": labels, "colors": colors,
         "synthetic": synthetic, "figure_id": "quality_control.autocorrelation",
         "uncertainty": "descriptive; saved autocorrelation only",
-    }, manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))
+    }, manifest.state, code=(__file__, draw.__file__, prototype_review.__file__))

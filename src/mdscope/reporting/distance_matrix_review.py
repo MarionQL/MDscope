@@ -127,5 +127,5 @@ def publish_distance_matrix_review(cfg, statistics, destination, systems, *, syn
         {"systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
          "figure_id": "residue_membrane_distance.temporal_matrix",
          "data": "saved original NPY matrix; CSV contains exact axis and source file references"},
-        manifest.state, code=(__file__, data.__file__, draw.__file__,
+        manifest.state, code=(__file__, draw.__file__,
                               prototype_review.__file__))

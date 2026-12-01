@@ -60,4 +60,4 @@ def publish_single_origin_review(cfg, statistics, destination, systems, *, synth
         "systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
         "figure_id": "membrane.single_origin_diffusion",
         "estimator": "single-origin; descriptive independent replica values",
-    }, manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))
+    }, manifest.state, code=(__file__, draw.__file__, prototype_review.__file__))
