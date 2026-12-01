@@ -112,7 +112,7 @@ def test_temporal_catalog_renders_general_producer_traces(tmp_path):
            "dssp.temporal", "lipid_contacts.temporal"]
     out = publish_catalog(cfg, root, tmp_path / "general-temporal", systems, ids,
                           synthetic=True)
-    assert len(list(out.rglob("*.png"))) == 5
+    assert len(list(out.rglob("*.png"))) == len(ids)
     for identifier in ids:
         owner = identifier.split(".", 1)[0]
         folder = out / owner / identifier
