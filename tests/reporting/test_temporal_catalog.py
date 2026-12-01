@@ -37,7 +37,7 @@ def temporal_fixture(tmp_path):
     return root, merge(DEFAULTS, {"systems": dict.fromkeys(systems, {})}), systems
 
 
-def test_temporal_catalog_renders_named_irregular_replica_traces(temporal_fixture, tmp_path):
+def test_temporal_basic(temporal_fixture, tmp_path):
     root, cfg, systems = temporal_fixture
     ids = ["rmsd.temporal", "radius_of_gyration.temporal"]
     out = publish_catalog(cfg, root, tmp_path / "temporal", systems[::-1], ids, synthetic=True)
@@ -72,7 +72,7 @@ def test_temporal_catalog_rejects_escaped_replica_path(temporal_fixture, tmp_pat
         publish_catalog(cfg, root, tmp_path / "failed", systems, ["rmsd.temporal"], synthetic=True)
 
 
-def test_temporal_catalog_renders_general_producer_traces(tmp_path):
+def test_temporal_owners(tmp_path):
     root = tmp_path / "project_summary/statistics"
     systems = ("film", "solution")
     population = {system: ["r1"] for system in systems}
