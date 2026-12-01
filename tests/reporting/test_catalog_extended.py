@@ -1,6 +1,7 @@
 """Producer-shaped saved products for the remaining catalog families."""
 
 
+import json
 import numpy as np
 import pandas as pd
 import pytest
@@ -361,9 +362,12 @@ def test_legacy_exact_saved_source_replacement_boundaries():
     for old, new in expected.items():
         assert rows[old]["disposition"] == "consolidated"
         assert rows[old]["replacement_candidates"] == [new]
-    unresolved = legacy_dispositions(cfg, ["diffusion:diffusion_coefficients",
-                                         "sdc4:film:vvhplvpl_proline_ramachandran"])
-    assert all(item["disposition"] == "catalog_pending" for item in unresolved)
+    rows = {item["legacy_id"]: item for item in legacy_dispositions(
+        cfg, ["diffusion:diffusion_coefficients",
+              "sdc4:film:vvhplvpl_proline_ramachandran"])}
+    assert rows["diffusion:diffusion_coefficients"]["replacement_candidates"] == [
+        "membrane.single_origin_diffusion"]
+    assert rows["sdc4:film:vvhplvpl_proline_ramachandran"]["disposition"] == "catalog_pending"
 
 
 def test_density_snapshot_uses_configured_condition_palette(extended):
