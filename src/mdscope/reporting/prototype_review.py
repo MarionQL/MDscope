@@ -29,7 +29,7 @@ def publish_review(cfg, statistics, destination, systems, *, synthetic=False, re
     manifest_path = statistics / "manifest.json"
     manifest_digest = file_digest(manifest_path) if manifest_path.is_file() else None
     manifest = read_statistics_manifest(manifest_path)
-    if manifest.state in {"invalid", "incomplete"} or any(
+    if (not synthetic and not manifest.complete) or manifest.state in {"invalid", "incomplete"} or any(
             manifest.family_disabled(family) for family in ("time_series", "profiles", "lipid_contacts")):
         raise ValueError("Review requires a complete, available statistics generation")
 
@@ -40,8 +40,9 @@ def publish_review(cfg, statistics, destination, systems, *, synthetic=False, re
     colors = tuple(cfg["systems"][system].get("color") or (draw.TEAL, draw.RUST)[order.index(system) % 2]
                    for system in systems)
     species_order = list(cfg.get("analyses", {}).get("lipid_contacts", {}).get("species_selections", {}))
-    products = data.SavedProducts(statistics)
+    products = data.SavedProducts(statistics, synthetic=synthetic)
     products.digests["manifest.json"] = manifest_digest
+    products.validate_evidence()
     forest_species = list(cfg.get("analyses", {}).get("bilayer_normal", {}).get("species_selections", {}))
     forest = data.bilayer(products, systems, forest_species)
     means, comparisons, axis, regions = data.dssp(products, systems, plots)

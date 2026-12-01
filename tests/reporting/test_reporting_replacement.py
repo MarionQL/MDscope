@@ -86,7 +86,7 @@ def saved(tmp_path):
 
 
 def test_saved_identity_reversal_and_missingness(saved):
-    products = data.SavedProducts(saved)
+    products = data.SavedProducts(saved, synthetic=True)
     table = data.bilayer(products, SYSTEMS[::-1]).set_index("metric")
     upper = table.loc["bilayer_normal_upper_mean_deg"]
     assert [upper.effect, upper.low, upper.high] == [1., .5, 2.]
@@ -107,7 +107,7 @@ def test_saved_identity_reversal_and_missingness(saved):
 
 
 def test_matrix_symmetry_shared_scales_and_paging(saved):
-    means, comp = data.lipid(data.SavedProducts(saved), SYSTEMS)
+    means, comp = data.lipid(data.SavedProducts(saved, synthetic=True), SYSTEMS)
     labels = ("Alpha", "Beta")
     _, fig = next(draw.lipid_pages(means, comp, SYSTEMS, labels, (draw.TEAL, draw.RUST), ["B", "A"]))
     try:
@@ -124,8 +124,8 @@ def test_matrix_symmetry_shared_scales_and_paging(saved):
     broken.loc[broken.species_a.eq("A") & broken.species_b.eq("B"), "mean"] = .3
     atomic_parquet(path, broken)
     with pytest.raises(ValueError, match="Asymmetric"):
-        data.lipid(data.SavedProducts(saved), SYSTEMS)
-    forest = data.bilayer(data.SavedProducts(saved), SYSTEMS)
+        data.lipid(data.SavedProducts(saved, synthetic=True), SYSTEMS)
+    forest = data.bilayer(data.SavedProducts(saved, synthetic=True), SYSTEMS)
     pages = list(draw.forest_pages(pd.concat([forest] * 10), labels))
     try:
         assert len(pages) == 3
@@ -178,14 +178,14 @@ def test_publication_exports_and_annotations(saved, tmp_path):
             {**DEFAULTS, "plots": changed["plots"]}, family, {})
     annotations["sequence"][0]["position"] = 3
     with pytest.raises(ValueError, match="outside saved DSSP topology"):
-        publish_review(changed, saved, tmp_path / "bad", SYSTEMS)
+        publish_review(changed, saved, tmp_path / "bad", SYSTEMS, synthetic=True)
     annotations["sequence"][0]["position"] = True
     with pytest.raises(ValueError, match="positive integers"):
         validate_plots(changed)
 
 def test_replica_views_use_saved_identity_and_coverage(saved, tmp_path):
     cfg = {"systems": dict.fromkeys(SYSTEMS, {})}
-    out = publish_review(cfg, saved, tmp_path / "replicas", SYSTEMS, replica_views=True)
+    out = publish_review(cfg, saved, tmp_path / "replicas", SYSTEMS, synthetic=True, replica_views=True)
     assert (out / "bilayer_normal_replicas_mean_01.png").is_file()
     assert (out / "lipid_enrichment_replicas_02.png").is_file()
     assert "Replica profiles" in (out / "dssp_chain_01_01.svg").read_text()
@@ -196,7 +196,7 @@ def test_replica_views_use_saved_identity_and_coverage(saved, tmp_path):
 
 
 def test_dssp_sequence_pagination_keeps_shared_limits(saved):
-    products = data.SavedProducts(saved)
+    products = data.SavedProducts(saved, synthetic=True)
     means, comparisons, axis, regions = data.dssp(products, SYSTEMS, {})
     axis.loc[axis.residue.eq("P:ALA15"), "sequence_position"] = 205
     records = list(draw.dssp_pages(means, comparisons, axis, regions, SYSTEMS, SYSTEMS,
@@ -207,3 +207,40 @@ def test_dssp_sequence_pagination_keeps_shared_limits(saved):
     finally:
         for _, _, fig in records:
             plt.close(fig)
+
+
+
+def test_review_requires_receipts_and_rejects_stale_evidence(saved, tmp_path):
+    from mdscope.statistics.evidence import file_digest
+
+    cfg = {"systems": dict.fromkeys(SYSTEMS, {})}
+    destination = tmp_path / "strict"
+    with pytest.raises(ValueError, match="complete"):
+        publish_review(cfg, saved, destination, SYSTEMS)
+    manifest = saved / "manifest.json"
+    manifest.write_text(json.dumps({"status": "complete"}))
+    with pytest.raises(ValueError, match="evidence manifest"):
+        publish_review(cfg, saved, destination, SYSTEMS)
+    extra = saved / "unrelated.parquet"
+    atomic_parquet(extra, pd.DataFrame({"value": [1]}))
+    receipt = saved / "evidence/manifest.json"
+    name = "families/bilayer_normal.parquet"
+    receipt.write_text(json.dumps({
+        "schema_version": 1, "status": "complete",
+        "statistics_manifest_sha256": file_digest(manifest),
+        "sources": [{"path": extra.name, "sha256": file_digest(extra)}],
+        "products": {name: file_digest(saved / "evidence" / name)},
+    }))
+    products = data.SavedProducts(saved)
+    products.validate_evidence()
+    assert products.digests[extra.name] == file_digest(extra)
+    atomic_parquet(extra, pd.DataFrame({"value": [2]}))
+    with pytest.raises(ValueError, match="Stale evidence source"):
+        publish_review(cfg, saved, destination, SYSTEMS)
+    assert not destination.exists()
+    receipt.write_text(json.dumps({"schema_version": 1, "status": "disabled"}))
+    with pytest.raises(ValueError, match="Unexpected evidence"):
+        publish_review(cfg, saved, destination, SYSTEMS)
+    (saved / "evidence" / name).unlink()
+    products = data.SavedProducts(saved)
+    assert products.read("evidence/" + name, optional=True).empty

@@ -18,39 +18,61 @@ AXIS = ["system", "chain", "topology_residue_index", "residue"]
 class SavedProducts:
     """Read one statistics generation and track exactly which tables were consumed."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, *, synthetic=False):
         from pathlib import Path
 
         self.folder = Path(folder)
         self.digests = {}
+        self.synthetic = synthetic
         self._evidence_manifest = None
+
+    def validate_evidence(self):
+        """Admit current evidence once and retain the receipt's exact dependencies."""
+        from ..statistics.evidence import file_digest, validate_evidence
+
+        path = "evidence/manifest.json"
+        receipt = self.folder / path
+        if not receipt.is_file():
+            if not self.synthetic:
+                raise ValueError("Review requires a saved evidence manifest")
+            self.digests[path] = None
+            return
+        digest = file_digest(receipt)
+        manifest = validate_evidence(self.folder)
+        if file_digest(receipt) != digest:
+            raise ValueError("Evidence manifest changed during read")
+        dependencies = {path: digest}
+        if manifest["status"] == "complete":
+            dependencies["manifest.json"] = manifest["statistics_manifest_sha256"]
+            dependencies.update({item["path"]: item["sha256"] for item in manifest["sources"]})
+            dependencies.update({"evidence/" + name: value for name, value in manifest["products"].items()})
+        for name, value in dependencies.items():
+            if name in self.digests and self.digests[name] != value:
+                raise ValueError(f"Saved evidence source changed: {name}")
+        self.digests.update(dependencies)
+        self._evidence_manifest = manifest
 
     def read(self, path, *, optional=False):
         from ..statistics.evidence import file_digest
 
         source = self.folder / path
+        if path.startswith("evidence/") and self._evidence_manifest is None:
+            self.validate_evidence()
+        if path.startswith("evidence/") and self._evidence_manifest is not None:
+            manifest = self._evidence_manifest
+            if manifest["status"] == "disabled":
+                if source.exists():
+                    raise ValueError(f"Unexpected evidence in disabled generation: {path}")
+            elif source.exists() and path.removeprefix("evidence/") not in manifest["products"]:
+                raise ValueError(f"Unreceipted saved evidence: {path}")
         if optional and not source.is_file():
+            if self.digests.get(path) is not None:
+                raise ValueError(f"Saved product disappeared: {path}")
             self.digests[path] = None
             return pd.DataFrame()
         digest = file_digest(source)
-        if path.startswith("evidence/"):
-            receipt = self.folder / "evidence/manifest.json"
-            if receipt.is_file() and self._evidence_manifest is None:
-                digest_before = file_digest(receipt)
-                self._evidence_manifest = json.loads(receipt.read_text())
-                if file_digest(receipt) != digest_before:
-                    raise ValueError("Evidence manifest changed during read")
-                self.digests["evidence/manifest.json"] = digest_before
-            if self._evidence_manifest is not None:
-                manifest = self._evidence_manifest
-                if (manifest.get("status") != "complete"
-                        or manifest.get("statistics_manifest_sha256") != self.digests.get("manifest.json")
-                        or manifest.get("products", {}).get(path.removeprefix("evidence/")) != digest):
-                    raise ValueError(f"Stale or incomplete saved evidence: {path}")
-                for item in manifest.get("sources", []):
-                    name = item["path"]
-                    if name in self.digests and self.digests[name] != item["sha256"]:
-                        raise ValueError(f"Saved evidence source changed: {name}")
+        if path in self.digests and self.digests[path] != digest:
+            raise ValueError(f"Saved product changed during read: {path}")
         table = pd.read_parquet(source)
         if file_digest(source) != digest:
             raise ValueError(f"Saved product changed during read: {path}")

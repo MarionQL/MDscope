@@ -802,6 +802,8 @@ using the saved numerical profiles.
 
 ### Saved-data prototype review
 
+Non-synthetic reviews require a completed statistics manifest and a current evidence receipt (or an explicitly disabled evidence generation). Synthetic fixtures alone may omit receipts. The canonical evidence validator checks all declared sources and products without loading unrelated tables.
+
 The #321 review script accepts a configuration, one saved statistics directory,
 an output destination outside that directory, and two configured system keys.
 It subtracts the first system from the second and writes fixed-canvas PNG/SVG
