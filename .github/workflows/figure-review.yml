@@ -205,6 +205,7 @@ jobs:
               ("test_temporal_basic*", "temporal", "temporal"),
               ("test_temporal_owners*", "general-temporal", "temporal-general"),
               ("test_distance_matrix_basic*", "distance", "distance-matrix"),
+              ("test_episode_basic*", "episodes", "interaction-episodes"),
               ("test_mechanistic_scalar_owners*", "mechanisms", "mechanisms"),
               ("test_reference_catalog_selects*", "selected", "reference"),
           ):

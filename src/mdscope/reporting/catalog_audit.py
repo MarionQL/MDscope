@@ -68,6 +68,10 @@ def legacy_dispositions(cfg, identifiers):
             direct = ("protein_interface.contact_atlas",)
         elif identifier.startswith("profiles:residue_membrane_distance__") and variant == "distance_heatmap":
             direct = ("residue_membrane_distance.temporal_matrix",)
+        elif identifier.startswith("interactions:") and variant in {
+                "occupancy_heatmap", "lifetime_distribution"} and owner in {
+                "salt_bridges", "hydrogen_bonds", "lipid_hydrogen_bonds"}:
+            direct = (f"{owner}.{variant}",)
         elif identifier == "diffusion:diffusion_coefficients":
             direct = ("membrane.single_origin_diffusion",)
         elif identifier == "solvation:contact_survival":

@@ -517,3 +517,6 @@ When canonical density replica profiles are available, `density_1d.profiles` als
 
 
 `residue_membrane_distance.temporal_matrix` renders the original saved `distance_matrix_A.npy` by run and replica, with exact `time_ps.npy` and topology-indexed `residues.parquet` axes, shared condition-compatible distance scales and bounded frame/residue page slices. It exports all axis/source identities and SHA receipts without duplicating multi-million-row matrices in CSV; the authoritative numerical data remain the original NPY files. It never reads trajectories or infers uncertainty.
+
+
+Optional `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` `occupancy_heatmap` and `lifetime_distribution` compositions read saved replica `interactions/<kind>/occupancy.parquet` and `lifetimes.parquet` directly. Sparse missing interactions are marked unavailable—not imputed zero. Only episodes marked `completed` enter violin summaries; left/right censored episodes are preserved and counted in exported exact event tables. No event segmentation or inference is recomputed.
