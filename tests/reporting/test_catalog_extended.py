@@ -210,7 +210,9 @@ def test_catalog_owner_coverage_and_cache(extended, tmp_path):
            "interactions:ligand_residue:occupancy_heatmap"]
     records = legacy_dispositions(cfg, ids)
     assert len(records) == len(ids)
-    assert records[-1]["disposition"] in {"retained", "consolidated"}
+    # Legacy specialist views are not silently treated as accepted coverage.
+    assert records[-1]["disposition"] == "catalog_pending"
+    assert not records[-1]["replacement_candidates"]
 
 
 
