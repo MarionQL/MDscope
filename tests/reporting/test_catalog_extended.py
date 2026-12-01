@@ -65,6 +65,13 @@ def extended(tmp_path):
                 for i in range(1, 42) for p in ("rmsf", "sasa_mean")]
     write("profiles/residue_response_matrix.parquet", response)
     write("profiles/residue_response_regions.parquet", [])
+    write("time_series/autocorrelation.parquet", [
+        dict(system=s, replicate=r, metric=metric, group=None,
+             lag_ps=float(lag), autocorrelation=float(value))
+        for s in systems for r in population[s]
+        for metric in ("rmsd_A", "area_per_lipid_A2")
+        for lag, value in ((0., 1.), (100., .55), (250., -.08))
+    ])
     write("time_series/replicate_statistics.parquet", [
         dict(system=s, replicate=r, metric="rmsd_A", group=None, n_frames=100, duration_ps=1000.,
              block_length_frames=5, mean=.3) for s in systems for r in population[s]])
@@ -145,7 +152,7 @@ def extended(tmp_path):
 
 def test_extended_saved_catalog_renders_and_reverses(extended, tmp_path):
     root, cfg, systems = extended
-    ids = ("solvation.rdf_profiles", "membrane.diffusion",
+    ids = ("solvation.rdf_profiles", "quality_control.autocorrelation", "membrane.diffusion",
            "membrane.single_origin_diffusion", "coupling_screen.associations",
            "hydrogen_bonds.connectivity", "hydrogen_bonds.participation",
            "molecular_distributions.spatial_atlas", "solvation.residence_survival",
@@ -401,3 +408,32 @@ def test_single_origin_diffusion_is_not_common_lag_inference(extended, tmp_path)
     receipt = json.loads((folder / "dependencies.json").read_text())
     assert "../diffusion/replicate_coefficients.parquet" in receipt["dependencies"]["inputs"]
     assert "contrast_values.csv" not in {path.name for path in folder.iterdir()}
+
+
+def test_saved_autocorrelation_preserves_lag_and_identity(extended, tmp_path):
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    root, cfg, systems = extended
+    old = ["time_series:rmsd_A:autocorrelation",
+           "time_series:area_per_lipid_A2:autocorrelation"]
+    results = legacy_dispositions(cfg, old)
+    assert all(item["replacement_candidates"] == ["quality_control.autocorrelation"]
+               and item["disposition"] == "consolidated" for item in results)
+    out = publish_catalog(cfg, root, tmp_path / "acf", systems,
+                          ["quality_control.autocorrelation"], synthetic=True)
+    rows = pd.read_csv(out / "quality_control/quality_control.autocorrelation/saved_acf.csv")
+    assert set(rows.metric) == {"rmsd_A", "area_per_lipid_A2"}
+    assert set(rows.lag_ps) == {0., 100., 250.}
+    assert rows.loc[rows.lag_ps.eq(0.), "autocorrelation"].eq(1.).all()
+    assert (rows.autocorrelation < 0).any()
+
+
+def test_saved_autocorrelation_rejects_duplicate_lag(extended, tmp_path):
+    root, cfg, systems = extended
+    source = root / "time_series/autocorrelation.parquet"
+    rows = pd.read_parquet(source)
+    rows.loc[1, "lag_ps"] = rows.loc[0, "lag_ps"]
+    atomic_parquet(source, rows)
+    with pytest.raises(ValueError, match="Duplicate saved autocorrelation lag"):
+        publish_catalog(cfg, root, tmp_path / "bad-acf", systems,
+                        ["quality_control.autocorrelation"], synthetic=True)

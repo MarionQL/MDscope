@@ -502,3 +502,6 @@ The same saved-data temporal review also supports `membrane.temporal`, `bilayer_
 
 
 `membrane.single_origin_diffusion` retains the independently saved single-origin diffusion coefficients as **descriptive replica estimates** (no invented condition CI). It is distinct from the common-lag/multi-origin slope contrasts in `membrane.diffusion`; the two estimates must not be pooled or labeled as equivalent.
+
+
+`quality_control.autocorrelation` renders precomputed saved ACFs from `statistics/time_series/autocorrelation.parquet`; lag grids, independent replica traces, metric/group labels and any negative ACF values are retained exactly. This is a *descriptive sampling diagnostic*, not an estimate of statistical significance or a recalculated correlation.

@@ -85,6 +85,11 @@ def legacy_dispositions(cfg, identifiers):
             status, reason = "publication_pending", (
                 "Full statistical rows must migrate into canonical #323 family tables; "
                 "no existing table renderer is a permanent replacement.")
+        elif identifier.startswith("time_series:") and variant == "autocorrelation":
+            targets = ["quality_control.autocorrelation"]
+            status, reason = "consolidated", (
+                "Persisted statistics/time_series/autocorrelation.parquet retains exact "
+                "metric, group, replica and lag estimands; no ACF is recomputed.")
         elif variant == "timeseries" and owner in {
                 "rmsd", "radius_of_gyration", "membrane", "bilayer_normal", "dssp",
                 "lipid_contacts"}:
