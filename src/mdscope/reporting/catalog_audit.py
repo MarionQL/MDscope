@@ -90,12 +90,13 @@ def legacy_dispositions(cfg, identifiers):
             status, reason = "consolidated", (
                 "Persisted statistics/time_series/autocorrelation.parquet retains exact "
                 "metric, group, replica and lag estimands; no ACF is recomputed.")
-        elif variant == "timeseries" and owner in {
+        elif identifier.startswith("time_series:") and variant in {"timeseries", "distribution"} and owner in {
                 "rmsd", "radius_of_gyration", "membrane", "bilayer_normal", "dssp",
                 "lipid_contacts"}:
             targets = [f"{owner}.temporal"]
             status, reason = "consolidated", (
-                "Exact saved per-replica temporal traces are preserved; no statistical inference is rerun.")
+                "Saved replica time traces and within-replica correlated-frame distributions "
+                "share one composition; no statistical inference is rerun.")
         elif variant in {"timeseries", "autocorrelation", "distance_heatmap", "lifetime_distribution",
                          "distribution"}:
             targets = []

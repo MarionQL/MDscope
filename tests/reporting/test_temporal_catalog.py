@@ -122,3 +122,25 @@ def test_temporal_owners(tmp_path):
         assert set(values.time_ps) == {0., 500., 1800.}
     assert set(pd.read_csv(out / "membrane/membrane.temporal/saved_replica_traces.csv").metric) == {
         "area_per_lipid_A2", "membrane_thickness_A"}
+
+
+def test_temporal_panels_preserve_descriptive_replica_distributions():
+    import matplotlib.pyplot as plt
+    from mdscope.reporting.temporal_review import temporal_pages
+
+    rows = pd.DataFrame([
+        dict(system=system, replicate=replica, metric="rmsd_A", group=None,
+             time_ps=float(frame * 1000), value=float(frame + offset), units="angstrom")
+        for offset, system in enumerate(("film", "solution"))
+        for replica in ("r1", "r2")
+        for frame in range(4)
+    ])
+    _, fig = next(temporal_pages(rows, ("film", "solution"), ("Film", "Solution"),
+                                 ("#006971", "#aa4b26"), "rmsd.temporal"))
+    try:
+        assert len(fig.axes) == 2
+        assert len(fig.axes[1].collections) >= 4
+        assert "Within-replica frame distributions" in fig.axes[1].get_title(loc="left")
+        assert "correlated" in fig._suptitle.get_text()
+    finally:
+        plt.close(fig)

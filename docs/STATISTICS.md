@@ -505,3 +505,6 @@ The same saved-data temporal review also supports `membrane.temporal`, `bilayer_
 
 
 `quality_control.autocorrelation` renders precomputed saved ACFs from `statistics/time_series/autocorrelation.parquet`; lag grids, independent replica traces, metric/group labels and any negative ACF values are retained exactly. This is a *descriptive sampling diagnostic*, not an estimate of statistical significance or a recalculated correlation.
+
+
+Each temporal composition includes saved independent-replica time traces alongside a within-replica violin summary of the same correlated frame values. The violins are descriptive and are **never** treated as independent observations or substituted for replica-aware inference; the full source time series remains in CSV exports.

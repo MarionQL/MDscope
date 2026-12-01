@@ -58,31 +58,54 @@ def prepare_temporal(cfg, products, manifest, systems, owner):
 
 
 def temporal_pages(rows, systems, labels, colors, figure_id):
-    """One unit-specific panel per named measurement; curves are raw replica traces."""
+    """Consolidate raw replica time curves and descriptive frame distributions."""
     measurements = list(rows.groupby(["metric", "group", "units"], sort=True, dropna=False))
     for offset in range(0, len(measurements), 3):
         batch = measurements[offset:offset + 3]
-        fig, axes = plt.subplots(len(batch), 1, figsize=(11, 2.35 * len(batch) + 1.2),
+        fig, axes = plt.subplots(len(batch), 2, figsize=(12.5, 3.25 * len(batch) + 1.3),
                                  squeeze=False, layout="constrained")
-        fig.get_layout_engine().set(rect=(0, .12, 1, .88))
-        for ax, ((metric, group, unit), data_rows) in zip(axes.flat, batch):
-            for system, color in zip(systems, colors):
+        fig.get_layout_engine().set(rect=(0, .11, 1, .89))
+        for (trace_ax, dist_ax), ((metric, group, unit), data_rows) in zip(axes, batch):
+            samples = []
+            labels_by_replica = []
+            colors_by_replica = []
+            for system, color, label in zip(systems, colors, labels):
                 condition = data_rows.loc[data_rows.system.eq(system)]
                 for replicate, trace in condition.groupby("replicate", sort=True):
                     trace = trace.sort_values("time_ps")
-                    ax.plot(trace.time_ps / 1000., trace.value, color=color,
-                            lw=1.0, alpha=.65)
+                    trace_ax.plot(trace.time_ps / 1000., trace.value, color=color,
+                                  lw=1.0, alpha=.65)
+                    finite = trace.value.replace([np.inf, -np.inf], np.nan).dropna().to_numpy(float)
+                    if len(finite):
+                        samples.append(finite)
+                        labels_by_replica.append(f"{label} / {replicate}")
+                        colors_by_replica.append(color)
+            for index, (values, color) in enumerate(zip(samples, colors_by_replica), 1):
+                if len(values) < 2:
+                    dist_ax.scatter(values, [index] * len(values), color=color, s=20)
+                else:
+                    artist = dist_ax.violinplot([values], positions=[index], vert=False,
+                                                showmedians=True, showextrema=False)
+                    for body in artist["bodies"]:
+                        body.set_facecolor(color)
+                        body.set_alpha(.28)
+                    artist["cmedians"].set_color(color)
             suffix = "" if pd.isna(group) else f" · {group}"
-            ax.set_title(f"{metric}{suffix}", loc="left", fontweight="bold")
-            ax.set_ylabel(str(unit))
-            ax.set_xlabel("Simulation time (ns)")
-            ax.grid(axis="y", alpha=.18)
+            trace_ax.set_title(f"{metric}{suffix} · replica traces", loc="left", fontweight="bold")
+            trace_ax.set_ylabel(str(unit))
+            trace_ax.set_xlabel("Simulation time (ns)")
+            trace_ax.grid(axis="y", alpha=.18)
+            dist_ax.set_title("Within-replica frame distributions", loc="left", fontweight="bold")
+            dist_ax.set_yticks(range(1, len(samples) + 1), labels_by_replica)
+            dist_ax.set_ylim(.5, max(1.5, len(samples) + .5))
+            dist_ax.set_xlabel(str(unit))
+            dist_ax.grid(axis="x", alpha=.16)
         fig.suptitle(f"{figure_id.replace('_', ' ').replace('.', ' · ')}\n"
-                     "Saved replica traces · descriptive (no frame-level inference)",
+                     "Saved frames are correlated · descriptive curves and violins, no inferred CI",
                      fontweight="bold")
         handles = [Line2D([], [], color=color, lw=1.7, label=label)
                    for color, label in zip(colors, labels)]
-        fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, .02),
+        fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, .018),
                    frameon=False, ncol=len(handles))
         yield f"{figure_id}__page-{offset // 3 + 1}", fig
 
