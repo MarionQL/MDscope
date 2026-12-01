@@ -80,6 +80,9 @@ def hbond_pages(tables, systems, labels, colors, figure_id):
 def publish_hbond_review(cfg, statistics, destination, systems, *, figure_id, synthetic=False):
     systems, labels, colors, products, manifest = prototype_review.review_inputs(
         cfg, statistics, systems, synthetic=synthetic, families=())
+    if (not synthetic and manifest.payload.get("derived", {}).get("figure_inputs", {}).get("hydrogen_bonds")
+            != "complete"):
+        raise ValueError("Hydrogen-bond figure-input generation is not complete")
     tables = prepare_hbonds(products, systems, figure_id.split(".", 1)[1])
     if not any(len(table) for name, table in tables.items() if name.endswith("_condition")):
         raise ValueError("No saved descriptive H-bond measurements")

@@ -94,9 +94,37 @@ class SavedProducts:
             raise ValueError(f"Invalid figure-input receipt: {family}")
         if file_digest(receipt) != digest:
             raise ValueError(f"Figure-input receipt changed: {family}")
+        recorded = record["dependencies"]
+        sources = recorded.get("inputs")
+        if not self.synthetic and (
+                recorded.get("schema_version") != 2 or not isinstance(sources, list)):
+            raise ValueError(f"Missing source provenance in figure-input receipt: {family}")
         dependencies = {relative: digest, **{
             f"figure_inputs/{family}/{name}": value for name, value in outputs.items()
         }}
+        if sources is not None:
+            if not isinstance(sources, list):
+                raise ValueError(f"Invalid source provenance in figure-input receipt: {family}")
+            import os
+            project_root = self.folder.parent.parent.resolve()
+            for source in sources:
+                if (not isinstance(source, (list, tuple)) or len(source) != 4
+                        or not all(isinstance(item, str) for item in source[:3])
+                        or (source[3] is not None and not isinstance(source[3], str))):
+                    raise ValueError(f"Invalid source provenance in figure-input receipt: {family}")
+                system, replicate, relative_source, expected_sha = source
+                path = (project_root / relative_source).resolve()
+                if (not path.is_relative_to(project_root)
+                        or system not in path.relative_to(project_root).parts
+                        or replicate not in path.relative_to(project_root).parts):
+                    raise ValueError(f"Invalid figure-input source identity: {relative_source}")
+                current_sha = file_digest(path) if path.is_file() else None
+                if current_sha != expected_sha:
+                    raise ValueError(f"Stale figure-input source: {relative_source}")
+                name = os.path.relpath(path, self.folder)
+                if name in dependencies and dependencies[name] != expected_sha:
+                    raise ValueError(f"Conflicting figure-input source: {relative_source}")
+                dependencies[name] = expected_sha
         for name, value in dependencies.items():
             if name in self.digests and self.digests[name] != value:
                 raise ValueError(f"Saved figure input changed: {name}")

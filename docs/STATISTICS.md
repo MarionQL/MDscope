@@ -490,3 +490,6 @@ Potassium output includes a saved chemical-site bridge fingerprint and exports
 same-ion frame counts, topology/site metadata and peak candidates. Supported
 residue findings use saved pointwise and adjusted evidence with exploratory
 region outlines; none imply region-level inference.
+
+
+The replacement saved-data figure reader verifies derived DSSP/H-bond output receipts **and every declared upstream saved Parquet input** before admitting non-synthetic derived figures. Missing and modified upstream sources invalidate publication; no trajectory is read or reanalyzed. The receipt tracks those input identities and hashes for publication invalidation.
