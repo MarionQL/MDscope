@@ -215,6 +215,23 @@ jobs:
           python scripts/catalog_acceptance.py \
             "$RUNNER_TEMP/mdscope-plot-review/replacement-322" \
             "$RUNNER_TEMP/mdscope-plot-review/replacement-322/acceptance.json"
+          python scripts/audit_reporting_catalog.py synd4_full_mechanisms.yaml \
+            "$RUNNER_TEMP/mdscope-plot-review/replacement-322/catalog-audit"
+          python - <<'PY'
+          import collections
+          import json
+          import os
+          from pathlib import Path
+
+          base = Path(os.environ["RUNNER_TEMP"]) / "mdscope-plot-review/replacement-322"
+          coverage = json.loads((base / "acceptance.json").read_text())
+          dispositions = json.loads((base / "catalog-audit/legacy_dispositions.json").read_text())
+          print("Replacement exact-ID coverage:", len(coverage["executed_ids"]),
+                "of", len(coverage["implemented_ids"]))
+          print("Rendered synthetic pages:", coverage["totals"]["png_pages"])
+          print("Exact legacy ID dispositions:", len(dispositions),
+                dict(sorted(collections.Counter(row["disposition"] for row in dispositions).items())))
+          PY
       - name: Upload HTML and figure comparisons
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
