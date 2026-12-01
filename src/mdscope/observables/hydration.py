@@ -1,4 +1,6 @@
 """Fused water coordination of glycan sugars, protein residues and membrane sites."""
+
+from ..config.mechanisms import mechanism_settings
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +26,7 @@ ATTACHMENTS = GLYCAN_ATTACHMENTS_FILE
 
 
 def temporal_hs_hydration_profiles(repout, cfg, expected_times=None):
-    cutoff = cfg.get("analyses", {}).get("sdc4_mechanisms", {}).get("hs_sugar_water_cutoff_A")
+    cutoff = mechanism_settings(cfg).get("hs_sugar_water_cutoff_A")
     if cutoff is None:
         return {}
     path = repout / OUTPUT
@@ -81,7 +83,7 @@ class HydrationObserver:
         self.cache = Path(cache_dir) if cache_dir is not None else self.repout / "cache" / "hydration"
         analyses = cfg.get("analyses", {})
         spec = analyses.get("hydration", {})
-        hs_spec = analyses.get("sdc4_mechanisms", {})
+        hs_spec = mechanism_settings(cfg)
         hs_cutoff = hs_spec.get("hs_sugar_water_cutoff_A")
         self.hs_enabled = hs_cutoff is not None
         general = bool(spec.get("enabled", False))
@@ -148,19 +150,20 @@ class HydrationObserver:
                     sugar_types=",".join(residues.sugar_type.astype(str))))
 
         if general:
-            protein_sel = spec.get("protein_selection") or cfg.get("selections", {}).get("protein", "protein")
-            protein = universe.select_atoms(protein_sel).select_atoms("not name H*")
-            if not len(protein):
-                raise ValueError("Hydration protein selection has no heavy atoms")
-            for res in protein.residues:
-                atoms = protein[protein.resindices == res.ix]
-                target = self._add("protein", str(res.ix), "", -1, res.resname,
-                                   int(res.resid), int(res.ix), atoms.indices, cutoff)
-                self._group("protein", "total", "all", target)
+            if spec.get("include_protein", True):
+                protein_sel = spec.get("protein_selection") or cfg.get("selections", {}).get("protein", "protein")
+                protein = universe.select_atoms(protein_sel).select_atoms("not name H*")
+                if not len(protein):
+                    raise ValueError("Hydration protein selection has no heavy atoms")
+                for res in protein.residues:
+                    atoms = protein[protein.resindices == res.ix]
+                    target = self._add("protein", str(res.ix), "", -1, res.resname,
+                                       int(res.resid), int(res.ix), atoms.indices, cutoff)
+                    self._group("protein", "total", "all", target)
             membrane_sel = (spec.get("membrane_selection")
                             or hs_spec.get("lipid_contact_selection")
                             or analyses.get("membrane", {}).get("headgroup_selection"))
-            if membrane_sel:
+            if spec.get("include_membrane", True) and membrane_sel:
                 membrane = universe.select_atoms(membrane_sel).select_atoms("not name H*")
                 if not len(membrane):
                     raise ValueError("Hydration membrane selection has no heavy atoms")

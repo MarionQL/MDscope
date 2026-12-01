@@ -52,7 +52,7 @@ def test_scaffold_contrast_weights_replicas_not_frames_or_molecules(tmp_path):
     assert contact.difference_system2_minus_system1 == pytest.approx(.4)
     assert (contact.n_replicates_1, contact.n_replicates_2) == (2, 2)
 
-    cfg = {"analyses": {"sdc4_mechanisms": {"ceramide_scaffold_pooling": True}}}
+    cfg = {"analyses": {"sdc4_mechanisms": {"enabled": True, "motif_lipid_residence": True, "ceramide_scaffold_pooling": True}}}
     assert write_scaffold_condition_summary(cfg, tmp_path, systems) == 2
     outdir = tmp_path / "project_summary/statistics/ceramide_scaffold"
     assert len(pd.read_parquet(outdir / "replicate_means.parquet")) == 8

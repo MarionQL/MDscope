@@ -14,10 +14,7 @@ from mdscope.mechanisms.motif_residence import (
     summarize_intermittent_residence,
     summarize_lipid_residence,
 )
-from mdscope.systems.sdc4.mechanisms import (
-    _composition_enrichment,
-    _contacts,
-)
+from mdscope.mechanisms.geometry import (_composition_enrichment, _contacts)
 
 
 def _events(times):

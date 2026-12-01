@@ -424,3 +424,14 @@ Where each piece goes and how to test it: [Architecture → Adding an analysis](
 [Workflows](workflows.md) · [Scientific contracts](developer/scientific-contracts.md) · [Scientific audit](developer/scientific-audit.md)
 
 
+
+## Independent domain, glycan and environment measurements
+
+The former SDC4 mechanism bundle is independently selectable as
+`helix_geometry`, `protein_interface`, `glycan_conformation`,
+`residue_environment`, `motif_environment`, `local_membrane`,
+`molecular_contacts` and `molecular_distributions`. Existing `hydration` owns
+per-sugar water coordination. Shared definitions do not enable measurements.
+See the [complete measurement inventory and numerical reuse policy](developer/mechanism-decomposition.md)
+for estimators, units, selections, persisted products and existing consumers.
+Scientific figure layouts are unchanged.

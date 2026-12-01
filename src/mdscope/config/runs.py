@@ -38,11 +38,17 @@ def _validate_path_component(value: str, field: str) -> str:
     return value
 
 
-def analysis_runs(cfg: dict, name: str) -> list[AnalysisRun]:
+def analysis_spec(cfg: dict, name: str) -> dict:
+    """Read mapping and boolean analysis forms without mutating editor documents."""
     raw = cfg.get("analyses", {}).get(name, {})
     raw = {"enabled": raw} if isinstance(raw, bool) else raw
     if not isinstance(raw, dict):
         raise ValueError(f"analyses.{name} must be a mapping or boolean")
+    return raw
+
+
+def analysis_runs(cfg: dict, name: str) -> list[AnalysisRun]:
+    raw = analysis_spec(cfg, name)
     runs = raw.get("runs")
     base = {k: deepcopy(v) for k, v in raw.items() if k != "runs"}
     if runs is None:
@@ -95,7 +101,8 @@ def analysis_enabled(cfg: dict, name: str) -> bool:
 
 def sdc4_enabled(cfg: dict) -> bool:
     """SDC4 feature activation without importing the execution pipeline."""
-    return bool(cfg.get("analyses", {}).get("sdc4_mechanisms", {}).get("enabled", False))
+    from .mechanisms import mechanism_names
+    return bool(mechanism_names(cfg))
 
 
 def membrane_enabled_names(cfg):
@@ -136,7 +143,7 @@ def structural_selection_requirements(cfg):
     if enabled("hydrogen_bonds") and analyses["hydrogen_bonds"].get("between") is None:
         protein.append("hydrogen_bonds")
     for name in ("local_environment", "hydration"):
-        if enabled(name) and not analyses[name].get("protein_selection"):
+        if enabled(name) and not analyses[name].get("protein_selection") and (name != "hydration" or analyses[name].get("include_protein", True)):
             protein.append(name)
     if any(not (run.spec.get("target_selection") or run.spec.get("selection")) for run in analysis_runs(cfg, "sasa")):
         protein.append("sasa")

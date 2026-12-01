@@ -171,7 +171,7 @@ def test_local_environment_measurement_returns_topology_residue_contacts():
     assert row["local_protein_lipid_contact_residues_count"] == 2
     assert row["local_POPC_contact_residues_count"] == 2
     assert row["local_POPE_contact_residues_count"] == 1
-    assert contacts == [(10.0, 0, 1), (10.0, 1, 2)]
+    assert contacts == [(10.0, 0, 1, 1, 1, 1), (10.0, 1, 2, 2, 3, 1)]
 
 
 def test_selective_extension_chunk_pruning_preserves_other_completed_analyses(

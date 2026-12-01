@@ -21,6 +21,7 @@ from mdscope.config import DEFAULTS, Replicate
 
 def _write_topology(pdb):
     u, partial = _fixture()
+    u.add_TopologyAttr("bonds", [(42, 43)])
     u.atoms.chainIDs = ["H" if c == "HS" else c for c in u.atoms.chainIDs]
     # Adjacent identical PDB residue IDs are one residue on re-read.
     u.residues.resids = np.arange(1, len(u.residues)+1)

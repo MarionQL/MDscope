@@ -1,4 +1,7 @@
 """Per-residue heavy-atom contact fractions, grouped by partner."""
+
+from ..core.mechanism_products import mechanism_product
+from ..config.mechanisms import mechanism_settings
 from pathlib import Path
 
 import numpy as np
@@ -46,10 +49,8 @@ class ResidueOcclusion:
             raise ValueError("Residue occlusion requires unique chain and residue labels")
         if any(chain_label(atom) == "?" for atom in representatives):
             raise ValueError("Residue occlusion requires chain IDs or segment IDs")
-        self.chains = np.asarray([
-            f"{atom.segindex}:{chain_label(atom)}" for atom in representatives
-        ])[self.atom_to_residue]
-        self.resids = representatives.resids[self.atom_to_residue]
+        from ..core.sequence import residue_context
+        self.chains, self.resids = residue_context(protein)
         self.water, self.water_cutoff = water, water_cutoff
         if water_cutoff is not None:
             if not len(water) or len(np.unique(water.resindices)) != len(water):
@@ -116,8 +117,8 @@ class ResidueOcclusion:
 
 def temporal_residue_occlusion_profiles(repout: Path, cfg: dict) -> dict:
     """Read framewise partner fractions for the ordinary profile statistics."""
-    spec = cfg.get("analyses", {}).get("sdc4_mechanisms", {})
-    path = Path(repout) / "extensions/sdc4_mechanisms" / OCCLUSION_FILE
+    spec = mechanism_settings(cfg, "residue_environment")
+    path = mechanism_product(repout, OCCLUSION_FILE)
     if not spec.get("enabled") or not spec.get("residue_occlusion") or not path.is_file():
         return {}
     hydration = spec.get("residue_water_cutoff_A") is not None

@@ -49,7 +49,7 @@ def test_fused_only_updates_two_families_in_one_pass(tmp_path, monkeypatch):
     monkeypatch.setattr(fused_all, "membrane_enabled", lambda cfg: ("membrane_order",))
     monkeypatch.setattr(fused_all, "extension_enabled", lambda cfg: ("hydrogen_bonds",))
     monkeypatch.setattr(fused_all, "distance_enabled", lambda cfg: ())
-    monkeypatch.setattr(fused_all, "sdc4_enabled", lambda cfg: False)
+    monkeypatch.setattr(fused_all, "mechanism_names", lambda cfg: ())
     monkeypatch.setattr(fused_all, "FusedMembrane", Membrane)
     monkeypatch.setattr(fused_all, "FusedExtensions", Extensions)
 
@@ -115,11 +115,12 @@ def test_pending_instances_use_one_pass_without_initializing_completed_runs(tmp_
     monkeypatch.setattr(fused_all, "extension_enabled",
                         lambda cfg: ("sasa", "hydrogen_bonds"))
     monkeypatch.setattr(fused_all, "distance_enabled", lambda cfg: ("near", "far"))
-    monkeypatch.setattr(fused_all, "sdc4_enabled", lambda cfg: True)
+    monkeypatch.setattr(fused_all, "mechanism_names", lambda cfg: ("helix_geometry",))
     monkeypatch.setattr(fused_all, "FusedMembrane", Membrane)
     monkeypatch.setattr(fused_all, "FusedExtensions", Extensions)
     monkeypatch.setattr(fused_all, "FusedDistances", Distances)
-    monkeypatch.setattr(fused_all, "SDC4Mechanisms", Mechanism)
+    monkeypatch.setattr(fused_all, "build_mechanism_observers",
+                        lambda u, cfg, root, **options: [Mechanism(u, cfg, root, **options)])
 
     rep = SimpleNamespace(topology="top.psf", trajectory="frames.xtc",
                           system="test", label="rep1")
@@ -161,7 +162,7 @@ def test_only_lipid_footprint_is_a_valid_observer_only_recovery(tmp_path, monkey
                         lambda cfg: ("bilayer_normal", "lipid_enrichment"))
     monkeypatch.setattr(fused_all, "extension_enabled", lambda cfg: ())
     monkeypatch.setattr(fused_all, "distance_enabled", lambda cfg: ())
-    monkeypatch.setattr(fused_all, "sdc4_enabled", lambda cfg: False)
+    monkeypatch.setattr(fused_all, "mechanism_names", lambda cfg: ())
     monkeypatch.setattr(fused_all, "FusedMembrane", Membrane)
     rep = SimpleNamespace(topology="t", trajectory="x", system="s", label="r")
     cfg = {"trajectory": {"start": None, "stop": None, "stride": 1,

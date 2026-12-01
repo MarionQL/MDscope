@@ -72,6 +72,74 @@ OUTPUT_DESCRIPTORS = {
                     "selection_audit.parquet", "membrane_atom_indices.npy")),
 }
 
+MECHANISM_ANALYSES = (
+    "helix_geometry", "protein_interface", "glycan_conformation",
+    "residue_environment", "motif_environment", "local_membrane",
+    "molecular_contacts", "molecular_distributions",
+)
+MECHANISM_COMPANIONS = {
+    "helix_geometry": (),
+    "protein_interface": ("interprotomer_pair_frames.parquet", "interprotomer_residue_frames.parquet",
+                          "interprotomer_pair_summary.parquet", "interprotomer_residue_summary.parquet"),
+    "glycan_conformation": ("hs_conditioned_solvation.parquet",),
+    "residue_environment": ("residue_occlusion.parquet",),
+    "motif_environment": (),
+    "local_membrane": (),
+    "molecular_contacts": ("motif_lipid_contact_events.parquet", "motif_lipid_residence.parquet",
+                           "motif_lipid_residence_intermittent.parquet", "lipid_region_specificity.parquet",
+                           "lipid_residue_contacts.parquet"),
+    "molecular_distributions": ("lipid_density_maps.npz",),
+}
+# Exact companion ownership also routes historical saved-data consumers.
+MECHANISM_FILE_OWNER = {filename: name for name, files in MECHANISM_COMPANIONS.items()
+                        for filename in files}
+MECHANISM_FILE_OWNER.update({"ceramide_scaffold_pooled.parquet": "molecular_contacts",
+                             "residue_surface_sites.parquet": "local_membrane"})
+
+# Scientific options that can affect each numerical owner. Unrelated changes
+# must not invalidate an already committed sibling product.
+PROTEIN = {"protein_selection"}
+MEMBRANE = {"axis", "lipid_anchors", "surface_anchor_species", "allow_absent_species"}
+GLYCAN = {"hs_auto", "hs_chains", "hs_attachment_sites", "glycan_definition"}
+MOTIF = {"motif_selection", "motifs", "require_motifs", "motif_roles", "proline_positions"}
+DOMAIN = {"tm_chains", "ectodomains"}
+CONTACT = {"lipid_contact_selection", "contact_cutoff_A"}
+LOCAL = {"local_radius_A", "local_min_lipids"}
+MECHANISM_OPTIONS = {
+    "helix_geometry": PROTEIN | MEMBRANE | DOMAIN | CONTACT | LOCAL | {"tm_local_tilt"},
+    "protein_interface": PROTEIN | DOMAIN | {"protein_chains","contact_cutoff_A", "helix_motif_pattern", "require_gxxxg"},
+    "glycan_conformation": PROTEIN | MEMBRANE | DOMAIN | CONTACT | GLYCAN | {"water_oxygen_selection", "ion_selections", "hydration_cutoff_A", "ion_cutoff_A"},
+    "residue_environment": PROTEIN | CONTACT | GLYCAN | {"water_oxygen_selection", "residue_water_cutoff_A"},
+    "motif_environment": PROTEIN | MEMBRANE | DOMAIN | CONTACT | GLYCAN | MOTIF | {"water_oxygen_selection", "hydration_cutoff_A", "sasa_run", "environment_sasa_run"},
+    "local_membrane": PROTEIN | MEMBRANE | DOMAIN | CONTACT | LOCAL | {"local_order", "residue_surface_sites"},
+    "molecular_contacts": PROTEIN | MEMBRANE | DOMAIN | CONTACT | MOTIF | LOCAL | {"lipid_moiety_selections", "lipid_moiety_unions", "cohorts", "cohort_moieties", "accessible_area_enabled", "accessible_area_grid_A", "protein_footprint_exclusion_A", "protein_footprint_slab_A"},
+    "molecular_distributions": PROTEIN | MEMBRANE | DOMAIN | {"map_extent_A", "map_bin_A", "map_reference_direction"},
+}
+
+MECHANISM_METRIC_OWNERS = (
+    ("profiles", "residue_occlusion__", "residue_environment", "fraction"),
+    ("profiles", "residue_water_coordination__", "residue_environment", "water molecules"),
+    ("profiles", "interprotomer_", "protein_interface", "producer-defined; see metric"),
+    ("time_series", "sdc4_tm_interface_", "protein_interface", "residue pairs"),
+    ("time_series", "sdc4_gxxxg_", "protein_interface", "producer-defined; see metric"),
+    ("time_series", "sdc4_ectodomain_", "helix_geometry", "producer-defined; see metric suffix"),
+    ("time_series", "sdc4_tm_", "helix_geometry", "producer-defined; see metric suffix"),
+    ("time_series", "sdc4_hs_", "glycan_conformation", "producer-defined; see metric suffix"),
+    ("time_series", "sdc4_motif_", "motif_environment", "producer-defined; see metric suffix"),
+    ("time_series", "sdc4_proline_", "motif_environment", "producer-defined; see metric suffix"),
+    ("time_series", "sdc4_local_", "local_membrane", "producer-defined; see metric suffix"),
+    ("time_series", "sdc4_bulk_", "local_membrane", "-S_CH"),
+    ("time_series", "sdc4_order_", "local_membrane", "-S_CH or molecule counts; see suffix"),
+    ("time_series", "sdc4_surface_site_", "local_membrane", "producer-defined; see metric suffix"),
+    ("time_series", "sdc4_lipid_leaflet_", "molecular_distributions", "molecules"),
+)
+
+
+OUTPUT_DESCRIPTORS.update({name: AnalysisOutputDescriptor(
+    name, f"extensions/{name}/timeseries.parquet",
+    companions=("selection_audit.json", *MECHANISM_COMPANIONS[name]),
+) for name in MECHANISM_ANALYSES})
+
 # Legacy public tables are derived views: they are not separate registrations.
 FUSED_OUTPUTS = {
     name: descriptor.primary_path
@@ -220,7 +288,7 @@ def artifact_schema(entry, path: Path) -> dict:
                      "water_count": "unique water entities"}
     # Wide observer tables have topology/configuration-dependent metric columns.
     # Their sampled-time column and row population are still exact contracts.
-    wide_series = {"bilayer_normal", "membrane_order", "lipid_enrichment", "lipid_contacts", "local_environment", "sdc4_mechanisms"}
+    wide_series = {"bilayer_normal", "membrane_order", "lipid_enrichment", "lipid_contacts", "local_environment", "sdc4_mechanisms", *MECHANISM_ANALYSES}
     dynamic_columns = False
     if name == "timeseries.parquet" and analysis in wide_series:
         fields = ["time_ps"]
@@ -263,7 +331,7 @@ def artifact_schema(entry, path: Path) -> dict:
             row_grain = "one chemical target/site class per solvent; diagnostic candidate, not binding inference"
         elif name == "rdf.parquet":
             row_grain = "one chemical target/site class per solvent per radial shell per replicate"
-    if analysis == "sdc4_mechanisms":
+    if analysis in {"sdc4_mechanisms", *MECHANISM_ANALYSES}:
         interface_fields = {
             "interprotomer_pair_frames.parquet": [
                 "time_ps", "topology_residue_index_A", "residue_A",
@@ -303,7 +371,7 @@ def artifact_schema(entry, path: Path) -> dict:
                          "one protein residue per sampled frame" if name ==
                          "interprotomer_residue_frames.parquet" else
                          "raw per-replica summary or pooled scaffold molecule counts")
-    if analysis == "sdc4_mechanisms" and name == "lipid_density_maps.npz":
+    if analysis in {"sdc4_mechanisms", *MECHANISM_ANALYSES} and name == "lipid_density_maps.npz":
         array_keys = {key: ["species_leaflet", "x_bin", "y_bin"] for key in ("counts", "density_per_nm2", "enrichment_fold")}
         array_keys.update(bulk_density_per_nm2=["species_leaflet"], species=["species_leaflet"],
                           leaflet=["species_leaflet"], x_edges_A=["x_edge"], y_edges_A=["y_edge"], nframes=[])
@@ -323,7 +391,7 @@ def artifact_schema(entry, path: Path) -> dict:
     if analysis == "residue_membrane_distance" and name == "selection_audit.parquet":
         fields = ["analysis_instance", "analysis_label", "protein_selection", "membrane_selection", "protein_atom_count", "protein_residue_count", "membrane_atom_count", "membrane_residue_count", "protein_atom_index_hash", "membrane_atom_index_hash", "membrane_resnames"]
         row_grain = "one selection audit per configured run per replicate"
-    if analysis == "sdc4_mechanisms" and name == "hs_conditioned_solvation.parquet":
+    if analysis in {"sdc4_mechanisms", *MECHANISM_ANALYSES} and name == "hs_conditioned_solvation.parquet":
         fields = ["hs_chain", "membrane_contact_state", "frames", "hydration_water_per_heavy_atom_mean"]
         row_grain = "one HS chain per observed membrane-contact state per replicate; optional ion-count columns depend on configured species"
         dynamic_columns = True
@@ -366,6 +434,7 @@ def artifact_schema(entry, path: Path) -> dict:
 # Legacy products have intentionally smaller reuse requirements than the full
 # writer schema. Keep this compatibility policy beside that schema.
 MINIMUM_REUSE_COLUMNS = {
+    "local_environment": ("time_ps", "local_protein_lipid_contact_molecules_count", "local_protein_lipid_atom_contact_pairs_count"),
     "solvation": ("frame", "time_ps", "target_id", "n_solvent"),
     "dssp": ("time_ps", "topology_residue_index", "residue", "dssp"),
     "sasa": ("time_ps", "topology_residue_index", "residue", "sasa_nm2"),

@@ -114,9 +114,9 @@ def _bytes_snapshot(root):
 
 @pytest.mark.parametrize("relative,damage", [
     ("cache/fused_membrane/footprint_series/part-000000.parquet", "delete"),
-    ("cache/sdc4_mechanisms/part-000000.parquet", "drop_frame"),
-    ("cache/sdc4_mechanisms/part-000000.parquet", "duplicate_frame"),
-    ("cache/sdc4_mechanisms/map-000000.npz", "corrupt"),
+    ("cache/mechanisms/helix_geometry/part-000000.parquet", "drop_frame"),
+    ("cache/mechanisms/helix_geometry/part-000000.parquet", "duplicate_frame"),
+    ("cache/mechanisms/molecular_distributions/map-000000.npz", "corrupt"),
     ("profiles/density_1d/protein/frames/protein__part-000000.npz", "delete"),
     ("cache/fused_distance/A/part-000000.npz", "delete"),
     ("cache/solvation/counts-000000.parquet", "corrupt"),
@@ -137,7 +137,7 @@ def test_damaged_committed_observer_chunk_fails_before_rewriting_or_pruning(tmp_
         data = data.iloc[:1] if damage == "drop_frame" else pd.concat([data.iloc[:1]]*2)
         data.to_parquet(path, index=False)
     # This is uncommitted and must survive an unsafe restart for diagnosis.
-    orphan = repout/"cache/sdc4_mechanisms/part-999999.parquet"
+    orphan = repout/"cache/mechanisms/helix_geometry/part-999999.parquet"
     orphan.write_bytes(b"uncommitted, preserve on failure")
     before = _bytes_snapshot(repout)
     with pytest.raises(RuntimeError, match="committed artifact"):
@@ -166,7 +166,7 @@ def test_checkpoint_integrity_fails_without_rewriting_existing_outputs(tmp_path,
     repout = root/"test/rep1"
     checkpoint = repout/"cache/stream_checkpoint.npz"
     if damage == "duplicate_chunk":
-        source = repout/"cache/sdc4_mechanisms/part-000000.parquet"
+        source = repout/"cache/mechanisms/helix_geometry/part-000000.parquet"
         shutil.copy2(source, source.with_name("part-000000-copy.parquet"))
     elif damage == "missing_checkpoint":
         checkpoint.unlink()

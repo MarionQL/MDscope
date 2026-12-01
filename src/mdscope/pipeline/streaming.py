@@ -44,8 +44,8 @@ from ..interactions import (
     residue_label,
     salt_bridge_events,
 )
-from ..systems.sdc4.mechanisms import SDC4Mechanisms
-from ..systems.sdc4.mechanisms import enabled as sdc4_enabled
+from ..mechanisms.fused import MechanismObservers
+from ..config.runs import sdc4_enabled
 from ..observables.density_1d import DensityProfileAccumulator
 from ..observables.membrane import initialize_membrane, membrane_metrics
 from ..observables.msd import open_msd_universe
@@ -327,7 +327,7 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
         fused = FusedMembrane(universe, cfg, repout) if membrane_enabled_names(cfg) else None
         extensions = FusedExtensions(universe, cfg, repout) if extensions_enabled_names(cfg) else None
         distances = FusedDistances(universe, cfg, repout) if distance_enabled_names(cfg) else None
-        sdc4 = SDC4Mechanisms(universe, cfg, repout) if sdc4_enabled(cfg) else None
+        sdc4 = MechanismObservers(universe, cfg, repout) if sdc4_enabled(cfg) else None
 
         # Resolve metric-specific group filters once; grouping itself is shared.
         metric_groups = {}

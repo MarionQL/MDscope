@@ -16,13 +16,17 @@ def test_full_yaml_preserves_all_original_simulations():
     assert full["project"]["output"] != original["project"]["output"]
     for name in (
         "membrane_order", "bilayer_normal", "lipid_enrichment",
-        "lipid_hydrogen_bonds", "sdc4_mechanisms", "shared_states",
+        "lipid_hydrogen_bonds", "shared_states",
+        "helix_geometry", "protein_interface", "glycan_conformation", "residue_environment",
+        "motif_environment", "local_membrane", "molecular_contacts", "molecular_distributions",
         "sasa", "lipid_contacts", "local_environment", "coupling_screen",
         "potassium_bridge_audit", "solvation",
     ):
         assert full["analyses"][name]["enabled"], name
-    hs = full["analyses"]["sdc4_mechanisms"]["hs_auto"]
-    assert hs["enabled"] and hs["expected_chains"] == 6
+    hs = full["selections"]["glycans"]["sdc4_hs"]
+    assert hs["expected_chains"] == 6
+    assert full["selections"]["mechanisms"]["glycan_definition"] == "sdc4_hs"
+    assert full["analyses"]["hydration"]["glycans"] == ["sdc4_hs"]
     assert "report" not in full and full["plots"]["enabled"] is True
 
     analyses = full["analyses"]

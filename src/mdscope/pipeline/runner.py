@@ -4,6 +4,7 @@ statistics and figures.
 """
 
 from __future__ import annotations
+from ..config.mechanisms import mechanism_settings
 
 import glob
 import json
@@ -49,11 +50,11 @@ from ..observables.msd import (
 )
 from ..observables.multi_origin_pipeline import run_multi_origin_diffusion
 from ..observables.structure_profiles import postprocess_structure_profiles
-from ..registry import analysis_output_plan, fused_output, fused_output_plan
+from ..registry import analysis_output_plan, fused_output, fused_output_plan, required_artifacts
 from ..statistics.dispatch import analyze_project
 from ..statistics.shared_states import fit_shared_states, publish_shared_states
-from ..systems.sdc4.mechanisms import complete_residue_occlusion
-from ..systems.sdc4.mechanisms import enabled as sdc4_enabled
+from ..mechanisms.fused import complete_residue_occlusion
+from ..config.runs import sdc4_enabled
 from .fused_all import run_fused_only
 from .persisted_inputs import (
     check_artifact as _check_artifact,
@@ -142,6 +143,28 @@ def _create_once(path: Path, payload: str) -> bool:
         os.unlink(temporary)
 
 
+def _same_core_configuration(a, b):
+    """Independent measurements may be added/corrected without changing core data."""
+    from copy import deepcopy
+    from ..contracts.outputs import MECHANISM_ANALYSES
+    def core(config):
+        result = deepcopy(config)
+        for name in MECHANISM_ANALYSES:
+            result.get("analyses", {}).pop(name, None)
+        result.get("selections", {}).pop("mechanisms", None)
+        return result
+    return config_hash(core(a)) == config_hash(core(b))
+
+
+def _mechanism_pending(entry, cfg):
+    from ..config.mechanisms import measurement_identity
+    audit = entry.path.parent / "selection_audit.json"
+    if not entry.path.is_file():
+        return True
+    saved = json.loads(audit.read_text())
+    return saved.get("identity") != measurement_identity(cfg, entry.name)
+
+
 def initialize(config_path: str | Path, cfg: dict):
     root = ensure_dir(project_root(cfg, config_path))
     resolved = root / "resolved_config.yaml"
@@ -151,7 +174,7 @@ def initialize(config_path: str | Path, cfg: dict):
             existing = yaml.safe_load(resolved.read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError) as exc:
             raise RuntimeError(f"Cannot verify saved configuration {resolved}") from exc
-        if config_hash(existing) != config_hash(cfg):
+        if config_hash(existing) != config_hash(cfg) and not _same_core_configuration(existing, cfg):
             raise ConfigError(
                 f"Existing project {root} has config hash {config_hash(existing)}; "
                 f"new run has {config_hash(cfg)}. Use a separate output directory."
@@ -247,6 +270,14 @@ def summarize_replicate(repout: Path, cfg: dict):
         ([group_base] if not group_base.empty else []) + profile_group_ts,
         group=True
     )
+    # Retain the validated frame grid when the final scalar source is disabled.
+    # Publishing a time-only view removes stale science without reading an XTC.
+    previous = repout / "summary/timeseries.parquet"
+    if whole.empty and previous.is_file():
+        whole = pd.read_parquet(previous, columns=["time_ps"])
+        times = whole["time_ps"].to_numpy(float)
+        if not len(times) or not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
+            raise ValueError(f"{previous}: invalid saved frame grid")
     written = []
     if not whole.empty:
         path = summary / "timeseries.parquet"
@@ -261,8 +292,29 @@ def summarize_replicate(repout: Path, cfg: dict):
     return tuple(written)
 
 
+def _summary_selection_changed(repout, cfg):
+    """Rebuild saved scalar views after selection edits, without opening a trajectory."""
+    from ..config.mechanisms import legacy_mechanisms, mechanism_names
+    from ..contracts.outputs import MECHANISM_METRIC_OWNERS
+    from pyarrow.parquet import read_schema
+    path = repout / "summary/timeseries.parquet"
+    if legacy_mechanisms(cfg) or not path.is_file():
+        return False
+    prefixes = tuple(prefix for family, prefix, _, _ in MECHANISM_METRIC_OWNERS if family == "time_series")
+    actual = {column for column in read_schema(path).names if column.startswith(prefixes)}
+    expected = set()
+    for name in mechanism_names(cfg):
+        primary = fused_output(repout, name).path
+        if primary.is_file():
+            expected.update(column for column in read_schema(primary).names if column != "time_ps")
+    return actual != expected
+
+
 def _output_pending(entry, cfg: dict) -> bool:
     """Missing product, or a lipid footprint whose committed reference.json differs."""
+    from ..contracts.outputs import MECHANISM_ANALYSES
+    if entry.name in MECHANISM_ANALYSES:
+        return _mechanism_pending(entry, cfg)
     if entry.name == "lipid_enrichment":
         return footprint_pending(entry.path, cfg["analyses"]["lipid_enrichment"])
     return not entry.path.is_file()
@@ -299,7 +351,14 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
         if entry.name == "lipid_enrichment" and not (entry.path.parent / "reference.json").is_file():
             continue  # An interrupted publication has no committed footprint.
         if entry.path.exists():
-            _validate_analysis_output(entry, cfg, allow_missing_occlusion=True,
+            validation_cfg = cfg
+            from ..contracts.outputs import MECHANISM_ANALYSES
+            if entry.name in MECHANISM_ANALYSES:
+                from copy import deepcopy
+                audit = json.loads((entry.path.parent / "selection_audit.json").read_text())
+                validation_cfg = deepcopy(cfg)
+                validation_cfg["analyses"][entry.name] = {**audit["settings"], "enabled": True}
+            _validate_analysis_output(entry, validation_cfg, allow_missing_occlusion=True,
                                       verified=verified_artifacts)
     streaming_analyses = [
         "rmsd",
@@ -365,7 +424,7 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
     def mark_finalized_observer():
         # Observers finalize independently inside the shared source-frame pass.
         for entry in pending:
-            if entry not in published and entry.path.is_file():
+            if entry not in published and entry.path.is_file() and not _output_pending(entry, cfg):
                 mark_fused(entry)
 
     if pending:
@@ -387,14 +446,25 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
     # were validated before any reader ran, so only an absent registered
     # product schedules work. A stage marker alone neither proves nor
     # disproves completion.
+    sasa_updated = False
     for task in specialized_tasks(cfg):
         if not any(_output_pending(entry, cfg) for entry in registered
                    if entry.name in task.produces):
             continue
         t0 = perf_counter()
         result = task.run(rep, cfg, repout)
+        sasa_updated |= "sasa" in task.produces
         state.mark(prefix + "-" + task.key, result if isinstance(result, dict) else {})
         stage_timings.append({"stage": task.key, "seconds": perf_counter() - t0})
+    from ..mechanisms.motif_environment import refresh_saved_sasa
+    t0 = perf_counter()
+    if (sasa_updated or "sasa" in pending_names) and refresh_saved_sasa(repout, cfg):
+        from ..config.mechanisms import legacy_mechanisms
+        owner = "sdc4_mechanisms" if legacy_mechanisms(cfg) else "motif_environment"
+        entry = fused_output(repout, owner)
+        state.mark(prefix + "-" + entry.checkpoint_key, {
+            "artifacts": {str(path): _check_artifact(path) for path in required_artifacts(entry, cfg)}})
+        stage_timings.append({"stage": "saved-motif-sasa", "seconds": perf_counter() - t0})
     msd_cfg = cfg.get("analyses", {}).get("membrane", {}).get("msd", {})
     if msd_cfg.get("enabled") and msd_cfg.get("multi_origin", False):
         targets = tuple(repout / "summary" / name for name in (
@@ -407,8 +477,8 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
                 **result, "artifacts": {str(p): _check_artifact(p) for p in targets},
             })
             stage_timings.append({"stage": "multi-origin-msd", "seconds": perf_counter() - t0})
-    summary_inputs_changed = bool(stage_timings)
-    if sdc4_enabled(cfg) and cfg["analyses"]["sdc4_mechanisms"].get("residue_occlusion"):
+    summary_inputs_changed = bool(stage_timings) or _summary_selection_changed(repout, cfg)
+    if sdc4_enabled(cfg) and cfg["analyses"].get("sdc4_mechanisms", {}).get("residue_occlusion"):
         entry = fused_output(repout, "sdc4_mechanisms")
         if residue_environment_pending(entry.path.parent / OCCLUSION_FILE, cfg["analyses"]["sdc4_mechanisms"]):
             t0 = perf_counter()
@@ -444,7 +514,7 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
         t0 = perf_counter()
         complete_membrane_density(rep, cfg, repout, density_runs)
         stage_timings.append({"stage": "membrane-density", "seconds": perf_counter() - t0})
-    if cfg["analyses"].get("sdc4_mechanisms", {}).get("hs_sugar_water_cutoff_A") is not None:
+    if mechanism_settings(cfg).get("hs_sugar_water_cutoff_A") is not None:
         times = pd.read_parquet(whole, columns=["time_ps"]).time_ps.to_numpy(float)
         temporal_hs_hydration_profiles(repout, cfg, times)
     if stage_timings:

@@ -9,15 +9,8 @@ import pytest
 from MDAnalysis.coordinates.memory import MemoryReader
 
 from mdscope.mechanisms.residue_occlusion import ResidueOcclusion
-from mdscope.systems.sdc4.mechanisms import (
-    SDC4Mechanisms,
-    _angle,
-    _backbone_axis,
-    _contacts,
-    _local_surface,
-    _normal_order_setup,
-    _order_by_residue,
-)
+from mdscope.mechanisms.fused import (FusedMechanisms)
+from mdscope.mechanisms.geometry import (_angle, _backbone_axis, _contacts, _local_surface, _normal_order_setup, _order_by_residue)
 from mdscope.statistics.shared_states import fit_shared_states
 from mdscope.statistics.profiles import collect_temporal_profiles
 
@@ -67,6 +60,7 @@ def _synthetic():
         frames[i, -7:, 1] += .05 * i
     u.load_new(frames, format=MemoryReader,
                dimensions=np.tile([100., 100., 100., 90., 90., 90.], (4, 1)))
+    u.add_TopologyAttr("bonds", [])
     return u
 
 
@@ -120,7 +114,7 @@ def _run(out, resume=False, lipid=False, occlusion=False):
     if lipid:
         u.add_TopologyAttr("bonds", [])
         cfg["analyses"]["sdc4_mechanisms"]["motif_lipid_residence"] = True
-    obs = SDC4Mechanisms(u, cfg, out)
+    obs = FusedMechanisms(u, cfg, out)
     if resume:
         for i in range(3):
             obs.update(u.trajectory[i], i)
@@ -132,7 +126,7 @@ def _run(out, resume=False, lipid=False, occlusion=False):
         if lipid:
             u.add_TopologyAttr("bonds", [])
             cfg["analyses"]["sdc4_mechanisms"]["motif_lipid_residence"] = True
-        obs = SDC4Mechanisms(u, cfg, out)
+        obs = FusedMechanisms(u, cfg, out)
         obs.prune_from(1)
         start, part = 2, 1
     else:
@@ -208,7 +202,7 @@ def test_residue_occlusion_counts_target_atoms_and_periodic_partners():
 
 
 def test_completion_matches_fused_occlusion_and_feeds_profile_statistics(tmp_path, monkeypatch):
-    import mdscope.systems.sdc4.mechanisms as mechanisms
+    import mdscope.mechanisms.fused as mechanisms
 
     repout = tmp_path / "legacy"
     cfg = _run(repout)
@@ -245,7 +239,7 @@ def test_missing_ggivg_fails_with_tm_sequence(tmp_path):
     assert len(b) == 1
     u.residues[b.resindices[0]].resname = "ALA"
     with pytest.raises(ValueError, match="No GGIVG found in TM chain B.*sequence="):
-        SDC4Mechanisms(u, cfg, tmp_path)
+        FusedMechanisms(u, cfg, tmp_path)
 
 
 def test_local_surface_recovers_quadratic_curvature():
@@ -545,7 +539,7 @@ def test_intermittent_residence_no_assumed_uniform_sampling():
 
 
 def test_lipid_composition_enrichment_independent_toy_denominators():
-    from mdscope.systems.sdc4.mechanisms import _composition_enrichment
+    from mdscope.mechanisms.geometry import _composition_enrichment
     # 1 GM1 out of 2 contacts, against 1 GM1 in 10 available lipids:
     # 0.5 / 0.1 == 5.0 enrichment. Other lipid: 0.5 / 0.9.
     table = pd.DataFrame({
@@ -588,7 +582,7 @@ def test_accessible_area_grid_pbc_and_excluded_protein_reference():
 
 
 def test_proline_ramachandran_region_reference_and_boundaries():
-    from mdscope.systems.sdc4.mechanisms import _proline_rama_region
+    from mdscope.mechanisms.geometry import _proline_rama_region
     assert _proline_rama_region(-75., 150.) == "PPII_like"
     assert _proline_rama_region(-130., 130.) == "beta_extended_like"
     assert _proline_rama_region(-65., -30.) == "alphaR_like"
@@ -664,7 +658,7 @@ def test_residue_water_counts_unique_oxygen_and_bootstraps_conditioned_frames():
 
 
 def test_completed_occlusion_reuses_contact_fractions_for_hydration(tmp_path, monkeypatch):
-    import mdscope.systems.sdc4.mechanisms as mechanisms
+    import mdscope.mechanisms.fused as mechanisms
 
     def topology():
         u = _synthetic()
@@ -674,7 +668,7 @@ def test_completed_occlusion_reuses_contact_fractions_for_hydration(tmp_path, mo
     cfg = _cfg()
     cfg["analyses"]["sdc4_mechanisms"]["residue_occlusion"] = True
     u = topology()
-    observer = SDC4Mechanisms(u, cfg, tmp_path)
+    observer = FusedMechanisms(u, cfg, tmp_path)
     for index, frame in enumerate(u.trajectory):
         observer.update(frame, index)
     observer.flush(0)

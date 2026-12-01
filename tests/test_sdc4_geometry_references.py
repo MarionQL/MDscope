@@ -10,12 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mdscope.systems.sdc4.mechanisms import (
-    SDC4Mechanisms,
-    _backbone_axis,
-    _local_surface,
-    resolve_sdc4_gxxxg,
-)
+from mdscope.mechanisms.fused import (FusedMechanisms)
+from mdscope.mechanisms.geometry import (_backbone_axis, _local_surface, resolve_helix_motifs)
 
 
 def _fixture(separation=3., transform="identity"):
@@ -49,6 +45,7 @@ def _fixture(separation=3., transform="identity"):
         coords += ((np.arange(n*3).reshape(n, 3) % 3)-1) * 100.
     u.atoms.positions = coords
     u.dimensions = [100., 100., 100., 90., 90., 90.]
+    u.add_TopologyAttr("bonds", [])
     spec = {
         "enabled": True,
         "tm_chains": {c: f"chainID {c} and resindex {lo}:{lo+6}" for c, lo in (("A", 17), ("B", 5))},
@@ -66,7 +63,7 @@ def _fixture(separation=3., transform="identity"):
 
 
 def _observe(u, cfg, out):
-    obs = SDC4Mechanisms(u, cfg, out)
+    obs = FusedMechanisms(u, cfg, out)
     obs.update(u.trajectory.ts, 0)
     direct = pd.DataFrame(obs.rows["timeseries"])
     obs.flush(0); obs.finalize()
@@ -116,7 +113,7 @@ def test_tm_motif_resolver_provides_same_mapping_for_preflight_and_runtime():
     u, cfg = _fixture()
     selections = cfg["analyses"]["sdc4_mechanisms"]["tm_chains"]
     groups = {key: u.select_atoms(sel) for key, sel in selections.items()}
-    motifs, sequences = resolve_sdc4_gxxxg(u, groups, required=True)
+    motifs, sequences = resolve_helix_motifs(u, groups, required=True)
     assert {key: sorted(set(map(int, atoms.resindices)))
             for key, atoms in motifs.items()} == {
                 "A": list(range(17, 22)), "B": list(range(5, 10)),
@@ -125,8 +122,8 @@ def test_tm_motif_resolver_provides_same_mapping_for_preflight_and_runtime():
 
     u.residues[6].resname = "ALA"
     with pytest.raises(ValueError, match="No GGIVG found in TM chain B"):
-        resolve_sdc4_gxxxg(u, groups, required=True)
-    optional, _ = resolve_sdc4_gxxxg(u, groups, required=False)
+        resolve_helix_motifs(u, groups, required=True)
+    optional, _ = resolve_helix_motifs(u, groups, required=False)
     assert len(optional["A"]) == 5
     assert len(optional["B"]) == 0
 
@@ -151,7 +148,7 @@ def test_ambiguous_tm_motif_selection_is_rejected(tmp_path):
     u, cfg = _fixture()
     cfg["analyses"]["sdc4_mechanisms"]["tm_chains"]["A"] = "protein and resindex 5:11 17:23"
     with pytest.raises(ValueError, match="ambiguous.*GGIVG"):
-        SDC4Mechanisms(u, cfg, tmp_path)
+        FusedMechanisms(u, cfg, tmp_path)
 
 
 @pytest.mark.parametrize("coords", [np.zeros((4, 3)), [[1,0,0], [-1,0,0], [0,1,0], [0,-1,0]]])
@@ -174,7 +171,7 @@ def test_sparse_or_rank_deficient_local_surface_is_unavailable(tmp_path):
 def test_motif_sasa_requires_every_mapped_residue_at_each_time(tmp_path, sasa_run):
     u, cfg = _fixture()
     cfg["analyses"]["sdc4_mechanisms"]["sasa_run"] = sasa_run
-    obs = SDC4Mechanisms(u, cfg, tmp_path)
+    obs = FusedMechanisms(u, cfg, tmp_path)
     for i in range(3):
         u.trajectory.ts.time = float(i)
         obs.update(u.trajectory.ts, i)
@@ -244,16 +241,16 @@ def test_missing_hs_is_absent_and_required_empty_mapping_fails(tmp_path):
     cfg["analyses"]["sdc4_mechanisms"]["hs_chains"] = {"A1":"resname MISSING"}
     cfg["analyses"]["sdc4_mechanisms"]["hs_attachment_sites"] = {"A1":"resindex 15"}
     with pytest.raises(ValueError,match="no atoms"):
-        SDC4Mechanisms(u,cfg,tmp_path/"required")
+        FusedMechanisms(u,cfg,tmp_path/"required")
 
 
 def test_unsupported_planar_geometry_and_short_ectodomain_fail_explicitly(tmp_path):
     u, cfg = _fixture()
     u.dimensions = [100.,100.,100.,90.,90.,75.]
     with pytest.raises(ValueError,match="orthorhombic"):
-        SDC4Mechanisms(u,cfg,tmp_path/"triclinic")
+        FusedMechanisms(u,cfg,tmp_path/"triclinic")
     u.dimensions = [100.,100.,100.,90.,90.,90.]
     cfg["analyses"]["sdc4_mechanisms"]["ectodomains"]["A"] = "resindex 12:14"
-    obs = SDC4Mechanisms(u,cfg,tmp_path/"short")
+    obs = FusedMechanisms(u,cfg,tmp_path/"short")
     with pytest.raises(ValueError,match="at least 4 CA"):
         obs.update(u.trajectory.ts,0)

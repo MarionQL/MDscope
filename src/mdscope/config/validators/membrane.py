@@ -1,4 +1,6 @@
 """Independent analysis validators, in historical evaluation order."""
+
+from ..mechanisms import mechanism_settings
 import numpy as np
 from ..runs import analysis_runs
 from .common import _validate_time_window, _validate_tail_naming
@@ -40,7 +42,7 @@ def validate_membrane_order(cfg):
             raise ValueError("membrane_order.hydrogen_cutoff_A must be > 0")
         if int(order.get("min_carbons_per_tail", 4)) < 1:
             raise ValueError("membrane_order.min_carbons_per_tail must be >= 1")
-    mechanisms = cfg["analyses"].get("sdc4_mechanisms", {})
+    mechanisms = mechanism_settings(cfg)
     if order.get("enabled") or (mechanisms.get("enabled") and
                                 (mechanisms.get("local_order") or {}).get("enabled")):
         _validate_tail_naming(order)

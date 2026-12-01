@@ -3,6 +3,9 @@
 This is deliberately distinct from site-specific glycan chemistry and does
 not bootstrap frames or treat molecules as independent condition replicates.
 """
+
+from ..core.mechanism_products import mechanism_product
+from ..config.mechanisms import mechanism_settings
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +23,7 @@ def summarize_scaffold_replicates(system_repouts):
     for system, reps in system_repouts.items():
         for rep in reps:
             rep = Path(rep)
-            path = rep / SOURCE
+            path = mechanism_product(rep, "ceramide_scaffold_pooled.parquet")
             if not path.is_file():
                 raise FileNotFoundError(f"Required ceramide scaffold counts are missing: {path}")
             data = pd.read_parquet(path)
@@ -99,8 +102,10 @@ def scaffold_condition_comparisons(replicate: pd.DataFrame, system_repouts):
 
 
 def write_scaffold_condition_summary(cfg, root, system_repouts):
-    if not cfg.get("analyses", {}).get("sdc4_mechanisms", {}).get(
-            "ceramide_scaffold_pooling", False):
+    from ..config.mechanisms import mechanism_names, cohort_comparisons_requested
+    if "molecular_contacts" not in mechanism_names(cfg):
+        return 0
+    if not cohort_comparisons_requested(mechanism_settings(cfg, "molecular_contacts")):
         return 0
     replicas = summarize_scaffold_replicates(system_repouts)
     contrasts = scaffold_condition_comparisons(replicas, system_repouts)

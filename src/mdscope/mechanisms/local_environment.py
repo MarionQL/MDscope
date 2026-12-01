@@ -54,6 +54,8 @@ def residue_pairs(a,b,cutoff,box=None):
     )
 
 
+LOCAL_RESIDUE_COLUMNS = ["time_ps", "resindex", "n_lipid_residues", "n_lipid_molecules", "n_atom_pairs", "any_contact"]
+
 DEFAULT_MOTIFS = {"nxip": "N.IP", "gxxxg": "G...G", "hs_candidate": "SG"}
 
 
@@ -115,10 +117,12 @@ def prepare_local_environment(universe, cfg):
     )))
     groups = motif_groups(universe, settings, cfg.get("selections", {}).get("motifs", {}),
                           protein_selection)
-    grouped = {
-        str(name): lipids[lipids.resnames == name]
-        for name in np.unique(lipids.resnames)
-    }
+    from ..core.molecules import lipid_ownership
+    owners, species = lipid_ownership(universe, lipids, settings.get("species_selections"))
+    grouped = {str(name): lipids[species[lipids.indices] == name]
+               for name in np.unique(species[lipids.indices])}
+    if np.intersect1d(glycans.indices, lipids.indices).size:
+        raise ValueError("local_environment glycan and lipid compartments overlap; configure the covalent glycan selection explicitly")
     metadata = [
         {"motif_id": key, "sequence": "",
          "resids": ",".join(map(str, group.residues.resids))}
@@ -126,7 +130,7 @@ def prepare_local_environment(universe, cfg):
     ]
     return {
         "prot": protein, "lip": lipids, "glycan": glycans, "ions": ions,
-        "groups": groups, "grouped": grouped, "meta": metadata,
+        "groups": groups, "grouped": grouped, "meta": metadata, "owners": owners, "species": species,
         "cutoff": float(settings.get("contact_cutoff_A", 5.)),
     }
 
@@ -140,21 +144,27 @@ def local_environment_frame(state, universe, time):
     protein, lipids, cutoff = state["prot"], state["lip"], state["cutoff"]
     box = box_of(universe)
     row = {"time_ps": time}
-    contacts = residue_pairs(protein, lipids, cutoff, box)
+    hits = atom_contacts(protein, lipids, cutoff, box)
+    contacts = collapse_atom_pairs_to_residues(hits, protein.resindices, lipids.resindices)
     touched = np.unique(contacts[:, 0]) if len(contacts) else np.empty(0, int)
     row["local_protein_lipid_contact_residues_count"] = len(touched)
+    owners = state["owners"]
+    molecule_pairs = collapse_atom_pairs_to_residues(hits, protein.resindices, owners[lipids.indices])
+    row["local_protein_lipid_contact_molecules_count"] = len(np.unique(molecule_pairs[:, 1])) if len(molecule_pairs) else 0
+    row["local_protein_lipid_atom_contact_pairs_count"] = len(hits)
     per_residue = []
-    if len(contacts):
-        residues, counts = np.unique(contacts[:, 0], return_counts=True)
-        per_residue = [
-            (time, int(resid), int(count))
-            for resid, count in zip(residues, counts)
-        ]
-    for species, atoms in state["grouped"].items():
-        pairs = residue_pairs(protein, atoms, cutoff, box)
-        row["local_" + species + "_contact_residues_count"] = (
-            len(np.unique(pairs[:, 0])) if len(pairs) else 0
-        )
+    for residue in np.unique(protein.resindices):
+        residue_count = int(np.count_nonzero(contacts[:, 0] == residue))
+        molecules = int(np.count_nonzero(molecule_pairs[:, 0] == residue))
+        pairs = int(np.count_nonzero(protein.resindices[hits[:, 0]] == residue))
+        per_residue.append((time, int(residue), residue_count, molecules, pairs, int(molecules > 0)))
+    species_by_atom = state["species"]
+    hit_species = species_by_atom[lipids.indices[hits[:, 1]]]
+    for label in state["grouped"]:
+        pairs = hits[hit_species == label]
+        row["local_" + label + "_contact_residues_count"] = len(np.unique(protein.resindices[pairs[:, 0]])) if len(pairs) else 0
+        row["local_" + label + "_contact_molecules_count"] = len(np.unique(owners[lipids.indices[pairs[:, 1]]])) if len(pairs) else 0
+        row["local_" + label + "_atom_contact_pairs_count"] = len(pairs)
     for name, group in state["groups"].items():
         if not len(group):
             continue
@@ -202,7 +212,7 @@ def run_local_environment(rep, cfg, repout):
     atomic_parquet(out / "timeseries.parquet", frame)
     if per_residue:
         atomic_parquet(out / "residue_contacts.parquet", pd.DataFrame(
-            per_residue, columns=["time_ps", "resindex", "n_lipid_residues"],
+            per_residue, columns=LOCAL_RESIDUE_COLUMNS,
         ))
     if state["meta"]:
         atomic_parquet(out / "motifs.parquet", pd.DataFrame(state["meta"]))

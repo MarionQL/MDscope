@@ -4,6 +4,7 @@ Planning and execution both consume these paths, companion artifacts and
 schemas. Executable replica tasks live in pipeline.replica_tasks.
 """
 from __future__ import annotations
+from .config.mechanisms import mechanism_settings
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,8 +81,10 @@ def fused_output_plan(cfg: dict, repout: Path) -> tuple[FusedOutput, ...]:
                        for run in analysis_runs(cfg, "sasa"))
     entries.extend(fused_output(repout, "residue_membrane_distance", run_id=run_id)
                    for run_id in distance_enabled(cfg))
+    from .config.mechanisms import legacy_mechanisms, mechanism_names
     if sdc4_enabled(cfg):
-        entries.append(fused_output(repout, "sdc4_mechanisms"))
+        entries.extend(fused_output(repout, name) for name in
+                       (("sdc4_mechanisms",) if legacy_mechanisms(cfg) else mechanism_names(cfg)))
     return tuple(entries)
 
 
@@ -140,6 +143,14 @@ def required_artifacts(entry: FusedOutput, cfg: dict) -> tuple[Path, ...]:
     companions = descriptor.companions if descriptor is not None else ()
     paths = [entry.path, *(directory / filename for filename in companions)]
     spec = cfg['analyses'].get(name, {})
+    if name == 'local_membrane':
+        from .config.mechanisms import mechanism_settings
+        if mechanism_settings(cfg, name).get('residue_surface_sites'):
+            paths.append(directory / 'residue_surface_sites.parquet')
+    if name == 'molecular_contacts':
+        from .config.mechanisms import mechanism_settings, cohort_comparisons_requested
+        if cohort_comparisons_requested(mechanism_settings(cfg, name)):
+            paths.append(directory / 'ceramide_scaffold_pooled.parquet')
     if name == 'sasa':
         spec = next(run.spec for run in analysis_runs(cfg, name)
                     if run.run_id == (entry.run_id or 'default'))
@@ -299,6 +310,7 @@ def scalar_contracts(cfg, *, include_figures=True):
 def configured_profile_variables(cfg, *, include_optional=False):
     """Pre-run identities consumed by temporal_rmsf/structure_profiles readers."""
     from .config import analysis_groups
+    from .config.mechanisms import legacy_mechanisms
     variables = []
     def add(analysis, profile, unit, prerequisite, run_id="default"):
         variables.append(dict(analysis=analysis, profile=profile, run_id=run_id,
@@ -326,14 +338,14 @@ def configured_profile_variables(cfg, *, include_optional=False):
                 for group in analysis_groups(cfg):
                     add("density_1d", f"density_1d__{run.run_id}__{key}__{group}", unit,
                         "Conditional: target/group intersection must be nonempty; compatible grids required", run.run_id)
-    sdc4 = cfg["analyses"].get("sdc4_mechanisms", {})
+    sdc4 = mechanism_settings(cfg, "protein_interface")
     if sdc4.get("enabled") and sdc4.get("interprotomer_contacts"):
         for metric, unit in (
             ("interprotomer_contact_occupancy", "fraction"),
             ("interprotomer_partner_count", "residues"),
             ("interprotomer_atom_contact_fraction", "fraction"),
         ):
-            add("sdc4_mechanisms", metric, unit,
+            add("sdc4_mechanisms" if legacy_mechanisms(cfg) else "protein_interface", metric, unit,
                 "Saved frame-resolved full-protomer interface required")
     for run in analysis_runs(cfg, "residue_membrane_distance"):
         names = [("mean_min_distance_A", "angstrom"), ("median_min_distance_A", "angstrom")]
@@ -453,6 +465,12 @@ def statistical_variable_owner(cfg, family, identity):
         kind = identity.get('interaction_type')
         return (kind, {'occupancy': 'fraction', 'event_rate_per_ns': '1/ns'}.get(
             variable, 'ps' if variable.endswith('_ps') else 'unspecified')) if kind in config['analyses'] and variable in INTERACTION_METRICS else ('unmapped', 'unspecified')
+    from .config.mechanisms import legacy_mechanisms
+    from .contracts.outputs import MECHANISM_METRIC_OWNERS
+    if not legacy_mechanisms(config):
+        for owner_family, prefix, owner, unit in MECHANISM_METRIC_OWNERS:
+            if family == owner_family and variable.startswith(prefix):
+                return owner, unit
     descriptors = (configured_profile_variables(config, include_optional=True)
                    if family == 'profiles' else scalar_contracts(config, include_figures=False))
     key = 'profile' if family == 'profiles' else 'metric'

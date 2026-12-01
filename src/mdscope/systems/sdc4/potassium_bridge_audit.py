@@ -3,6 +3,8 @@
 Outputs are per input trajectory. Keep conditions and replicate IDs separate.
 Distances and topology masses are in Å and Da, respectively.
 """
+
+from ...config.mechanisms import mechanism_settings
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,13 +35,8 @@ def topology_sites(u, config):
     """Identify terminal anionic oxygen sites by bonded graph and TPR charges."""
     masses, charges = u.atoms.masses, u.atoms.charges
     oxygen = np.abs(masses - 16) < .6
-    carbon = np.abs(masses - 12) < .6
-    nitrogen = np.abs(masses - 14) < .6
-    sulfur = np.abs(masses - 32) < .6
-    neighbors = [[] for _ in u.atoms]
-    for a, b in u.bonds.indices:
-        neighbors[a].append(b)
-        neighbors[b].append(a)
+    from ...core.chemical_sites import bond_neighbors, anionic_oxygen_sites
+    neighbors = bond_neighbors(u)
 
     ions = u.select_atoms("resname POT and name POT")
     if (not len(ions) or not np.allclose(charges[ions.indices], 1., atol=.05)
@@ -63,40 +60,17 @@ def topology_sites(u, config):
     if len(matches) != 2:
         raise ValueError(f"Expected two exact acidic-patch sequences, found {list(matches)}")
     chains, _, attachments = discover_covalent_glycans(
-        u, config["analyses"]["sdc4_mechanisms"]["hs_auto"])
-    records = []
-    for owner, group in ([(name, u.residues[ids].atoms) for name, ids in matches.items()]
-                         + list(chains.items())):
-        acid = owner in matches
-        for residue in group.residues:
-            if acid and residue.resname not in ("ASP", "GLU"):
-                continue
-            n_carboxylates = 0
-            for center in residue.atoms:
-                bonded = np.asarray(neighbors[center.index], dtype=int)
-                oxygens = bonded[oxygen[bonded]]
-                terminals = [i for i in oxygens if len(neighbors[i]) == 1]
-                if (carbon[center.index] and len(bonded) == 3 and len(terminals) == 2
-                        and carbon[bonded[~oxygen[bonded]]].sum() == 1):
-                    kind = "protein_carboxylate" if acid else "hs_carboxylate"
-                    n_carboxylates += 1
-                elif (not acid and sulfur[center.index] and len(bonded) == 4
-                      and len(terminals) == 3 and
-                      (len(oxygens) == 4 or
-                       (len(oxygens) == 3 and nitrogen[bonded].sum() == 1))):
-                    kind = "hs_sulfate" if len(oxygens) == 4 else "hs_sulfamate"
-                else:
-                    continue
-                for i in terminals:
-                    atom = u.atoms[i]
-                    if charges[i] >= 0 or atom.resindex != residue.ix:
-                        raise ValueError(f"Unexpected oxygen charge or residue at atom {i}")
-                    records.append((owner, kind, residue.ix, residue.resid,
-                                    residue.resname, center.name, i, atom.name, float(charges[i])))
-            if acid and n_carboxylates != 1:
+        u, mechanism_settings(config)["hs_auto"])
+    groups = {name: u.residues[ids].atoms.select_atoms("resname ASP GLU") for name, ids in matches.items()}
+    groups.update(chains)
+    sites = anionic_oxygen_sites(u, groups, neighbors=neighbors)
+    for owner in matches:
+        for residue in groups[owner].residues:
+            count = sites.loc[(sites.owner == owner) & (sites.resindex == residue.ix) & sites.kind.eq("carboxylate"), "center_name"].nunique()
+            if count != 1:
                 raise ValueError(f"Expected one deprotonated side-chain carboxylate in {owner} residue {residue}")
-    sites = pd.DataFrame(records, columns=["owner", "kind", "resindex", "resid",
-                                          "resname", "center_name", "atom_index", "atom_name", "charge_e"])
+    sites["kind"] = [f"{'protein' if owner in matches else 'hs'}_{kind}"
+                     for owner, kind in zip(sites.owner, sites.kind)]
     if (sites.empty or set(sites.owner) != set(matches) | set(chains)
             or "hs_carboxylate" not in set(sites.kind)
             or not {"hs_sulfate", "hs_sulfamate"} & set(sites.kind)):

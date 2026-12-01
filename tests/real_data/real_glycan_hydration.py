@@ -9,7 +9,6 @@ from pathlib import Path
 
 import MDAnalysis as mda
 import pandas as pd
-import yaml
 
 from mdscope.core.persistence import atomic_json
 from mdscope.core.glycans import discover_covalent_glycans
@@ -22,7 +21,9 @@ ATTACHMENTS = {"PROA_S39", "PROA_S61", "PROA_S63", "PROB_S309", "PROB_S331", "PR
 def run():
     data = Path(os.environ.get("MDSCOPE_REAL_DATA", "examples/data")).resolve()
     root = Path(os.environ.get("MDSCOPE_REAL_OUTPUT", "real_test_results")).resolve() / "glycan_hydration"
-    production = yaml.safe_load(Path("synd4_full_mechanisms.yaml").read_text())["analyses"]["sdc4_mechanisms"]
+    from mdscope.config import load_config
+    from mdscope.config.mechanisms import mechanism_settings
+    production = mechanism_settings(load_config("synd4_full_mechanisms.yaml", check_paths=False))
     hs = {key: production["hs_auto"][key] for key in
           ("glycan_selection", "attachment_selection", "min_glycan_residues", "expected_chains")}
     water = production["water_oxygen_selection"]

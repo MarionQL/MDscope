@@ -142,7 +142,7 @@ def test_output_plan_uses_lightweight_production_predicates(project):
         membrane_enabled_names,
         sdc4_enabled,
     )
-    from mdscope.systems.sdc4.mechanisms import enabled as sdc4_producer
+    from mdscope.config.runs import sdc4_enabled as sdc4_producer
 
     assert sdc4_enabled is sdc4_producer
 

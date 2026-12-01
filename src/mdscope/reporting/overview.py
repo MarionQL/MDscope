@@ -127,7 +127,8 @@ def _distributions(cfg, root, system_repouts):
             if 'solvation' in sources:
                 sources.add('solvation_bridges')
             series = collect_time_series(rep, sources=sources)
-            for owner in ('sdc4_mechanisms', 'local_environment'):
+            from ..contracts.outputs import MECHANISM_ANALYSES
+            for owner in ('sdc4_mechanisms', 'local_environment', *MECHANISM_ANALYSES):
                 if not figure_enabled(cfg, f'overview:{owner}:distributions'):
                     continue
                 path = Path(rep) / FUSED_OUTPUTS[owner]

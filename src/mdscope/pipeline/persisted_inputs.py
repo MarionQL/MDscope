@@ -67,7 +67,9 @@ def validate_analysis_output(entry, cfg, *, allow_missing_occlusion=False, verif
     """Check enabled primary/companion products before reuse or finalization."""
     try:
         occlusion = entry.path.parent / OCCLUSION_FILE
-        spec = cfg["analyses"].get(entry.name, {})
+        from ..config.mechanisms import mechanism_settings
+        from ..contracts.outputs import MECHANISM_ANALYSES
+        spec = mechanism_settings(cfg, entry.name) if entry.name in MECHANISM_ANALYSES else cfg["analyses"].get(entry.name, {})
         may_add_occlusion = (
             entry.name == "sdc4_mechanisms" and spec.get("residue_occlusion")
             and allow_missing_occlusion and residue_environment_pending(occlusion, spec)
@@ -83,6 +85,43 @@ def validate_analysis_output(entry, cfg, *, allow_missing_occlusion=False, verif
                     missing = set(expected_columns) - set(read_schema(path).names)
                     if missing:
                         raise ValueError(f"{path}: missing columns {sorted(missing)}")
+        if entry.name in MECHANISM_ANALYSES:
+            audit = json.loads((entry.path.parent / "selection_audit.json").read_text())
+            if audit.get("analysis") != entry.name or audit.get("schema_version") != 1 or not isinstance(audit.get("identity"), dict):
+                raise ValueError(f"{entry.name}: invalid scientific identity metadata")
+            times = pd.read_parquet(entry.path, columns=["time_ps"])["time_ps"].to_numpy(float)
+            if not len(times) or not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
+                raise ValueError(f"{entry.path}: invalid sampled time grid")
+            if entry.name == "local_membrane" and spec.get("residue_surface_sites"):
+                from ..mechanisms.geometry import _id
+                surface = entry.path.parent / "residue_surface_sites.parquet"
+                columns = [f"sdc4_surface_site_{_id(label)}_{suffix}"
+                           for label in spec["residue_surface_sites"]
+                           for suffix in ("leaflet_height_A", "nearest_lipid_distance_A", "nearest_lipid_atom_index",
+                                          "nearest_lipid_molecule_id", "nearest_lipid_species")]
+                fields = set(read_schema(surface).names)
+                if not {"time_ps", *columns} <= fields:
+                    raise ValueError(f"{surface}: missing configured surface-site identity columns")
+                sites = pd.read_parquet(surface, columns=["time_ps", *columns])
+                if not np.array_equal(sites["time_ps"].to_numpy(float), times):
+                    raise ValueError(f"{surface}: surface-site time grid disagrees with primary")
+                for column in columns:
+                    if column.endswith("nearest_lipid_species"):
+                        if sites[column].isna().any() or sites[column].astype(str).str.strip().eq("").any():
+                            raise ValueError(f"{surface}: missing nearest-lipid species")
+                    elif column.endswith(("nearest_lipid_atom_index", "nearest_lipid_molecule_id", "nearest_lipid_distance_A")):
+                        values = pd.to_numeric(sites[column], errors="coerce").to_numpy(float)
+                        if not np.isfinite(values).all() or (values < 0).any():
+                            raise ValueError(f"{surface}: invalid nearest-lipid identity or distance")
+                        if column.endswith(("atom_index", "molecule_id")) and not np.equal(values, np.floor(values)).all():
+                            raise ValueError(f"{surface}: noninteger topology identity")
+            if entry.name == "residue_environment":
+                rows = pd.read_parquet(occlusion, columns=["time_ps", "topology_residue_index"])
+                if rows.duplicated().any() or not np.array_equal(np.sort(rows.time_ps.unique()), times):
+                    raise ValueError(f"{occlusion}: invalid residue/time identity grid")
+                counts = rows.groupby("topology_residue_index", sort=False).size()
+                if counts.empty or not counts.eq(len(times)).all():
+                    raise ValueError(f"{occlusion}: incomplete residue coverage")
         if entry.name == "membrane_order":
             index = pd.read_parquet(entry.path.parent / "profile_index.parquet")
             for filename in index["file"]:
@@ -93,19 +132,26 @@ def validate_analysis_output(entry, cfg, *, allow_missing_occlusion=False, verif
                 with np.load(path, allow_pickle=False) as profile:
                     if not {"time_ps", "values", "positions", "labels"} <= set(profile.files):
                         raise ValueError(f"{path}: missing order-profile arrays")
-        if entry.name == "sdc4_mechanisms":
-            if not may_add_occlusion and cfg["analyses"]["sdc4_mechanisms"].get("residue_occlusion"):
+        if entry.name in {"sdc4_mechanisms", "residue_environment", "molecular_distributions"}:
+            if not may_add_occlusion and (entry.name == "residue_environment" or cfg["analyses"]["sdc4_mechanisms"].get("residue_occlusion")):
                 columns = set(read_schema(occlusion).names)
                 required = {*IDENTITY_COLUMNS, *FRACTION_COLUMNS}
                 if spec.get("residue_water_cutoff_A") is not None:
                     required.update(WATER_COLUMNS)
                 if not required <= columns:
                     raise ValueError(f"{occlusion}: missing residue occlusion columns")
-            path = entry.path.parent / "lipid_density_maps.npz"
-            with np.load(path, allow_pickle=False) as maps:
-                expected = set(artifact_schema(entry, path)["array_keys"])
-                if not expected <= set(maps.files):
-                    raise ValueError(f"{path}: missing density-map arrays {sorted(expected - set(maps.files))}")
+            if entry.name in {"sdc4_mechanisms", "molecular_distributions"}:
+                path = entry.path.parent / "lipid_density_maps.npz"
+                with np.load(path, allow_pickle=False) as maps:
+                    expected = set(artifact_schema(entry, path)["array_keys"])
+                    if not expected <= set(maps.files):
+                        raise ValueError(f"{path}: missing density-map arrays {sorted(expected - set(maps.files))}")
+                    if entry.name == "molecular_distributions":
+                        shape = (len(maps["species"]), len(maps["x_edges_A"])-1, len(maps["y_edges_A"])-1)
+                        if (int(maps["nframes"]) != len(times) or maps["counts"].shape != shape
+                                or maps["density_per_nm2"].shape != shape or maps["enrichment_fold"].shape != shape
+                                or not np.all(np.diff(maps["x_edges_A"]) > 0) or not np.all(np.diff(maps["y_edges_A"]) > 0)):
+                            raise ValueError(f"{path}: map shapes or frame coverage disagree")
         if entry.name == "residue_membrane_distance":
             directory = entry.path.parent
             matrix = np.load(entry.path, allow_pickle=False, mmap_mode="r")
@@ -167,7 +213,17 @@ def validate_saved_analysis(entry, cfg, times):
                     raise ValueError(f"{path}: time grid or group coverage disagrees with summary")
         validate_additional_products(entry.path.parent.parent, cfg, times, analysis=entry.name)
         return
+    from ..contracts.outputs import MECHANISM_ANALYSES
+    if entry.name in MECHANISM_ANALYSES:
+        from ..config.mechanisms import measurement_identity
+        audit = json.loads((entry.path.parent / "selection_audit.json").read_text())
+        if audit.get("identity") != measurement_identity(cfg, entry.name):
+            raise ValueError(f"{entry.name}: scientific settings changed; rerun this analysis")
     validate_analysis_output(entry, cfg)
+    if entry.name in MECHANISM_ANALYSES:
+        saved_times = pd.read_parquet(entry.path, columns=["time_ps"])["time_ps"].to_numpy(float)
+        if not np.array_equal(saved_times, times):
+            raise ValueError(f"{entry.path}: time grid disagrees with summary")
     if entry.name == "lipid_enrichment" and footprint_pending(
             entry.path, cfg["analyses"]["lipid_enrichment"]):
         raise ValueError("lipid footprint settings changed; run MDscope with this config")
@@ -221,8 +277,10 @@ def validate_replica_products(cfg, root, replicates):
         )
 
 
-def _verified_saved_configuration(current, saved, system, replica, analysis, run_id="default"):
+def _verified_saved_configuration(current, saved, system, replica, analysis, run_id="default", *, saved_identity=None):
     """Compare source identity and analysis settings, not reporting options."""
+    from ..contracts.outputs import MECHANISM_ANALYSES
+    from ..config.mechanisms import measurement_identity
     for key in ("trajectory", "time", "selections", "cache"):
         a, b = current.get(key), saved.get(key)
         if key == "trajectory":
@@ -231,6 +289,9 @@ def _verified_saved_configuration(current, saved, system, replica, analysis, run
         if key == "selections":
             def scientific_selections(value):
                 value = deepcopy(value or {})
+                if analysis in MECHANISM_ANALYSES:
+                    value.pop("mechanisms", None)
+                    value.pop("glycans", None)
                 value["groups"] = {name: {k: v for k, v in spec.items()
                                           if k not in {"label", "linestyle"}}
                                    for name, spec in value.get("groups", {}).items()}
@@ -250,6 +311,10 @@ def _verified_saved_configuration(current, saved, system, replica, analysis, run
     if analysis in {"rmsd", "rmsf"} and (
             current.get("analyses", {}).get("alignment") != saved.get("analyses", {}).get("alignment")):
         return False, "alignment configuration differs"
+    if analysis in MECHANISM_ANALYSES:
+        if measurement_identity(current, analysis) != (saved_identity if saved_identity is not None else measurement_identity(saved, analysis)):
+            return False, "analysis scientific identity differs"
+        return True, ""
     active = {r.run_id: r.spec for r in analysis_runs(current, analysis)}
     previous = {r.run_id: r.spec for r in analysis_runs(saved, analysis)}
     if run_id in active:
@@ -313,6 +378,7 @@ def inspect_results_directory(document, base, results_directory):
                 except OSError:
                     pass  # An inaccessible product is unavailable, never verified.
 
+            mechanism_audit = None
             verified = False
             reason = "Missing or unreadable saved resolved configuration"
             provenance_unknown = saved is None
@@ -324,10 +390,18 @@ def inspect_results_directory(document, base, results_directory):
                     reason, provenance_unknown = str(exc), False
             if saved is not None:
                 try:
+                    from ..contracts.outputs import MECHANISM_ANALYSES, MECHANISM_OPTIONS
+                    mechanism_audit = None
+                    if entry.name in MECHANISM_ANALYSES and (entry.path.parent / "selection_audit.json").is_file():
+                        audit_data = json.loads((entry.path.parent / "selection_audit.json").read_text())
+                        if (not isinstance(audit_data, dict) or not isinstance(audit_data.get("settings"), dict)
+                                or not isinstance(audit_data.get("identity"), dict)):
+                            raise ValueError("Invalid independent measurement audit")
+                        mechanism_audit = audit_data
                     compatible, reason = _verified_saved_configuration(
-                        cfg, saved, replica.system, replica.label, entry.name, entry.run_id or "default")
+                        cfg, saved, replica.system, replica.label, entry.name, entry.run_id or "default",
+                        saved_identity=mechanism_audit.get("identity") if mechanism_audit else None)
                     if compatible and len(present) == len(required):
-                        import json
                         key = (replicate_state_prefix(replica) + "-" +
                                ("summary" if core_saved_contracts(source_cfg, entry.name)
                                 else entry.checkpoint_key))
@@ -341,7 +415,7 @@ def inspect_results_directory(document, base, results_directory):
                         else:
                             if summary_error:
                                 raise ValueError(summary_error)
-                            validate_saved_analysis(entry, source_cfg, times)
+                            validate_saved_analysis(entry, cfg if entry.name in MECHANISM_ANALYSES else source_cfg, times)
                             verified = True
                             reason = "Validated stage marker, saved configuration, summary and registered artifacts"
                 except (RuntimeError, OSError, ValueError, KeyError, TypeError) as exc:
@@ -355,10 +429,13 @@ def inspect_results_directory(document, base, results_directory):
                 "statistics_ready": statistics_ready,
                 "statistics_reason": statistics_reason,
                 "summary_valid": summary_error is None,
-                "source_spec": deepcopy(next(
-                    (run.spec for run in analysis_runs(source_cfg, entry.name)
-                     if run.run_id == (entry.run_id or "default")),
-                    source_cfg["analyses"].get(entry.name, {}))),
+                "source_spec": deepcopy(
+                    {key: value for key, value in mechanism_audit["settings"].items()
+                     if key in MECHANISM_OPTIONS[entry.name] or key in {"enabled", "label"}}
+                    if mechanism_audit else next(
+                        (run.spec for run in analysis_runs(source_cfg, entry.name)
+                         if run.run_id == (entry.run_id or "default")),
+                        source_cfg["analyses"].get(entry.name, {}))),
                 "expected_replicates": [r.label for r in iter_replicates(cfg, Path(base) / "analysis.yaml")
                                         if r.system == replica.system],
                 "scheduled": entry.checkpoint_key in {item.checkpoint_key for item in current_entries},

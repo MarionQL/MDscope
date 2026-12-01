@@ -1,4 +1,6 @@
 """Reusable topology/selection preflight; no trajectory processing or outputs."""
+
+from ..config.mechanisms import mechanism_settings
 from pathlib import Path
 
 import MDAnalysis as mda
@@ -109,9 +111,19 @@ def validate_selections(cfg, base=Path("."), *, systems=None, emit=None):
 
 def _validate_sdc4_topology(universe, cfg, system, emit, counts):
     """Audit protein-domain and lipid topology selections for SDC4."""
-    mechanism = cfg.get("analyses", {}).get("sdc4_mechanisms", {})
+    from ..config.mechanisms import legacy_mechanisms
+    if not legacy_mechanisms(cfg):
+        from tempfile import TemporaryDirectory
+        from ..mechanisms.fused import build_mechanism_observers
+        with TemporaryDirectory(prefix="mdscope-topology-") as scratch:
+            for observer in build_mechanism_observers(universe, cfg, scratch, cache_dir=scratch):
+                for name in observer.names:
+                    counts[name] = observer.audit
+                    emit(f"    {name}: topology selections validated")
+        return
+    mechanism = mechanism_settings(cfg)
     if mechanism.get("enabled", False):
-        from ..systems.sdc4.mechanisms import validate_sdc4_protein_domains
+        from ..mechanisms.geometry import validate_protein_domains
 
         domains = {}
         for kind in ("tm_chains", "ectodomains"):
@@ -124,7 +136,7 @@ def _validate_sdc4_topology(universe, cfg, system, emit, counts):
                     )
                 domains[kind][label] = atoms
                 emit(f"    SDC4 {kind}.{label}: {len(atoms)} atoms")
-        validate_sdc4_protein_domains(
+        validate_protein_domains(
             universe.select_atoms(mechanism.get("protein_selection") or cfg["selections"]["protein"]),
             domains["tm_chains"], domains["ectodomains"], system=system,
         )
@@ -138,8 +150,8 @@ def _validate_sdc4_topology(universe, cfg, system, emit, counts):
         emit(f"    SDC4 NxIP motifs: {list(motifs)}")
         # Share the production matcher so a wrong TM range fails before
         # expensive trajectory analysis begins.
-        from ..systems.sdc4.mechanisms import resolve_sdc4_gxxxg
-        mapped, sequences = resolve_sdc4_gxxxg(
+        from ..mechanisms.geometry import resolve_helix_motifs
+        mapped, sequences = resolve_helix_motifs(
             universe, domains["tm_chains"], required=mechanism.get("require_gxxxg", False),
         )
         for chain, atoms in mapped.items():
@@ -161,7 +173,7 @@ def _validate_sdc4_topology(universe, cfg, system, emit, counts):
         local_order = mechanism.get("local_order") or {}
         if local_order.get("enabled"):
             from ..observables.membrane_order import order_preflight
-            from ..systems.sdc4.mechanisms import local_order_options
+            from ..mechanisms.geometry import local_order_options
             try:
                 audit = order_preflight(
                     universe, local_order_options(local_order, cfg["analyses"]["membrane_order"]),
@@ -249,7 +261,7 @@ def _validate_selections(cfg, base, *, systems, emit):
         if cfg["analyses"].get("solvation", {}).get("enabled"):
             from ..observables.solvation import _targets
             solvation = cfg["analyses"]["solvation"]
-            hs_auto = solvation.get("hs_auto") or cfg["analyses"].get("sdc4_mechanisms", {}).get("hs_auto") or {}
+            hs_auto = solvation.get("hs_auto") or mechanism_settings(cfg).get("hs_auto") or {}
             _targets(universe, {**solvation, "hs_auto": hs_auto},
                      motifs=cfg.get("selections", {}).get("motifs", {}))
         resolved[system] = counts

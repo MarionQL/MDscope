@@ -36,7 +36,7 @@ from mdscope.observables.membrane_order import (
 from mdscope.pipeline.fused_membrane import FusedMembrane
 from mdscope.pipeline.preflight import validate_selections
 from mdscope.planning import build_plan
-from mdscope.systems.sdc4.mechanisms import _normal_order_setup
+from mdscope.mechanisms.geometry import _normal_order_setup
 
 CHAIN_LENGTH = {"sn1": 16, "sn2": 18}  # palmitoyl, oleoyl
 DOUBLE_BOND = {"sn2": (9, 10)}

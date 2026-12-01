@@ -13,9 +13,8 @@ from pathlib import Path
 import MDAnalysis as mda
 import numpy as np
 import pandas as pd
-import yaml
 
-from mdscope.systems.sdc4.mechanisms import SDC4Mechanisms
+from mdscope.mechanisms.fused import FusedMechanisms
 
 DATA = Path(os.environ.get("MDSCOPE_REAL_DATA", "examples/data")).resolve()
 ROOT = Path(os.environ.get("MDSCOPE_REAL_OUTPUT", "real_test_results")).resolve()
@@ -150,9 +149,9 @@ def run():
             "local_radius_A": 25., "local_min_lipids": 8,
             "local_order": {"enabled": False},
         }
-        production = yaml.safe_load(
-            Path("synd4_full_mechanisms.yaml").read_text()
-        )["analyses"]["sdc4_mechanisms"]
+        from mdscope.config import load_config
+        from mdscope.config.mechanisms import mechanism_settings
+        production = mechanism_settings(load_config("synd4_full_mechanisms.yaml", check_paths=False))
         spec["lipid_moiety_selections"] = production["lipid_moiety_selections"]
         chemical = {
             label: u.select_atoms(selection)
@@ -192,7 +191,7 @@ def run():
                 f"{first_ceramide.atoms.names.tolist()}",
                 flush=True,
             )
-        observer = SDC4Mechanisms(u, cfg, out)
+        observer = FusedMechanisms(u, cfg, out)
         observer.prune_from(0)
         from mdscope.observables.lipid_contacts import LipidContacts
         lipid_contacts = LipidContacts(u, {

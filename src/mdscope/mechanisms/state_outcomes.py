@@ -1,4 +1,6 @@
 """SDC4-only descriptive outcomes downstream of shared geometric states."""
+
+from ..core.mechanism_products import mechanism_product
 import numpy as np
 import pandas as pd
 
@@ -159,7 +161,7 @@ class SDC4StateOutcomes:
                 })
         # A frame-aligned downstream outcome; lipid contacts do not enter
         # geometric state training or assignments.
-        lipid_path = repout / "extensions/sdc4_mechanisms/lipid_region_specificity.parquet"
+        lipid_path = mechanism_product(repout, "lipid_region_specificity.parquet")
         if lipid_path.is_file():
             lipid_data = pd.read_parquet(lipid_path)
             if not lipid_data.empty:

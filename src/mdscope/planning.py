@@ -80,6 +80,11 @@ ANALYSIS_METADATA = {
     "hydration": ("Unique-water hydration per sugar/residue/group", ("profiles", "time_series"), ("profiles",)),
     "shared_states": ("Replicate-balanced shared-state inference", (), ("shared_states",)),
 }
+from .contracts.outputs import MECHANISM_ANALYSES
+from .config.mechanisms import mechanism_names, mechanism_settings
+ANALYSIS_METADATA.update({name: (name.replace("_", " ").capitalize(),
+                                  ("time_series", "profiles"), ("sdc4",))
+                          for name in MECHANISM_ANALYSES})
 REQUIRED_TOPOLOGY = {
     "rmsd": ("alignment atom set",),
     "rmsf": ("alignment atom set",),
@@ -228,7 +233,8 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                 "label": run.label,
                 "purpose": meta[0] if meta else "Not cataloged",
                 "coordinate_source": _source(name, cfg),
-                "selection_inputs": _selection_inputs(run.spec),
+                "selection_inputs": _selection_inputs(mechanism_settings(cfg, name) if name in MECHANISM_ANALYSES else run.spec),
+                **({"effective_settings": mechanism_settings(cfg, name)} if name in MECHANISM_ANALYSES else {}),
                 **({"state_model_inputs": {
                     "preset": run.spec.get("preset", "sdc4"),
                     "features": (run.spec.get("features") if run.spec.get("features") is not None else SDC4_FEATURES),
@@ -409,7 +415,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                     for system in cfg["systems"]
                 )
             if (family == "sdc4" and
-                    cfg["analyses"]["sdc4_mechanisms"].get("enabled", False)):
+                    bool(mechanism_names(cfg))):
                 ids.extend(
                     f"sdc4:{safe_plot_stem(system)}:{stem}"
                     for system in cfg["systems"]
@@ -434,7 +440,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                 descriptor["analysis"] = "sdc4_mechanisms"
                 descriptor["system"] = configured.get(system)
                 if (descriptor["system"] is None or not
-                        cfg["analyses"]["sdc4_mechanisms"].get("enabled", False)):
+                        bool(mechanism_names(cfg))):
                     descriptor["availability"] = "unavailable_unconfigured_analysis_or_system"
             if identifier.startswith("profiles:") and identifier.endswith(":distance_heatmap"):
                 _, stem, system, _ = identifier.split(":")
@@ -965,7 +971,7 @@ def authoring_catalog(cfg, *, include_inactive=False):
         figures["statistics"] = statistics
     from .registry import scalar_contrast_sources
     overview_owners = {item['analysis'] for item in scalars}
-    overview_owners.update(name for name in ('sdc4_mechanisms', 'local_environment', 'solvation', 'hydration')
+    overview_owners.update(name for name in ('sdc4_mechanisms', 'local_environment', 'solvation', 'hydration', *MECHANISM_ANALYSES)
                            if configured['analyses'].get(name, {}).get('enabled'))
     effect_owners = overview_owners | {item['owner'] for item in scalar_contrast_sources(configured) if item['owner']}
     effect_owners.update(name for name in configured['analyses'] if any(

@@ -10,7 +10,7 @@ flowchart TD
     B --> C["pipeline.preflight: topology and selections"]
     C --> D["pipeline.runner: per replica"]
     D --> E["One shared source-frame pass (pipeline.streaming)"]
-    E --> F["Fused observers: membrane, extensions, distances, SDC4"]
+    E --> F["Fused observers: membrane, extensions, distances, independent mechanisms"]
     D --> G["One selected replay for missing fused outputs (pipeline.fused_all)"]
     D --> H["Specialized tasks: DSSP/SASA profiles, potassium audit, multi-origin MSD"]
     F --> I["Per-replica raw / cache / summary / profiles / extensions"]
@@ -33,7 +33,7 @@ core/           geometry/PBC, selections, sequence and glycan identity, persiste
 observables/    physical measurements (structure, membrane, lipid, SASA, DSSP, MSD, density, hydration)
 interactions/   chemically distinct contact detectors (H bonds, salt bridges, ligand/lipid contacts)
 mechanisms/     generic derived mechanisms (local environment, motif residence, occlusion, states)
-systems/sdc4/   SDC4-specific geometry, HS mechanisms and potassium-bridge audit
+systems/sdc4/   SDC4-specific potassium-bridge audit; selections and sequences are configuration presets
 statistics/     replica-aware inference from saved products
 reporting/      findings, tables and figures from saved results
 pipeline/       when and how analyses run: streaming, replay, tasks, restart, finalization
@@ -63,12 +63,12 @@ flowchart TD
     studio["studio/"]
     systems["systems/"]
     cli -.-> pipeline
-    config_config_schema --> contracts
     config_config_schema --> core
     config_config_schema --> errors
+    core --> contracts
     interactions --> core
-    mechanisms --> config_config_schema
     mechanisms --> interactions
+    mechanisms --> observables
     observables --> config_config_schema
     pipeline -.-> planning
     pipeline --> systems
@@ -77,9 +77,7 @@ flowchart TD
     reporting --> registry
     reporting --> statistics
     statistics --> mechanisms
-    statistics --> observables
     studio -.-> pipeline
-    systems --> mechanisms
     systems --> observables
 ```
 
@@ -103,7 +101,7 @@ Design rationale: [ADR-0002](adr/0002-evidence-first-architecture.md). Keep role
 | Figure IDs and renderer destinations | `contracts/plot_validation.py` (IDs and metadata), `registry.figure_descriptor` (producer ownership), `reporting/plot_ids.py` (reversible saved-path identity) | plotting, inventory, planning |
 | Validity of existing outputs (schema, time grid, provenance) | `pipeline/persisted_inputs.py` | runner, Studio, finalization |
 | Atomic writes, archiving, checkpoint inventory | `core/persistence.py`, `core/checkpoints.py` | all producers (kernels never write files directly) |
-| Covalent glycan chains; sequence motifs | `core/glycans.py`; `core/motifs.py` + `core/sequence.py` | HS/SDC4, hydration, solvation, K-bridge audit, Studio |
+| Covalent glycan chains; sequence motifs | `core/glycans.py`; `core/motifs.py` + `core/sequence.py` | Independent mechanisms, hydration, solvation, K-bridge audit, Studio |
 
 Tests pin the single-owner rules that have regressed before: every statistics and figure family is configurable and catalogued, the group-filter and named-run capability sets match the schema, and analysis metadata names only contract-owned families.
 
@@ -135,6 +133,9 @@ The primary stream and fused replay close their readers; MDAnalysis keeps Univer
 | `statistics` / `finalize` | Missing, invalid or nonmonotonic saved replica summary/required companion | Finish or inspect the named replica and file; never interpret missing data as zero or silently overwrite earlier results |
 | `plotting` | Selected statistical figure lacks completed statistics | Complete statistics first, or select a descriptive-only figure supported by the saved replicas; plotting does not infer missing CIs |
 | `report STATISTICS_DIR` | Missing/invalid manifest or contrast-coverage file | Inspect the named statistics directory; complete the statistical export before regenerating findings; preserve existing findings |
+
+Independent mechanism ownership, complete measurement inventory and numerical
+reuse boundaries: [Mechanism decomposition](mechanism-decomposition.md).
 
 ## Adding an analysis
 

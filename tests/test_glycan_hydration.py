@@ -277,17 +277,22 @@ def test_invalid_glycan_choices_fail_at_yaml_boundary(edit, message):
         resolve_config(doc, check_paths=False)
 
 
-def test_maintained_sdc4_yaml_keeps_hs_preset_and_no_generic_glycans(tmp_path):
+def test_maintained_sdc4_yaml_uses_shared_hs_definition_and_generic_hydration(tmp_path):
     from mdscope.config import load_config
     from mdscope.planning import build_plan
     for name in ("synd4_full_mechanisms.yaml", "synd4_full_mechanisms_finalize_fast.yaml",
                  "synd4_baseline.yaml"):
         cfg = load_config(ROOT / name, check_paths=False)
-        assert cfg["selections"]["glycans"] == {}
-        assert cfg["analyses"]["hydration"]["glycans"] == []
         plan = build_plan(cfg, ROOT / name)
-        assert not any("glycan_attachments" in o["path_within_replica"] for o in plan["registered_replica_outputs"])
-    hs = load_config(ROOT / "synd4_full_mechanisms.yaml", check_paths=False)["analyses"]["sdc4_mechanisms"]["hs_auto"]
+        if name == "synd4_baseline.yaml":
+            assert cfg["selections"]["glycans"] == {}
+            assert cfg["analyses"]["hydration"]["glycans"] == []
+        else:
+            assert set(cfg["selections"]["glycans"]) == {"sdc4_hs"}
+            assert cfg["analyses"]["hydration"]["glycans"] == ["sdc4_hs"]
+            assert any("glycan_attachments" in o["path_within_replica"] for o in plan["registered_replica_outputs"])
+    from mdscope.config.mechanisms import mechanism_settings
+    hs = mechanism_settings(load_config(ROOT / "synd4_full_mechanisms.yaml", check_paths=False))["hs_auto"]
     assert hs == {"enabled": True,
                   "glycan_selection": "resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB",
                   "attachment_selection": "protein and resname SER and name OG",
@@ -297,3 +302,17 @@ def test_maintained_sdc4_yaml_keeps_hs_preset_and_no_generic_glycans(tmp_path):
     from mdscope.core.glycans import validate_glycan_spec
     with pytest.raises(ValueError, match=">= 2"):
         validate_glycan_spec(bad, "sdc4_mechanisms.hs_auto", min_residues=2)
+
+
+def test_glycan_only_hydration_does_not_implicitly_measure_protein_or_membrane(tmp_path):
+    from mdscope.observables.hydration import HydrationObserver
+    cfg = _cfg()
+    cfg['analyses']['hydration'].update(include_protein=False, include_membrane=False,
+                                       membrane_selection='resname BGALNA BGAL BGLCNA')
+    observer = HydrationObserver(_universe(), cfg, tmp_path)
+    assert set(item['compartment'] for item in observer.targets) == {'o_glycan','n_glycan'}
+    assert len(observer.targets) == 4
+    for filename in ('synd4_full_mechanisms.yaml','synd4_full_mechanisms_finalize_fast.yaml','synd4_targeted_corrections.yaml'):
+        raw = yaml.safe_load((ROOT/filename).read_text())
+        assert raw['analyses']['hydration']['include_protein'] is False
+        assert raw['analyses']['hydration']['include_membrane'] is False

@@ -642,3 +642,47 @@ selections and downstream statistics/figures in the YAML:
 mdscope statistics analysis.yaml --results-dir PATH
 mdscope plotting analysis.yaml --results-dir PATH
 ```
+
+## Independent mechanism analyses
+
+SDC4 domain/glycan/motif/lipid definitions now live in `selections.mechanisms`;
+shared covalent glycan definitions live in `selections.glycans`. Select each
+measurement independently. Per-analysis options override shared definitions:
+
+```yaml
+selections:
+  mechanisms: {}
+analyses:
+  helix_geometry:
+    enabled: true
+    tm_chains:
+      domain: "protein and resid 20:40 and name CA"
+  protein_interface:
+    enabled: true
+    protein_chains:
+      first: "protein and chainID A"
+      second: "protein and chainID B"
+  residue_environment:
+    enabled: true
+    protein_selection: protein
+    water_oxygen_selection: "resname SOL and name OW"
+    residue_water_cutoff_A: 3.5
+```
+
+This is a generic configuration fragment; disable unrelated default analyses
+and supply the project/systems sections. It requires no membrane or glycan.
+Definitions do not enable an analysis. `protein_chains` selects exact interface
+groups; the legacy `tm_chains` seed behavior remains available for SDC4's full
+interface plus TM/motif reductions. Generic membrane-relative measurements
+currently require the validated z-normal reference, with orthorhombic local
+surfaces/maps. Unsupported references fail explicitly.
+
+The complete [inventory, contracts and reuse policy](developer/mechanism-decomposition.md)
+explains the eight switches, preserved historical metric names, corrected
+bonded lipid ownership, density carbon selection and recovery boundaries.
+
+For glycan-only hydration, set `analyses.hydration.include_protein: false` and
+`include_membrane: false` alongside the selected `glycans`. These switches
+otherwise default to true to preserve existing general hydration behavior.
+Lipid H-bond `species_selections` can explicitly label bonded multi-residue
+species in other force fields; molecular IDs remain full-topology identities.

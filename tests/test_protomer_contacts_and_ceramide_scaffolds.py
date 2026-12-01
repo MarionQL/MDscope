@@ -7,7 +7,7 @@ from mdscope.core.lipid_geometry import local_leaflet_normal
 from mdscope.mechanisms.protomer_contacts import (
     InterprotomerContacts, summarize_interprotomer_contacts,
 )
-from mdscope.mechanisms.ceramide_scaffold import pool_ceramide_scaffolds
+from mdscope.mechanisms.molecular_cohorts import pool_molecular_cohorts
 
 import MDAnalysis as mda
 
@@ -93,14 +93,14 @@ def test_ceramide_scaffold_pools_counts_before_ratios_and_leaves_absent_unavaila
             ("GM1a", 2, 2, 1, 1), ("BGAL", 8, 4, 2, 1),
         ]
     ])
-    pooled = pool_ceramide_scaffolds(raw)
+    pooled = pool_molecular_cohorts(raw, cohorts={"GM1a+BGAL": ["GM1a", "BGAL"], "CER160": ["CER160"]}, moieties=["ceramide_head", "ceramide_tail"])
     assert len(pooled) == 1
     assert pooled.cohort.iloc[0] == "GM1a+BGAL"
     assert pooled.contact_fraction.iloc[0] == pytest.approx(3./10.)
     assert pooled.matched_local_contact_fraction.iloc[0] == pytest.approx(2./6.)
     assert not (pooled.cohort == "CER160").any()
     raw.loc[2] = [0., "TM_A", "upper", "ceramide_head", "CER160", 5, 5, 0, 0]
-    with_cer = pool_ceramide_scaffolds(raw)
+    with_cer = pool_molecular_cohorts(raw, cohorts={"GM1a+BGAL": ["GM1a", "BGAL"], "CER160": ["CER160"]}, moieties=["ceramide_head", "ceramide_tail"])
     assert with_cer.loc[with_cer.cohort == "CER160", "contact_fraction"].iloc[0] == 0.
 
 

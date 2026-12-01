@@ -104,3 +104,24 @@ def sequence_matches(ca_atoms, patterns, *, allow_overlaps=True):
                         [a.resindex for a in fragment[start:end]], dtype=int
                     )
     return matches
+
+
+def residue_context(atoms):
+    """Atom-level polymer identities and residue numbers for neighbor exclusion."""
+    indices, first, inverse = np.unique(atoms.resindices, return_index=True, return_inverse=True)
+    representatives = atoms[first]
+    identities = np.asarray([f"{a.segindex}:{chain_label(a)}" for a in representatives])
+    return identities[inverse], representatives.resids[inverse]
+
+
+def residue_neighbor_mask(atoms, target_resindices, radius=2):
+    """Same-polymer neighbors by residue-number separation, never across chains."""
+    identities, numbers = residue_context(atoms)
+    own = np.isin(atoms.resindices, target_resindices)
+    if not own.any():
+        raise ValueError("Target residues are outside the protein selection")
+    target = np.unique(np.column_stack((identities[own], numbers[own].astype(str))), axis=0)
+    mask = np.zeros(len(atoms), bool)
+    for identity, number in target:
+        mask |= (identities == identity) & (np.abs(numbers - int(number)) <= radius)
+    return mask
