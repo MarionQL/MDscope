@@ -210,9 +210,13 @@ def test_catalog_owner_coverage_and_cache(extended, tmp_path):
            "interactions:ligand_residue:occupancy_heatmap"]
     records = legacy_dispositions(cfg, ids)
     assert len(records) == len(ids)
-    # Legacy specialist views are not silently treated as accepted coverage.
-    assert records[-1]["disposition"] == "catalog_pending"
-    assert not records[-1]["replacement_candidates"]
+    # The new temporal composition resolves raw RMSD traces, while distinct
+    # interaction heatmaps still require cutover adjudication.
+    by_id = {record["legacy_id"]: record for record in records}
+    assert by_id["time_series:rmsd_A:timeseries"]["replacement_candidates"] == ["rmsd.temporal"]
+    unresolved = by_id["interactions:ligand_residue:occupancy_heatmap"]
+    assert unresolved["disposition"] == "catalog_pending"
+    assert not unresolved["replacement_candidates"]
 
 
 
@@ -301,7 +305,8 @@ def test_legacy_density_profiles_are_reconciled_without_false_retention():
         assert rows[identifier]["disposition"] == "consolidated"
         assert rows[identifier]["replacement_candidates"] == ["density_1d.profiles"]
     assert rows[names[2]]["disposition"] == "catalog_pending"
-    assert rows[names[3]]["disposition"] == "catalog_pending"
+    assert rows[names[3]]["disposition"] == "consolidated"
+    assert rows[names[3]]["replacement_candidates"] == ["rmsd.temporal"]
 
 
 def test_catalog_rejects_source_change_between_compositions(extended, tmp_path, monkeypatch):
