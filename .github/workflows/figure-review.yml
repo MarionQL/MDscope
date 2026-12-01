@@ -197,7 +197,8 @@ jobs:
               ("test_scalar_catalog_renders_*", "scalar-review", "scalar"),
               ("test_sequence_catalog_keeps_*", "sequence-review", "sequence"),
           ):
-              source, = (temp / "catalog-fixtures").glob(f"{test}/{artifact}")
+              sources = {path.resolve() for path in (temp / "catalog-fixtures").glob(f"{test}/{artifact}")}
+              source, = sources
               if not any(source.rglob("*.png")) or not any(source.rglob("*.csv")):
                   raise RuntimeError(f"Incomplete catalog review: {source}")
               shutil.copytree(source, out / name)
