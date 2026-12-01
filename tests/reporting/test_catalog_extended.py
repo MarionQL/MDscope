@@ -470,7 +470,7 @@ def test_density_distribution_legacy_has_saved_replica_composition():
     assert records[0]["replacement_candidates"] == ["density_1d.profiles"]
 
 
-def test_distance_temporal_matrix_preserves_irregular_time_and_residue_identity(extended, tmp_path):
+def test_distance_matrix_basic(extended, tmp_path):
     from mdscope.reporting.catalog_audit import legacy_dispositions
 
     root, cfg, systems = extended
@@ -504,7 +504,7 @@ def test_distance_temporal_matrix_preserves_irregular_time_and_residue_identity(
     assert record["replacement_candidates"] == [identifier]
 
 
-def test_distance_temporal_matrix_rejects_invalid_saved_axis(extended, tmp_path):
+def test_distance_matrix_invalid_time(extended, tmp_path):
     root, cfg, systems = extended
     cfg["analyses"]["residue_membrane_distance"] = {"enabled": True}
     folder = root.parents[1] / systems[0] / "r1/profiles/residue_membrane_distance/default"
