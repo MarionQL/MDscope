@@ -16,10 +16,7 @@ Run checks for changed behavior after a coherent milestone; do not repeat heavy 
 
 ### Efficient iteration
 
-- Inspect the existing branch/PR and reuse valid prior checks before planning additional work. Keep an installed environment and cached pinned assets when available.
-- Batch related fixes and run the smallest relevant numerical, integration or recovery tests first. Use CI for the complete Python matrix; do not run a second complete local suite merely to duplicate hosted checks.
-- Push coherent changes, record exact revision, commands and outcomes, and leave pending hosted validation explicit. Diagnose subsequent CI failures from the failed assertions and their producer contracts; do not repeatedly rebuild an already validated milestone.
-- Review documentation in every PR. Regenerate the package diagram with `python scripts/architecture_map.py --write-docs` when dependencies change and verify with `--check-docs`. Keep human-maintained explanations for scientific assumptions, lifecycle guarantees and decisions, not mechanically derived inventories. See [Architecture](ARCHITECTURE.md#inspecting-the-code-graph).
+Follow [agent delivery rules](../AGENTS.md#delivery). Diagnose failed assertions against producer contracts; reuse valid checks and avoid redundant full local suites. Regenerate the architecture diagram with `--write-docs` when dependencies change; verify with `--check-docs --check-links`.
 
 ### Development commands
 
@@ -386,12 +383,9 @@ Independent numerical references cover PBC, mass/COG, sparse identity, exact per
 
 ## Scientific review
 
-- Define behavior, inputs/outputs, units, populations, provenance and failure outcomes.
-- Check assumptions, mathematics, state/data flow, integration, verification gaps and recovery.
-- Preserve coordinate frames, PBC, mass weighting, selection chemistry, time alignment, replica independence and missing-versus-zero meaning.
-- Reproduce substantive bugs and verify the affected entry point; prefer independent analytical references. Never weaken assertions to pass CI.
-- Check artifact identity, integrity, completeness and provenance; file existence alone is insufficient.
-- Preserve fused/sparse processing; measure trajectory passes, memory, I/O and dense pair allocations when changing hot paths.
-- Review behavior and scientific evidence regardless of code origin. Use targeted fault injection where practical; green CI does not establish convergence.
+Review estimands, inputs/outputs, units, populations, provenance, assumptions, mathematics, data flow, integration and failure outcomes. Preserve frames, PBC, mass weighting, chemistry, time alignment, replica independence and missingness.
 
-Details: [Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts) · [Scientific audit](#scientific-audit) · [Check policy](#check-policy).
+Reproduce defects at the affected entry point; use independent references and targeted fault injection. Verify artifact identity, integrity and completeness, not existence alone. Measure trajectory passes, memory, I/O and dense allocations when changing hot paths. Never weaken assertions; CI does not establish convergence.
+
+See [scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts) and [unresolved risks](#scientific-audit).
+

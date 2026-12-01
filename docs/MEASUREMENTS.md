@@ -371,13 +371,7 @@ python scripts/audit_potassium_bridges.py \
 
 ### Independent domain, glycan and environment measurements
 
-The former SDC4 mechanism bundle is independently selectable as
-`helix_geometry`, `protein_interface`, `glycan_conformation`,
-`residue_environment`, `motif_environment`, `local_membrane`,
-`molecular_contacts` and `molecular_distributions`. Existing `hydration` owns
-per-sugar water coordination. Shared definitions do not enable measurements.
-See the [measurement inventory](#independent-molecular-mechanism-measurements) and [reuse policy](VALIDATION.md#migration-and-numerical-reuse)
-for estimators, units, selections, persisted products and existing consumers.
+See [independent measurement inventory](#independent-molecular-mechanism-measurements) for estimators, units and owners, and [migration](VALIDATION.md#migration-and-numerical-reuse) for reuse constraints.
 
 ## Independent molecular mechanism measurements
 
@@ -441,30 +435,11 @@ scalar labels are retained where existing saved-data consumers use them.
 
 ### Consolidation and execution
 
-- Helix/local geometry, glycan shape, motif measurements and molecular maps
-  have separate estimator modules. One compatible context prepares topology
-  selections and frame intermediates. Distinct analysis overrides get distinct
-  contexts in the **same** trajectory traversal.
-- Existing interprotomer, residue-occlusion, membrane-order, glycan discovery,
-  sequence identity, SASA, contact-episode and statistics implementations are
-  reused. `core.molecules` owns full bonded lipid identities for environments,
-  lipid contacts, motif/region contacts and lipid H bonds. `core.chemical_sites`
-  owns terminal anionic-oxygen chemistry; SDC4 only selects/validates its groups.
-- Glycan heavy-atom hydration versus sugar-oxygen hydration, CA-domain contacts
-  versus whole-residue contacts, local equal-lipid order versus site profiles,
-  and geometric occlusion versus SASA are distinct estimands. They are not
-  silently substituted for each other.
-- Scalar/profile CIs, permutations and FDR remain in the existing replica-aware
-  saved-data statistical pipeline. Map bins and descriptive contact-conditioned
-  summaries do not acquire unsupported inference.
-- Primary streaming and selective replay share unfitted frames with other
-  observers. Recovery selects exact registered owners, stages their products,
-  and publishes each directory with the existing rollback/archive transaction.
-  Completed sibling numerical files are untouched. Corrupt/missing committed
-  companions fail safely; a missing primary schedules only that owner.
-- New per-owner fingerprints exclude unrelated options. Correcting a residue
-  water cutoff does not invalidate helix geometry. Incompatible core trajectory,
-  topology or structural settings retain the existing project guard.
+Compatible owners share one topology context and source-frame pass; distinct overrides get separate contexts within that pass. Existing contact, occlusion, membrane-order, glycan, sequence, SASA, episode and inference kernels are reused. `core.molecules` owns bonded lipid identity; `core.chemical_sites` owns terminal anionic-oxygen chemistry.
+
+Do not substitute heavy-atom glycan hydration for sugar-oxygen hydration, CA contacts for whole-residue contacts, equal-lipid order for site-weighted profiles, or geometric occlusion for SASA. Map bins and descriptive conditioned means have no invented inference.
+
+Per-owner fingerprints exclude unrelated options; missing owners replay selectively, preserving completed siblings. Incompatible trajectory/topology/structural settings retain the project guard. See [recovery](ARCHITECTURE.md#replica-execution-and-recovery).
 
 ## Scientific and numerical contracts
 

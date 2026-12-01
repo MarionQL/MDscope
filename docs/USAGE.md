@@ -100,38 +100,26 @@ cache: {aligned_coordinates: true, dtype: float32}
 
 ### Analysis options at a glance
 
-For a machine-readable reference derived from the current checkout, run
-`python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference`.
-This exports accepted option structure, defaults and verified schema-only plans
-for maintained YAMLs (including registered outputs, units where specified, and
-conditional statistics/figure candidates). The Python 3.11 CI job publishes the
-same `mdscope-config-reference` artifact. Plans contain environment-specific
-resolved paths; neither a schema nor a plan verifies topology chemistry, saved
-results, or convergence. Use the examples and scientific contracts below for
-meaning and constraints.
+Generate the accepted option schema, defaults and maintained-YAML output plans:
 
-| Feature | YAML key | Output / rule |
-|---|---|---|
-| Protein groups | `selections.groups` | Shared frame pass; `summary/group_timeseries.parquet` |
-| Multiple density/distance/SASA instances | `analyses.<name>.runs` | Each named run has distinct selection, ID and files |
-| Optional figures | `plots.enabled`, `plots.families` | Offline `mdscope plotting`; no trajectory reread |
-| Statistics families | `statistics.families` | Override specific estimators and CI settings |
-| Interaction screening | `statistics.interaction_min_occupancy` | Filter *statistical identities*, not saved events |
-| Matched analysis window | `statistics.matched_window_ps` | Additional matched-time statistics |
-| Automatic HS identification | `selections.glycans` + `selections.mechanisms.glycan_definition` | Requires covalent bond topology |
-| Glycan chains for hydration | `selections.glycans` + `analyses.hydration.glycans` | Requires covalent bond topology; [below](#shared-glycan-definitions) |
+`python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference`
+
+CI publishes the same `mdscope-config-reference` artifact. Plans include registered outputs, units where specified and conditional statistics/figures, not verified chemistry or convergence.
+
+| Control | Key |
+|---|---|
+| Protein groups | `selections.groups` |
+| Named density/distance/SASA runs | `analyses.<name>.runs` |
+| Figures | `plots.enabled`, `plots.families` |
+| Inference | [Statistics](STATISTICS.md#plot-and-statistics-controls) |
+| Bonded glycan definitions | `selections.glycans`; see [glycans](#shared-glycan-definitions) |
 
 ### YAML contract for generalization
 
-- Expose new user-selectable science in the shared validated YAML and CLI; Studio uses the same configuration. Internal extraction alone needs no new option.
-- Declare defaults, schema, units, ranges and semantic validation. Preserve omitted versus explicit-empty selections; reject unsupported options.
-- Configure selections, motif/chain scope, lipid naming, glycan attachments and supported physical references through implemented fields. Named runs work only for analyses that support them.
-- Preserve scientific estimators, configured motifs, domains, glycan identities, lipid chemistry and reference models. The retired `analyses.sdc4_mechanisms` interface is rejected; use the independent analyses and shared definitions.
-- Resolve presets/overrides once. Expose effective settings, prerequisites and provenance; preserve Studio import/export. Groups/presets must not enable unrelated work.
-- Verify non-SDC4 behavior and applicable SDC4 numerical references. Keep every maintained `synd4_*.yaml` configuration loading and round-tripping; document necessary migrations and equivalent requested work.
-- Examples must use implemented keys. Schema validity and naming presets do not validate chemistry, geometry or numerical parity.
-
-Existing controls include groups, analysis-specific selections, membrane-order tail mappings, SDC4 domain/HS/motif/lipid definitions, metric selection and exact figure IDs. These are not universal keys. Shared motifs/states and residue-response controls are documented below.
+- New user-selectable science uses shared YAML/CLI/Studio validation: declare defaults, units, ranges and semantic constraints; distinguish omitted from empty selections and reject unsupported keys.
+- Resolve presets once; expose effective selections, prerequisites and provenance. Definitions must not enable unrelated work. Preserve scientific estimands and reference models.
+- Use implemented analysis-specific controls, not universal keys. The retired `analyses.sdc4_mechanisms` key fails validation.
+- Verify generic and SDC4 references, maintained YAML round trips and Studio export; document migrations. Schema validation cannot certify chemistry or numerical parity.
 
 #### Groups vs named runs
 
@@ -645,12 +633,9 @@ Fixed and dynamic leaflet populations differ; see
 
 ### Restart and file retention
 
-- Parts: `<replica>/cache/fused_{membrane,extensions,distance}/`, with numbered Parquet/NPZ files.
-- Committed parts are validated by identity, metadata/inventory and required companion files; incomplete or corrupt products fail safely.
-- Only **uncommitted** parts are pruned/replayed. Keep restart caches until the stream completion marker is written.
-- `fused_*_timings.json` and `stage_timings.json` record where time is spent.
-- Successful numerical finalization archives the previous project summary in `.archives/`; failed preparation preserves it. An unfinished attempt is not current publication: rerun finalization before downstream reuse. Archives can consume disk.
-- Run one finalization/plotting writer per project. Completion markers alone do not establish scientific validity.
+Keep restart caches until the stream completion marker is written. Parts are under `<replica>/cache/fused_{membrane,extensions,distance}/`; timing files are `fused_*_timings.json` and `stage_timings.json`. Archives consume disk.
+
+Use one finalization/plotting writer per project. Failed publication preserves prior outputs, but an unfinished attempt must be finalized before reuse. See [recovery contracts](ARCHITECTURE.md#replica-execution-and-recovery).
 
 ### SDC4 topology checkpoints
 

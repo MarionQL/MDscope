@@ -164,6 +164,7 @@ jobs:
           if command -v dot >/dev/null 2>&1; then
             dot -Tsvg /tmp/mdscope-architecture/modules.dot -o /tmp/mdscope-architecture/modules.svg
             dot -Tsvg /tmp/mdscope-architecture/calls.dot -o /tmp/mdscope-architecture/calls.svg
+            dot -Tsvg /tmp/mdscope-architecture/documentation.dot -o /tmp/mdscope-architecture/documentation.svg
           fi
       - name: Publish architecture review artifact
         if: always() && matrix.python-version == '3.11'

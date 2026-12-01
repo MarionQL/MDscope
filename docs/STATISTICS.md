@@ -2,7 +2,6 @@
 
 ## Residue-response heatmap
 
-
 The ordinary profile statistics phase now writes
 `project_summary/statistics/profiles/residue_response_matrix.parquet` and
 `residue_response_regions.parquet` when saved residue-profile contrasts exist.

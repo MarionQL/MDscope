@@ -219,7 +219,13 @@ python scripts/architecture_map.py --output /tmp/mdscope-architecture   # module
 python scripts/architecture_map.py --write-docs                         # regenerate the package diagram above
 ```
 
-`architecture.json` records the source revision, imports (including deferred ones), statically resolved calls, import cycles and a `source_index` keyed by module. The index includes source-relative paths, existing module/class/function/method docstrings, declaration line ranges and function signatures. Missing docstrings remain null. CI publishes the index in the existing `mdscope-architecture-map` artifact; generate it locally for the current checkout instead of committing a second source inventory. Edges are *possible* dependencies, not observed execution, and indexed signatures/docstrings do not prove scientific semantics. The same artifact includes `documentation_review.json`: indexed documentation counts by package and missing public-declaration/module candidates ordered by scientific/recovery package role. This is advisory, not a docstring quality score or coverage threshold; inspect private scientific kernels when relevant. Do not gate CI on edge, module or docstring counts. The artifact also contains `documentation_index.json` (heading ranges, link targets and incoming references) and `documentation.dot` (directed local cross-document links). Use `--docs-section FILE[#ANCHOR]` for selective retrieval and `--check-links` for local inline links and heading anchors; CI tests the latter. Fenced examples and external URLs are excluded; reference-style links and HTML anchors are unsupported.
+CI publishes `mdscope-architecture-map`:
+
+- `architecture.json`: revision, static dependencies/calls, source paths, signatures, line ranges and existing docstrings (null if missing).
+- `documentation_review.json`: advisory package counts and missing public declarations.
+- `documentation_index.json`, `documentation.dot`: heading ranges, local links and directed reference graph.
+
+Use `--docs-section FILE[#ANCHOR]` to list headings or retrieve a section, and `--check-links` to validate inline local links and heading anchors. External URLs, fenced examples, reference-style links and HTML anchors are excluded or unsupported. Static edges do not prove runtime execution; docstring counts do not measure scientific quality. Do not gate CI on counts or commit generated inventories.
 
 ### Memory and integrity reuse
 
@@ -375,17 +381,9 @@ separate validation obligations. No new inference or trajectory read is introduc
 
 ### Cohesion and scope
 
-- Complete the authorized milestone; avoid unrelated cleanup and speculative features.
-- Keep related functions together. Split for different ownership, dependencies, invariants or change lifecycles, not line counts or lint scores.
-- Before a substantial refactor, consider consolidation. Assess import depth, indirection, cycles, navigation and modules touched per feature.
-- Add an abstraction or dependency only for demonstrated correctness or maintenance value. Inline trivial single-use wrappers; retain helpers that isolate complex logic or external I/O.
-- Remove superseded internal paths after migrating callers. Keep adapters only for demonstrated public compatibility or a tracked staged migration.
-- Reuse algorithms when semantics agree; preserve distinct estimators and independent test oracles.
-- Validate at boundaries. Catch expected failures with actionable context; avoid swallowed errors, silent scientific fallbacks and redundant guards.
-- Keep scientific choices in the [validated YAML](USAGE.md#yaml-contract-for-generalization), with SDC4 compatibility and non-SDC4 verification.
-- Document each concept once. Keep scientific caveats and non-obvious rationale; remove narration, trivial docstring boilerplate and stale guides.
+Keep related behavior together; split only for distinct ownership, dependencies, invariants or change lifecycles. Measure navigation, imports, cycles and edit surfaces before refactoring. Add abstractions/dependencies only for demonstrated value; inline trivial wrappers.
 
-Package ownership and adding analyses: [Architecture](#architecture).
+Migrate callers and remove superseded paths unless public compatibility or a tracked migration requires them. Reuse equivalent algorithms, not distinct estimands or independent oracles. Validate at boundaries; report actionable failures instead of silent fallbacks. Keep scientific choices in [validated YAML](USAGE.md#yaml-contract-for-generalization). Follow [agent delivery rules](../AGENTS.md#delivery).
 
 ### Figures
 
