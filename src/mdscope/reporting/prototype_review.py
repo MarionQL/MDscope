@@ -156,6 +156,9 @@ def publish_pages(destination, products, tables, pages, presentation, statistics
             path = products.folder / source
             if (file_digest(path) if path.is_file() else None) != digest:
                 raise ValueError(f"Saved product changed during publication: {source}")
+        # Cross-composition snapshots are checked again just before the
+        # catalog transaction commits; standalone reviews need no session.
+        data.register_catalog_sources(products)
         atomic_json(staging / "dependencies.json", {
             "dependencies": {
                 "inputs": products.digests, "statistics_state": statistics_state,

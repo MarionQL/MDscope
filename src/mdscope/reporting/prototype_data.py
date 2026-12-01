@@ -11,7 +11,8 @@ _READ_SESSION = ContextVar("figure_read_session", default=None)
 @contextmanager
 def saved_read_session(max_bytes=64 * 1024 * 1024):
     """Bound repeated table reads within one selected catalog generation."""
-    session = {"cache": OrderedDict(), "bytes": 0, "reads": 0, "hits": 0, "max_bytes": max_bytes}
+    session = {"cache": OrderedDict(), "bytes": 0, "reads": 0, "hits": 0,
+               "max_bytes": max_bytes, "sources": {}}
     token = _READ_SESSION.set(session)
     try:
         yield session
@@ -21,6 +22,31 @@ def saved_read_session(max_bytes=64 * 1024 * 1024):
 
 import numpy as np
 import pandas as pd
+
+def register_catalog_sources(products):
+    """Enforce a single generation across separately rendered catalog compositions."""
+    session = _READ_SESSION.get()
+    if session is None:
+        return
+    sources = session["sources"]
+    for relative, expected in products.digests.items():
+        path = (products.folder / relative).resolve()
+        if path in sources and sources[path] != expected:
+            raise ValueError(f"Saved catalog input changed between compositions: {path}")
+        sources[path] = expected
+
+
+def verify_catalog_sources(session):
+    """Refuse publication if any source changed after its last composition."""
+    from pathlib import Path
+    from ..statistics.evidence import file_digest
+
+    for path, expected in session["sources"].items():
+        source = Path(path)
+        current = file_digest(source) if source.is_file() else None
+        if current != expected:
+            raise ValueError(f"Saved catalog input changed during rendering: {source}")
+
 
 from ..contracts.evidence import interval_result
 from ..contracts.sequence_annotations import sequence_annotations

@@ -302,3 +302,28 @@ def test_legacy_density_profiles_are_reconciled_without_false_retention():
         assert rows[identifier]["replacement_candidates"] == ["density_1d.profiles"]
     assert rows[names[2]]["disposition"] == "catalog_pending"
     assert rows[names[3]]["disposition"] == "catalog_pending"
+
+
+def test_catalog_rejects_source_change_between_compositions(extended, tmp_path, monkeypatch):
+    from mdscope.reporting.catalog import COMPOSITIONS
+    from mdscope.statistics.evidence import file_digest
+
+    root, cfg, systems = extended
+    source = root / "diffusion/replicate_common_lag_slopes.parquet"
+    initial = file_digest(source)
+    original = COMPOSITIONS["membrane.diffusion"]
+
+    def replace_source_after_first_figure(*args, **kwargs):
+        result = original(*args, **kwargs)
+        values = pd.read_parquet(source)
+        values["value"] += 1.
+        atomic_parquet(source, values)
+        return result
+
+    monkeypatch.setitem(COMPOSITIONS, "membrane.diffusion", replace_source_after_first_figure)
+    destination = tmp_path / "not_published"
+    with pytest.raises(ValueError, match="Saved catalog input changed"):
+        publish_catalog(cfg, root, destination, systems,
+                        ["membrane.diffusion", "coupling_screen.associations"], synthetic=True)
+    assert not destination.exists()
+    assert file_digest(source) != initial

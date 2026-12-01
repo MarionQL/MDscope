@@ -21,7 +21,7 @@ from .state_review import publish_state_review
 from .potassium_review import publish_potassium_review
 from .contact_review import publish_contact_review
 from .snapshot_review import publish_snapshot_review
-from .prototype_data import saved_read_session
+from .prototype_data import saved_read_session, verify_catalog_sources
 
 # The owner is part of the stable ID. Keep the legacy production registry live
 # until cutover; the replacement dispatcher and its clients use this catalog.
@@ -87,9 +87,11 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *, synthe
                 owner, _ = identifier.split(".", 1)
                 COMPOSITIONS[identifier](cfg, statistics, staging / owner / identifier,
                                          systems, synthetic=synthetic)
+            verify_catalog_sources(reads)
             atomic_json(staging / "catalog.json", {
                 "figure_ids": figure_ids, "saved_table_reads": reads["reads"],
                 "saved_table_cache_hits": reads["hits"], "cache_limit_bytes": reads["max_bytes"],
+                "tracked_saved_sources": len(reads["sources"]),
             })
         with publish_directory(staging, destination, destination.parent / ".archives", destination.name):
             pass
