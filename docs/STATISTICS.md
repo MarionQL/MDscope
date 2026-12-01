@@ -441,3 +441,23 @@ Lipid pair inference selectors belong to `metric_selection.lipid_contacts`;
 `time_series` selectors with `group: lipid_contacts/...` are rejected.
 See [evidence contracts and inventory](#deterministic-saved-data-evidence) for
 categories, source compatibility, missingness and recovery.
+
+### Saved values in the #321 review
+
+The bilayer-normal forest shows the saved time-series mean contrast for each
+angle metric in degrees. The reported within-frame angle SD is a separate
+metric from the mean angle. DSSP profiles join by exact saved residue label.
+The topology axis determines chain and sequence position independently of
+profile row order. The condition diversity product supplies complete replica
+coverage. Saved pointwise intervals and matched evidence patterns remain
+distinct from topology overlays. Lipid-contact panels show symmetric species
+enrichment with a random-mixing reference of 1 and a zero-centered contrast.
+The two absolute panels share limits, and the same limits apply across tiles.
+
+Review CSVs identify the saved table and row and retain the canonical estimate
+and bounds. Display fields record the requested direction separately. Reversing
+a contrast negates the point and swaps and negates the interval endpoints.
+A diamond identifies saved adjusted evidence. If the saved evidence product is
+absent, pointwise intervals remain available and adjusted markers are omitted.
+No inference or trajectory recalculation is needed for review rendering. Real
+Aim 1 acceptance remains in #325.

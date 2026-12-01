@@ -235,6 +235,7 @@ DEFAULTS = {
         "enabled": False,
         "include": None,
         "options": {},
+        "annotations": {"sequence": []},
         "min_occupancy": 0.05,
         "time_series": True,
         "time_series_rolling_window_ns": None,

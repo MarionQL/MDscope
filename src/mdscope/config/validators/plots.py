@@ -26,6 +26,8 @@ def validate_plots(cfg):
         raise ValueError("plots.presets must be null or a unique list of primary, secondary, tertiary")
     validate_plot_ids(plots.get("include"))
     validate_figure_options(plots.get("options", {}))
+    from ...contracts.sequence_annotations import sequence_annotations
+    sequence_annotations(plots)
     excluded = plots.get("interaction_exclude_kinds", [])
     if not isinstance(excluded, list) or any(not isinstance(value, str) for value in excluded):
         raise ValueError("plots.interaction_exclude_kinds must be a list")
