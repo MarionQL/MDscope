@@ -310,7 +310,7 @@ def test_dynamic_time_series_owners_preserve_group_run_units_and_sign(tmp_path):
     cases = [('sasa', None, 'total_sasa_nm2', 'nm^2'),
              ('hydration', 'hydration/custom_run/chain_A', 'unique_water_per_site', 'molecules/site'),
              ('solvation', 'solvation/water/custom_site', 'mean_n_solvent', 'molecules'),
-             ('local_environment', None, 'local_hs_ion_contacts_count', 'Count'),
+             ('local_environment', None, 'local_hs_ion_contacts_count', 'residue pairs'),
              ('helix_geometry', None, 'sdc4_tm_crossing_angle_deg', 'degrees'),
              ('membrane_order', None, 'lipid_order_POPC_sn1_mean', '-S_CH'),
              ('lipid_enrichment', None, 'lipid_footprint_POPC_upper_0-6A_area_density_ratio', 'ratio')]

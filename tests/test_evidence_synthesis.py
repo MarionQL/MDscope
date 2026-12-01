@@ -292,6 +292,12 @@ def test_shared_state_model_identity_prevents_cross_model_integration(tmp_path):
     ('sdc4_order_POPC_upper_near_minus_SCH','-S_CH'),
     ('sdc4_tm_crossing_angle_deg','degrees'),
     ('sdc4_local_A_curvature_Ainv','1/angstrom'),
+    ('sdc4_local_thickness_A','angstrom'),
+    ('local_hs_ion_contacts_count','residue pairs'),
+    ('local_hs_lipid_contact_pairs_count','residue pairs'),
+    ('local_protein_lipid_atom_contact_pairs_count','atom pairs'),
+    ('local_protein_lipid_contact_molecules_count','molecules'),
+    ('local_protein_lipid_contact_residues_count','residues'),
     ('sdc4_motif_patch_glycan_contacts','atom pairs'),
 ])
 def test_producer_units_distinguish_physical_populations(metric,unit):

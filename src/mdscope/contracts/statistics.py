@@ -288,7 +288,11 @@ def saved_metric_unit(metric, declared):
     if declared == 'unspecified' or 'see ' in declared or 'producer-defined' in declared:
         exact = {'interprotomer_contact_occupancy':'fraction',
                  'interprotomer_partner_count':'residue partners',
-                 'interprotomer_atom_contact_fraction':'fraction'}
+                 'interprotomer_atom_contact_fraction':'fraction',
+                 # These local-environment producers collapse atom hits to
+                 # topology-residue pairs, not unique ions or atom pairs.
+                 'local_hs_ion_contacts_count':'residue pairs',
+                 'local_hs_lipid_contact_pairs_count':'residue pairs'}
         if metric in exact:
             return exact[metric]
         for suffix, unit in (
