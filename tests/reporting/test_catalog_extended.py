@@ -437,3 +437,24 @@ def test_saved_autocorrelation_rejects_duplicate_lag(extended, tmp_path):
     with pytest.raises(ValueError, match="Duplicate saved autocorrelation lag"):
         publish_catalog(cfg, root, tmp_path / "bad-acf", systems,
                         ["quality_control.autocorrelation"], synthetic=True)
+
+
+def test_profile_replica_distribution_has_exact_legacy_mapping():
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    cfg = {"systems": {"film": {}, "solution": {}}}
+    identities = {
+        "profiles:rmsf:distribution": "rmsf.residue_profile",
+        "profiles:sasa_mean:distribution": "sasa.residue_accessibility",
+        "profiles:sasa_buried_nm2__local:distribution": "sasa.burial",
+        "profiles:lipid_order__POPC__sn1:distribution": "membrane_order.tail_profiles",
+        "profiles:residue_membrane_distance__default__mean_min_distance_A:distribution":
+            "residue_membrane_distance.sequence_profile",
+        "profiles:interprotomer_contact_occupancy:distribution": "protein_interface.contact_atlas",
+    }
+    records = {row["legacy_id"]: row for row in legacy_dispositions(cfg, list(identities))}
+    for source, target in identities.items():
+        assert records[source]["disposition"] == "consolidated"
+        assert records[source]["replacement_candidates"] == [target]
+    residual = legacy_dispositions(cfg, ["profiles:density_1d__membrane_relative__water:distribution"])
+    assert residual[0]["disposition"] == "catalog_pending"

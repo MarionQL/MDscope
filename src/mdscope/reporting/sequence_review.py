@@ -53,7 +53,8 @@ def prepare_profiles(cfg, products, systems, figure_id):
     return means, differences, coordinates, replicas
 
 
-def sequence_pages(absolute, differences, coordinates, systems, labels, colors, figure_id):
+def sequence_pages(absolute, differences, coordinates, systems, labels, colors, figure_id,
+                   replicas=None):
     """Draw per-target condition and contrast pages without joining sequence gaps."""
     for profile, rows in absolute.groupby("profile", sort=True):
         domain = coordinates.loc[coordinates.profile.eq(profile)].sort_values("position")
@@ -68,13 +69,24 @@ def sequence_pages(absolute, differences, coordinates, systems, labels, colors, 
         else:
             limits = None
         bound = draw._bound(delta_rows, ["effect", "low", "high"], 1e-8) if not delta_rows.empty else None
+        profile_replicas = (replicas.loc[replicas.profile.eq(profile)] if replicas is not None
+                            and not replicas.empty else pd.DataFrame())
         for page, offset in enumerate(range(0, len(domain), 150), 1):
             chunk = domain.iloc[offset:offset + 150]
             positions = chunk.position.to_numpy(float)
             # Add blank display sites between nonconsecutive saved indices.
             discontinuities = np.flatnonzero(np.diff(positions) > 1)
             x = np.sort(np.r_[positions, positions[discontinuities] + .5])
-            fig, (left, right) = plt.subplots(2, 1, figsize=(11, 6.8), sharex=True, layout="constrained")
+            if profile_replicas.empty:
+                fig, (left, right) = plt.subplots(2, 1, figsize=(11, 6.8),
+                                                  sharex=True, layout="constrained")
+                distribution = None
+            else:
+                fig = plt.figure(figsize=(11, 8.65), layout="constrained")
+                grid_spec = fig.add_gridspec(3, 1, height_ratios=[2, 2, 1.4])
+                left = fig.add_subplot(grid_spec[0])
+                right = fig.add_subplot(grid_spec[1], sharex=left)
+                distribution = fig.add_subplot(grid_spec[2])
             fig.get_layout_engine().set(rect=(0, .10, 1, .90))
             abs_codes = draw._ci_codes(left_rows)
             for system, color in zip(systems, colors):
@@ -113,6 +125,32 @@ def sequence_pages(absolute, differences, coordinates, systems, labels, colors, 
                 "membrane_order.tail_profiles": "Lipid tail order",
                 "residue_membrane_distance.sequence_profile": "Residue–membrane distance",
             }.get(figure_id, figure_id.replace("_", " "))
+            if distribution is not None:
+                samples, names, palette = [], [], []
+                for system, label, color in zip(systems, labels, colors):
+                    rows = profile_replicas.loc[profile_replicas.system.eq(system)]
+                    for rep, trace in rows.groupby("replicate", sort=True):
+                        values = trace.value.replace([np.inf, -np.inf], np.nan).dropna().to_numpy(float)
+                        if len(values):
+                            samples.append(values)
+                            names.append(f"{label} / {rep}")
+                            palette.append(color)
+                for index, (values, color) in enumerate(zip(samples, palette), 1):
+                    if len(values) < 2:
+                        distribution.scatter(values, [index] * len(values), s=18, color=color)
+                    else:
+                        artist = distribution.violinplot([values], positions=[index], vert=False,
+                                                         showmedians=True, showextrema=False)
+                        for body in artist["bodies"]:
+                            body.set_facecolor(color)
+                            body.set_alpha(.28)
+                        artist["cmedians"].set_color(color)
+                distribution.set_yticks(range(1, len(names) + 1), names)
+                distribution.set_ylim(.5, max(1.5, len(names) + .5))
+                distribution.set_xlabel(str(rows.units.iloc[0]))
+                distribution.set_title("Within-replica profile value distributions · descriptive positions",
+                                       loc="left", fontweight="bold")
+                distribution.grid(axis="x", alpha=.16)
             fig.suptitle(f"{title} · {profile}", fontweight="bold")
             handles = [Line2D([], [], color=c, label=l) for c, l in zip(colors, labels)]
             if not delta_rows.empty and delta_rows.evidence_status.eq("no_ci").any():
@@ -128,7 +166,8 @@ def publish_sequence_review(cfg, statistics, destination, systems, *, figure_id,
     systems, labels, colors, products, manifest = prototype_review.review_inputs(
         cfg, statistics, systems, synthetic=synthetic, families=("profiles",))
     means, differences, coordinates, replicas = prepare_profiles(cfg, products, systems, figure_id)
-    pages = sequence_pages(means, differences, coordinates, systems, labels, colors, figure_id)
+    pages = sequence_pages(means, differences, coordinates, systems, labels, colors,
+                           figure_id, replicas=replicas)
     return prototype_review.publish_pages(destination, products, {
         "condition_values": means, "contrast_values": differences,
         "position_axis": coordinates, "replica_values": replicas,

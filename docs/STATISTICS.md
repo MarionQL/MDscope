@@ -508,3 +508,6 @@ The same saved-data temporal review also supports `membrane.temporal`, `bilayer_
 
 
 Each temporal composition includes saved independent-replica time traces alongside a within-replica violin summary of the same correlated frame values. The violins are descriptive and are **never** treated as independent observations or substituted for replica-aware inference; the full source time series remains in CSV exports.
+
+
+Registered sequence-profile compositions combine saved condition means, signed contrasts and within-replica violin distributions of profile values across positions, retaining the original native units and every underlying source row. Positions are correlated; these descriptive distributions are not new independent-replica confidence intervals.

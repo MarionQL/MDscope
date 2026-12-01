@@ -44,6 +44,8 @@ def test_sequence_catalog_keeps_named_profiles_and_exact_saved_values(tmp_path):
         atomic_parquet(root / f"profiles/{filename}.parquet", pd.DataFrame(rows))
     out = publish_catalog(cfg, root, tmp_path / "sequence-review", systems[::-1], specs, synthetic=True)
     assert len(list(out.rglob("*.png"))) == 8
+    rmsf_svg = next((out / "rmsf/rmsf.residue_profile").glob("*.svg")).read_text()
+    assert "Within-replica profile value distributions" in rmsf_svg
     for identifier, profile in specs.items():
         folder = out / identifier.split(".")[0] / identifier
         values = pd.read_csv(folder / "contrast_values.csv")

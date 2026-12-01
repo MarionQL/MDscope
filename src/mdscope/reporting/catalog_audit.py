@@ -97,6 +97,22 @@ def legacy_dispositions(cfg, identifiers):
             status, reason = "consolidated", (
                 "Saved replica time traces and within-replica correlated-frame distributions "
                 "share one composition; no statistical inference is rerun.")
+        elif identifier.startswith("profiles:") and variant == "distribution" and owner in {
+                "rmsf", "sasa", "membrane_order", "residue_membrane_distance",
+                "protein_interface", "residue_environment"}:
+            profile_target = {
+                "rmsf": "rmsf.residue_profile",
+                "sasa": ("sasa.burial" if identifier.split(":")[1].startswith("sasa_buried")
+                         else "sasa.residue_accessibility"),
+                "membrane_order": "membrane_order.tail_profiles",
+                "residue_membrane_distance": "residue_membrane_distance.sequence_profile",
+                "protein_interface": "protein_interface.contact_atlas",
+                "residue_environment": "residue_environment.occlusion_hydration",
+            }[owner]
+            targets = [profile_target]
+            status, reason = "consolidated", (
+                "Saved per-replica positional values are represented as descriptive violins "
+                "alongside absolute profile and contrast panels; no inference is introduced.")
         elif variant in {"timeseries", "autocorrelation", "distance_heatmap", "lifetime_distribution",
                          "distribution"}:
             targets = []
