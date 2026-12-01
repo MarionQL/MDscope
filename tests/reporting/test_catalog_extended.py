@@ -374,7 +374,8 @@ def test_legacy_exact_saved_source_replacement_boundaries():
               "sdc4:film:vvhplvpl_proline_ramachandran"])}
     assert rows["diffusion:diffusion_coefficients"]["replacement_candidates"] == [
         "membrane.single_origin_diffusion"]
-    assert rows["sdc4:film:vvhplvpl_proline_ramachandran"]["disposition"] == "catalog_pending"
+    assert rows["sdc4:film:vvhplvpl_proline_ramachandran"]["replacement_candidates"] == [
+        "motif_environment.ramachandran"]
 
 
 def test_density_snapshot_uses_configured_condition_palette(extended):
