@@ -26,7 +26,7 @@ from .snapshot_review import publish_snapshot_review
 from .autocorrelation_review import publish_autocorrelation_review
 from .distance_matrix_review import publish_distance_matrix_review
 from .interaction_episode_review import publish_episode_review
-from .motif_joint_review import publish_ramachandran_review
+from .motif_joint_review import publish_ramachandran_review, publish_height_occlusion_review
 from .prototype_data import saved_read_session, verify_catalog_sources
 
 # The owner is part of the stable ID. Keep the legacy production registry live
@@ -36,6 +36,7 @@ COMPOSITIONS = {
     "quality_control.autocorrelation": publish_autocorrelation_review,
     "residue_membrane_distance.temporal_matrix": publish_distance_matrix_review,
     "motif_environment.ramachandran": publish_ramachandran_review,
+    "motif_environment.height_occlusion_joint": publish_height_occlusion_review,
     **{name: partial(publish_episode_review, figure_id=name)
        for name in ("salt_bridges.occupancy_heatmap", "salt_bridges.lifetime_distribution",
                     "hydrogen_bonds.occupancy_heatmap", "hydrogen_bonds.lifetime_distribution",

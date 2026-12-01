@@ -72,6 +72,8 @@ def legacy_dispositions(cfg, identifiers):
                 "occupancy_heatmap", "lifetime_distribution"} and owner in {
                 "salt_bridges", "hydrogen_bonds", "lipid_hydrogen_bonds"}:
             direct = (f"{owner}.{variant}",)
+        elif identifier.startswith("sdc4:") and variant == "nxip_height_occlusion_joint":
+            direct = ("motif_environment.height_occlusion_joint",)
         elif identifier.startswith("sdc4:") and variant == "vvhplvpl_proline_ramachandran":
             direct = ("motif_environment.ramachandran",)
         elif identifier.startswith("sdc4:") and variant in {

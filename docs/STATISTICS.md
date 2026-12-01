@@ -529,3 +529,6 @@ Optional `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` `occupancy_
 
 
 `molecular_contacts.region_summary` preserves the five prior SDC4 regional-contact descriptive estimands as one saved-data composition: raw contact fraction, legacy unmatched local enrichment, matched local contact fraction, matched local enrichment, and moiety-resolved contact fraction. Displays group-wise independent replica frame means without new significance calculations; numerical exports include full source rows and finite-frame counts, including measured zeros.
+
+
+`motif_environment.height_occlusion_joint` pairs already-saved helix-geometry ectodomain heights and motif steric-occlusion fractions only at identical replica/time keys, with chain identity parsed from saved metric names rather than fixed chain numbering. It preserves raw joint points and rejects duplicate or nonmonotonic frame identity without recomputing correlations.
