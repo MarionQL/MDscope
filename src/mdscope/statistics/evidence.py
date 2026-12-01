@@ -318,15 +318,15 @@ def write_evidence(statistics_dir, cfg=None):
     return destination
 
 
-def read_evidence(statistics_dir):
-    """Admit a completed, source-current product without changing its evidence."""
+def validate_evidence(statistics_dir):
+    """Validate the complete saved evidence generation without loading tables."""
     dest = Path(statistics_dir)
     path = dest / 'evidence/manifest.json'
     if not path.is_file():
         raise FileNotFoundError(f'Missing deterministic evidence: {path}. Run mdscope evidence --project {dest}')
     manifest = json.loads(path.read_text())
     if manifest.get('status') == 'disabled':
-        return manifest, pd.DataFrame(), pd.DataFrame()
+        return manifest
     if manifest.get('schema_version') != 1 or manifest.get('status') != 'complete':
         raise ValueError('Evidence publication is incomplete or unsupported')
     if file_digest(dest / 'manifest.json') != manifest.get('statistics_manifest_sha256'):
@@ -339,4 +339,13 @@ def read_evidence(statistics_dir):
         product = dest / source['path']
         if not product.is_file() or file_digest(product) != source['sha256']:
             raise ValueError(f'Stale evidence source: {product}; regenerate deterministic evidence')
+    return manifest
+
+
+def read_evidence(statistics_dir):
+    """Admit a completed, source-current product without changing its evidence."""
+    dest = Path(statistics_dir)
+    manifest = validate_evidence(dest)
+    if manifest.get('status') == 'disabled':
+        return manifest, pd.DataFrame(), pd.DataFrame()
     return manifest, pd.read_parquet(dest / 'evidence/findings.parquet'), pd.read_parquet(dest / 'evidence/ranked_findings.parquet')

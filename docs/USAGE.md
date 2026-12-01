@@ -799,3 +799,46 @@ The new directory contains projected atom positions in Å, the selection
 inventory, and a provenance manifest. Its clock is the trajectory frame time.
 The table illustrates one sampled configuration. Compare ensemble densities
 using the saved numerical profiles.
+
+### Saved-data prototype review
+
+Non-synthetic reviews require a completed statistics manifest and a current evidence receipt (or an explicitly disabled evidence generation). Synthetic fixtures alone may omit receipts. The canonical evidence validator checks all declared sources and products without loading unrelated tables. Mixed CI definitions are identified with numbered panel codes and an explicit level/method key; unavailable methods are labeled as such. Condition and replica enrichment views share an absolute scale when requested together.
+
+The #321 review script accepts a configuration, one saved statistics directory,
+an output destination outside that directory, and two configured system keys.
+It subtracts the first system from the second and writes fixed-canvas PNG/SVG
+pages, CSV values, and source and presentation receipts.
+Add `--replicas` to include saved replica angle distributions, DSSP profile
+traces, and enrichment matrices. These use the corresponding replica tables.
+Use a dedicated output directory. The review script does not run finalization or invoke CLI, Studio, or
+production figure selection.
+
+```bash
+python scripts/render_reporting_review.py project.yaml results/project_summary/statistics \
+  reporting-review condition_a condition_b
+```
+
+To reproduce the visual review, extract the approved v3 ZIP and run
+`python scripts/prepare_reporting_review_fixture.py extracted-v3 fixture`.
+Pass `fixture/review.yaml`, `fixture/statistics`, and `--synthetic` to the
+renderer with the system keys `With glycolipids` and `Without glycolipids`.
+The fixture uses invented values and intervals.
+
+Topology overlays are optional. Supply the exact saved chain and the one-based
+position on its topology axis. A `region` uses inclusive `start` and `end`.
+The only supported run for this review is the single saved `dssp` run.
+
+```yaml
+plots:
+  annotations:
+    sequence:
+      - kind: line
+        run: dssp
+        chain: A
+        position: 39
+        label: Attachment site
+```
+
+An omitted sequence list draws no topology overlays. The renderer rejects
+unknown chains and positions in topology gaps. Editing an overlay changes the
+rendering receipt and pages while reusing the same numerical inputs and CSVs.

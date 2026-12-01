@@ -211,6 +211,8 @@ has a separate entry point and opens only the explicitly requested source frame.
 - `reporting/` renders saved results only. `table_reports` owns transactional PDF/CSV publication and its manifest; `statistical_tables` joins and paginates selected saved rows into analysis-owned reports using registry variable ownership; `record_generated_figures` alone writes `figure_provenance.json`; `figure_inventory` lists published figures and marks legacy PDFs without publication identity as unverified. Panels of the same observable share axis limits via `reporting.shared_scales`.
 - Studio authors YAML and never runs trajectories, inference or production rendering. `studio.model` owns the detached draft, group/run edits and export reconciliation; `studio.app` renders widgets; figure candidates come from `planning.authoring_catalog`, topology checks from `pipeline.preflight`, and saved-output checks from `pipeline.persisted_inputs`. User guide: [Studio](USAGE.md#mdscope-studio).
 
+The isolated #321 review lets `reporting.prototype_data` prepare exact saved identities and `reporting.prototype_draw` render fixed-canvas pages. `reporting.prototype_review` reuses `core.persistence.publish_directory` for the page, value and receipt transaction. The explicit review script is independent of the production figure catalog, CLI and Studio.
+
 ### Change map
 
 | Editing | Check together | Target tests |
