@@ -26,7 +26,11 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "coverage.json").write_text(json.dumps(coverage, indent=2))
     (args.output / "legacy_dispositions.json").write_text(json.dumps(legacy_dispositions(cfg, ids), indent=2))
-    print(f"{len(coverage)} analysis keys; {len(ids)} exact legacy figure dispositions")
+    from collections import Counter
+
+    dispositions = legacy_dispositions(cfg, ids)
+    print(f"{len(coverage)} analysis keys; {len(ids)} exact legacy figure dispositions; "
+          f"{dict(sorted(Counter(row['disposition'] for row in dispositions).items()))}")
 
 
 if __name__ == "__main__":

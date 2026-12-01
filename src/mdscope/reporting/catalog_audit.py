@@ -28,27 +28,45 @@ def legacy_dispositions(cfg, identifiers):
     for identifier in sorted(set(identifiers)):
         descriptor = figure_descriptor(cfg, identifier)
         owner = descriptor["analysis"]
+        # Legacy profile descriptors can report an unknown owner for named
+        # density runs although the exact saved name has a density_1d prefix.
+        # Resolve only this unambiguous producer identity; do not guess others.
+        if owner == "unmapped" and identifier.startswith("profiles:density_1d__"):
+            owner = "density_1d"
         if owner in {"ligand_residue", "ligand_atom_residue", "ligand_atom_atom"}:
             owner = "ligand_contacts"
         targets = sorted(name for name in COMPOSITIONS if name.split(".", 1)[0] == owner)
         variant = identifier.split(":")[-1]
         if variant in {"bootstrap_table", "comparison_table"}:
-            status, reason = "retained", "Full statistical table exports remain available; report consolidation is #323."
-        elif variant in {"timeseries", "autocorrelation", "distance_heatmap", "lifetime_distribution"}:
-            status, reason = "retained", "Optional trace, spatial-time or episode diagnostic remains available through its existing entry point until cutover review."
+            targets = []
+            status, reason = "publication_pending", (
+                "Full statistical rows must migrate into canonical #323 family tables; "
+                "no existing table renderer is a permanent replacement.")
+        elif variant in {"timeseries", "autocorrelation", "distance_heatmap", "lifetime_distribution",
+                         "distribution"}:
+            targets = []
+            status, reason = "catalog_pending", (
+                "Distinct temporal, episode, distribution or matrix estimand needs "
+                "an accepted exact-ID composition or a justified retirement before #324.")
         elif variant in {"effects", "distributions", "profile", "system_difference"}:
             scientific = [target for target in targets if target.endswith((
                 ".distribution_effects", ".geometry", ".residue_profile", ".state_profiles",
-                ".residue_accessibility", ".tail_profiles", ".sequence_profile", ".angle_effects"))]
+                ".residue_accessibility", ".tail_profiles", ".sequence_profile", ".angle_effects",
+                ".profiles"))]
             if scientific:
                 targets = scientific
-                status, reason = "consolidated", "Saved scalar/profile estimates retain their scientific owner, units and signed comparison."
+                status, reason = "consolidated", (
+                    "Saved scalar/profile estimands have an implemented composition; "
+                    "confirm exact named identities and optional replica views at cutover.")
             else:
                 targets = []
-                status, reason = "retained", "Specialist view retained until its exact estimand has an accepted composition."
+                status, reason = "catalog_pending", (
+                    "No implemented composition has been accepted for this exact saved estimand.")
         else:
             targets = []
-            status, reason = "retained", "Existing specialist view retained with its exact identity; requires explicit cutover review."
+            status, reason = "catalog_pending", (
+                "Specialist view needs explicit replacement or scientifically justified retirement "
+                "before #324; legacy availability is not evidence of completed migration.")
         rows.append({"legacy_id": identifier, "analysis": owner, "disposition": status,
                      "replacement_candidates": targets, "reason": reason})
     return rows

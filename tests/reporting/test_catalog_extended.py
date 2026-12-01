@@ -280,3 +280,23 @@ def test_replica_qc_uses_named_identity_not_input_row_order():
         assert offsets[0][0, 1] != offsets[1][0, 1]
     finally:
         plt.close(figure)
+
+
+
+def test_legacy_density_profiles_are_reconciled_without_false_retention():
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    cfg = {"systems": {"film": {}, "solution": {}}}
+    names = [
+        "profiles:density_1d__membrane_relative__water_oxygen__chain_A:profile",
+        "profiles:density_1d__membrane_relative__water_oxygen__chain_A:system_difference",
+        "profiles:density_1d__membrane_relative__water_oxygen__chain_A:distribution",
+        "time_series:rmsd_A:timeseries",
+    ]
+    rows = {item["legacy_id"]: item for item in legacy_dispositions(cfg, names)}
+    for identifier in names[:2]:
+        assert rows[identifier]["analysis"] == "density_1d"
+        assert rows[identifier]["disposition"] == "consolidated"
+        assert rows[identifier]["replacement_candidates"] == ["density_1d.profiles"]
+    assert rows[names[2]]["disposition"] == "catalog_pending"
+    assert rows[names[3]]["disposition"] == "catalog_pending"
