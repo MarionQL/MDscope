@@ -332,3 +332,26 @@ def test_catalog_rejects_source_change_between_compositions(extended, tmp_path, 
                         ["membrane.diffusion", "coupling_screen.associations"], synthetic=True)
     assert not destination.exists()
     assert file_digest(source) != initial
+
+
+def test_legacy_exact_saved_source_replacement_boundaries():
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    cfg = {"systems": {"film": {}, "solution": {}}}
+    expected = {
+        "overview:glycan_conformation:effects": "glycan_conformation.shape_association",
+        "overview:coupling_screen:effects": "coupling_screen.associations",
+        "lipid_contacts:lipid_contact_matrix_film_upper_enrichment": "lipid_contacts.enrichment_atlas",
+        "lipid_contacts:lipid_contact_matrix_film_upper_neighbors_per_molecule": "lipid_contacts.neighbor_count_atlas",
+        "sdc4:film:lipid_density_maps": "molecular_distributions.spatial_atlas",
+        "profiles:interprotomer_contact_occupancy:profile": "protein_interface.contact_atlas",
+        "solvation:contact_survival": "solvation.residence_survival",
+        "shared_states:state_sampling_diagnostics": "shared_states.sampling",
+    }
+    rows = {item["legacy_id"]: item for item in legacy_dispositions(cfg, list(expected))}
+    for old, new in expected.items():
+        assert rows[old]["disposition"] == "consolidated"
+        assert rows[old]["replacement_candidates"] == [new]
+    unresolved = legacy_dispositions(cfg, ["diffusion:diffusion_coefficients",
+                                         "sdc4:film:vvhplvpl_proline_ramachandran"])
+    assert all(item["disposition"] == "catalog_pending" for item in unresolved)

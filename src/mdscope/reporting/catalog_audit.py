@@ -37,7 +37,48 @@ def legacy_dispositions(cfg, identifiers):
             owner = "ligand_contacts"
         targets = sorted(name for name in COMPOSITIONS if name.split(".", 1)[0] == owner)
         variant = identifier.split(":")[-1]
-        if variant in {"bootstrap_table", "comparison_table"}:
+        # Proven exact-product replacements only. Legacy name recognition is
+        # not sufficient to claim that the underlying scientific estimand moved.
+        overview_scalar = {
+            "coupling_screen": ("coupling_screen.associations",),
+            "glycan_conformation": ("glycan_conformation.shape_association",),
+            "helix_geometry": ("helix_geometry.orientation",),
+            "hydration": ("hydration.compartment_site_profiles",),
+            "local_environment": ("local_environment.composition_fingerprint",),
+            "local_membrane": ("local_membrane.local_bulk",),
+            "motif_environment": ("motif_environment.fingerprint",),
+            "protein_interface": ("protein_interface.geometry_effects",),
+            "solvation": ("solvation.coordination", "solvation.bridges"),
+            "salt_bridges": ("salt_bridges.interaction_atlas",),
+            "lipid_hydrogen_bonds": ("lipid_hydrogen_bonds.interaction_atlas",),
+        }
+        direct = None
+        if identifier.startswith("overview:") and variant in {"effects", "distributions"}:
+            direct = overview_scalar.get(owner)
+        elif identifier.startswith("lipid_contacts:lipid_contact_matrix_"):
+            if variant.endswith("_enrichment"):
+                direct = ("lipid_contacts.enrichment_atlas",)
+            elif variant.endswith("_neighbors_per_molecule"):
+                direct = ("lipid_contacts.neighbor_count_atlas",)
+        elif identifier.startswith("sdc4:") and variant in {
+                "lipid_density_maps", "lipid_enrichment_maps"}:
+            direct = ("molecular_distributions.spatial_atlas",)
+        elif identifier.startswith("profiles:interprotomer_") and variant in {
+                "profile", "system_difference"}:
+            direct = ("protein_interface.contact_atlas",)
+        elif identifier == "solvation:contact_survival":
+            direct = ("solvation.residence_survival",)
+        elif identifier == "shared_states:state_populations":
+            direct = ("shared_states.populations",)
+        elif identifier == "shared_states:state_sampling_diagnostics":
+            direct = ("shared_states.sampling",)
+
+        if direct is not None and all(name in COMPOSITIONS for name in direct):
+            targets = list(direct)
+            status, reason = "consolidated", (
+                "The accepted composition consumes the same saved measurement "
+                "family and retains the named condition, replica or pair identity.")
+        elif variant in {"bootstrap_table", "comparison_table"}:
             targets = []
             status, reason = "publication_pending", (
                 "Full statistical rows must migrate into canonical #323 family tables; "
