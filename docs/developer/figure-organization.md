@@ -1,4 +1,4 @@
-# Figure organization audit — issue #171
+# Figure organization and validation
 
 ## Contract
 
@@ -9,7 +9,7 @@
 - `reporting/templates.py`: paginated, unit-explicit heatmaps shared by interaction, lipid-contact and standardized residue-response renderers. `overview.py`: replica violins and saved-effect intervals; existing profile/trace drawing paths remain shared production renderers.
 - `figure_generation`: prepare, validate and publish with rollback; obsolete selected pages retire only after successful rendering. Unselected user files survive. Per-analysis tables share `<analysis>/secondary/` with detail plots.
 
-The generated [migration matrix](figure-migration.csv) audits maintained YAML identities plus synthetic saved-data examples. It is review evidence, not a metadata registry. Unknown dynamic identities remain visible instead of acquiring an owner from a guessed biological label. Diffusion/shared-state PNGs move into the hierarchy; their numerical tables stay in place. Historical replica SDC4 PNGs remain rejected legacy products. PDFs retain exact source-row/page identities.
+The generated [historical migration matrix](https://github.com/MarionQL/MDscope/blob/6d3895f3030cbb846a488c4b73c3251eebf92dd6/docs/developer/figure-migration.csv) audits maintained YAML identities plus synthetic saved-data examples. It is review evidence, not a metadata registry. Unknown dynamic identities remain visible instead of acquiring an owner from a guessed biological label. Diffusion/shared-state PNGs move into the hierarchy; their numerical tables stay in place. Historical replica SDC4 PNGs remain rejected legacy products. PDFs retain exact source-row/page identities.
 
 ## Reproduce visual review
 
@@ -30,8 +30,7 @@ python scripts/figure_gallery.py --base /tmp/mdscope-before --head /tmp/mdscope-
 
 ## Evidence
 
-Measured counts, timings, executed tests and CI artifact links are recorded in the PR and linked from plotting QA #172. The unchanged default fixture renders 51 PNGs before and after migration. The primary SDC4 fixture renders 18 PNGs (51 full); the generic fixture renders 12 primary PNGs (33 full). Primary/full SDC4 previews took 8.90/21.65 s, with child peak RSS about 316/387 MiB in this Python 3.12 environment. These include fixture construction and synthetic stamping, not production trajectory costs. Later fixture additions can change these counts; use `preview_manifest.json` as the exact run inventory.
-
+See [PR #301](https://github.com/MarionQL/MDscope/pull/301) and [PR #303](https://github.com/MarionQL/MDscope/pull/303) for historical measurements and visual reviews. Use the current generated `preview_manifest.json` and CI review artifact for exact figure counts, timings and coverage.
 
 ## Scalar contrast product audit — #302
 

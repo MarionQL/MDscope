@@ -216,7 +216,7 @@ python scripts/architecture_map.py --output /tmp/mdscope-architecture   # module
 python scripts/architecture_map.py --write-docs                         # regenerate the package diagram above
 ```
 
-`architecture.json` records the source revision, module imports (including deferred ones), statically resolved calls and multi-module import cycles; CI publishes it as the `mdscope-architecture-map` artifact. The current map has no import cycles. Edges are *possible* dependencies, not observed execution; do not gate CI on edge or module counts.
+`architecture.json` records the source revision, imports (including deferred ones), statically resolved calls, import cycles and a `source_index` keyed by module. The index includes source-relative paths, existing module/class/function/method docstrings, declaration line ranges and function signatures. Missing docstrings remain null. CI publishes the index in the existing `mdscope-architecture-map` artifact; generate it locally for the current checkout instead of committing a second source inventory. Edges are *possible* dependencies, not observed execution, and indexed signatures/docstrings do not prove scientific semantics. Do not gate CI on edge, module or docstring counts.
 
 ## Memory and integrity reuse
 

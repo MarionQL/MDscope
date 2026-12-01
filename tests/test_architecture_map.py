@@ -152,3 +152,34 @@ def test_architecture_doc_package_diagram_is_current():
     assert not namespace["update_docs"](graph, check=True), (
         "Package diagram in docs/developer/architecture.md is stale; "
         "run: python scripts/architecture_map.py --write-docs")
+
+
+def test_source_index_preserves_signatures_docstrings_and_locations(tmp_path):
+    package = tmp_path / "example"
+    package.mkdir()
+    (package / "__init__.py").write_text('"""Package purpose."""\n')
+    (package / "kernel.py").write_text(
+        '"""Kernel purpose."""\n'
+        'def measure(x: float, /, *, cutoff: float = 3.5) -> float:\n'
+        '    """Return a distance in angstroms."""\n'
+        '    return x + cutoff\n'
+        'class Observer:\n'
+        '    """Observer contract."""\n'
+        '    async def update(self, frame):\n'
+        '        return frame\n'
+    )
+    inspect = run_path(str(SCRIPT))["inspect_package"]
+    first = inspect(package)
+    assert first == inspect(package)
+    module = first["source_index"]["example.kernel"]
+    assert module["path"] == "kernel.py"
+    assert module["docstring"] == "Kernel purpose."
+    symbols = module["symbols"]
+    assert symbols["measure"] == {
+        "kind": "function", "line": 2, "end_line": 4,
+        "signature": "def measure(x: float, /, *, cutoff: float=3.5) -> float",
+        "docstring": "Return a distance in angstroms.",
+    }
+    assert symbols["Observer"]["docstring"] == "Observer contract."
+    assert symbols["Observer.update"]["signature"] == "async def update(self, frame)"
+    assert symbols["Observer.update"]["docstring"] is None

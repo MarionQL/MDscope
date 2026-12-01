@@ -4,10 +4,15 @@
 - Which inputs, units, coordinate frames, replicate populations or saved-output paths are affected?
 - Which existing outputs/checkpoints must remain compatible?
 
+## Documentation and architecture
+
+- [ ] Reviewed affected architecture/implementation, configuration, output contracts and scientific documentation; updated changed behavior in this PR or explained why none changed.
+- [ ] Regenerated affected generated documentation and verified its consistency; migration/recalculation requirements and unresolved limitations are explicit when relevant.
+
 ## Validation
 
 - [ ] Targeted tests and affected CLI path exercised (list commands/results).
-- [ ] Python 3.11 / 3.13 checks reviewed.
+- [ ] Required Python 3.11–3.13 and minimum-dependency checks reviewed (pending checks reported explicitly).
 - [ ] Real-trajectory checks reviewed when relevant; limitations stated.
 
 ## Plotting changes (if applicable)

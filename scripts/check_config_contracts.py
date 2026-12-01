@@ -1,6 +1,7 @@
-"""Validate current maintained YAMLs, resolved hashes and CLI/API plan agreement."""
+"""Validate YAML/CLI contracts and optionally export the verified plans."""
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -41,9 +42,14 @@ def validate(path):
     if json.loads(process.stdout) != expected:
         raise AssertionError(f"{path.name}: CLI and planning API differ")
     print(f"{path.name}: current schema, resolved hash and CLI/API plan PASS")
+    return expected
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path,
+                        help="Export validated maintained-YAML plans and option schema")
+    args = parser.parse_args()
     maintained = sorted(REPO.glob("synd4_*.yaml"))
     if not maintained:
         raise RuntimeError("No maintained synd4_*.yaml files found")
@@ -52,8 +58,19 @@ def main():
             path = Path(scratch) / f"{name}.yaml"
             path.write_text(yaml.safe_dump(raw))
             validate(path)
-    for path in maintained:
-        validate(path)
+    plans = {path.name: validate(path) for path in maintained}
+    if args.output is not None:
+        from mdscope.config.defaults import DEFAULTS
+        from mdscope.config_schema import option_schema
+
+        args.output.mkdir(parents=True, exist_ok=True)
+        for name, plan in plans.items():
+            (args.output / Path(name).with_suffix(".plan.json")).write_text(
+                json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        for name, data in (("option-schema.yaml", option_schema(DEFAULTS)),
+                           ("defaults.yaml", DEFAULTS)):
+            (args.output / name).write_text(
+                yaml.safe_dump(data, sort_keys=True), encoding="utf-8")
     print(f"Validated {len(CASES)} fixtures and {len(maintained)} maintained YAMLs")
     return 0
 

@@ -28,6 +28,16 @@ cache: {aligned_coordinates: true, dtype: float32}
 
 ## Analysis options at a glance
 
+For a machine-readable reference derived from the current checkout, run
+`python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference`.
+This exports accepted option structure, defaults and verified schema-only plans
+for maintained YAMLs (including registered outputs, units where specified, and
+conditional statistics/figure candidates). The Python 3.11 CI job publishes the
+same `mdscope-config-reference` artifact. Plans contain environment-specific
+resolved paths; neither a schema nor a plan verifies topology chemistry, saved
+results, or convergence. Use the examples and scientific contracts below for
+meaning and constraints.
+
 | Feature | YAML key | Output / rule |
 |---|---|---|
 | Protein groups | `selections.groups` | Shared frame pass; `summary/group_timeseries.parquet` |
@@ -328,7 +338,7 @@ plots:
 - PNG destinations are `project_summary/figures/<analysis>/<tier>/<encoded-ID>.png`. `@` separates reversibly encoded ID components; named runs, groups and conditions retain their exact plot identity. Companion pages append `@page_…`; there is no top-N display cutoff. Unknown saved metrics remain explicitly `unmapped`; residue-response screens are `integrative`.
 - `mdscope plotting CONFIG.yaml` expands presets against saved products. `mdscope plan CONFIG.yaml --format json` exposes configured/saved candidates and prerequisites. `figure_coverage.json` records requested/rendered/unavailable products; `preset_selection.json` records expansion and omissions. No trajectories, bootstrap or FDR run during plotting.
 - Figure publication stages renderers together, validates PNGs, then publishes figures/provenance with rollback. Successfully replaced selected legacy images and obsolete pages are archived; unrelated files survive. Numerical Parquet/NPY/NPZ locations are unchanged. Source fingerprints and display options detect newly stale PNGs; historical products retain their unverified status.
-- See the [migration audit](developer/figure-organization.md) for renderer coverage and reproducible previews.
+- See the [figure organization guide](developer/figure-organization.md) for renderer coverage and reproducible previews.
 
 ### Saved scalar contrast forests
 
