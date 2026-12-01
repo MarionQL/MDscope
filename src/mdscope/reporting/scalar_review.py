@@ -92,7 +92,7 @@ def scalar_pages(replica, differences, identities, systems, labels, colors, figu
             right.set_ylim(-.5, .5)
             right.set_xlabel(f"Δ {display_unit}")
         title = {"rmsd": "RMSD", "radius_of_gyration": "Radius of gyration",
-                 "membrane": "Membrane geometry"}[figure_id.split(".", 1)[0]]
+                 "membrane": "Membrane geometry"}.get(figure_id.split(".", 1)[0], figure_id.split(".", 1)[0].replace("_", " ").title())
         fig.suptitle(f"{title}\n"
                      f"Replica distributions | Condition contrast · {draw._direction(labels)}",
                      fontweight="bold")

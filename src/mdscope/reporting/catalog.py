@@ -10,6 +10,7 @@ from .dssp_diversity_review import publish_diversity_review
 from .prototype_review import publish_lipid_review, publish_reference
 from .scalar_review import publish_scalar_review
 from .sequence_review import publish_sequence_review
+from .interaction_review import publish_interaction_review
 
 # The owner is part of the stable ID. Keep the legacy production registry live
 # until cutover; the replacement dispatcher and its clients use this catalog.
@@ -26,6 +27,10 @@ COMPOSITIONS = {
     **{identifier: partial(publish_sequence_review, figure_id=identifier) for identifier in (
         "rmsf.residue_profile", "sasa.residue_accessibility", "sasa.burial", "membrane_order.tail_profiles",
         "residue_membrane_distance.sequence_profile",
+    )},
+    **{identifier: partial(publish_interaction_review, figure_id=identifier) for identifier in (
+        "salt_bridges.interaction_atlas", "lipid_hydrogen_bonds.interaction_atlas",
+        "hydrogen_bonds.atomic_effects", "ligand_contacts.residue_atlas", "ligand_contacts.atom_atlas",
     )},
 }
 
