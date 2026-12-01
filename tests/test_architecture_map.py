@@ -208,3 +208,30 @@ def test_documentation_review_is_advisory_and_prioritizes_science(tmp_path):
     assert [(row["symbol"], row["priority"]) for row in review["candidates"]] == [
         (None, "scientific_or_recovery"), ("measure", "scientific_or_recovery"),
         (None, "interface_or_support"), ("view", "interface_or_support")]
+
+
+def test_documentation_index_and_section_retrieval(tmp_path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "README.md").write_text(
+        "# Start\n[guide](docs/GUIDE.md#science)\n[bad](docs/GUIDE.md#absent)\n",
+        encoding="utf-8")
+    (tmp_path / "docs/GUIDE.md").write_text(
+        "# Guide\n## Science\nMeaning\n### Units\nÅ\n"
+        "\x60\x60\x60md\n## Ignored\n[bad](missing.md)\n\x60\x60\x60\n"
+        "## Other\n[back](../README.md#start)\n", encoding="utf-8")
+    ns = run_path(str(SCRIPT))
+    index = ns["documentation_index"](tmp_path)
+    assert len(index["broken_links"]) == 1
+    assert index["broken_links"][0]["anchor"] == "absent"
+    doc = index["documents"]["docs/GUIDE.md"]
+    assert [s["anchor"] for s in doc["sections"]] == ["guide", "science", "units", "other"]
+    section = ns["read_documentation_section"](tmp_path, "docs/GUIDE.md#science", index)
+    assert section.startswith("## Science\n")
+    assert "### Units" in section and "## Other" not in section
+    assert len(doc["incoming"]) == 2
+    assert index == ns["documentation_index"](tmp_path)
+
+
+def test_repository_documentation_links_are_current():
+    index = run_path(str(SCRIPT))["documentation_index"](ROOT)
+    assert not index["broken_links"], index["broken_links"]
