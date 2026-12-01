@@ -184,6 +184,8 @@ jobs:
             tests/reporting/test_sequence_catalog_review.py \
             tests/reporting/test_lipid_catalog_review.py \
             tests/reporting/test_interaction_catalog.py \
+            tests/reporting/test_interaction_episode_catalog.py \
+            tests/reporting/test_motif_joint_catalog.py \
             tests/reporting/test_catalog_extended.py \
             tests/reporting/test_temporal_catalog.py \
             tests/reporting/test_reporting_replacement.py
