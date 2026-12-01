@@ -37,7 +37,7 @@ pytest -q -s -m benchmark tests/test_performance_benchmarks.py
 
 ## Automation
 
-Current configuration contracts are checked with `python scripts/check_config_contracts.py`: maintained YAML resolution, stable resolved hashes, and CLI/API plan agreement. Retired analysis interfaces are rejected rather than normalized against main.
+Current configuration contracts are checked with `python scripts/check_config_contracts.py`: maintained YAML resolution, stable resolved hashes, and CLI/API plan agreement. Retired analysis interfaces are rejected rather than normalized against main. `--output DIR` exports the checked plans, defaults and accepted option schema; CI publishes them as `mdscope-config-reference`. These are generated from existing owners, not a second registry. The architecture artifact includes a static source index; the architecture diagram has an existing staleness test.
 
 - `MDscope checks`: Python 3.11–3.13, 3.11 minimum dependencies, packaging and `bash -n` for tracked shell scripts. Superseded runs cancel.
 - The 3.11 job runs blocking Ruff E9/F, plus review-only broader Ruff/Vulture diagnostics on PR-changed Python files; investigate candidates before deleting dynamic callers. It publishes `mdscope-coverage` (no minimum).

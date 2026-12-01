@@ -47,7 +47,14 @@ jobs:
           python -m pip install -e ".[test,studio]" build twine
       - name: Validate current YAML, resolved hashes and CLI/API plan contracts
         if: matrix.python-version == '3.11'
-        run: python scripts/check_config_contracts.py
+        run: python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference
+      - name: Publish generated configuration reference
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mdscope-config-reference
+          path: /tmp/mdscope-config-reference/
+          retention-days: 14
       - name: Changed-code maintainability diagnostics (review only)
         if: matrix.python-version == '3.11'
         run: |

@@ -28,6 +28,16 @@ cache: {aligned_coordinates: true, dtype: float32}
 
 ## Analysis options at a glance
 
+For a machine-readable reference derived from the current checkout, run
+`python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference`.
+This exports accepted option structure, defaults and verified schema-only plans
+for maintained YAMLs (including registered outputs, units where specified, and
+conditional statistics/figure candidates). The Python 3.11 CI job publishes the
+same `mdscope-config-reference` artifact. Plans contain environment-specific
+resolved paths; neither a schema nor a plan verifies topology chemistry, saved
+results, or convergence. Use the examples and scientific contracts below for
+meaning and constraints.
+
 | Feature | YAML key | Output / rule |
 |---|---|---|
 | Protein groups | `selections.groups` | Shared frame pass; `summary/group_timeseries.parquet` |
