@@ -7,6 +7,7 @@ from matplotlib.lines import Line2D
 from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.patches import Rectangle
 import numpy as np
+import pandas as pd
 
 from . import prototype_data as data
 from . import prototype_draw as draw
