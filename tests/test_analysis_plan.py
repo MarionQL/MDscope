@@ -613,6 +613,31 @@ def test_reporting_plan_additions_do_not_waive_existing_contract_fields():
         project(historical, {**current, 'csv_companion': 'anything.csv'})
 
 
+@pytest.mark.parametrize('analysis', [
+    'helix_geometry', 'protein_interface', 'glycan_conformation',
+    'residue_environment', 'motif_environment', 'local_membrane',
+    'molecular_contacts', 'molecular_distributions',
+])
+def test_legacy_config_parity_only_admits_exact_disabled_mechanism_defaults(analysis):
+    from copy import deepcopy
+    from runpy import run_path
+    project = run_path(str(Path(__file__).resolve().parents[1] / 'scripts/check_config_parity.py'))['legacy_config_projection']
+    historical = {'analyses': {'rmsd': {'enabled': True}}}
+    current = {'analyses': {**historical['analyses'], analysis: {'enabled': False}}}
+    original = deepcopy(current)
+    assert project(historical, current) == historical
+    assert current == original
+    for spec in ({'enabled': True}, {'enabled': False, 'contact_cutoff_A': 9}):
+        with pytest.raises(ValueError, match=f'nondefault new setting analyses.{analysis}'):
+            project(historical, {'analyses': {**historical['analyses'], analysis: spec}})
+    changed = deepcopy(current)
+    changed['analyses']['rmsd'] = {'enabled': False}
+    assert project(historical, changed) != historical
+    assert project(current, current) == current
+    unknown = {'analyses': {**historical['analyses'], 'unknown': {'enabled': False}}}
+    assert project(historical, unknown) != historical
+
+
 def test_tier_migration_parity_validates_paths_without_waiving_sources():
     from runpy import run_path
     from mdscope.registry import figure_descriptor

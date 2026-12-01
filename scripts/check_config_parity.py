@@ -37,6 +37,40 @@ CASES = {
     },
 }
 
+ADDITIVE_DEFAULTS = {
+    ("analyses", "sdc4_mechanisms", "interprotomer_contacts"): False,
+    ("analyses", "sdc4_mechanisms", "tm_local_tilt"): False,
+    ("analyses", "sdc4_mechanisms", "ceramide_scaffold_pooling"): False,
+    ("statistics", "residue_correlations"): {
+        "enabled": False, "pairs": None, "min_frames": 30,
+    },
+    ("analyses", "helix_geometry"): {"enabled": False},
+    ("analyses", "protein_interface"): {"enabled": False},
+    ("analyses", "glycan_conformation"): {"enabled": False},
+    ("analyses", "residue_environment"): {"enabled": False},
+    ("analyses", "motif_environment"): {"enabled": False},
+    ("analyses", "local_membrane"): {"enabled": False},
+    ("analyses", "molecular_contacts"): {"enabled": False},
+    ("analyses", "molecular_distributions"): {"enabled": False},
+}
+
+
+def legacy_config_projection(historical, current):
+    """Remove only exact, newly introduced defaults from the legacy comparison."""
+    current = copy.deepcopy(current)
+    for path, expected in ADDITIVE_DEFAULTS.items():
+        base_node, current_node = historical, current
+        for part in path[:-1]:
+            base_node = base_node.get(part, {})
+            current_node = current_node.get(part, {})
+        field = path[-1]
+        if field not in base_node and field in current_node:
+            if current_node[field] != expected:
+                raise ValueError(f"nondefault new setting {'.'.join(path)}")
+            current_node.pop(field)
+    return current
+
+
 COLLECT = r"""
 import json
 import subprocess
@@ -200,29 +234,14 @@ def main() -> int:
         # Newly introduced disabled-by-default opt-ins may add resolved keys
         # and therefore change the ordinary full config hash. Compare the
         # preexisting scientific contract exactly; do not waive changed values.
-        additive_defaults = {
-            ("analyses", "sdc4_mechanisms", "interprotomer_contacts"): False,
-            ("analyses", "sdc4_mechanisms", "tm_local_tilt"): False,
-            ("analyses", "sdc4_mechanisms", "ceramide_scaffold_pooling"): False,
-            ("statistics", "residue_correlations"): {
-                "enabled": False, "pairs": None, "min_frames": 30,
-            },
-        }
         problems = []
         for name in sorted(inputs):
             historical = before[name]["resolved"]
-            current = copy.deepcopy(after[name]["resolved"])
-            for path, expected in additive_defaults.items():
-                base_node, current_node = historical, current
-                for part in path[:-1]:
-                    base_node = base_node.get(part, {})
-                    current_node = current_node.get(part, {})
-                field = path[-1]
-                if field not in base_node and field in current_node:
-                    if current_node[field] != expected:
-                        problems.append(f"{name}: nondefault new setting {'.'.join(path)}")
-                    else:
-                        current_node.pop(field)
+            try:
+                current = legacy_config_projection(historical, after[name]["resolved"])
+            except ValueError as exc:
+                problems.append(f"{name}: {exc}")
+                current = after[name]["resolved"]
             if historical != current:
                 problems.append(f"{name}: legacy resolved science differs from main")
             # The normalized legacy hash must remain identical to main even
