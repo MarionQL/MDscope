@@ -12,6 +12,7 @@ from .scalar_review import publish_scalar_review
 from .sequence_review import publish_sequence_review
 from .interaction_review import publish_interaction_review
 from .saved_curves import publish_rdf_review
+from .temporal_review import publish_temporal_review
 from .spatial_review import publish_spatial_review
 from .survival_review import publish_survival_review
 from .hbond_review import publish_hbond_review
@@ -27,6 +28,8 @@ from .prototype_data import saved_read_session, verify_catalog_sources
 # until cutover; the replacement dispatcher and its clients use this catalog.
 COMPOSITIONS = {
     "density_1d.snapshot": publish_snapshot_review,
+    **{name: partial(publish_temporal_review, figure_id=name)
+       for name in ("rmsd.temporal", "radius_of_gyration.temporal")},
     "molecular_contacts.region_cohort_atlas": publish_contact_review,
     "potassium_bridge_audit.coordination_rdf": publish_potassium_review,
     "integrative.residue_response": publish_response_review,

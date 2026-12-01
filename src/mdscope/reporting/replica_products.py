@@ -11,12 +11,19 @@ from ..statistics.evidence import file_digest
 
 def replica_paths(products, manifest, systems):
     """Resolve saved output paths against the project root, preserving populations."""
-    project = products.folder.parent.parent
+    project = products.folder.parent.parent.resolve()
     population = (manifest.payload or {}).get("replica_population", {})
     for relative in (manifest.payload or {}).get("replicate_paths", []):
-        path = (project / relative).resolve()
+        source = Path(relative)
+        # Manifests are saved-data inputs. Do not allow a compromised relative
+        # path or symlink to read files outside the project generation.
+        if source.is_absolute() or ".." in source.parts:
+            raise ValueError(f"Unsafe saved replica path: {relative}")
+        path = (project / source).resolve()
+        if not path.is_relative_to(project):
+            raise ValueError(f"Saved replica path escapes project: {relative}")
         matches = [system for system in population if path.name in population.get(system, [])
-                   and system in Path(relative).parts]
+                   and system in source.parts]
         if len(matches) != 1:
             raise ValueError(f"Ambiguous saved replica output identity: {relative}")
         if matches[0] in systems:

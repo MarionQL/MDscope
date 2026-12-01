@@ -42,6 +42,10 @@ def legacy_dispositions(cfg, identifiers):
             status, reason = "publication_pending", (
                 "Full statistical rows must migrate into canonical #323 family tables; "
                 "no existing table renderer is a permanent replacement.")
+        elif variant == "timeseries" and owner in {"rmsd", "radius_of_gyration"}:
+            targets = [f"{owner}.temporal"]
+            status, reason = "consolidated", (
+                "Exact saved per-replica temporal traces are preserved; no statistical inference is rerun.")
         elif variant in {"timeseries", "autocorrelation", "distance_heatmap", "lifetime_distribution",
                          "distribution"}:
             targets = []
