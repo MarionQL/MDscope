@@ -802,7 +802,7 @@ using the saved numerical profiles.
 
 ### Saved-data prototype review
 
-Non-synthetic reviews require a completed statistics manifest and a current evidence receipt (or an explicitly disabled evidence generation). Synthetic fixtures alone may omit receipts. The canonical evidence validator checks all declared sources and products without loading unrelated tables.
+Non-synthetic reviews require a completed statistics manifest and a current evidence receipt (or an explicitly disabled evidence generation). Synthetic fixtures alone may omit receipts. The canonical evidence validator checks all declared sources and products without loading unrelated tables. Mixed CI definitions are identified with numbered panel codes and an explicit level/method key; unavailable methods are labeled as such. Condition and replica enrichment views share an absolute scale when requested together.
 
 The #321 review script accepts a configuration, one saved statistics directory,
 an output destination outside that directory, and two configured system keys.

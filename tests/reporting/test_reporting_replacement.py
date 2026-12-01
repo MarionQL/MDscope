@@ -153,6 +153,13 @@ def test_publication_exports_and_annotations(saved, tmp_path):
     cfg = {"systems": dict.fromkeys(SYSTEMS, {})}
     before = output_receipt(saved)
     out = publish_review(cfg, saved, tmp_path / "plain", SYSTEMS, synthetic=True)
+    # The figure-review workflow retains this actual entry-point output as an artifact.
+    import os
+    import shutil
+
+    review_artifact = os.environ.get("MDSCOPE_REVIEW_ARTIFACT")
+    if review_artifact:
+        shutil.copytree(out, review_artifact, dirs_exist_ok=True)
     expected_sizes = {"bilayer_normal_01.png": (2000, 850), "dssp_chain_01_01.png": (2200, 1360),
                       "lipid_enrichment_atlas_01.png": (2500, 1740)}
     for name, size in expected_sizes.items():
@@ -280,3 +287,21 @@ def test_species_statistics_have_distinct_labels(saved):
     forest = data.bilayer(data.SavedProducts(saved, synthetic=True), SYSTEMS)
     labels = forest.loc[forest.panel.eq("Lipid-specific"), "label"]
     assert len(labels) == 2 and labels.is_unique
+
+
+
+def test_mixed_interval_definitions_are_explicit(saved):
+    forest = data.bilayer(data.SavedProducts(saved, synthetic=True), SYSTEMS)
+    first = forest.index[forest.low.notna()][0]
+    forest.loc[first, "ci_method"] = "method A"
+    second = forest.index[forest.evidence_status.eq("no_ci")][0]
+    forest.loc[second, ["low", "high", "ci_level", "ci_method", "evidence_status"]] = [
+        -.2, .2, .9, "method B", "includes_zero"]
+    _, fig = next(draw.forest_pages(forest, SYSTEMS))
+    try:
+        assert len(draw._ci_definitions(forest)) == 2
+        assert any("method A" in text.get_text() and "method B" in text.get_text()
+                   for text in fig.texts)
+        assert all("[" in tick.get_text() for tick in fig.axes[0].get_yticklabels())
+    finally:
+        plt.close(fig)

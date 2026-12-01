@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import matplotlib.pyplot as plt
+import numpy as np
 
 from ..config import system_label
 from ..contracts.sequence_annotations import sequence_annotations
@@ -87,8 +88,6 @@ def publish_review(cfg, statistics, destination, systems, *, synthetic=False, re
                         # Agg versions differ in truncating a floating-point canvas extent.
                         # Round to the intended raster size, then nudge the inch conversion
                         # upward by one ULP so truncation cannot drop a pixel.
-                        import numpy as np
-
                         original_size = fig.get_size_inches().copy()
                         pixels = np.rint(original_size * 200)
                         try:

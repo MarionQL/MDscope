@@ -24,12 +24,37 @@ def _bound(table, columns, minimum):
     return max(minimum, np.max(abs(values[np.isfinite(values)]), initial=0) * 1.08)
 
 
-def _ci_label(table):
+def _ci_definitions(table):
+    """Retain saved CI level and method, including unspecified method."""
     present = table.loc[table.evidence_status.isin(["positive", "negative", "includes_zero"])]
-    levels = sorted(present.ci_level.unique())
-    methods = (sorted(present.ci_method.dropna().unique()) if "ci_method" in present else [])
-    return "Pointwise CI" + (" · " + "/".join(f"{level:.3g}%" for level in np.array(levels) * 100)
-                             if levels else "") + (" · " + "/".join(methods) if methods else "")
+    methods = present["ci_method"].fillna("method not saved") if "ci_method" in present else ["method not saved"] * len(present)
+    return sorted(set(zip(present.ci_level, methods)))
+
+
+def _ci_label(table):
+    definitions = _ci_definitions(table)
+    if len(definitions) > 1:
+        return "Pointwise CIs · definition codes in panels"
+    if not definitions:
+        return "Pointwise CI unavailable"
+    level, method = definitions[0]
+    return f"{level * 100:g}% pointwise CI · {method}"
+
+
+def _ci_codes(table):
+    return {definition: str(i + 1) for i, definition in enumerate(_ci_definitions(table))}
+
+
+def _ci_code(row, codes):
+    method = getattr(row, "ci_method", None)
+    if not isinstance(method, str):
+        method = "method not saved"
+    return codes.get((row.ci_level, method), "")
+
+
+def _ci_key(codes):
+    return "CI definitions: " + "; ".join(
+        f"{code} = {level * 100:g}% · {method}" for (level, method), code in codes.items())
 
 
 def _marker(label, color="black", marker="o", open_marker=False):
@@ -55,6 +80,7 @@ def forest_pages(table, labels, colors=(TEAL, RUST)):
         raise ValueError("No saved bilayer-normal angle comparison for selected conditions")
     panels = [table.loc[table.panel.eq(panel)] for panel in ("Overall", "Lipid-specific")]
     bound = _bound(table, ["effect", "low", "high"], 3.3)
+    codes = _ci_codes(table)
     for page, offset in enumerate(range(0, max(map(len, panels)), 8), 1):
         fig, axes = plt.subplots(1, 2, figsize=(10, 4.25), gridspec_kw={"width_ratios": [1, 1.15]})
         for ax, rows, panel, letter in zip(axes, panels, ("overall", "lipid-specific"), "AB"):
@@ -75,8 +101,8 @@ def forest_pages(table, labels, colors=(TEAL, RUST)):
                                edgecolors="black", s=100, zorder=4)
             ax.axvline(0, ls="--", lw=.8, color=GREY)
             row_labels = rows.label
-            if table.loc[table.low.notna(), "ci_level"].nunique() > 1:
-                row_labels = [f"{row.label} [{row.ci_level * 100:g}%]" if np.isfinite(row.low) else row.label
+            if len(codes) > 1:
+                row_labels = [f"{row.label} [{_ci_code(row, codes)}]" if np.isfinite(row.low) else row.label
                               for row in rows.itertuples()]
             ax.set_yticks(range(len(rows)), row_labels)
             ax.set(ylim=(max(len(rows), 1) - .5, -.5), xlim=(-bound, bound), xlabel="Angle contrast (°)")
@@ -90,7 +116,9 @@ def forest_pages(table, labels, colors=(TEAL, RUST)):
                    Line2D([], [], ls="none", label="Blank row: estimate unavailable"),
                    Line2D([], [], ls="none", label=_ci_label(table)), *_adjusted_legend(table)]
         fig.legend(handles=handles, ncol=3, loc="lower center", bbox_to_anchor=(.5, .022), frameon=False)
-        fig.subplots_adjust(left=.19, right=.97, top=.73, bottom=.32, wspace=.64)
+        if len(codes) > 1:
+            fig.text(.5, .20, _ci_key(codes), ha="center", fontsize=10, wrap=True)
+        fig.subplots_adjust(left=.19, right=.97, top=.73, bottom=.36 if len(codes) > 1 else .32, wspace=.64)
         yield f"bilayer_normal_{page:02d}", fig
 
 
@@ -105,6 +133,7 @@ def _annotation(ax, item):
 
 def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annotations, replicas=None):
     bound = _bound(comparisons, ["effect", "low", "high"], .3)
+    codes = _ci_codes(comparisons)
     for chain_index, (chain, sequence) in enumerate(axis.groupby("chain", sort=True), 1):
         max_position = sequence.sequence_position.max()
         # Bound the density of residue positions while retaining identical y axes.
@@ -141,7 +170,16 @@ def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annot
                     left.plot(grid, curve.display_mean.reindex(grid), color=color, lw=2.2)
                 left.set(ylim=(-.03, 1.03), ylabel="Occupancy")
                 right.axhline(0, color=GREY, lw=.8, ls="--")
-                right.fill_between(grid, q.low, q.high, color=GREY, alpha=.27)
+                if len(codes) <= 1:
+                    right.fill_between(grid, q.low, q.high, color=GREY, alpha=.27)
+                else:
+                    # Identify individual bounds rather than interpolating a band
+                    # across incompatible uncertainty definitions.
+                    for row in q.loc[q.low.notna()].itertuples():
+                        code = _ci_code(row, codes)
+                        right.vlines(row.Index, row.low, row.high, color=GREY, lw=.8)
+                        right.annotate(code, (row.Index, row.high), fontsize=8,
+                                       xytext=(0, 2), textcoords="offset points", ha="center")
                 right.plot(grid, q.effect, color="#657982", lw=.8)
                 for status, color, mark in [("negative", colors[0], "v"), ("positive", colors[1], "^"),
                                             ("no_ci", "white", "o")]:
@@ -170,12 +208,14 @@ def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annot
             if replicas is not None:
                 handles.append(Line2D([], [], color="black", alpha=.28, lw=.8, label="Replica profiles"))
             fig.legend(handles=handles, ncol=3, loc="upper center", bbox_to_anchor=(.5, .875), frameon=False)
+            if len(codes) > 1:
+                fig.text(.5, .015, _ci_key(codes), ha="center", fontsize=10, wrap=True)
             fig.subplots_adjust(top=.71 - .033 * ((len(handles) - 1) // 3 - 1),
                                 bottom=.10, left=.09, right=.98, hspace=.60, wspace=.28)
             yield chain_index, page, fig
 
 
-def _matrix(ax, rows, species_rows, species_cols, field, cmap, norm, order, show_labels):
+def _matrix(ax, rows, species_rows, species_cols, field, cmap, norm, order, show_labels, codes=None):
     indexed = rows.set_index(["species_a", "species_b"])
     values = indexed[field].unstack().reindex(index=species_rows, columns=species_cols).to_numpy(float)
     ax.imshow(np.ma.masked_invalid(values), cmap=cmap, norm=norm)
@@ -192,6 +232,11 @@ def _matrix(ax, rows, species_rows, species_cols, field, cmap, norm, order, show
                 ax.scatter(j, i, c="black", s=24, edgecolors="white", lw=.4)
             elif status == "no_ci":
                 ax.scatter(j, i, facecolors="none", edgecolors="black", s=29, lw=.9)
+            if codes and len(codes) > 1 and status in ("positive", "negative", "includes_zero"):
+                method = indexed.at[(a, b), "ci_method"] if "ci_method" in indexed else None
+                method = method if isinstance(method, str) else "method not saved"
+                code = codes[(indexed.at[(a, b), "ci_level"], method)]
+                ax.text(j + .28, i - .28, code, ha="center", va="center", fontsize=8)
             if indexed.at[(a, b), "adjusted"]:
                 ax.scatter(j, i, marker="D", facecolors="none", edgecolors="black", s=47, lw=.9)
     ax.set_xticks(range(len(species_cols)), species_cols, rotation=45, ha="right")
@@ -220,6 +265,7 @@ def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, a
     absolute = absolute_norm if absolute_norm is not None else enrichment_norm(means)
     bound = _bound(comparisons, ["effect"], .01) / 1.08
     norms = [absolute, absolute, Normalize(-bound, bound)]
+    codes = _ci_codes(comparisons)
     page = 0
     for offset in range(0, len(leaflets), 2):
         for rows, cols in tiles:
@@ -239,7 +285,7 @@ def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, a
                         data = comparisons.loc[comparisons.leaflet.eq(leaf)]
                         field = "effect"
                     _matrix(ax, data, rows, cols, field, cmaps[j], norms[j],
-                            order, j == 0)
+                            order, j == 0, codes=codes if j == 2 else None)
                     if i == 0:
                         title = f"Condition means ·\n{labels[j]}" if j < 2 else "Condition contrast"
                         ax.set_title(title, fontweight="bold", pad=10)
@@ -259,6 +305,8 @@ def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, a
                        _marker(_ci_label(comparisons) + " excludes 0"),
                        _marker("CI unavailable", open_marker=True), *_adjusted_legend(comparisons)]
             fig.legend(handles=handles, ncol=3, loc="lower center", bbox_to_anchor=(.5, .028), frameon=False)
+            if len(codes) > 1:
+                fig.text(.5, .075, _ci_key(codes), ha="center", fontsize=10, wrap=True)
             yield f"lipid_enrichment_atlas_{page:02d}", fig
 
 
