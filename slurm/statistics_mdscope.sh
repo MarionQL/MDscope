@@ -8,7 +8,7 @@
 #SBATCH -A bevanlab
 #SBATCH --output=slurm-out/mdscope/%x-%j.out
 #SBATCH --error=slurm-out/mdscope/%x-%j.err
-# ARC defaults; override on the sbatch command line (docs/workflows.md#slurm-jobs).
+# ARC defaults; override on the sbatch command line (docs/USAGE.md#slurm-jobs).
 
 set -euo pipefail
 ROOT="${SLURM_SUBMIT_DIR:-$(pwd)}"

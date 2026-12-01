@@ -45,7 +45,7 @@ from .registry import (
 )
 
 # Interpretation of coordinates, not a claim about PBC or bulk density.
-# See docs/developer/scientific-contracts.md for the actual estimator contracts.
+# See docs/MEASUREMENTS.md for the actual estimator contracts.
 FITTED_ANALYSES = frozenset({"rmsd", "rmsf"})
 SAVED_DATA_ANALYSES = frozenset({"shared_states", "coupling_screen"})
 CONTROL_ANALYSES = frozenset({"alignment", "lifetimes"})
