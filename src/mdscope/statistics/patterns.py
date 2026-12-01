@@ -15,7 +15,7 @@ _COLUMNS = ['pattern_id', 'pattern', 'system_1', 'system_2', 'identity',
             'exploratory', 'inference_status']
 
 
-def detect_patterns(frame, settings):
+def detect_patterns(frame, settings, residue_axis=None):
     """Return findings-linked patterns; no region/derived confidence intervals.
 
     Metric families, rather than counts of correlated metrics or estimators,
@@ -38,25 +38,48 @@ def detect_patterns(frame, settings):
 
     contrasts = frame.loc[frame.record_type.eq('contrast')].copy()
     supported = contrasts.loc[contrasts.pointwise_result.eq('excludes_reference')].copy()
+    axes = {}
+    mapped_systems = set()
+    if residue_axis is not None:
+        mapped_systems = set(residue_axis.system)
+        axes = {(r.system, r.residue): int(r.topology_residue_index)
+                for r in residue_axis.itertuples(index=False) if r.chain != "?"}
     residues = []
     for item in supported.to_dict('records'):
         identity = json.loads(item['observable'])
         found = _RESIDUE.fullmatch(str(identity.get('position_label', '')))
         if found and found['chain'] != '?' and RESIDUE_RESPONSE_PROFILE.match(item['metric']):
             residues.append({**item, 'chain': found['chain'], 'resid': int(found['resid']),
-                             'direction': int(np.sign(item['estimate']))})
+                             'direction': int(np.sign(item['estimate'])),
+                             'topology_1': axes.get((item['system_1'], identity['position_label'])),
+                             'topology_2': axes.get((item['system_2'], identity['position_label']))})
     residue = pd.DataFrame(residues)
     if not residue.empty:
         for key, group in residue.groupby(['system_1', 'system_2', 'chain', 'metric', 'estimator', 'direction'], sort=True):
-            group = group.sort_values('resid')
-            blocks = group.resid.diff().ne(1).cumsum()
-            for _, run in group.groupby(blocks):
-                if run.resid.nunique() >= settings['min_region_length']:
-                    emit('contiguous_residue_response', run, dict(chain=key[2], metric=key[3],
-                         direction=int(key[-1]), start=int(run.resid.min()), end=int(run.resid.max())))
-        for key, group in residue.groupby(['system_1', 'system_2', 'chain', 'resid'], sort=True):
+            mapped = group.dropna(subset=['topology_1', 'topology_2']).sort_values('topology_1')
+            if not mapped.empty:
+                # Both systems must preserve adjacency. Display numbering can
+                # skip or restart without defining a sequence boundary.
+                blocks = (mapped.topology_1.diff().ne(1) | mapped.topology_2.diff().ne(1)).cumsum()
+                for _, run in mapped.groupby(blocks):
+                    if run.topology_1.nunique() >= settings['min_region_length']:
+                        emit('contiguous_residue_response', run, dict(
+                            chain=key[2], metric=key[3], direction=int(key[-1]),
+                            topology_indices_1=run.topology_1.astype(int).tolist(),
+                            topology_indices_2=run.topology_2.astype(int).tolist()))
+            elif not {key[0], key[1]} <= mapped_systems:
+                # Historical evidence generation may have no saved topology axis.
+                group = group.sort_values('resid')
+                blocks = group.resid.diff().ne(1).cumsum()
+                for _, run in group.groupby(blocks):
+                    if run.resid.nunique() >= settings['min_region_length']:
+                        emit('contiguous_residue_response', run, dict(chain=key[2], metric=key[3],
+                             direction=int(key[-1]), start=int(run.resid.min()), end=int(run.resid.max())))
+        residue['label'] = residue.observable.map(lambda v: json.loads(v)['position_label'])
+        for key, group in residue.groupby(['system_1', 'system_2', 'chain', 'resid', 'label'], sort=True):
             if group.scientific_family.nunique() >= settings['min_families']:
-                emit('multimetric_residue_hotspot', group, {'chain': key[2], 'resid': int(key[3])})
+                emit('multimetric_residue_hotspot', group,
+                     {'chain': key[2], 'resid': int(key[3]), 'position_label': key[4]})
 
     # Redistribution requires all three complementary states in the SAME contrast.
     dssp = contrasts.loc[contrasts.metric.isin(['dssp_helix_occupancy', 'dssp_sheet_occupancy', 'dssp_coil_occupancy'])].copy()
