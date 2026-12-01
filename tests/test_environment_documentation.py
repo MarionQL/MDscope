@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DOC = ROOT / "docs" / "workflows.md"
+DOC = ROOT / "docs" / "USAGE.md"
 
 # Only inspect variable *uses*, not comments, YAML examples, or synthetic atom names.
 PYTHON_ENV = re.compile(r"""(?:os\.environ\.(?:get|__getitem__)|os\.getenv)\(\s*["'](MDSCOPE_[A-Z0-9_]+)["']""")

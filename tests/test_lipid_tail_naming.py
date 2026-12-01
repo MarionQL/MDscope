@@ -547,7 +547,7 @@ def test_disabled_membrane_order_accepts_preset_and_keeps_production_yaml_unchan
 
 
 def test_documented_user_defined_example_is_the_tested_mapping():
-    text = Path("docs/configuration.md").read_text(encoding="utf-8")
+    text = Path("docs/USAGE.md").read_text(encoding="utf-8")
     section = text[text.index("## Lipid-tail naming for -S_CH"):]
     block = section[section.index("```yaml") + 7:section.index("```", section.index("```yaml") + 7)]
     order = yaml.safe_load(block)["analyses"]["membrane_order"]

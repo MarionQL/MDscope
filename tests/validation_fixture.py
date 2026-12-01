@@ -1,6 +1,6 @@
 """Generate synthetic MDscope projects: the validation oracle and the quickstart.
 
-The molecular geometry is specified in docs/developer/sdc4-fixtures.md.
+The molecular geometry is specified in docs/VALIDATION.md.
 No production trajectories or force-field resources are required. Outputs are
 software fixtures, not molecular dynamics evidence.
 """

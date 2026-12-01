@@ -152,7 +152,7 @@ def test_architecture_doc_package_diagram_is_current():
     diagram = namespace["package_dependency_mermaid"](graph, namespace["layering_exceptions"]())
     assert "    contracts -->" not in diagram  # contracts imports nothing from mdscope
     assert not namespace["update_docs"](graph, check=True), (
-        "Package diagram in docs/developer/architecture.md is stale; "
+        "Package diagram in docs/ARCHITECTURE.md is stale; "
         "run: python scripts/architecture_map.py --write-docs")
 
 
