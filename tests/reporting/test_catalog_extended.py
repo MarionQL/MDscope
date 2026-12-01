@@ -40,6 +40,10 @@ def extended(tmp_path):
             for s in systems for r in population[s]])
         write(f"{family}/{comparison_file}.parquet", [
             dict(identity, system_1=systems[0], system_2=systems[1], **{D: .1, LOW: -.1, HIGH: .2, "ci_level": .95})])
+    atomic_parquet(root.parent / "diffusion/replicate_coefficients.parquet", pd.DataFrame([
+        dict(system=s, replicate=r, metric="lipid_xy", diffusion_nm2_ns=.15 + .1 * i)
+        for i, s in enumerate(systems) for r in population[s]
+    ]))
     for name, keys in (
         ("pairs", {"residue_1": "X:ALA1", "residue_2": "X:SER7", "scope": "intrachain"}),
         ("pair_chemistry", {"residue_1": "X:ALA1", "residue_2": "X:SER7", "scope": "intrachain", "chemistry": "backbone_backbone"}),
@@ -140,7 +144,8 @@ def extended(tmp_path):
 
 def test_extended_saved_catalog_renders_and_reverses(extended, tmp_path):
     root, cfg, systems = extended
-    ids = ("solvation.rdf_profiles", "membrane.diffusion", "coupling_screen.associations",
+    ids = ("solvation.rdf_profiles", "membrane.diffusion",
+           "membrane.single_origin_diffusion", "coupling_screen.associations",
            "hydrogen_bonds.connectivity", "hydrogen_bonds.participation",
            "molecular_distributions.spatial_atlas", "solvation.residence_survival",
            "integrative.residue_response", "quality_control.replica_sampling",
@@ -151,6 +156,10 @@ def test_extended_saved_catalog_renders_and_reverses(extended, tmp_path):
     for identifier in ids:
         folder = out / identifier.split(".")[0] / identifier
         assert list(folder.glob("*.png")) and list(folder.glob("*.csv"))
+    single = pd.read_csv(out / "membrane/membrane.single_origin_diffusion/single_origin_values.csv")
+    assert set(single.metric) == {"lipid_xy"}
+    assert single.diffusion_nm2_ns.notna().all()
+    assert set(single.system) == set(systems)
     diffusion = pd.read_csv(out / "membrane/membrane.diffusion/contrast_values.csv").iloc[0]
     assert (diffusion.effect, diffusion.low, diffusion.high) == (-.1, -.2, .1)
     tables = prepare_hbonds(SavedProducts(root, synthetic=True), systems[::-1], "participation")
@@ -373,3 +382,18 @@ def test_density_snapshot_uses_configured_condition_palette(extended):
         np.testing.assert_allclose(colors, to_rgba(palette[1], alpha=.5))
     finally:
         plt.close(fig)
+
+
+def test_single_origin_diffusion_is_not_common_lag_inference(extended, tmp_path):
+    root, cfg, systems = extended
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    record, = legacy_dispositions(cfg, ["diffusion:diffusion_coefficients"])
+    assert record["disposition"] == "consolidated"
+    assert record["replacement_candidates"] == ["membrane.single_origin_diffusion"]
+    out = publish_catalog(cfg, root, tmp_path / "origin", systems,
+                          ["membrane.single_origin_diffusion"], synthetic=True)
+    folder = out / "membrane/membrane.single_origin_diffusion"
+    receipt = json.loads((folder / "dependencies.json").read_text())
+    assert "../diffusion/replicate_coefficients.parquet" in receipt["dependencies"]["inputs"]
+    assert "contrast_values.csv" not in {path.name for path in folder.iterdir()}

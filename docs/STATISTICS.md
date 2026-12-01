@@ -499,3 +499,6 @@ Optional `rmsd.temporal` and `radius_of_gyration.temporal` catalog compositions 
 
 
 The same saved-data temporal review also supports `membrane.temporal`, `bilayer_normal.temporal`, `dssp.temporal`, and `lipid_contacts.temporal`, reading only producer-owned numeric columns from existing summary or named extension time-series files. These optional views replace the old per-metric time-series pages without inventing time-based confidence intervals.
+
+
+`membrane.single_origin_diffusion` retains the independently saved single-origin diffusion coefficients as **descriptive replica estimates** (no invented condition CI). It is distinct from the common-lag/multi-origin slope contrasts in `membrane.diffusion`; the two estimates must not be pooled or labeled as equivalent.

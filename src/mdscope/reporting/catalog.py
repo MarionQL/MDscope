@@ -17,6 +17,7 @@ from .spatial_review import publish_spatial_review
 from .survival_review import publish_survival_review
 from .hbond_review import publish_hbond_review
 from .independent_review import publish_independent_review
+from .single_origin_review import publish_single_origin_review
 from .integrative_review import publish_qc_review, publish_response_review
 from .state_review import publish_state_review
 from .potassium_review import publish_potassium_review
@@ -28,6 +29,7 @@ from .prototype_data import saved_read_session, verify_catalog_sources
 # until cutover; the replacement dispatcher and its clients use this catalog.
 COMPOSITIONS = {
     "density_1d.snapshot": publish_snapshot_review,
+    "membrane.single_origin_diffusion": publish_single_origin_review,
     **{name: partial(publish_temporal_review, figure_id=name)
        for name in ("rmsd.temporal", "radius_of_gyration.temporal",
                     "membrane.temporal", "bilayer_normal.temporal",
