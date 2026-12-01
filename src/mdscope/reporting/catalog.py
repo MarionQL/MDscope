@@ -24,6 +24,7 @@ from .potassium_review import publish_potassium_review
 from .contact_review import publish_contact_review
 from .snapshot_review import publish_snapshot_review
 from .autocorrelation_review import publish_autocorrelation_review
+from .distance_matrix_review import publish_distance_matrix_review
 from .prototype_data import saved_read_session, verify_catalog_sources
 
 # The owner is part of the stable ID. Keep the legacy production registry live
@@ -31,6 +32,7 @@ from .prototype_data import saved_read_session, verify_catalog_sources
 COMPOSITIONS = {
     "density_1d.snapshot": publish_snapshot_review,
     "quality_control.autocorrelation": publish_autocorrelation_review,
+    "residue_membrane_distance.temporal_matrix": publish_distance_matrix_review,
     "membrane.single_origin_diffusion": publish_single_origin_review,
     **{name: partial(publish_temporal_review, figure_id=name)
        for name in ("rmsd.temporal", "radius_of_gyration.temporal",

@@ -514,3 +514,6 @@ Registered sequence-profile compositions combine saved condition means, signed c
 
 
 When canonical density replica profiles are available, `density_1d.profiles` also includes descriptive per-replica physical-bin distributions and a full raw replica CSV export. It does not bootstrap over spatial bins or conflate bins with independent replicas; missing replica products remain explicit.
+
+
+`residue_membrane_distance.temporal_matrix` renders the original saved `distance_matrix_A.npy` by run and replica, with exact `time_ps.npy` and topology-indexed `residues.parquet` axes, shared condition-compatible distance scales and bounded frame/residue page slices. It exports all axis/source identities and SHA receipts without duplicating multi-million-row matrices in CSV; the authoritative numerical data remain the original NPY files. It never reads trajectories or infers uncertainty.

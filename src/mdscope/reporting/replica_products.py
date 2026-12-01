@@ -65,3 +65,21 @@ def read_json_product(products, path):
         raise ValueError(f"Saved metadata changed: {path}")
     products.digests[name] = before
     return value
+
+
+def load_saved_array(products, path):
+    """Read an immutable NPY through a memory map; track its content identity.
+
+    Figure painters should slice frames/sites rather than materialize the
+    complete matrix. The publication transaction independently re-hashes it.
+    """
+    source = Path(path)
+    name = os.path.relpath(source, products.folder)
+    before = file_digest(source)
+    value = np.load(source, mmap_mode="r", allow_pickle=False)
+    if file_digest(source) != before:
+        raise ValueError(f"Saved array changed during read: {source}")
+    if name in products.digests and products.digests[name] != before:
+        raise ValueError(f"Saved array changed between views: {source}")
+    products.digests[name] = before
+    return value

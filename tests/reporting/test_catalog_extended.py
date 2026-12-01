@@ -468,3 +468,54 @@ def test_density_distribution_legacy_has_saved_replica_composition():
         "profiles:density_1d__membrane_relative__water:distribution"])
     assert records[0]["disposition"] == "consolidated"
     assert records[0]["replacement_candidates"] == ["density_1d.profiles"]
+
+
+def test_distance_temporal_matrix_preserves_irregular_time_and_residue_identity(extended, tmp_path):
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    root, cfg, systems = extended
+    cfg["analyses"]["residue_membrane_distance"] = {"enabled": True}
+    for system in systems:
+        for rep in ("r1", "r2"):
+            folder = root.parents[1] / system / rep / "profiles/residue_membrane_distance/default"
+            folder.mkdir(parents=True, exist_ok=True)
+            np.save(folder / "distance_matrix_A.npy", np.array([
+                [2., 3., np.nan], [1., 4., 6.], [0., 7., 8.]], dtype=np.float32))
+            np.save(folder / "time_ps.npy", np.array([0., 110., 600.]))
+            atomic_parquet(folder / "residues.parquet", pd.DataFrame({
+                "residue_order": [0, 1, 2],
+                "topology_residue_index": [101, 108, 115],
+                "residue": ["A:ALA9", "A:GLY20", "B:SER2"],
+            }))
+    identifier = "residue_membrane_distance.temporal_matrix"
+    out = publish_catalog(cfg, root, tmp_path / "distance", systems[::-1],
+                          [identifier], synthetic=True)
+    folder = out / "residue_membrane_distance" / identifier
+    assert list(folder.glob("*.png"))
+    sources = pd.read_csv(folder / "matrix_sources.csv")
+    assert set(sources.system) == set(systems)
+    assert set(sources.n_residues) == {3}
+    assert set(sources.n_frames) == {3}
+    source_labels = pd.read_csv(folder / "residue_axis.csv")
+    assert set(source_labels.residue) == {"A:ALA9", "A:GLY20", "B:SER2"}
+    assert set(source_labels.topology_residue_index) == {101, 108, 115}
+    record, = legacy_dispositions(cfg, [
+        "profiles:residue_membrane_distance__default:film:distance_heatmap"])
+    assert record["replacement_candidates"] == [identifier]
+
+
+def test_distance_temporal_matrix_rejects_invalid_saved_axis(extended, tmp_path):
+    root, cfg, systems = extended
+    cfg["analyses"]["residue_membrane_distance"] = {"enabled": True}
+    folder = root.parents[1] / systems[0] / "r1/profiles/residue_membrane_distance/default"
+    folder.mkdir(parents=True, exist_ok=True)
+    np.save(folder / "distance_matrix_A.npy", np.ones((3, 2), dtype=np.float32))
+    np.save(folder / "time_ps.npy", np.array([0., 100., 100.]))
+    atomic_parquet(folder / "residues.parquet", pd.DataFrame({
+        "residue_order": [0, 1], "topology_residue_index": [1, 2],
+        "residue": ["A:GLY1", "A:GLY2"],
+    }))
+    with pytest.raises(ValueError, match="Invalid saved distance time axis"):
+        publish_catalog(cfg, root, tmp_path / "invalid", systems,
+                        ["residue_membrane_distance.temporal_matrix"], synthetic=True)
+    assert not (tmp_path / "invalid").exists()
