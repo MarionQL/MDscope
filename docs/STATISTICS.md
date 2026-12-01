@@ -175,7 +175,9 @@ once per replica, independently of DSSP. The actual detector supplies
 donor-hydrogen pairs and acceptors for topology-bonded, non-updating default
 protein-to-protein searches. Distance-paired donors, dynamic selections and
 custom between groups do not attest complete static roles. Verified zero-event
-frames contribute to every denominator. Absent candidates in the observed
+frames contribute to every denominator. When the saved replica summary clock
+is present, the H-bond count grid must agree exactly; otherwise the coverage
+table identifies the count-only grid. Absent candidates in the observed
 project union receive zero only with both attested roles in that replica,
 including wholly event-free replicas; never enumerate all theoretical pairs.
 Other unobserved identities remain missing. Condition means and contrasts require

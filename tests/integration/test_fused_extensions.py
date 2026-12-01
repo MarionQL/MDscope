@@ -256,3 +256,10 @@ def test_hbond_identity_attests_bonded_static_roles_without_dssp(tmp_path):
                    roles.query("role == 'donor'").hydrogen_index)) == {(0, 1), (3, 4)}
     assert set(roles.query("role == 'acceptor'").atom_index) == {2, 5}
     assert pd.read_parquet(folder / "residue_axis.parquet").topology_residue_index.tolist() == [0, 1]
+    dynamic = HydrogenBondAnalysis(
+        u, hydrogens_sel=spec["hydrogens_sel"], acceptors_sel=spec["acceptors_sel"],
+        between=["resname ALA", "resname ALA"], update_selections=True,
+    )
+    write_hbond_identity(dynamic, cfg, tmp_path)
+    assert pd.read_parquet(folder / "static_roles.parquet").empty
+    assert len(pd.read_parquet(folder / "residue_axis.parquet")) == 2

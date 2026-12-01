@@ -39,23 +39,25 @@ def hbond_profiles(events, counts, sequence):
         labels = events[role].str.rsplit(":", n=1)
         events[f"{role}_residue"] = labels.str[0]
         events[f"{role}_name"] = labels.str[1]
-    events = events.loc[events.donor_residue.isin(axis.index) &
-                        events.acceptor_residue.isin(axis.index)].copy()
+    if not (events.donor_residue.isin(axis.index) & events.acceptor_residue.isin(axis.index)).all():
+        raise ValueError("Observed H-bond outside saved protein residue axis")
     donor_chain = events.donor_residue.map(axis.chain)
     acceptor_chain = events.acceptor_residue.map(axis.chain)
     known = donor_chain.ne("?") & acceptor_chain.ne("?")
     same = donor_chain.eq(acceptor_chain)
-    expected = np.where(same, "intra_" + donor_chain, "interchain")
+    expected = np.where(same.to_numpy(dtype=bool), "intra_" + donor_chain, "interchain")
     if (known & events.interaction_class.ne(expected)).any():
         raise ValueError("H-bond class disagrees with saved residue identities")
-    events["scope"] = np.select([~known, same], ["unknown", "intrachain"], default="interchain")
+    events["scope"] = np.select([(~known).to_numpy(dtype=bool), same.to_numpy(dtype=bool)],
+                                ["unknown", "intrachain"], default="interchain")
     donor_first = events.donor_residue.le(events.acceptor_residue)
     events["residue_1"] = events.donor_residue.where(donor_first, events.acceptor_residue)
     events["residue_2"] = events.acceptor_residue.where(donor_first, events.donor_residue)
     donor_backbone = events.donor_name.eq("N")
     acceptor_backbone = events.acceptor_name.isin(["O", "OXT", "OT1", "OT2"])
     events["chemistry"] = np.select(
-        [donor_backbone & acceptor_backbone, donor_backbone | acceptor_backbone],
+        [(donor_backbone & acceptor_backbone).to_numpy(dtype=bool),
+         (donor_backbone | acceptor_backbone).to_numpy(dtype=bool)],
         ["backbone_backbone", "backbone_side_chain"], default="side_chain_side_chain")
     events["alpha_i_to_i_minus_4"] = alpha_contacts(
         events.donor_residue.map(axis.topology_residue_index),
@@ -69,7 +71,8 @@ def hbond_profiles(events, counts, sequence):
                 .reset_index().assign(n_frames=len(times)))
 
     events["category"] = np.select(
-        [~known, ~same, events.chemistry.eq("backbone_backbone")],
+        [(~known).to_numpy(dtype=bool), (~same).to_numpy(dtype=bool),
+         events.chemistry.eq("backbone_backbone").to_numpy(dtype=bool)],
         ["unknown", "interchain", "backbone"], default="side_chain_involved")
     participation = pd.concat([
         events.assign(residue=events.donor_residue),
@@ -110,14 +113,17 @@ def eligible_zeros(products, atomic_candidates, sequence, n_frames, roles):
                                acceptor_residue=eligible.acceptor.str.rsplit(":", n=1).str[0])
     # Rebuild alpha eligibility in this replica's saved topology order.
     axis = sequence.set_index("residue")
+    if not (eligible.donor_residue.isin(axis.index) & eligible.acceptor_residue.isin(axis.index)).all():
+        raise ValueError("Attested H-bond roles disagree with saved protein residue axis")
     eligible["alpha_i_to_i_minus_4"] = alpha_contacts(
         eligible.donor_residue.map(axis.topology_residue_index),
         eligible.acceptor_residue.map(axis.topology_residue_index),
         eligible.donor.str.rsplit(":", n=1).str[1],
         eligible.acceptor.str.rsplit(":", n=1).str[1], sequence)
     category = np.select(
-        [eligible.scope.eq("unknown"), eligible.scope.eq("interchain"),
-         eligible.chemistry.eq("backbone_backbone")],
+        [eligible.scope.eq("unknown").to_numpy(dtype=bool),
+         eligible.scope.eq("interchain").to_numpy(dtype=bool),
+         eligible.chemistry.eq("backbone_backbone").to_numpy(dtype=bool)],
         ["unknown", "interchain", "backbone"], default="side_chain_involved")
     allowed = {
         "atomic": eligible[atomic.columns.difference(["occupancy", "mean_bonds", "n_frames"])],

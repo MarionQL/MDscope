@@ -42,13 +42,17 @@ def dssp_contrasts(conditions, population):
     return pd.concat(tables, ignore_index=True) if tables else None
 
 
+def _saved_frame_grid(rep):
+    path = rep / FRAME_GRID
+    return pd.read_parquet(path, columns=["time_ps"]).time_ps.to_numpy(float) if path.is_file() else None
+
+
 def _write_dssp(dest, records, population, settings):
     tables = []
     for system, rep in records:
         if not (rep / DSSP).is_file():
             continue
-        grid = (pd.read_parquet(rep / FRAME_GRID, columns=["time_ps"]).time_ps.to_numpy(float)
-                if (rep / FRAME_GRID).is_file() else None)
+        grid = _saved_frame_grid(rep)
         tables.append(replica_diversity(pd.read_parquet(rep / DSSP), grid).assign(
             system=system, replicate=rep.name))
     if not tables or not any(len(table) for table in tables):
@@ -96,7 +100,8 @@ def _write_hbonds(dest, records, population, spec):
     static_protein = (spec.get("mode", "protein_protein") == "protein_protein"
                       and spec.get("between") is None and not spec.get("update_selections", False))
     for system, rep in records:
-        row = dict(system=system, replicate=rep.name, n_frames=0, status="missing_saved_inputs")
+        row = dict(system=system, replicate=rep.name, n_frames=0, status="missing_saved_inputs",
+                   grid_source="unavailable")
         coverage.append(row)
         if not all((rep / source).is_file() for source in (EVENTS, COUNTS)):
             continue
@@ -108,6 +113,10 @@ def _write_hbonds(dest, records, population, spec):
             row["status"] = "missing_protein_axis"
             continue
         counts = pd.read_parquet(rep / COUNTS)
+        grid = _saved_frame_grid(rep)
+        if grid is not None and not np.array_equal(counts.time_ps.to_numpy(float), grid):
+            raise ValueError(f"{rep}: H-bond count grid disagrees with replica summary")
+        row["grid_source"] = "replicate_summary" if grid is not None else "counts_only"
         axis = residue_axis(assignments)
         products = hbond_profiles(pd.read_parquet(rep / EVENTS), counts, axis)
         row.update(n_frames=len(counts), status="observed_events_only")
@@ -144,7 +153,7 @@ def write_figure_inputs(cfg, root, source, destination, system_repouts, previous
     statuses = {}
     for family, sources, module in [
         ("dssp", (DSSP, FRAME_GRID), "secondary_structure.py"),
-        ("hydrogen_bonds", (AXIS, ROLES, EVENTS, COUNTS), "hbond_profiles.py"),
+        ("hydrogen_bonds", (AXIS, ROLES, EVENTS, COUNTS, FRAME_GRID), "hbond_profiles.py"),
     ]:
         previous = source / "figure_inputs" / family
         target = destination / "figure_inputs" / family

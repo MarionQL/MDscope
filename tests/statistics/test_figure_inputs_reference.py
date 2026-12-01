@@ -189,8 +189,10 @@ def test_dssp_grid_detects_entirely_missing_frame(tmp_path):
 @pytest.mark.reference
 def test_hbond_roles_supply_zero_in_event_free_replica_without_dssp(tmp_path):
     first, second = tmp_path / "first", tmp_path / "second"
-    dest = tmp_path / "statistics"
-    dest.mkdir()
+    from mdscope.contracts.statistics import STATISTICS_FAMILIES
+    from mdscope.statistics.dispatch import analyze_project
+
+    dest = tmp_path / "project_summary/statistics"
     axis = residue_axis(assignments())[["topology_residue_index", "residue"]]
     roles = pd.DataFrame([
         ("donor", 1, "P:PHE400:N", 2, "P:PHE400:H"),
@@ -204,16 +206,30 @@ def test_hbond_roles_supply_zero_in_event_free_replica_without_dssp(tmp_path):
         save(rep, EVENTS, event if observed else event.iloc[:0])
         save(rep, COUNTS, pd.DataFrame({"time_ps": [0., 1.],
                                         "hydrogen_bond_total_count": [int(observed), 0]}))
-    cfg = {"analyses": {"hydrogen_bonds": {"enabled": True}}}
-    write_figure_inputs(cfg, tmp_path, dest, dest, {"A": [first, second]}, False)
+    cfg = {"analyses": {"hydrogen_bonds": {"enabled": True}},
+           "progress": {"enabled": False},
+           "statistics": {"families": dict.fromkeys(STATISTICS_FAMILIES, False)}}
+    population = {"A": [first, second]}
+    analyze_project(cfg, tmp_path, population)
     path = dest / "figure_inputs/hydrogen_bonds"
     condition = pd.read_parquet(path / "condition_pairs.parquet")
     assert condition.occupancy.tolist() == [.25]
     assert condition.n_replicates_observed.tolist() == [2]
     assert pd.read_parquet(path / "replica_coverage.parquet").status.eq("static_roles_attested").all()
+    staged = tmp_path / "staged"
+    analyze_project(cfg, tmp_path, population, output_root=staged)
+    target = staged / "project_summary/statistics/figure_inputs/hydrogen_bonds/condition_pairs.parquet"
+    original = path / "condition_pairs.parquet"
+    assert target.stat().st_mtime_ns == original.stat().st_mtime_ns
+    original.write_bytes(b"corrupt")
+    analyze_project(cfg, tmp_path, population, output_root=staged)
+    assert pd.read_parquet(target).occupancy.tolist() == [.25]
     (second / ROLES).unlink()
-    write_figure_inputs(cfg, tmp_path, dest, dest, {"A": [first, second]}, True)
-    assert pd.read_parquet(path / "condition_pairs.parquet").occupancy.isna().all()
+    analyze_project(cfg, tmp_path, population, output_root=staged)
+    assert pd.read_parquet(target).occupancy.isna().all()
+    save(second, FRAME_GRID, pd.DataFrame({"time_ps": [0., 1., 2.]}))
+    with pytest.raises(ValueError, match="count grid disagrees"):
+        analyze_project(cfg, tmp_path, population, output_root=staged)
 
 
 @pytest.mark.reference
