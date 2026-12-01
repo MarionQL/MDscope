@@ -173,6 +173,33 @@ jobs:
           MDSCOPE_REVIEW_ARTIFACT: ${{ runner.temp }}/mdscope-plot-review/replacement-321
           MPLBACKEND: Agg
         run: python -m pytest -q tests/reporting/test_reporting_replacement.py::test_publication_exports_and_annotations
+      - name: Render catalog review fixtures and retain numerical exports
+        env:
+          MPLBACKEND: Agg
+        run: |
+          python -m pytest -q --basetemp "$RUNNER_TEMP/catalog-fixtures" \
+            tests/reporting/test_density_review.py \
+            tests/reporting/test_dssp_diversity_review.py \
+            tests/reporting/test_scalar_catalog_review.py \
+            tests/reporting/test_lipid_catalog_review.py
+          python - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          out = temp / "mdscope-plot-review/replacement-322"
+          for test, artifact, name in (
+              ("test_catalog_resolves_exact_*", "catalog", "density"),
+              ("test_dssp_review_preserves_un*", "review", "dssp"),
+              ("test_render_all_lipid_metric*", "review", "lipid"),
+              ("test_scalar_catalog_renders_*", "scalar-review", "scalar"),
+          ):
+              source, = (temp / "catalog-fixtures").glob(f"{test}/{artifact}")
+              if not any(source.rglob("*.png")) or not any(source.rglob("*.csv")):
+                  raise RuntimeError(f"Incomplete catalog review: {source}")
+              shutil.copytree(source, out / name)
+          PY
       - name: Upload HTML and figure comparisons
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

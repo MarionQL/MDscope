@@ -4,6 +4,7 @@ from urllib.parse import quote
 
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 import numpy as np
 
 from ..contracts.sequence_annotations import sequence_annotations
@@ -56,6 +57,7 @@ def diversity_pages(conditions, comparisons, regions, systems, labels, colors, a
             fig, axes = plt.subplots(4, 2, figsize=(11, 8.6), layout="constrained", sharex=True)
             fig.get_layout_engine().set(rect=(0, .09, 1, .91))
             annotation_keys = {}
+            region_descriptions = set()
             for metric, (left, right) in zip(METRICS, axes):
                 for system, color in zip(systems, colors):
                     curve = chain_values.loc[chain_values.system.eq(system)].set_index("sequence_position")
@@ -67,8 +69,10 @@ def diversity_pages(conditions, comparisons, regions, systems, labels, colors, a
                         y = 1.12 if system == systems[0] else 1.05
                         x = (max(start, row.display_start), min(end, row.display_end))
                         left.hlines(y, *x, color=color, lw=2)
-                        if isinstance(row.state, str):
-                            left.text(sum(x) / 2, y, row.state, ha="center", va="bottom", fontsize=8)
+                        state = {"H": "Helix", "E": "Sheet", "C": "Coil"}.get(row.state, "entropy")
+                        description = f"{state} ≥ {row.threshold:g}"
+                        region_descriptions.add(description)
+                        left.text(sum(x) / 2, y, description, ha="center", va="bottom", fontsize=8)
                 right.plot(grid, by_chain["display_" + metric].reindex(grid), color="black", lw=1.15)
                 right.axhline(0, ls="--", color=draw.GREY, lw=.8)
                 left.set_ylim(-.03, 1.22)
@@ -88,6 +92,8 @@ def diversity_pages(conditions, comparisons, regions, systems, labels, colors, a
                          f"Condition means | Descriptive contrast · {draw._direction(labels)}",
                          fontweight="bold")
             handles = [Line2D([], [], color=c, label=l) for c, l in zip(colors, labels)]
+            if region_descriptions:
+                handles.append(Patch(facecolor="none", edgecolor="none", label="Lines above profiles: descriptive regions"))
             handles.extend(annotation_keys.values())
             fig.legend(handles=handles, frameon=False, loc="lower center", bbox_to_anchor=(.5, .028), ncol=min(len(handles), 4))
             yield f"dssp.diversity_regions__{quote(chain, safe='')}__page-{page}", fig

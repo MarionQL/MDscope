@@ -216,7 +216,9 @@ The isolated #321 review lets `reporting.prototype_data` prepare exact saved ide
 The density, DSSP diversity, and lipid atlas review modes share the same
 saved-input reader and page transaction. Density identities come from
 `configured_profile_variables`; the lipid metrics come from the existing
-statistics producer. These modes remain outside production figure selection.
+statistics producer. The replacement catalog in `reporting.catalog` binds exact composition IDs to
+these renderers. Its review entry point remains outside legacy production figure
+selection until cutover.
 
 ### Change map
 

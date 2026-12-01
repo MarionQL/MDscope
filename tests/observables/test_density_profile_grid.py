@@ -54,6 +54,21 @@ def test_density_profiles_use_shared_physical_bins(tmp_path):
     np.testing.assert_allclose(first.groupby("replicate").value.sum(), [14.0, 14.0])
 
 
+    # Compare the review adapter to an independent physical-bin oracle, using
+    # the producer's real parquet tables and reversed subtraction order.
+    from mdscope.config.defaults import DEFAULTS, merge
+    from mdscope.reporting.density_review import prepare_density
+    from mdscope.reporting.prototype_data import SavedProducts
+
+    review_cfg = merge(DEFAULTS, cfg)
+    review_cfg["analyses"]["density_1d"]["selections"] = {"water": "resname WAT"}
+    means, reversed_rows, grid = prepare_density(
+        review_cfg, SavedProducts(out.parent, synthetic=True), ("second", "first"))
+    np.testing.assert_allclose(grid.position, [-1.5, -.5, .5, 1.5])
+    np.testing.assert_allclose(means.loc[means.system.eq("first"), "mean"], [2., 3., 4., 5.])
+    np.testing.assert_allclose(reversed_rows[["effect", "low", "high"]], -2.0)
+
+
 def test_midplane_density_is_invariant_to_drift_and_periodic_wrap(tmp_path):
     import MDAnalysis as mda
 

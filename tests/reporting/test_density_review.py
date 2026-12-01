@@ -87,3 +87,22 @@ def test_absolute_profile_bounds_and_missing_support(density_project):
     expected = paired.solution - paired.film
     actual = comparisons.set_index(["profile", "position_label"]).effect
     np.testing.assert_allclose(actual.sort_index(), expected.sort_index())
+
+
+def test_catalog_resolves_exact_selection_and_preserves_previous_review(density_project, tmp_path):
+    import json
+
+    from mdscope.reporting.catalog import publish_catalog
+
+    cfg, stats = density_project
+    target = tmp_path / "catalog"
+    chosen = "density_1d.profiles"
+    publish_catalog(cfg, stats, target, ("film", "solution"), [chosen], synthetic=True)
+    manifest = target / "catalog.json"
+    assert json.loads(manifest.read_text())["figure_ids"] == [chosen]
+    assert len(list(target.rglob("*.png"))) == 2
+    with pytest.raises(ValueError, match="Unknown"):
+        publish_catalog(cfg, stats, target, ("film", "solution"), ["density_1d"], synthetic=True)
+    with pytest.raises(ValueError, match="Duplicate"):
+        publish_catalog(cfg, stats, target, ("film", "solution"), [chosen, chosen], synthetic=True)
+    assert json.loads(manifest.read_text())["figure_ids"] == [chosen]

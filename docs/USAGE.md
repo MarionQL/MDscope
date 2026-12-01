@@ -815,13 +815,15 @@ production figure selection.
 
 ```bash
 python scripts/render_reporting_review.py project.yaml results/project_summary/statistics \
-  reporting-review condition_a condition_b
+  reporting-review condition_a condition_b --figure density_1d.profiles
 ```
 
 To reproduce the visual review, extract the approved v3 ZIP and run
 `python scripts/prepare_reporting_review_fixture.py extracted-v3 fixture`.
 Pass `fixture/review.yaml`, `fixture/statistics`, and `--synthetic` to the
 renderer with the system keys `With glycolipids` and `Without glycolipids`.
+Repeat `--figure` for `bilayer_normal.angle_effects`, `dssp.state_profiles`,
+and `lipid_contacts.enrichment_atlas` to select the three reference compositions.
 The fixture uses invented values and intervals.
 
 Topology overlays are optional. Supply the exact saved chain and the one-based
@@ -843,10 +845,8 @@ An omitted sequence list draws no topology overlays. The renderer rejects
 unknown chains and positions in topology gaps. Editing an overlay changes the
 rendering receipt and pages while reusing the same numerical inputs and CSVs.
 
-The catalog review work adds three explicit modes to the same script.
-`--density-profiles` shows saved density by run and physical axis.
-`--dssp-diversity` shows descriptive entropy, disagreement and persistence
-with optional saved-topology annotations. `--lipid-atlases` shows the saved
-species and class matrices by metric and leaflet. Choose one mode per
-destination. Each publishes numerical values and source receipts alongside
-PNG and SVG pages.
+The replacement catalog selects exact composition IDs with repeatable
+`--figure` arguments. For example, select `density_1d.profiles`,
+`dssp.diversity_regions`, or `lipid_contacts.neighbor_count_atlas`.
+Each selected composition publishes its PNG, SVG, numerical exports and
+source receipt in its own owner and composition directory.

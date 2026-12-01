@@ -337,14 +337,16 @@ def lipid_rows(absolute, differences, evidence, systems, level, metric):
 
 def validate_symmetric(table, identities, values):
     names = identities + PAIR
-    original = table.set_index(names)[values].sort_index()
+    definitions = [column for column in ("ci_method", "ci_status") if column in table]
+    original = table.set_index(names)[values + definitions].sort_index()
     if not original.index.is_unique:
         raise ValueError("Duplicate saved lipid enrichment cell")
-    mirrored = table.rename(columns=dict(zip(PAIR, reversed(PAIR)))).set_index(names)[values].sort_index()
+    mirrored = table.rename(columns=dict(zip(PAIR, reversed(PAIR)))).set_index(names)[values + definitions].sort_index()
     # The canonical producer saves both orientations. Compare exact identities,
     # including missing cells, and allow only floating point roundoff in CIs.
     if (not original.index.equals(mirrored.index)
-            or not np.allclose(original.to_numpy(float), mirrored.to_numpy(float),
+            or not original[definitions].equals(mirrored[definitions])
+            or not np.allclose(original[values].to_numpy(float), mirrored[values].to_numpy(float),
                                atol=1e-12, rtol=1e-12, equal_nan=True)):
         raise ValueError("Asymmetric saved lipid enrichment matrix")
 

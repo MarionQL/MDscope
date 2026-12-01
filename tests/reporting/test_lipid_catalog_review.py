@@ -72,3 +72,10 @@ def test_render_all_lipid_metric_and_level_pages(tmp_path):
     out = publish_lipid_review(cfg, root, tmp_path / "review", ("film", "solution"), synthetic=True)
     assert len(list(out.glob("*.png"))) == len(list(out.glob("*.svg"))) == 13
     assert len(list(out.glob("*.csv"))) == 12
+
+
+def test_triangle_rejects_mixed_mirrored_uncertainty_methods():
+    table = pd.DataFrame({"species_a": ["A", "B"], "species_b": ["B", "A"],
+                          "value": [1., 1.], "ci_method": ["bootstrap", "permutation"]})
+    with pytest.raises(ValueError, match="Asymmetric"):
+        data.validate_symmetric(table, [], ["value"])

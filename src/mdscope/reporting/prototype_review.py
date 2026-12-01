@@ -82,6 +82,33 @@ def publish_review(cfg, statistics, destination, systems, *, synthetic=False, re
     }, manifest.state, code=(__file__, data.__file__, draw.__file__))
 
 
+def publish_reference(cfg, statistics, destination, systems, *, figure_id, synthetic=False):
+    """Run only the saved-product prerequisites for one reference composition."""
+    family = {"bilayer_normal.angle_effects": "time_series", "dssp.state_profiles": "profiles"}[figure_id]
+    systems, labels, colors, products, manifest = review_inputs(
+        cfg, statistics, systems, synthetic=synthetic, families=(family,))
+    plots = cfg.get("plots", {})
+    if family == "time_series":
+        order = list(cfg.get("analyses", {}).get("bilayer_normal", {}).get("species_selections", {}))
+        forest = data.bilayer(products, systems, order)
+        tables = {"bilayer_normal_values": forest}
+        pages = draw.forest_pages(forest, labels, colors)
+        details = {"species_order": order}
+    else:
+        annotations = sequence_annotations(plots)
+        means, contrasts, axis, regions = data.dssp(products, systems, plots)
+        tables = {"dssp_absolute_values": means, "dssp_contrast_values": contrasts,
+                  "dssp_sequence_axis": axis, "dssp_regions": regions}
+        pages = ((f"dssp_chain_{index:02d}_{page:02d}", fig)
+                 for index, page, fig in draw.dssp_pages(
+                     means, contrasts, axis, regions, systems, labels, colors, annotations))
+        details = {"sequence_annotations": annotations}
+    return publish_pages(destination, products, tables, [pages], {
+        "figure_id": figure_id, "systems": systems, "labels": labels, "colors": colors,
+        "synthetic": synthetic, **details,
+    }, manifest.state, code=(__file__, data.__file__, draw.__file__))
+
+
 def publish_pages(destination, products, tables, pages, presentation, statistics_state, *, code):
     """Publish a fixed-canvas review and its exact saved-input dependencies."""
     destination = Path(destination).resolve()
@@ -131,7 +158,7 @@ def publish_pages(destination, products, tables, pages, presentation, statistics
     return destination
 
 
-def publish_lipid_review(cfg, statistics, destination, systems, *, synthetic=False):
+def publish_lipid_review(cfg, statistics, destination, systems, *, synthetic=False, figure_id=None):
     """Render all available lipid metric/level panels from the same saved reads."""
     systems, labels, colors, products, manifest = review_inputs(
         cfg, statistics, systems, synthetic=synthetic, families=("lipid_contacts",))
@@ -145,6 +172,10 @@ def publish_lipid_review(cfg, statistics, destination, systems, *, synthetic=Fal
     for level, metric in sorted(set(zip(raw.level, raw.metric))):
         if level not in {"species", "class"} or metric not in METRICS:
             raise ValueError(f"Unknown saved lipid-contact identity: {level}, {metric}")
+        composition = ("lipid_contacts.enrichment_atlas" if metric == "enrichment"
+                       else "lipid_contacts.neighbor_count_atlas")
+        if figure_id is not None and figure_id != composition:
+            continue
         means, comparisons = data.lipid_rows(raw, differences, evidence, systems, level, metric)
         if means.empty and comparisons.empty:
             continue
@@ -156,5 +187,5 @@ def publish_lipid_review(cfg, statistics, destination, systems, *, synthetic=Fal
         raise ValueError("No saved lipid-contact panels for the selected conditions")
     return publish_pages(destination, products, tables, pages, {
         "systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
-        "species_order": species_order,
+        "species_order": species_order, "figure_id": figure_id,
     }, manifest.state, code=(__file__, data.__file__, draw.__file__))
