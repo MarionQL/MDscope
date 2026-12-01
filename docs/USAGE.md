@@ -775,3 +775,27 @@ mdscope-studio
 - Verified raw RMSF supports static figures. Temporal RMSF inference additionally needs matching feature-atom metadata and the complete aligned-coordinate cache; finalization rechecks it before replacing results.
 
 Settings and reuse rules: [Configuration](#existing-results-and-readiness).
+
+
+### Saved scientific figure inputs
+
+DSSP diversity uses the saved replica summary clock when present. Protein
+H-bond profiles use the H-bond producer's residue axis and static role
+companions, not DSSP assignments. If historical H-bond outputs lack those
+companions, regenerate that analysis for the new profiles; no additional
+trajectory pass is needed for current outputs.
+
+### Optional membrane density snapshot
+
+Run the extraction explicitly for an orthorhombic, membrane-relative z density
+run. Select the exact system, replica and trajectory frame.
+
+```bash
+python scripts/extract_density_snapshot.py CONFIG.yaml --run RUN --system SYSTEM \
+  --replicate REPLICATE --frame 0 --slab-width-A 8 --output snapshot
+```
+
+The new directory contains projected atom positions in Å, the selection
+inventory, and a provenance manifest. Its clock is the trajectory frame time.
+The table illustrates one sampled configuration. Compare ensemble densities
+using the saved numerical profiles.

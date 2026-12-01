@@ -7,7 +7,7 @@ import pandas as pd
 from MDAnalysis.analysis.hydrogenbonds.hbond_analysis import HydrogenBondAnalysis
 from MDAnalysis.coordinates.memory import MemoryReader
 
-from mdscope.interactions.hydrogen_bonds import write_hydrogen_bonds
+from mdscope.interactions.hydrogen_bonds import write_hbond_identity, write_hydrogen_bonds
 from mdscope.pipeline.fused_extensions import FusedExtensions
 
 
@@ -91,6 +91,8 @@ def test_hbond_and_local_observers_restart_parity(tmp_path):
     for path in (
         "interactions/hydrogen_bonds/events.parquet",
         "interactions/hydrogen_bonds/count_timeseries.parquet",
+        "interactions/hydrogen_bonds/residue_axis.parquet",
+        "interactions/hydrogen_bonds/static_roles.parquet",
         "extensions/local_environment/timeseries.parquet",
         "extensions/local_environment/residue_contacts.parquet",
     ):
@@ -112,7 +114,8 @@ def test_hbond_and_local_observers_restart_parity(tmp_path):
     hba.run(start=0, stop=5, step=1)
     expected = tmp_path / "reference"
     write_hydrogen_bonds(u, cfg, expected, hba.results.hbonds, hba.frames, hba.times)
-    for name in ("events.parquet", "count_timeseries.parquet"):
+    write_hbond_identity(hba, cfg, expected)
+    for name in ("events.parquet", "count_timeseries.parquet", "residue_axis.parquet", "static_roles.parquet"):
         pd.testing.assert_frame_equal(
             pd.read_parquet(clean / "interactions/hydrogen_bonds" / name),
             pd.read_parquet(expected / "interactions/hydrogen_bonds" / name),
@@ -236,3 +239,27 @@ def test_chunked_hbonds_preserve_exact_fractional_time_grid(tmp_path):
                                   expected)
     events = pd.read_parquet(folder / 'events.parquet')
     np.testing.assert_array_equal(events.time_ps.unique(), expected)
+
+
+def test_hbond_identity_attests_bonded_static_roles_without_dssp(tmp_path):
+    u, cfg = _universe(), _cfg()
+    spec = cfg["analyses"]["hydrogen_bonds"]
+    spec["donors_sel"] = None
+    hba = HydrogenBondAnalysis(
+        u, hydrogens_sel=spec["hydrogens_sel"], acceptors_sel=spec["acceptors_sel"],
+        between=["resname ALA", "resname ALA"], update_selections=False,
+    )
+    write_hbond_identity(hba, cfg, tmp_path)
+    folder = tmp_path / "interactions/hydrogen_bonds"
+    roles = pd.read_parquet(folder / "static_roles.parquet")
+    assert set(zip(roles.query("role == 'donor'").atom_index,
+                   roles.query("role == 'donor'").hydrogen_index)) == {(0, 1), (3, 4)}
+    assert set(roles.query("role == 'acceptor'").atom_index) == {2, 5}
+    assert pd.read_parquet(folder / "residue_axis.parquet").topology_residue_index.tolist() == [0, 1]
+    dynamic = HydrogenBondAnalysis(
+        u, hydrogens_sel=spec["hydrogens_sel"], acceptors_sel=spec["acceptors_sel"],
+        between=["resname ALA", "resname ALA"], update_selections=True,
+    )
+    write_hbond_identity(dynamic, cfg, tmp_path)
+    assert pd.read_parquet(folder / "static_roles.parquet").empty
+    assert len(pd.read_parquet(folder / "residue_axis.parquet")) == 2

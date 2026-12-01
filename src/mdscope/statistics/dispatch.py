@@ -183,6 +183,12 @@ def analyze_project(cfg, root, system_repouts, *, output_root=None, synthesize=T
             "contrast_coverage", write_contrast_coverage,
             dest, system_repouts, manifest["families"],
         )
+    if cfg.get("statistics", {}).get("enabled", True):
+        from .figure_inputs import write_figure_inputs
+        manifest["derived"]["figure_inputs"] = profiler.call(
+            "figure_inputs", write_figure_inputs, cfg, root, previous_dir, dest,
+            system_repouts, previous_complete,
+        )
     with stage_progress("Statistics input verification", enabled=verbose):
         if inputs_before != profiler.call(
             "input_verification", _input_snapshot, root, manifest["replicate_paths"]

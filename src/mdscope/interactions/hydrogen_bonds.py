@@ -9,6 +9,7 @@ import pandas as pd
 from MDAnalysis.analysis.hydrogenbonds.hbond_analysis import HydrogenBondAnalysis
 
 from ..core.persistence import atomic_parquet, ensure_dir
+from ..core.sequence import residue_label
 from .interaction_tables import atom_label, chain_label, count_timeseries
 
 
@@ -46,7 +47,41 @@ def run_hydrogen_bonds(rep, cfg: dict, repout: Path):
             "explicit donor/hydrogen/acceptor selections."
         ) from exc
 
-    return write_hydrogen_bonds(universe, cfg, repout, analysis.results.hbonds, analysis.frames, analysis.times)
+    write_hydrogen_bonds(universe, cfg, repout, analysis.results.hbonds, analysis.frames, analysis.times)
+    write_hbond_identity(analysis, cfg, repout)
+
+
+def write_hbond_identity(analysis, cfg, repout):
+    """Persist actual protein membership and topology-bound static detector roles.
+
+    Custom between groups, updating selections and distance-paired donors do
+    not attest complete static protein roles. Save empty tables for unsupported
+    scopes, without traversing the trajectory again.
+    """
+    spec = cfg["analyses"]["hydrogen_bonds"]
+    out = ensure_dir(repout / "interactions" / "hydrogen_bonds")
+    axis, roles = [], []
+    supported = spec.get("mode", "protein_protein") == "protein_protein" and spec.get("between") is None
+    if supported:
+        protein = analysis.between_ags[0][0]
+        for residue in protein.residues:
+            axis.append((int(residue.ix), residue_label(residue)))
+        if not analysis.update_selections and analysis.donors_sel is None:
+            membership = set(protein.indices)
+            for donor, hydrogen in zip(analysis._donors, analysis._hydrogens):
+                if donor.index in membership:
+                    roles.append(("donor", int(donor.index), atom_label(donor),
+                                  int(hydrogen.index), atom_label(hydrogen)))
+            for acceptor in analysis._acceptors:
+                if acceptor.index in membership:
+                    roles.append(("acceptor", int(acceptor.index), atom_label(acceptor), -1, ""))
+    atomic_parquet(out / "residue_axis.parquet", pd.DataFrame(
+        axis, columns=["topology_residue_index", "residue"]).astype(
+        {"topology_residue_index": "int64", "residue": "string"}))
+    atomic_parquet(out / "static_roles.parquet", pd.DataFrame(
+        roles, columns=["role", "atom_index", "atom", "hydrogen_index", "hydrogen"]).astype(
+        {"role": "string", "atom_index": "int64", "atom": "string",
+         "hydrogen_index": "int64", "hydrogen": "string"}).drop_duplicates())
 
 
 def write_hydrogen_bonds(universe, cfg, repout, arr, frames, times, *, sample_offset=0):

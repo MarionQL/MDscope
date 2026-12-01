@@ -270,12 +270,20 @@ def write_evidence(statistics_dir, cfg=None):
         atomic_json(stale / 'manifest.json', {'schema_version': 1, 'status': 'disabled', 'settings': settings})
         return None
     from .patterns import detect_patterns
+    axis = None
+    axis_path = Path(statistics_dir) / 'figure_inputs/dssp/condition_diversity.parquet'
+    if axis_path.is_file():
+        before = file_digest(axis_path)
+        axis = pd.read_parquet(axis_path, columns=['system', 'topology_residue_index', 'residue', 'chain'])
+        inventory.append({'family': 'dssp', 'record_type': 'topology_axis',
+                          'path': 'figure_inputs/dssp/condition_diversity.parquet',
+                          'sha256': before, 'rows': len(axis)})
     destination = Path(statistics_dir) / 'evidence'
     with tempfile.TemporaryDirectory(prefix='.evidence-', dir=Path(statistics_dir)) as temporary:
         dest = Path(temporary) / 'evidence'
         atomic_parquet(dest / 'findings.parquet', frame)
         atomic_parquet(dest / 'ranked_findings.parquet', ranked_findings(frame, settings))
-        atomic_parquet(dest / 'patterns.parquet', detect_patterns(frame, settings))
+        atomic_parquet(dest / 'patterns.parquet', detect_patterns(frame, settings, residue_axis=axis))
         if not frame.empty:
             for analysis, table in frame.groupby('analysis', sort=True):
                 if not analysis.replace('_', '').isalnum():

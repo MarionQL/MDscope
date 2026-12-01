@@ -130,6 +130,69 @@ Ranking uses configured categorical evidence priority, observed replica support,
 and stable identity ties. It never compares raw effect magnitudes across units
 or presents a metric count as a probability of scientific support.
 
+### Numerical inputs for scientific figures
+
+The statistics phase publishes additional descriptive products under
+`project_summary/statistics/figure_inputs/`. They use saved Parquet only.
+Per-family dependency receipts record contributing and missing source files,
+their hashes, ordered replica populations, code, settings and output hashes.
+The existing statistics publication and reuse checks apply. These products
+do not launch a bootstrap or supply region-level confidence intervals.
+
+| Aim 1 reference | Canonical source and interpretation |
+|---|---|
+| Bilayer normal | Existing time-series condition and contrast CIs for validity and leaflet-change diagnostics. Use each metric's saved units, estimator, run and adjustment status. |
+| Density | Existing aligned `profiles/system_profiles.parquet` and `system_comparisons.parquet`, with named density run, position and units. Snapshot coordinates are a separate, explicitly extracted one-frame product. |
+| DSSP | Existing three-state occupancy profiles and evidence redistribution. `figure_inputs/dssp/` adds replica and condition diversity, directional diversity contrasts and exploratory state regions. |
+| Hydrogen bonds | Existing atomic interaction inference remains authoritative for its original estimand. `figure_inputs/hydrogen_bonds/` adds descriptive atom triplets, undirected residue pairs, pair chemistry, per-residue participation and alpha contacts from events and the full frame-count grid. |
+| Lipid contacts | Existing species/class `lipid_contacts` system statistics and comparisons. Preserve metric, pair orientation, units and contrast identity. |
+| Lipid enrichment | Existing time-series interval estimates plus `extensions/lipid_footprint/counts.parquet` and `reference.json` for species, shell edges, leaflet, population, area and denominator. Absolute fold has reference 1 and a fold contrast has reference 0. |
+| Residue response | Existing profiles, standardized response matrix and evidence patterns. Family counts and topology-ordered adjacency are available where the saved DSSP axis covers both sides of a contrast. |
+
+DSSP diversity uses entropy divided by log(3). Within-replica diversity is
+the mean replica entropy. Pooled diversity computes entropy after averaging
+the three occupancy fractions with equal replica weights. Replica disagreement
+is pooled minus within-replica entropy. Every expected replica must provide
+a complete recognized state grid at the residue. The replica summary time grid,
+when present, defines the expected sampled times; an entirely missing frame
+then invalidates the distribution. Without that independent grid, only saved
+assignment times are attested, as recorded in the replica grid_source column. Spatial runs follow adjacent
+topology indices within a chain, use the configured evidence minimum length
+and describe normalized entropy at least 0.5 or dominant occupancy at least 0.9.
+These runs describe sequence extent, with no kinetic interpretation. Condition
+contrasts subtract system 1 from system 2 in configured order. Duplicate
+residue labels or inconsistent within-condition topology axes are rejected;
+cross-system joins use exact saved labels. Unmapped historical evidence
+retains its standalone label-based behavior when no topology axis is available.
+General cross-topology homology and region-level inference remain #203.
+
+H-bond occupancy is the fraction of sampled frames with at least one
+matching event. Mean bonds is unique atomic triplets per sampled frame.
+Participation counts either endpoint once per event, including self-pairs.
+Alpha contacts match N(i) to O(i−4) within one mapped chain, with all intervening
+topology positions present. The H-bond producer persists its own protein residue axis and static roles
+once per replica, independently of DSSP. The actual detector supplies
+donor-hydrogen pairs and acceptors for topology-bonded, non-updating default
+protein-to-protein searches. Distance-paired donors, dynamic selections and
+custom between groups do not attest complete static roles. Verified zero-event
+frames contribute to every denominator. When the saved replica summary clock
+is present, the H-bond count grid must agree exactly; otherwise the coverage
+table identifies the count-only grid. Absent candidates in the observed
+project union receive zero only with both attested roles in that replica,
+including wholly event-free replicas; never enumerate all theoretical pairs.
+Other unobserved identities remain missing. Condition means and contrasts require
+complete configured replica support. Historical event files without the
+independent residue axis cannot supply these new derived profiles; original
+atomic inference is unaffected.
+
+Saved DSSP assignments and current H-bond event/count and identity tables can
+be reused via offline statistics. Missing H-bond identity companions require
+regenerating the H-bond output if these profiles are requested; do not substitute
+a DSSP selection. Existing intervals and lipid measurements do not require recalculation.
+An optional snapshot reads one explicitly selected frame and is never a trigger
+for numerical reanalysis. Representative SDC4 products and selection eligibility
+still require real-data acceptance in #325.
+
 ### Independent projects and recovery
 
 `mdscope evidence --project /results/a --project /results/b --output /results/combined`

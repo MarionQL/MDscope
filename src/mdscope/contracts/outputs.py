@@ -38,7 +38,7 @@ OUTPUT_DESCRIPTORS = {
         companions=("counts.parquet", "selection_audit.parquet", "reference.json")),
     "hydrogen_bonds": AnalysisOutputDescriptor(
         "hydrogen_bonds", "interactions/hydrogen_bonds/events.parquet",
-        companions=("count_timeseries.parquet",)),
+        companions=("count_timeseries.parquet", "residue_axis.parquet", "static_roles.parquet")),
     "lipid_hydrogen_bonds": AnalysisOutputDescriptor(
         "lipid_hydrogen_bonds", "interactions/lipid_hydrogen_bonds/events.parquet",
         companions=("count_timeseries.parquet", "molecule_audit.parquet")),
@@ -221,6 +221,12 @@ def artifact_schema(entry, path: Path) -> dict:
         fields += ["distance_A", "angle_deg"]
         units = {"time_ps": "ps", "distance_A": "angstrom", "angle_deg": "degrees"}
         row_grain = "one detected donor-hydrogen-acceptor event per analyzed frame per replicate"
+    elif analysis == "hydrogen_bonds" and name == "residue_axis.parquet":
+        fields = ["topology_residue_index", "residue"]
+        row_grain = "one selected protein residue; empty for unsupported search scopes"
+    elif analysis == "hydrogen_bonds" and name == "static_roles.parquet":
+        fields = ["role", "atom_index", "atom", "hydrogen_index", "hydrogen"]
+        row_grain = "one static donor-hydrogen pair or acceptor; empty when not attested"
     elif analysis == "dssp" and name == "assignments.parquet":
         fields = ["time_ps", "topology_residue_index", "residue", "dssp"]
         units = {"time_ps": "ps", "dssp": "secondary-structure code"}
