@@ -12,6 +12,13 @@ Run checks for changed behavior after a coherent milestone; do not repeat heavy 
 | Packaging/dependencies/CLI | Installed import/CLI outside checkout | Matrix, wheel and sdist checks |
 | Performance/hot paths | Numerical parity, representative comparison | Relevant benchmark; record CPU, RSS and I/O |
 
+## Efficient iteration
+
+- Inspect the existing branch/PR and reuse valid prior checks before planning additional work. Keep an installed environment and cached pinned assets when available.
+- Batch related fixes and run the smallest relevant numerical, integration or recovery tests first. Use CI for the complete Python matrix; do not run a second complete local suite merely to duplicate hosted checks.
+- Push coherent changes, record exact revision, commands and outcomes, and leave pending hosted validation explicit. Diagnose subsequent CI failures from the failed assertions and their producer contracts; do not repeatedly rebuild an already validated milestone.
+- Review documentation in every PR. Regenerate the package diagram with `python scripts/architecture_map.py --write-docs` when dependencies change and verify with `--check-docs`. Keep human-maintained explanations for scientific assumptions, lifecycle guarantees and decisions, not mechanically derived inventories. See [Architecture](architecture.md#inspecting-the-code-graph).
+
 ## Development commands
 
 ```bash
