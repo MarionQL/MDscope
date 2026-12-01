@@ -461,3 +461,12 @@ A diamond identifies saved adjusted evidence. If the saved evidence product is
 absent, pointwise intervals remain available and adjusted markers are omitted.
 No inference or trajectory recalculation is needed for review rendering. Real
 Aim 1 acceptance remains in #325.
+
+The catalog review uses saved physical bin centers for density and reports
+number and mass density separately. Density condition means with incomplete
+replica coverage remain visible and marked. Its contrast bands carry the saved
+pointwise definition. DSSP descriptive diversity and region displays preserve
+the condition population, sequence order and saved region endpoints. Lipid
+neighbors per molecule are directed from the row's reference to the column's
+neighbor. Only validated symmetric enrichment and unique molecular counts
+can use triangular display.

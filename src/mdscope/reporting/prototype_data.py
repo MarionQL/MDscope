@@ -166,9 +166,8 @@ def bilayer(products, systems, species_order=()):
                              ascending=[False, True, True, True]).drop(columns="_order")
 
 
-def dssp(products, systems, plots):
-    diversity = products.read("figure_inputs/dssp/condition_diversity.parquet")
-    diversity = diversity.loc[diversity.system.isin(systems)]
+def dssp_axis(diversity, plots):
+    """Validate a shared residue order and opt-in topology overlays."""
     axis = diversity[[*AXIS, "source_path", "source_row"]].rename(
         columns={"source_path": "axis_source_path", "source_row": "axis_source_row"})
     if axis.empty or axis.duplicated(["system", "residue"]).any():
@@ -185,6 +184,14 @@ def dssp(products, systems, plots):
         right = item.get("position", item.get("end"))
         if not set(range(left, right + 1)).issubset(set(scope)):
             raise ValueError(f"Sequence annotation outside saved DSSP topology: {item['label']}")
+    return axis, shared
+
+
+def dssp(products, systems, plots):
+    diversity = products.read("figure_inputs/dssp/condition_diversity.parquet")
+    diversity = diversity.loc[diversity.system.isin(systems)]
+    axis, shared = dssp_axis(diversity, plots)
+
     def profiles(path):
         table = products.read(path)
         return table.loc[table.profile.isin([f"dssp_{state}_occupancy" for state in STATES])]
@@ -244,18 +251,28 @@ def dssp_regions(patterns, axis, comparisons, systems):
     return pd.DataFrame(records, columns=columns)
 
 
-def lipid(products, systems, level="species"):
-    def enrichment(path):
-        rows = products.read("lipid_contacts/" + path)
-        return rows.loc[rows.metric.eq("enrichment") & rows.level.eq(level)].copy()
+def lipid(products, systems, level="species", *, metric="enrichment"):
+    return lipid_rows(
+        products.read("lipid_contacts/system_statistics.parquet"),
+        products.read("lipid_contacts/system_comparisons.parquet"),
+        products.read("evidence/families/lipid_contacts.parquet", optional=True),
+        systems, level, metric,
+    )
 
-    means = enrichment("system_statistics.parquet")
-    means = means.loc[means.system.isin(systems)]
+
+def lipid_rows(absolute, differences, evidence, systems, level, metric):
+    """Keep directed neighbor counts distinct from symmetric counts and enrichment."""
+    means = absolute.loc[absolute.metric.eq(metric) & absolute.level.eq(level) & absolute.system.isin(systems)].copy()
     if means["mean"].lt(0).any():
-        raise ValueError("Negative absolute enrichment")
-    comparisons = contrast(enrichment("system_comparisons.parquet"), systems, ["leaflet", *PAIR])
-    evidence = products.read("evidence/families/lipid_contacts.parquet", optional=True)
-    comparisons = attach_adjusted(comparisons, evidence, ["level", "leaflet", *PAIR, "metric"], "saved")
+        raise ValueError("Negative absolute lipid-contact value")
+    keys = ["leaflet", *PAIR]
+    if means.duplicated(["system", *keys]).any():
+        raise ValueError("Duplicate saved lipid-contact cell")
+    selected = differences.loc[differences.metric.eq(metric) & differences.level.eq(level)]
+    comparisons = contrast(selected, systems, keys)
+    comparisons = attach_adjusted(comparisons, evidence, ["level", *keys, "metric"], "saved")
+    if metric == "neighbors_per_molecule":
+        return means, comparisons
     for table, identities, values in [
         (means, ["system", "leaflet"], ["mean", "mean_ci_low", "mean_ci_high", "ci_level"]),
         (comparisons, ["leaflet"], ["effect", "low", "high", "ci_level", "adjusted"]),

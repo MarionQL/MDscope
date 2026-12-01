@@ -215,13 +215,13 @@ def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annot
             yield chain_index, page, fig
 
 
-def _matrix(ax, rows, species_rows, species_cols, field, cmap, norm, order, show_labels, codes=None):
+def _matrix(ax, rows, species_rows, species_cols, field, cmap, norm, order, show_labels, codes=None, symmetric=True):
     indexed = rows.set_index(["species_a", "species_b"])
     values = indexed[field].unstack().reindex(index=species_rows, columns=species_cols).to_numpy(float)
     ax.imshow(np.ma.masked_invalid(values), cmap=cmap, norm=norm)
     for i, j in np.ndindex(values.shape):
         a, b = species_rows[i], species_cols[j]
-        if order[a] < order[b]:
+        if symmetric and order[a] < order[b]:
             ax.add_patch(Rectangle((j - .5, i - .5), 1, 1, facecolor="white", edgecolor="none"))
         elif not np.isfinite(values[i, j]):
             ax.add_patch(Rectangle((j - .5, i - .5), 1, 1, facecolor=MISSING,
@@ -245,24 +245,31 @@ def _matrix(ax, rows, species_rows, species_cols, field, cmap, norm, order, show
     ax.spines[:].set_visible(False)
 
 
-def _tiles(species, species_order):
+def _tiles(species, species_order, *, symmetric=True):
     order = list(dict.fromkeys([s for s in species_order if s in species] + sorted(species)))
     blocks = [order[start:start + 10] for start in range(0, len(order), 10)]
-    return [(rows, cols) for r, rows in enumerate(blocks) for cols in blocks[:r + 1]], {
+    return [(rows, cols) for r, rows in enumerate(blocks) for cols in (blocks[:r + 1] if symmetric else blocks)], {
         species: index for index, species in enumerate(order)
     }
 
 
-def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, absolute_norm=None):
-    species = set(means.species_a) | set(comparisons.species_a)
+def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, absolute_norm=None,
+                metric="enrichment", level="species"):
+    metric_labels = {"enrichment": "Enrichment", "neighbors_per_molecule": "Neighbors per molecule",
+                     "pair_count_undirected": "Unique molecular pairs"}
+    quantity = metric_labels[metric]
+    symmetric = metric != "neighbors_per_molecule"
+    species = set(means.species_a) | set(means.species_b) | set(comparisons.species_a) | set(comparisons.species_b)
     if not species:
         raise ValueError("No saved lipid-contact enrichment matrix for selected conditions")
-    tiles, order = _tiles(species, species_order)
+    tiles, order = _tiles(species, species_order, symmetric=symmetric)
     leaflets = sorted(set(means.leaflet) | set(comparisons.leaflet), key=lambda leaf: (leaf != "upper", leaf))
     cmaps = [LinearSegmentedColormap.from_list("condition", ["white", color]) for color in colors]
     cmaps.append(LinearSegmentedColormap.from_list("contrast", [colors[0], "#faf9f7", colors[1]]))
     cmaps = [cmap.with_extremes(bad=MISSING) for cmap in cmaps]
-    absolute = absolute_norm if absolute_norm is not None else enrichment_norm(means)
+    maximum = means["mean"].replace([np.inf, -np.inf], np.nan).max()
+    absolute = absolute_norm if absolute_norm is not None else (
+        enrichment_norm(means) if metric == "enrichment" else Normalize(0, maximum if maximum > 0 else 1))
     bound = _bound(comparisons, ["effect"], .01) / 1.08
     norms = [absolute, absolute, Normalize(-bound, bound)]
     codes = _ci_codes(comparisons)
@@ -285,29 +292,38 @@ def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, a
                         data = comparisons.loc[comparisons.leaflet.eq(leaf)]
                         field = "effect"
                     _matrix(ax, data, rows, cols, field, cmaps[j], norms[j],
-                            order, j == 0, codes=codes if j == 2 else None)
+                            order, j == 0, codes=codes if j == 2 else None, symmetric=symmetric)
+                    if not symmetric:
+                        ax.set_xlabel("Neighbor")
                     if i == 0:
                         title = f"Condition means ·\n{labels[j]}" if j < 2 else "Condition contrast"
                         ax.set_title(title, fontweight="bold", pad=10)
                     if j == 0:
-                        ax.set_ylabel(f"{leaf.title()} leaflet", fontweight="bold")
-            _heading(fig, "Lipid-contact enrichment atlas",
+                        ax.set_ylabel(f"{leaf.title()} leaflet" + ("" if symmetric else " · Reference"), fontweight="bold")
+            _heading(fig, "Lipid-contact enrichment atlas" if metric == "enrichment" and level == "species"
+                     else f"Lipid contacts · {quantity} ({level})",
                      f"Condition means and condition contrast · {_direction(labels)}", .92)
             fig.subplots_adjust(top=.83, bottom=.24, left=.10, right=.98, hspace=.40, wspace=.10)
             for j, left in enumerate((.12, .415, .71)):
                 cax = fig.add_axes([left, .125, .23, .018])
-                label = "Enrichment (random mixing = 1)" if j < 2 else "Enrichment contrast"
+                label = (quantity + (" (random mixing = 1)" if metric == "enrichment" else "")
+                         if j < 2 else f"{quantity} contrast")
                 cb = fig.colorbar(plt.cm.ScalarMappable(norm=norms[j], cmap=cmaps[j]),
                                   cax=cax, orientation="horizontal", label=label)
-                if j < 2:
+                if j < 2 and metric == "enrichment":
                     cb.ax.axvline(1, color="black", ls="--", lw=1.1)
-            handles = [Patch(facecolor=MISSING, edgecolor="#b4c0c5", hatch="///", label="Unavailable"),
-                       _marker(_ci_label(comparisons) + " excludes 0"),
-                       _marker("CI unavailable", open_marker=True), *_adjusted_legend(comparisons)]
+            handles = [Patch(facecolor=MISSING, edgecolor="#b4c0c5", hatch="///", label="Unavailable")]
+            if comparisons.evidence_status.isin(["positive", "negative"]).any():
+                handles.append(_marker(_ci_label(comparisons) + " excludes 0"))
+            if comparisons.evidence_status.eq("no_ci").any():
+                handles.append(_marker("CI unavailable", open_marker=True))
+            handles.extend(_adjusted_legend(comparisons))
             fig.legend(handles=handles, ncol=3, loc="lower center", bbox_to_anchor=(.5, .028), frameon=False)
             if len(codes) > 1:
                 fig.text(.5, .075, _ci_key(codes), ha="center", fontsize=10, wrap=True)
-            yield f"lipid_enrichment_atlas_{page:02d}", fig
+            stem = ("lipid_enrichment_atlas" if metric == "enrichment" and level == "species"
+                    else f"lipid_contacts.{'enrichment_atlas' if metric == 'enrichment' else 'neighbor_count_atlas'}__{level}__{metric}")
+            yield f"{stem}_{page:02d}", fig
 
 
 def replica_angle_pages(table, systems, labels, colors):

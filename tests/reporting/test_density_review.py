@@ -1,0 +1,73 @@
+"""Physical density bins, named targets and saved uncertainty in catalog review."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mdscope.config.defaults import DEFAULTS, merge
+from mdscope.core.persistence import atomic_parquet
+from mdscope.reporting.density_review import prepare_density, publish_density_review
+from mdscope.reporting.prototype_data import D, LOW, HIGH, SavedProducts
+
+
+@pytest.fixture
+def density_project(tmp_path):
+    """Use 160 physical bins and a four-target, two-unit non-SDC4 density run."""
+    cfg = merge(DEFAULTS, {"systems": {"film": {}, "solution": {}}, "analyses": {
+        "density_1d": {"enabled": True, "axis": "x", "bin_width_A": .5,
+                       "runs": {"lab_frame": {"selections": {
+                           "water": {"selection": "resname WAT"}, "membrane": {"selection": "resname P1"},
+                           "sample": {"selection": "resname LIG"},
+                           "mass": {"selection": "all", "mode": "mass"}}}}}
+    }})
+    statistics = tmp_path / "statistics"
+    means, comparisons = [], []
+    for target_index, target in enumerate(("water", "membrane", "sample", "mass")):
+        for index, position in enumerate(np.arange(-39.75, 40, .5)):
+            if index == 77:
+                continue
+            value = (4 + target_index) * np.exp(-((position - target_index * 3) / (5 + target_index)) ** 2)
+            comparison = .15 * np.sin(position / 6)
+            key = dict(profile=f"density_1d__lab_frame__{target}", position=position, position_label=str(position))
+            for system, mean in (("film", value), ("solution", value * 1.1)):
+                means.append(dict(**key, system=system, mean=mean, median=mean,
+                                  n_replicates=3, n_replicates_observed=2 if index == 79 else 3,
+                                  n_replicates_temporal_valid=2 if index == 79 else 3,
+                                  mean_ci_low=np.nan, mean_ci_high=np.nan, bootstrap_draws=100, ci_level=.95))
+            comparisons.append({**key, "system_1": "film", "system_2": "solution",
+                                D: comparison, LOW: np.nan if index == 79 else comparison - .05,
+                                HIGH: np.nan if index == 79 else comparison + .07,
+                                "ci_level": .9 if index < 50 else .95, "bootstrap_draws": 100})
+    atomic_parquet(statistics / "profiles/system_profiles.parquet", pd.DataFrame(means))
+    atomic_parquet(statistics / "profiles/system_comparisons.parquet", pd.DataFrame(comparisons))
+    return cfg, statistics
+
+
+def test_density_review_extends_prototypes_with_physical_profiles(density_project, tmp_path):
+    cfg, statistics = density_project
+    forward = publish_density_review(cfg, statistics, tmp_path / "forward", ("film", "solution"), synthetic=True)
+    reverse = publish_density_review(cfg, statistics, tmp_path / "reverse", ("solution", "film"), synthetic=True)
+    assert len(list(forward.glob("*.png"))) == 2
+    assert len(list(forward.glob("*.svg"))) == 2
+    def read(path):
+        return pd.read_csv(path / "density_contrast_values.csv").sort_values("source_row")
+    first, second = read(forward), read(reverse)
+    assert set(first.units) == {"1/A^3", "amu/A^3"}
+    assert set(first.axis) == {"x"}
+    assert not first.relative.any()
+    np.testing.assert_array_equal(first.source_row, second.source_row)
+    np.testing.assert_allclose(first[["effect", "low", "high"]],
+                               -second[["effect", "high", "low"]].to_numpy(), equal_nan=True)
+    assert first.evidence_status.eq("no_ci").sum() == 4
+    page = (forward / "density_1d.profiles__lab_frame__page-1.svg").read_text()
+    assert "CI definitions" in page and "x (Å)" in page
+
+
+def test_density_grid_mismatch_is_rejected(density_project):
+    cfg, statistics = density_project
+    path = statistics / "profiles/system_comparisons.parquet"
+    rows = pd.read_parquet(path)
+    rows.loc[0, "position"] += .25
+    atomic_parquet(path, rows)
+    with pytest.raises(ValueError, match="Inconsistent saved density coordinates"):
+        prepare_density(cfg, SavedProducts(statistics, synthetic=True), ("film", "solution"))

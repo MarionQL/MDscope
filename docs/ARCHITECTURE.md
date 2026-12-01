@@ -213,6 +213,11 @@ has a separate entry point and opens only the explicitly requested source frame.
 
 The isolated #321 review lets `reporting.prototype_data` prepare exact saved identities and `reporting.prototype_draw` render fixed-canvas pages. `reporting.prototype_review` reuses `core.persistence.publish_directory` for the page, value and receipt transaction. The explicit review script is independent of the production figure catalog, CLI and Studio.
 
+The density, DSSP diversity, and lipid atlas review modes share the same
+saved-input reader and page transaction. Density identities come from
+`configured_profile_variables`; the lipid metrics come from the existing
+statistics producer. These modes remain outside production figure selection.
+
 ### Change map
 
 | Editing | Check together | Target tests |

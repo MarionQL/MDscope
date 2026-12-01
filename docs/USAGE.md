@@ -842,3 +842,11 @@ plots:
 An omitted sequence list draws no topology overlays. The renderer rejects
 unknown chains and positions in topology gaps. Editing an overlay changes the
 rendering receipt and pages while reusing the same numerical inputs and CSVs.
+
+The catalog review work adds three explicit modes to the same script.
+`--density-profiles` shows saved density by run and physical axis.
+`--dssp-diversity` shows descriptive entropy, disagreement and persistence
+with optional saved-topology annotations. `--lipid-atlases` shows the saved
+species and class matrices by metric and leaflet. Choose one mode per
+destination. Each publishes numerical values and source receipts alongside
+PNG and SVG pages.
