@@ -210,6 +210,11 @@ jobs:
                   raise RuntimeError(f"Incomplete catalog review: {source}")
               shutil.copytree(source, out / name)
           PY
+          # Check the real catalog output generated above, not just the
+          # existence of some PNG in each test directory.
+          python scripts/catalog_acceptance.py \
+            "$RUNNER_TEMP/mdscope-plot-review/replacement-322" \
+            "$RUNNER_TEMP/mdscope-plot-review/replacement-322/acceptance.json"
       - name: Upload HTML and figure comparisons
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
