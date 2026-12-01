@@ -13,7 +13,7 @@ from mdscope.mechanisms.fused import build_mechanism_observers
 from mdscope.mechanisms.local_environment import prepare_local_environment, local_environment_frame
 from mdscope.pipeline import runner, fused_all
 from mdscope.registry import fused_output, fused_output_plan
-from tests.mechanisms.test_sdc4_mechanisms import _cfg, _synthetic
+from tests.mechanisms.sdc4_support import _cfg, _synthetic
 
 
 def independent(config):
