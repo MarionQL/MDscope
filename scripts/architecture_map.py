@@ -297,7 +297,7 @@ def git_revision(repo_root: Path) -> str | None:
 
 REPO = Path(__file__).resolve().parents[1]
 ARCHITECTURE_DOC = REPO / "docs/ARCHITECTURE.md"
-LAYERING_TEST = REPO / "tests/test_import_layering.py"
+LAYERING_TEST = REPO / "tests/contracts/test_import_layering.py"
 BEGIN = ("<!-- BEGIN GENERATED package dependencies; "
          "regenerate with: python scripts/architecture_map.py --write-docs -->")
 END = "<!-- END GENERATED package dependencies -->"

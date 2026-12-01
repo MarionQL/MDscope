@@ -19,7 +19,7 @@ python -c "import pandas as pd; print(pd.read_parquet('../mdscope-quickstart/res
 ```
 
 - **A checkout is required.** The generator reuses the analytic test geometry
-  (`tests/test_sdc4_geometry_references.py`) and is deliberately not packaged,
+  (`tests/mechanisms/test_sdc4_geometry_references.py`) and is deliberately not packaged,
   so the wheel ships no test fixtures. `[test]` provides `pytest` for that import.
 - Run from the checkout root. Output goes beside the checkout, in a new or
   empty directory; the YAML uses paths relative to it.
@@ -479,7 +479,7 @@ Unknown YAML option names, including nested analysis and statistics options, now
 mdscope validate analysis.yaml
 mdscope run analysis.yaml
 # Optional profiling:
-pytest -q -s -m benchmark tests/test_performance_benchmarks.py
+pytest -q -s -m benchmark tests/benchmarks/test_performance_benchmarks.py
 ```
 
 Preflight first confirms optional backends required by enabled analyses (FreeSASA for `sasa`: `python -m pip install 'mdscope[sasa]'`) and exits nonzero with that install hint before reading a topology. It then checks topology selections, group/alignment sizes, lipid-anchor ownership, SASA references, paths, run IDs, valid frame ranges and paired replica labels **before** replacing outputs. Overlapping protein groups are allowed; competing lipid species anchors are not.

@@ -36,7 +36,7 @@ from mdscope.interactions.lipid_hydrogen_bonds import (
 from mdscope.observables.bilayer_normal import fit_local_normals
 from mdscope.observables.lipid_enrichment import LipidFootprint
 
-# The wrap-invariance oracle is shared with tests/test_pbc_invariance_oracle.py.
+# The wrap-invariance oracle is shared with tests/core/test_pbc_invariance_oracle.py.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pbc_invariance import WRAP_TOLERANCE_DEG, wrap_normal_difference  # noqa: E402
 

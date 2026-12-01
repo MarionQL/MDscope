@@ -7,6 +7,7 @@ software fixtures, not molecular dynamics evidence.
 import argparse
 import json
 import shutil
+import sys
 from copy import deepcopy
 from pathlib import Path
 
@@ -14,7 +15,8 @@ import MDAnalysis as mda
 import numpy as np
 import pandas as pd
 import yaml
-from test_sdc4_geometry_references import _fixture
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests.mechanisms.test_sdc4_geometry_references import _fixture
 
 from mdscope.config import DEFAULTS, Replicate
 

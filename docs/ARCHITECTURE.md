@@ -26,7 +26,7 @@ Trajectories are read only inside `pipeline/` and by the specialized tasks it sc
 
 ### Packages and dependency direction
 
-Packages are grouped by role. Lower layers never import higher ones; `tests/test_import_layering.py` enforces this, including function-level imports.
+Packages are grouped by role. Lower layers never import higher ones; `tests/contracts/test_import_layering.py` enforces this, including function-level imports.
 
 ```text
 contracts/      dependency-free: output descriptors, statistics/figure family lists, option schemas
@@ -44,7 +44,7 @@ cli.py, studio/ user entry points; planning.py, registry.py, config_schema.py ar
 
 Allowed direction: `contracts` ← `config`/`core` ← `observables`/`interactions` ← `mechanisms` ← `systems` ← `statistics`/`reporting` ← `pipeline` ← `cli`/`studio`. `contracts/` imports nothing from `mdscope`, which keeps planning, validation and Studio import-light; `config/` may import only `core` and `contracts`. Generic sampled contact episodes live in `core/residence.py`, below both solvation and motif residence.
 
-The diagram below is generated from the source, so it cannot drift: an arrow means the upper unit imports the lower one (dashed: only inside functions), and an import already implied by a longer path is not drawn. `tests/test_architecture_map.py` fails when it is stale; regenerate it with `python scripts/architecture_map.py --write-docs`.
+The diagram below is generated from the source, so it cannot drift: an arrow means the upper unit imports the lower one (dashed: only inside functions), and an import already implied by a longer path is not drawn. `tests/contracts/test_architecture_map.py` fails when it is stale; regenerate it with `python scripts/architecture_map.py --write-docs`.
 
 <!-- BEGIN GENERATED package dependencies; regenerate with: python scripts/architecture_map.py --write-docs -->
 ```mermaid
@@ -207,7 +207,7 @@ and provenance. See [Evidence synthesis](STATISTICS.md#deterministic-saved-data-
 | Contacts/chemistry | Detector, interaction tables, identity fields, statistics | `test_interaction_statistics_reference.py` |
 | HS, lipid, solvation or SDC4 | Mechanism/observable, selections, YAML, companion plan | `test_sdc4_geometry_references.py`, `test_solvation.py`, `test_scientific_reference_oracles.py` |
 | Statistical estimator | Family, common kernels, coverage | `test_publication_references.py`, `test_statistics_controls.py` |
-| Restart and completeness | Checkpoints, runner, registry, persistence | `test_checkpoint_integrity.py`, `test_mixed_observer_restart.py`, `test_issue128_restart_artifact_contract.py` |
+| Restart and completeness | Checkpoints, runner, registry, persistence | `test_checkpoint_integrity.py`, `test_mixed_observer_restart.py`, `test_restart_artifact_contract.py` |
 | Figures, CLI, packaging | Reporting or CLI, scripts | `test_report.py`, `test_cli_end_to_end.py`, `test_package_contract.py` |
 
 Which checks a change needs before merge: [Check policy](VALIDATION.md#check-policy).
@@ -250,7 +250,7 @@ Use `--docs-section FILE[#ANCHOR]` to list headings or retrieve a section, and `
 Keep role-based packages and fix *ownership* instead:
 
 1. **One owner per fact.** Each scheduling decision, output identity, family list or capability set is defined once and imported elsewhere. A test pins every rule that has regressed.
-2. **Correct dependency direction.** Lower layers never import higher ones; `contracts/` is dependency-free; system-specific science sits above generic science and below `pipeline/`. `tests/test_import_layering.py` enforces it.
+2. **Correct dependency direction.** Lower layers never import higher ones; `contracts/` is dependency-free; system-specific science sits above generic science and below `pipeline/`. `tests/contracts/test_import_layering.py` enforces it.
 3. **One execution decision per replica.** The runner derives pending work from registered outputs and replays compatible missing work in a single source-frame pass.
 4. **Move or split modules only on evidence**: a demonstrated independent reason to change, a forbidden dependency, or real duplication. Size alone is never a reason.
 
