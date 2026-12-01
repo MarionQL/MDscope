@@ -126,14 +126,7 @@ moiety/species rows are omitted; applicable measured zeros remain. Short-release
 checks establish numerical software parity, not six-replica convergence,
 scientific interpretation or production-scale performance.
 
-The original decomposition passed 1,392 local tests, both topology audits and
-packaging checks. Retirement removes tests for the obsolete adapter and migrates
-scientific references/recovery checks to canonical owners. The current CI check
-validates maintained YAMLs, stable resolved configurations/hashes, and CLI/API
-plan agreement directly; it does not compare with main or normalize retired
-settings. Per-sugar position/type profiles now read generic hydration products
-and use compartment-qualified identities. Full production replicas and the
-Python-version CI matrix remain separate from local short-release evidence.
+Historical execution evidence: [PR #308](https://github.com/MarionQL/MDscope/pull/308). Current CI validates the maintained YAMLs and CLI/API plan agreement. Production replicas require separate scientific validation.
 
 ## Review regression checks
 
