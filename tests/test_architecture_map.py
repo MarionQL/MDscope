@@ -69,6 +69,8 @@ def test_command_writes_metadata_and_both_graphs(tmp_path):
     assert payload["environment"]["python"]
     assert payload["limitations"]
     assert payload["calls"] == []
+    review = json.loads((output / "documentation_review.json").read_text())
+    assert review["by_package"]["package_root"]["modules"] == 2
 
 
 def test_current_stats_module_boundaries_are_not_historic_analysis_tree():
@@ -183,3 +185,26 @@ def test_source_index_preserves_signatures_docstrings_and_locations(tmp_path):
     assert symbols["Observer"]["docstring"] == "Observer contract."
     assert symbols["Observer.update"]["signature"] == "async def update(self, frame)"
     assert symbols["Observer.update"]["docstring"] is None
+
+
+def test_documentation_review_is_advisory_and_prioritizes_science(tmp_path):
+    package = tmp_path / "example"
+    package.mkdir()
+    (package / "__init__.py").write_text('"""Package."""\n')
+    (package / "core").mkdir()
+    (package / "core/__init__.py").write_text('"""Core."""\n')
+    (package / "core/kernel.py").write_text(
+        'def measure():\n    return 1\n'
+        'def _internal():\n    return 2\n'
+        'def documented():\n    """Known contract."""\n    return 3\n')
+    (package / "ui.py").write_text('def view():\n    return 1\n')
+    namespace = run_path(str(SCRIPT))
+    index = namespace["inspect_package"](package)["source_index"]
+    review = namespace["documentation_review"](index)
+    assert review == namespace["documentation_review"](index)
+    assert review["by_package"]["core"] == {
+        "modules": 2, "documented_modules": 1,
+        "declarations": 3, "documented_declarations": 1}
+    assert [(row["symbol"], row["priority"]) for row in review["candidates"]] == [
+        (None, "scientific_or_recovery"), ("measure", "scientific_or_recovery"),
+        (None, "interface_or_support"), ("view", "interface_or_support")]

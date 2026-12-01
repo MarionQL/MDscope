@@ -34,6 +34,11 @@ _READERS = {
 
 
 def family_dependencies(cfg, family, system_repouts):
+    """Describe the saved inputs, method settings and code used by one family.
+
+    Hashes identify file contents, not mere file existence. Synthesis and
+    presentation options do not enter inference receipts.
+    """
     from ..config import statistics_family_config
     from .dispatch import _ANALYZERS
     resolved = statistics_family_config(cfg, family)
@@ -85,6 +90,11 @@ def output_receipt(folder):
 
 
 def reuse_family(source, destination, dependencies):
+    """Copy verified family products only when dependencies and outputs agree.
+
+    Missing, malformed or mismatched receipts return False; copying does
+    not constitute a new statistical estimate.
+    """
     path = source / 'dependencies.json'
     if not path.is_file():
         return False

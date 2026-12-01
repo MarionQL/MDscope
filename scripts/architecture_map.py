@@ -80,6 +80,44 @@ def source_index(modules: dict, trees: dict, root: Path) -> dict:
     return index
 
 
+def documentation_review(index: dict) -> dict:
+    """Count indexed documentation and list review candidates, not quality scores.
+
+    Priority is a coarse package-role heuristic, never a requirement to add
+    docstrings or a claim that private symbols lack scientific significance.
+    """
+    groups = {}
+    candidates = []
+    for module, entry in sorted(index.items()):
+        path = entry["path"]
+        role = path.split("/")[0] if "/" in path else "package_root"
+        priority = ("scientific_or_recovery" if role in {
+            "core", "observables", "interactions", "mechanisms", "statistics",
+            "pipeline", "systems"} else "interface_or_support")
+        counts = groups.setdefault(role, {
+            "modules": 0, "documented_modules": 0,
+            "declarations": 0, "documented_declarations": 0,
+        })
+        counts["modules"] += 1
+        counts["documented_modules"] += int(bool(entry["docstring"]))
+        if not entry["docstring"]:
+            candidates.append({"module": module, "symbol": None, "path": path,
+                               "line": 1, "priority": priority})
+        for name, symbol in sorted(entry["symbols"].items()):
+            counts["declarations"] += 1
+            counts["documented_declarations"] += int(bool(symbol["docstring"]))
+            if not symbol["docstring"] and all(
+                    not part.startswith("_") for part in name.split(".")):
+                candidates.append({"module": module, "symbol": name, "path": path,
+                                   "line": symbol["line"], "priority": priority})
+    candidates.sort(key=lambda row: (
+        row["priority"] != "scientific_or_recovery", row["path"], row["line"],
+        row["symbol"] or ""))
+    return {"by_package": groups, "candidates": candidates,
+            "limitations": "Counts include direct indexed declarations only; "
+                           "candidates omit private names and are not quality scores."}
+
+
 def inspect_package(root: Path) -> dict:
     """Return only provable static relationships; never import any target code."""
     root = Path(root).resolve()
@@ -396,6 +434,11 @@ def main() -> int:
     (args.output / "architecture.json").write_text(
         json.dumps(graph, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+    review = documentation_review(graph["source_index"])
+    (args.output / "documentation_review.json").write_text(
+        json.dumps(review, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(f"Documentation review candidates: {len(review['candidates'])}")
     print(f"Modules: {len(graph['modules'])}; import edges: {len(graph['imports'])}; "
           f"resolved call edges: {len(graph['calls'])}; "
           f"import SCCs: {len(graph['cycles'])}")

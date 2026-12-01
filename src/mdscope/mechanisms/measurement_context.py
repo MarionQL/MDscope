@@ -29,6 +29,12 @@ from .geometry import (
 
 
 class MechanismMeasurements:
+    """Prepare shared topology-fixed selections for compatible analysis owners.
+
+    The requested owner set determines required geometry and chemistry.
+    Frame traversal belongs to the fused runner; this context prepares
+    selections, shared state and cache locations, not independent trajectories.
+    """
     def __init__(self, universe, cfg, repout, *, names, cache_dir=None):
         self.u, self.cfg, self.repout = universe, cfg, Path(repout)
         self.spec = mechanism_settings(cfg)
