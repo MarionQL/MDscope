@@ -18,6 +18,22 @@ Run checks for changed behavior after a coherent milestone; do not repeat heavy 
 
 Follow [agent delivery rules](../AGENTS.md#delivery). Diagnose failed assertions against producer contracts; reuse valid checks and avoid redundant full local suites. Regenerate the architecture diagram with `--write-docs` when dependencies change; verify with `--check-docs --check-links`.
 
+### Affected-test selection
+
+```bash
+python scripts/architecture_map.py --affected-tests
+python scripts/architecture_map.py --affected-tests --baseline HEAD
+python scripts/architecture_map.py --affected-tests --changed-file src/mdscope/core/geometry.py
+python scripts/architecture_map.py --test-inventory > /tmp/mdscope-test-inventory.json
+python -m pytest -q tests/core tests/observables
+python -m pytest -q -m reference tests
+python -m pytest -q -m recovery tests
+```
+
+By default compare `origin/main` to HEAD and include staged, unstaged and untracked changes; repeat `--changed-file` to select reproducibly without Git. The JSON gives module paths, reasons, `pytest_command`, applicable non-pytest checks and conservative fallbacks. Run the command, inspect missing dynamic/scientific consumers, and follow the check policy above. Missing baselines, deleted files, shared fixtures and configuration/schema boundaries broaden selection; static imports cannot prove complete runtime coverage. Use `pytest --collect-only -q tests` for actual IDs (the inventory contains static declarations, not parametrized cases).
+
+Markers `reference`, `integration`, `recovery`, `slow` and `benchmark` are orthogonal advisory filters. `slow` initially marks selected cases measured at ≥5 seconds in the pre-migration CI report; remeasure when fixtures change. Only `benchmark` is excluded by default. Do not use marker subsets or affected-test selection as a replacement for merge checks.
+
 ### Development commands
 
 ```bash

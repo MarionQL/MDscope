@@ -88,6 +88,12 @@ flowchart TD
 
 Design rationale: [ADR-0002](#architectural-decision). Keep role-based packages, one owner per fact, system-specific science above generic kernels, and scheduling separate from measurement.
 
+### Test architecture
+
+Test modules live under `tests/` by primary responsibility: `core`, `observables`, `interactions`, `mechanisms`, `statistics`, `pipeline`, `reporting`, `interfaces`, `contracts`, `integration`, `benchmarks` and `real_data`. Cross-cutting fixtures remain at the test root, pinned assets under `tests/data/`. Integration and independent scientific oracles may cross production layers; location is not a claim about execution cost or coverage. Retain independent references and recovery boundaries even when tests share a fixture.
+
+The architecture map derives test imports, declarations and fixture requests from source syntax, traverses production and test dependencies in reverse, and adds conservative rules at dynamic execution, configuration, persisted-schema and scientific boundaries. It is not a second analysis registry or a coverage guarantee. See [affected-test selection](VALIDATION.md#affected-test-selection) for commands and escalation policy.
+
 ### One owner per fact
 
 | Fact | Owner | Consumers |
