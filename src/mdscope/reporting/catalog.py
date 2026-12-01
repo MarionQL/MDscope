@@ -29,7 +29,9 @@ from .prototype_data import saved_read_session, verify_catalog_sources
 COMPOSITIONS = {
     "density_1d.snapshot": publish_snapshot_review,
     **{name: partial(publish_temporal_review, figure_id=name)
-       for name in ("rmsd.temporal", "radius_of_gyration.temporal")},
+       for name in ("rmsd.temporal", "radius_of_gyration.temporal",
+                    "membrane.temporal", "bilayer_normal.temporal",
+                    "dssp.temporal", "lipid_contacts.temporal")},
     "molecular_contacts.region_cohort_atlas": publish_contact_review,
     "potassium_bridge_audit.coordination_rdf": publish_potassium_review,
     "integrative.residue_response": publish_response_review,

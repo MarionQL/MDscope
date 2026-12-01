@@ -496,3 +496,6 @@ The replacement saved-data figure reader verifies derived DSSP/H-bond output rec
 
 
 Optional `rmsd.temporal` and `radius_of_gyration.temporal` catalog compositions draw saved per-replica traces from `summary/timeseries.parquet` and `summary/group_timeseries.parquet`. They preserve irregular physical frame times, configured exact metric and group identities and missing frames, label the curves as descriptive rather than treating frames as independent replicas, and publish the underlying values. Missing expected replica products are explicitly recorded; the renderer never reads trajectories or performs inference.
+
+
+The same saved-data temporal review also supports `membrane.temporal`, `bilayer_normal.temporal`, `dssp.temporal`, and `lipid_contacts.temporal`, reading only producer-owned numeric columns from existing summary or named extension time-series files. These optional views replace the old per-metric time-series pages without inventing time-based confidence intervals.

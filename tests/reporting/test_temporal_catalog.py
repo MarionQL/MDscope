@@ -70,3 +70,55 @@ def test_temporal_catalog_rejects_escaped_replica_path(temporal_fixture, tmp_pat
     atomic_json(manifest, content)
     with pytest.raises(ValueError, match="Unsafe saved replica path"):
         publish_catalog(cfg, root, tmp_path / "failed", systems, ["rmsd.temporal"], synthetic=True)
+
+
+def test_temporal_catalog_renders_general_producer_traces(tmp_path):
+    root = tmp_path / "project_summary/statistics"
+    systems = ("film", "solution")
+    population = {system: ["r1"] for system in systems}
+    atomic_json(root / "manifest.json", {
+        "status": "complete", "methods": {}, "families": {},
+        "replica_population": population,
+        "replicate_paths": [f"{system}/r1" for system in systems],
+    })
+    for index, system in enumerate(systems):
+        base = tmp_path / system / "r1"
+        atomic_parquet(base / "summary/timeseries.parquet", pd.DataFrame({
+            "time_ps": [0., 500., 1800.],
+            "area_per_lipid_A2": [50., 51., 52. + index],
+            "membrane_thickness_A": [34., 35., 36. + index],
+            "helix_fraction": [.4, .5, .5 + index * .1],
+            "sheet_fraction": [.2, .2, .1],
+            "coil_fraction": [.4, .3, .4 - index * .1],
+        }))
+        atomic_parquet(base / "extensions/bilayer_normal/timeseries.parquet", pd.DataFrame({
+            "time_ps": [0., 500., 1800.],
+            "bilayer_normal_valid_fraction": [.9, .95, .96],
+            "bilayer_normal_upper_mean_deg": [10., 12., 15.],
+            "bilayer_normal_lower_sd_deg": [4., 5., 6.],
+        }))
+        atomic_parquet(base / "extensions/lipid_contacts/timeseries.parquet", pd.DataFrame({
+            "time_ps": [0., 500., 1800.],
+            "lipid_contact_pair_count": [15., 16., 17.],
+            "lipid_contact_leaflet_changes": [0., 1., 1.],
+        }))
+    cfg = merge(DEFAULTS, {"systems": dict.fromkeys(systems, {}),
+                           "analyses": {
+                               "membrane": {"enabled": True},
+                               "bilayer_normal": {"enabled": True},
+                               "lipid_contacts": {"enabled": True},
+                           }})
+    ids = ["membrane.temporal", "bilayer_normal.temporal",
+           "dssp.temporal", "lipid_contacts.temporal"]
+    out = publish_catalog(cfg, root, tmp_path / "general-temporal", systems, ids,
+                          synthetic=True)
+    assert len(list(out.rglob("*.png"))) == 5
+    for identifier in ids:
+        owner = identifier.split(".", 1)[0]
+        folder = out / owner / identifier
+        assert list(folder.glob("*.png"))
+        values = pd.read_csv(folder / "saved_replica_traces.csv")
+        assert set(values.system) == set(systems)
+        assert set(values.time_ps) == {0., 500., 1800.}
+    assert set(pd.read_csv(out / "membrane/membrane.temporal/saved_replica_traces.csv").metric) == {
+        "area_per_lipid_A2", "membrane_thickness_A"}

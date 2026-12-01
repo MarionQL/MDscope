@@ -202,7 +202,8 @@ jobs:
               ("test_sequence_catalog_keeps_*", "sequence-review", "sequence"),
               ("test_interaction_catalog_pres*", "review", "interactions"),
               ("test_extended_saved_catalog_r*", "catalog", "extended"),
-              ("test_temporal_catalog_renders_*", "temporal", "temporal"),
+              ("test_temporal_catalog_renders_named*", "temporal", "temporal"),
+              ("test_temporal_catalog_renders_general*", "general-temporal", "temporal-general"),
               ("test_mechanistic_scalar_owners*", "mechanisms", "mechanisms"),
               ("test_reference_catalog_selects*", "selected", "reference"),
           ):
