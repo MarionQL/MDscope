@@ -49,6 +49,7 @@ def publish_review(cfg, statistics, destination, systems, *, synthetic=False, re
     absolute, enrichment = data.lipid(products, systems)
     replica_angles, replica_dssp, replica_lipids = (data.replicas(products, systems, forest, axis)
                                                    if replica_views else (None, None, None))
+    lipid_norm = draw.enrichment_norm(absolute, replica_lipids) if replica_views else draw.enrichment_norm(absolute)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".composition-review-", dir=destination.parent) as temp:
         staging = Path(temp) / "review"
@@ -66,15 +67,17 @@ def publish_review(cfg, statistics, destination, systems, *, synthetic=False, re
             table.to_csv(staging / f"{name}.csv", index=False)
         with plt.rc_context(draw.STYLE):
             pages = [
-                draw.forest_pages(forest, labels),
+                draw.forest_pages(forest, labels, colors),
                 ((f"dssp_chain_{index:02d}_{page:02d}", fig)
                  for index, page, fig in draw.dssp_pages(
                      means, comparisons, axis, regions, systems, labels, colors, annotations, replica_dssp)),
-                draw.lipid_pages(absolute, enrichment, systems, labels, colors, species_order),
+                draw.lipid_pages(absolute, enrichment, systems, labels, colors, species_order,
+                                 absolute_norm=lipid_norm),
             ]
             if replica_views:
                 pages.extend([draw.replica_angle_pages(replica_angles, systems, labels, colors),
-                              draw.replica_lipid_pages(replica_lipids, systems, labels, colors, species_order)])
+                              draw.replica_lipid_pages(replica_lipids, systems, labels, colors, species_order,
+                                                      absolute_norm=lipid_norm)])
             for composition in pages:
                 for name, fig in composition:
                     try:

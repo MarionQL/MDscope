@@ -50,7 +50,7 @@ def _direction(labels):
     return f"{labels[1]} − {labels[0]}"
 
 
-def forest_pages(table, labels):
+def forest_pages(table, labels, colors=(TEAL, RUST)):
     if table.empty:
         raise ValueError("No saved bilayer-normal angle comparison for selected conditions")
     panels = [table.loc[table.panel.eq(panel)] for panel in ("Overall", "Lipid-specific")]
@@ -62,7 +62,7 @@ def forest_pages(table, labels):
             for y, row in enumerate(rows.itertuples()):
                 if row.evidence_status == "missing":
                     continue
-                color = {"negative": TEAL, "positive": RUST}.get(row.evidence_status, GREY)
+                color = {"negative": colors[0], "positive": colors[1]}.get(row.evidence_status, GREY)
                 if row.evidence_status == "no_ci":
                     ax.scatter(row.effect, y, s=55, facecolors="white", edgecolors="black", zorder=3)
                 else:
@@ -85,7 +85,7 @@ def forest_pages(table, labels):
             ax.grid(axis="x", alpha=.19)
             ax.set_title(f"{letter}  Condition contrast · {panel}", loc="left", fontweight="bold", pad=12)
         _heading(fig, "Local bilayer-normal orientation", f"Condition contrast · {_direction(labels)}", .87)
-        handles = [_marker("Negative, excludes 0", TEAL, "v"), _marker("Positive, excludes 0", RUST, "^"),
+        handles = [_marker("Negative, excludes 0", colors[0], "v"), _marker("Positive, excludes 0", colors[1], "^"),
                    _marker("Includes 0", GREY), _marker("CI unavailable", open_marker=True),
                    Line2D([], [], ls="none", label="Blank row: estimate unavailable"),
                    Line2D([], [], ls="none", label=_ci_label(table)), *_adjusted_legend(table)]
@@ -143,7 +143,7 @@ def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annot
                 right.axhline(0, color=GREY, lw=.8, ls="--")
                 right.fill_between(grid, q.low, q.high, color=GREY, alpha=.27)
                 right.plot(grid, q.effect, color="#657982", lw=.8)
-                for status, color, mark in [("negative", TEAL, "v"), ("positive", RUST, "^"),
+                for status, color, mark in [("negative", colors[0], "v"), ("positive", colors[1], "^"),
                                             ("no_ci", "white", "o")]:
                     hit = q.evidence_status.eq(status)
                     right.scatter(grid[hit], q.effect[hit], s=17, color=color, marker=mark,
@@ -154,7 +154,7 @@ def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annot
                 for row in regions.loc[regions.chain.eq(chain) & regions.profile.eq(profile)
                                        & regions.start.le(end) & regions.end.ge(start)].itertuples():
                     right.axvspan(max(start, row.start) - .5, min(end, row.end) + .5,
-                                  color=TEAL if row.direction < 0 else RUST, alpha=.075, zorder=0)
+                                  color=colors[0] if row.direction < 0 else colors[1], alpha=.075, zorder=0)
                     right.text((max(start, row.start) + min(end, row.end)) / 2, bound * .94,
                                f"{row.start}–{row.end}", ha="center", va="top", fontsize=10)
                 right.set(ylim=(-bound, bound), ylabel="Δ occupancy")
@@ -164,8 +164,8 @@ def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annot
                      f"Condition means and condition contrast · {_direction(labels)}", .91)
             handles = [Line2D([], [], color=color, label=label) for color, label in zip(colors, labels)]
             handles += [Patch(facecolor=GREY, alpha=.27, label=_ci_label(comparisons)),
-                        _marker("CI unavailable", open_marker=True), _marker("Negative, CI excludes 0", TEAL, "v"),
-                        _marker("Positive, CI excludes 0", RUST, "^"), *_adjusted_legend(comparisons),
+                        _marker("CI unavailable", open_marker=True), _marker("Negative, CI excludes 0", colors[0], "v"),
+                        _marker("Positive, CI excludes 0", colors[1], "^"), *_adjusted_legend(comparisons),
                         *legend.values()]
             if replicas is not None:
                 handles.append(Line2D([], [], color="black", alpha=.28, lw=.8, label="Replica profiles"))
@@ -208,7 +208,7 @@ def _tiles(species, species_order):
     }
 
 
-def lipid_pages(means, comparisons, systems, labels, colors, species_order):
+def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, absolute_norm=None):
     species = set(means.species_a) | set(comparisons.species_a)
     if not species:
         raise ValueError("No saved lipid-contact enrichment matrix for selected conditions")
@@ -217,7 +217,7 @@ def lipid_pages(means, comparisons, systems, labels, colors, species_order):
     cmaps = [LinearSegmentedColormap.from_list("condition", ["white", color]) for color in colors]
     cmaps.append(LinearSegmentedColormap.from_list("contrast", [colors[0], "#faf9f7", colors[1]]))
     cmaps = [cmap.with_extremes(bad=MISSING) for cmap in cmaps]
-    absolute = Normalize(0, max(2, means["mean"].max()))
+    absolute = absolute_norm if absolute_norm is not None else enrichment_norm(means)
     bound = _bound(comparisons, ["effect"], .01) / 1.08
     norms = [absolute, absolute, Normalize(-bound, bound)]
     page = 0
@@ -288,10 +288,15 @@ def replica_angle_pages(table, systems, labels, colors):
             yield f"bilayer_normal_replicas_{statistic}_{page:02d}", fig
 
 
-def replica_lipid_pages(table, systems, labels, colors, species_order):
+def enrichment_norm(*tables):
+    """Shared absolute enrichment scale for compatible condition and replica views."""
+    return Normalize(0, max([2.] + [float(table["mean"].max()) for table in tables if not table.empty]))
+
+
+def replica_lipid_pages(table, systems, labels, colors, species_order, *, absolute_norm=None):
     """Show saved replica enrichment with fixed compatible scales across pages."""
     tiles, order = _tiles(set(table.species_a), species_order)
-    norm = Normalize(0, max(2, table["mean"].max()))
+    norm = absolute_norm if absolute_norm is not None else enrichment_norm(table)
     page = 0
     for system, label, color in zip(systems, labels, colors):
         cmap = LinearSegmentedColormap.from_list("replica", ["white", color]).with_extremes(bad=MISSING)

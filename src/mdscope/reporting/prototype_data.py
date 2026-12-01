@@ -151,7 +151,7 @@ def bilayer(products, systems, species_order=()):
     table["panel"] = ["Overall" if len(part) == 2 else "Lipid-specific" for part in parts]
     table["label"] = [
         " · ".join([part[-2].capitalize(), "Mean" if part[-1] == "mean" else "Angle SD"]
-                   if len(part) == 2 else [part[0], part[-2]])
+                   if len(part) == 2 else [part[0], part[-2], "Angle SD"] if part[-1] == "sd" else [part[0], part[-2], "Mean"])
         + (f" ({group})" if pd.notna(group) else "")
         for part, group in zip(parts, table.group)
     ]

@@ -244,3 +244,39 @@ def test_review_requires_receipts_and_rejects_stale_evidence(saved, tmp_path):
     (saved / "evidence" / name).unlink()
     products = data.SavedProducts(saved)
     assert products.read("evidence/" + name, optional=True).empty
+
+
+
+def test_condition_colors_and_shared_replica_scale(saved):
+    products = data.SavedProducts(saved, synthetic=True)
+    forest = data.bilayer(products, SYSTEMS[::-1])
+    colors = ("#123456", "#987654")
+    _, fig = next(draw.forest_pages(forest, SYSTEMS[::-1], colors))
+    try:
+        from matplotlib.colors import to_rgba
+        assert any(np.allclose(collection.get_facecolors()[0], to_rgba(colors[1]))
+                   for collection in fig.axes[0].collections if len(collection.get_facecolors()))
+    finally:
+        plt.close(fig)
+    means, comp = data.lipid(products, SYSTEMS)
+    replica = means.assign(replicate="r1", mean=5.)
+    norm = draw.enrichment_norm(means, replica)
+    assert norm.vmax == 5.
+    _, atlas = next(draw.lipid_pages(means, comp, SYSTEMS, SYSTEMS, colors, [], absolute_norm=norm))
+    _, panel = next(draw.replica_lipid_pages(replica, SYSTEMS, SYSTEMS, colors, [], absolute_norm=norm))
+    try:
+        assert atlas.axes[0].images[0].norm is panel.axes[0].images[0].norm
+    finally:
+        plt.close(atlas)
+        plt.close(panel)
+
+
+def test_species_statistics_have_distinct_labels(saved):
+    path = saved / "time_series/system_comparisons.parquet"
+    rows = pd.read_parquet(path)
+    species = pd.concat([rows.iloc[[0]].assign(metric=f"bilayer_normal_TEST_upper_{stat}_deg")
+                         for stat in ("mean", "sd")])
+    atomic_parquet(path, pd.concat([rows, species]))
+    forest = data.bilayer(data.SavedProducts(saved, synthetic=True), SYSTEMS)
+    labels = forest.loc[forest.panel.eq("Lipid-specific"), "label"]
+    assert len(labels) == 2 and labels.is_unique
