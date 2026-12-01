@@ -128,8 +128,8 @@ def sequence_pages(absolute, differences, coordinates, systems, labels, colors, 
             if distribution is not None:
                 samples, names, palette = [], [], []
                 for system, label, color in zip(systems, labels, colors):
-                    rows = profile_replicas.loc[profile_replicas.system.eq(system)]
-                    for rep, trace in rows.groupby("replicate", sort=True):
+                    replica_rows = profile_replicas.loc[profile_replicas.system.eq(system)]
+                    for rep, trace in replica_rows.groupby("replicate", sort=True):
                         values = trace.value.replace([np.inf, -np.inf], np.nan).dropna().to_numpy(float)
                         if len(values):
                             samples.append(values)
