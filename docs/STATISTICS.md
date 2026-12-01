@@ -520,3 +520,6 @@ When canonical density replica profiles are available, `density_1d.profiles` als
 
 
 Optional `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` `occupancy_heatmap` and `lifetime_distribution` compositions read saved replica `interactions/<kind>/occupancy.parquet` and `lifetimes.parquet` directly. Sparse missing interactions are marked unavailable—not imputed zero. Only episodes marked `completed` enter violin summaries; left/right censored episodes are preserved and counted in exported exact event tables. No event segmentation or inference is recomputed.
+
+
+`motif_environment.ramachandran` retains saved paired φ/ψ trajectories from decomposed `extensions/motif_environment/timeseries.parquet` with exact named group, replica, condition and frame identity, rather than projecting them onto independent scalar distributions. The points are descriptive, not independent frame-based inference, and original angles/times are exported exactly.
