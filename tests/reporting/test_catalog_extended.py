@@ -355,3 +355,21 @@ def test_legacy_exact_saved_source_replacement_boundaries():
     unresolved = legacy_dispositions(cfg, ["diffusion:diffusion_coefficients",
                                          "sdc4:film:vvhplvpl_proline_ramachandran"])
     assert all(item["disposition"] == "catalog_pending" for item in unresolved)
+
+
+def test_density_snapshot_uses_configured_condition_palette(extended):
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgba
+    from mdscope.reporting.snapshot_review import snapshot_pages
+
+    _, _, systems = extended
+    points = pd.DataFrame({"target": ["membrane"], "y_A": [1.], "z_A": [2.]})
+    palette = ("#123456", "#abcdef")
+    _, fig = next(snapshot_pages([({"system": systems[1], "replicate": "r1",
+                                    "frame": 0, "trajectory_time_ps": 0.}, points)],
+                                 systems, palette))
+    try:
+        colors = fig.axes[0].collections[0].get_facecolors()[0]
+        np.testing.assert_allclose(colors, to_rgba(palette[1], alpha=.5))
+    finally:
+        plt.close(fig)

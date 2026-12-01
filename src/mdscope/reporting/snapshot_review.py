@@ -13,7 +13,7 @@ from . import prototype_review
 from .replica_products import read_replica
 
 
-def snapshot_pages(snapshots):
+def snapshot_pages(snapshots, systems, colors):
     for index, (record, points) in enumerate(snapshots, 1):
         targets = sorted(points.target.unique())
         for offset in range(0, len(targets), 4):
@@ -23,7 +23,9 @@ def snapshot_pages(snapshots):
             fig.get_layout_engine().set(rect=(0, .06, 1, .94))
             for ax, target in zip(axes.flat, selected):
                 rows = points.loc[points.target.eq(target)]
-                ax.scatter(rows.y_A, rows.z_A, s=2, color=draw.TEAL, alpha=.5, rasterized=True)
+                ax.scatter(rows.y_A, rows.z_A, s=2,
+                           color=colors[systems.index(record['system'])],
+                           alpha=.5, rasterized=True)
                 ax.set(title=str(target), xlabel="Projected y (Å)", ylabel="Relative z (Å)")
                 ax.axhline(0, ls="--", color=draw.GREY, lw=.8)
             fig.suptitle(f"Density snapshot · {record['system']} · {record['replicate']}\n"
@@ -54,6 +56,6 @@ def publish_snapshot_review(cfg, statistics, destination, systems, *, synthetic=
     if not snapshots:
         raise ValueError("No explicitly extracted density snapshots in project_summary/density_snapshots")
     return prototype_review.publish_pages(destination, products, {"snapshot_points": pd.concat(all_points)},
-        [snapshot_pages(snapshots)], {
+        [snapshot_pages(snapshots, systems, colors)], {
             "systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
         }, manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))
