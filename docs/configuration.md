@@ -153,10 +153,8 @@ analyses:
 ## Shared motifs and saved-feature states
 
 A shared definition discovers topology membership; it never enables an analysis
-or assigns biological function. Solvation is the first generic measurement
-consumer. Existing inline solvation sequences and SDC4 motif settings keep their
-identities and numerical semantics. Other consumers must explicitly adopt the
-shared resolver before accepting motif references.
+or assigns biological function. Consumers must explicitly support shared motif references; inline definitions
+retain their own scope and numerical semantics.
 
 ```yaml
 selections:
@@ -342,8 +340,8 @@ plots:
 
 ### Saved scalar contrast forests
 
-`overview:<analysis>:effects` reads saved mean contrasts from time-series,
-interaction, common-lag diffusion, RDF shell and coupling statistics. For example:
+Use `overview:<analysis>:effects` to display saved mean contrasts, or
+`presets: [primary]` to discover eligible plots. For example:
 
 ```yaml
 plots:
@@ -352,44 +350,21 @@ plots:
             "overview:solvation:effects", "overview:coupling_screen:effects"]
 ```
 
-Use `presets: [primary]` instead of `include` to discover eligible saved plots.
-Older configurations with neither key retain their existing output; `include: []`
-remains an explicit opt-out. Studio exposes these same IDs and source prerequisites.
-Selecting a forest does not select a numerical table report or run statistics.
-
-- Direction is always saved condition 2 minus condition 1, using configured display
-  names. Capped intervals and estimates retain full saved precision. Diamonds
-  identify finite ordered CIs strictly excluding zero; circles include/touch zero
-  or have explicitly unavailable CIs. Neither marker asserts FDR significance.
-- Units, normalization, cutoff, estimand, condition pair, confidence level and saved
-  method define separate pages. Missing method/level are explicitly unspecified;
-  rendering never infers them from current bootstrap settings. Pages retain all
-  rows, in stable identity order, up to 24 rows per page with wrapped labels.
-- Bilayer-normal upper/lower angular means and SD share a degree axis. Valid fraction
-  and leaflet changes remain in tables and diagnostic figures. Native positional,
-  residue and lipid-pair matrix CIs retain their existing visualizations. Shared-state
-  populations have no saved contrast CI product and are not converted into forests.
-- `figure_coverage.json` includes `scalar_contrasts`: source paths, full exact row
-  identities/values, ownership, availability and exclusion reasons. Unknown units
-  stay isolated; disabled/incomplete inference never becomes a zero-width interval.
-  Finite estimates with unavailable CIs remain visible; entirely unavailable pages
-  are omitted. Selected obsolete pages and empty figure folders retire only after
-  successful atomic publication; unrelated artifacts survive.
+Direction is condition 2 minus condition 1. Diamonds identify finite intervals
+excluding zero, not FDR significance. Units, estimands, confidence metadata
+and coverage stay distinct; missing uncertainty is never invented.
+See the [forest contract](developer/figure-organization.md#scalar-contrast-product-audit--302)
+for eligible products, facets, pagination, unavailable intervals and provenance.
 
 ### Compact statistics-table PDFs
 
-- `plots.table_reports_pdf: true` publishes one paginated PDF and full-precision CSV per analysis under `project_summary/figures/<analysis>/secondary/statistics_tables.*`. Reports read saved Parquet statistics only; plot-only runs need no trajectories and perform no inference.
-- Historical `*:bootstrap_table` / `*:comparison_table` IDs select exact source rows within the consolidated report. Selecting multiple IDs produces one report with all selected sources; it does not expand to sibling metrics. `bootstrap_tables: false` suppresses descriptive/bootstrap and diagnostic sections while keeping comparisons. `table_reports_pdf: false` (the unchanged default) retains legacy per-metric PNGs. Enable PDF mode for consolidated reports.
-- Comparison tables join condition means/CIs and available replica support on exact saved identities. Separate sections retain condition/replica summaries and saved diagnostics. Integrated autocorrelation, effective N and block summaries are included; full lag curves remain in their original Parquet and dedicated autocorrelation plots rather than being copied into PDF tables. Unregistered metrics remain visible under `unmapped`; no top-N filter is applied. Lipid order has pointwise six-column tail/leaflet contrast-CI matrices, with N-acyl/sphingosine kept separate from sn1/sn2. Absent/unselected entries are N/A, not zero.
-- Red contrast intervals strictly exclude zero (finite, ordered bounds); bold q values fall below `statistics.hypothesis_tests.alpha` (default `0.05`). These criteria are distinct. PDF values are rounded for display; classification and CSV use full precision. The interval's saved `ci_level` is included; no fixed confidence level is assumed.
-- PDF, CSV and manifest publish together with rollback; prior reports and selected old table PNGs are archived after rendering succeeds. The manifest records every source ID and input digest. Inventory rejects changed/missing sources or damaged companions. Incomplete/invalid statistics cannot replace existing reports. Legacy statistics without a publication manifest retain the existing unverified policy.
-- `plots.bootstrap_tables` controls bootstrap pages; comparison pages remain eligible independently. Exact includes and family switches still apply; saved statistics are required.
-- After successful PDF publication, superseded table PNGs move to `.archives/figure_tables/`. Other figures and full-precision Parquet remain unchanged.
-- Each PDF's `statistics_tables.manifest.json` records ordered page identities, count, completion and digest. Inventory includes PDFs and PNGs; `formats=('png',)` restricts it.
-- Rerenders archive each superseded PDF/manifest together under `.archives/figure_tables/pdf_reports/<figure directory>/<UTC timestamp>/`.
-- Empty/unselected/disabled sessions archive stale PDFs and leave a manifest with status, old identities and archive path. Repeated runs preserve that state without archiving twice; `include_rejected=True` exposes it. Inventory paths are project-relative POSIX paths.
-- Publication failure preserves the previous PDF/metadata. Use one table-report writer per project; overlapping plotting sessions are unsupported.
-- `plots.enabled: false` renders nothing; inventory marks its products disabled. PDFs are presentation, not numerical exports.
+Set `plots.table_reports_pdf: true` to consolidate selected saved statistical
+tables into a PDF and full-precision CSV per analysis. Exact table IDs and
+family switches still select the source rows; `bootstrap_tables: false` omits
+bootstrap/diagnostic sections without disabling comparison tables.
+The default false retains individual table PNGs. See the
+[table-report contract](developer/figure-organization.md#compact-statistics-table-pdfs)
+for paths, interpretation, pagination and publication/recovery.
 
 ### Suppressing uninformative lipid-footprint traces
 
@@ -450,20 +425,16 @@ statistics:
 | `hypothesis_families` | Predefine BH correction families; unlisted metrics are exploratory |
 | `matched_window_ps` | `auto` or `[start, stop]`; preserve a separate full-window series |
 
-Project-wide statistics settings (each family can override `bootstrap_draws`, `ci` and `hierarchy`):
-
-| Key | Default | Meaning |
-|---|---|---|
-| `statistics.enabled` | `true` | Run offline statistics at finalization |
-| `bootstrap_draws` | 2000 | Bootstrap draws (≥ 100) |
-| `ci` | 0.95 | Interval level, strictly between 0 and 1 |
-| `seed` | 2026 | Seed for bootstrap and permutation draws; reproducible only with the same NumPy version and `MDSCOPE_STATS_WORKERS` |
-| `block.method` / `length` | `moving` / `auto` | Moving-block bootstrap within each replica; `auto` derives the length from the autocorrelation time, or set an integer ≥ 1 |
-| `block.tau_multiplier`, `block.max_acf_lag` | 2.0, `null` | Block length = multiplier × integrated autocorrelation time; optional ACF lag cap (≥ 1) |
-| `hierarchy.block_within_replicate`, `hierarchy.resample_replicates` | `true`, `true` | Two-stage resampling: frames within replicas, then replicas |
-| `hypothesis_tests.design` | `independent` | `paired` requires identical replicate labels across systems |
-| `hypothesis_tests.method`, `permutation_draws`, `exact_max_assignments` | `permutation`, 10000, 100000 | Exact enumeration when the assignments fit under the limit, Monte Carlo permutation (≥ 100 draws) otherwise |
-| `hypothesis_tests.multiple_testing` | `fdr_bh` | Benjamini–Hochberg within each `hypothesis_families` family, or `none` |
+Project-wide defaults and accepted option names are exported in the
+[generated reference](#analysis-options-at-a-glance). Important semantics:
+`ci` is strictly between zero and one; bootstrap and Monte Carlo permutation
+draws must be at least 100. Automatic block length uses integrated
+autocorrelation time times `block.tau_multiplier`; explicit lengths and ACF
+lag caps are positive integers. Paired tests require matching replicate
+labels. Permutations enumerate exactly below the configured assignment limit,
+otherwise sample Monte Carlo assignments. BH correction uses declared
+hypothesis families. Reproducible RNG draws require the same NumPy version,
+seed and worker allocation. Family overrides retain the same contracts.
 
 Optional `statistics.families.time_series.adaptive_hierarchy`:
 

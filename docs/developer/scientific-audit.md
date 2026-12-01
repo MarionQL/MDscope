@@ -21,17 +21,13 @@ Numerical oracles and short release tests exist; **six-production-replica conver
 
 ## Other model assumptions
 
-- **RDF:** per-bin replica mean/SD descriptive; selected solvent divided by full periodic-cell volume, **not** accessible water volume.
-- **SASA:** geometric element radii, not CHARMM LJ; burial is isolated minus environment, nm².
-- **Footprint:** projected free grid area, not molecular free area or affinity; check resolution, exclusion radius, slab width.
-- **Solvation:** unique solvent entities per target, whereas RDFs pool atom-site pairs; site sizes affect counts.
-- **Density:** variable NPT cells, split centers and oblique box axes can violate a nominal slab reference.
-- **Structure:** RMSD/RMSF depend on fitting, Rg on masses, DSSP on geometry; proline regions are angle bins.
-- **SDC4:** NxIP/GGIVG motifs, six HS attachments, GM1a/BGAL `chainID`/CER160 identities are topology-specific.
-- **Glycans:** discovery trusts force-field residue names and bonds; only linear chains are numbered. Non-SDC4 glycan chemistry is validated on synthetic topologies only, and `O*` names are assumed to be the oxygen hydration sites.
-- **Legacy outputs:** readable tables can predate numerical corrections. Missing corrected fields remain NaN.
+The [scientific contracts](scientific-contracts.md) and [analysis guide](../analyses.md)
+define estimators and reference models. Remaining model-specific risks include:
 
-Definitions and numerical contracts: [Scientific contracts](scientific-contracts.md) · [Analyses](../analyses.md).
+- Density in oblique or undulating cells; fitting/mass/geometry dependence of structural metrics.
+- Force-field names, bonds and oxygen-site assumptions for glycans. Linear attachment-relative numbering does not generalize to branched chains; real non-SDC4 glycan chemistry remains unverified.
+- SDC4 motif, attachment and glycolipid identities are specific to the audited release topologies.
+- Historical outputs may predate numerical corrections. Follow the [migration and reuse policy](mechanism-decomposition.md#migration-and-numerical-reuse); never replace missing corrected fields with zero.
 
 ## Verification coverage
 
@@ -57,12 +53,12 @@ Real FreeSASA sphere/cap geometry and fake-FreeSASA streaming parity verify **di
 | Gap | Next check |
 |---|---|
 | Subprocess CLI code not covered in parent process | Trace spawned executions before inferring missing verification |
-| SDC4/HS chemistry and selection preflight | Validate real TPRs; toy topologies are not exhaustive |
+| SDC4/HS chemistry and selection preflight | Both pinned TPRs passed expanded audit in [PR #308](https://github.com/MarionQL/MDscope/pull/308); repeat on rebuilt or production topologies |
 | Non-SDC4 glycan topologies | Audit a real N-/O-glycoprotein TPR/PSF (naming, linkage atoms, branches) |
 | Long-event and large interaction memory | Measure peak RSS, output size, wall time on real six-replica work |
 | Convergence/sensitivity | Inspect independent replicas, time windows, cutoff, RDF and diffusion behavior |
-| Completed-stage artifact failure | Fault-inject missing/corrupt companion; require safe failure or rebuild |
-| Irregular/missing time grids | Preserve partial valid observations, distinguish NaN from measured zero |
+| Completed-stage artifact failure | Existing restart tests inject missing/corrupt companions; extend to newly introduced products |
+| Irregular/missing time grids | Existing missingness oracles cover core contracts; extend to new estimators and test production support |
 | Scientific interpretation | Challenge physical assumptions with independent reference models |
 
 ## Six-replica acceptance on ARC

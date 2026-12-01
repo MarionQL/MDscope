@@ -66,14 +66,10 @@ For species A/B on an instantaneous leaflet, the unique undirected pair count `C
 - Absent population/reference → NaN; an available pair with zero contacts gives zero when the leaflet has other contacts.
 - Output: `extensions/lipid_contacts/{matrix,timeseries}.parquet` and `selection_audit.json`. Heatmaps average **replicas equally** and mask absent species. With completed lipid-contact statistics, species/class matrices and leaflet-separated difference heatmaps use hierarchical block-bootstrap pointwise intervals; a CI excluding zero is exploratory, **not** FDR-significant evidence. Without completed contact statistics, legacy species-only figures remain descriptive.
 
-For matched local SDC4 lipid specificity, `A_s` is the number of species-s anchors within a chosen local disk and `C_s` is the **subset of those same molecules** contacting the protein:
-
-| Metric | Formula |
-|---|---|
-| Matched local contact fraction | `C_s / A_s` |
-| Matched local composition fold | `(C_s / ΣC) / (A_s / ΣA)` |
-
-No contacts anywhere → undefined fold; present species → zero contact fraction. Legacy **unmatched** local enrichment is kept separately; it cannot replace the corrected matched measure. See [Scientific contracts](developer/scientific-contracts.md).
+For matched local lipid specificity, use the same molecular-anchor population
+for availability and contact numerators. The formulas, undefined-denominator
+rules and legacy distinction are defined in the
+[scientific contracts](developer/scientific-contracts.md#local-lipid-composition-and-residence).
 
 Other lipid outputs: `extensions/bilayer_normal/`, `extensions/lipid_footprint/`, `interactions/lipid_hydrogen_bonds/`. Framewise ratios enter ordinary replicate-aware statistics. Check grid resolution, slab width, disk radius and anchor chemistry before interpreting small differences.
 
@@ -100,7 +96,7 @@ Other lipid outputs: `extensions/bilayer_normal/`, `extensions/lipid_footprint/`
 |---|---|
 | Replica/system statistics and contrasts | `project_summary/statistics/lipid_contacts/{replicate_statistics,system_statistics,system_comparisons}.parquet`; `level` distinguishes species/classes |
 | Contrast coverage | Shared statistics coverage audit |
-| Heatmaps | `project_summary/figures/lipid_contacts/lipid_contact_{matrix,difference}_...` and `lipid_contact_class_{matrix,difference}_...`; one per leaflet/metric |
+| Heatmaps | Canonical analysis/tier destinations from `mdscope plan`; one per leaflet/metric |
 
 Difference-map dots mark pointwise CI exclusion, **not FDR significance**. Comparable panels share color scales.
 
@@ -108,17 +104,11 @@ Difference-map dots mark pointwise CI exclusion, **not FDR significance**. Compa
 
 The eight independent mechanism analyses join the **shared source-coordinate pass**. `analyses.shared_states` fits **one** model across saved replicas during offline finalization. Its default `sdc4` preset selects the SDC4 geometry model; `preset: null` selects explicit generic saved scalar features without SDC4 (see [configuration](configuration.md#shared-motifs-and-saved-feature-states)). Validate topology selections before running.
 
-| Endpoint | Reported quantities | Interpret with care |
-|---|---|---|
-| Protein residues (full protomers) | Per-residue protein/HS/lipid occlusion, water coordination, SASA and secondary structure | Primary site-discovery data, not a claim of binding affinity or causal coupling |
-| Ectodomain | Height, outward tilt, membrane-contact state and contact fraction | Terminal orientation assumes ordered CA selection; not full flexible-surface fitting |
-| TM dimer | Crossing angle, handedness and full interprotomer residue-pair contacts | GGIVG is an optional annotation/subset of the same interface; PCA axes can become unavailable |
-| Predefined motifs | Optional focused contact, occlusion, exposure and proline torsion summaries | Hypothesis-driven views, not the source of discovered important residues |
-| Individual HS chains | Attachment orientation, extension, Rg, anisotropy, lipid contact and membrane proximity | Bond topology; compact-chain minimum image; branches need appropriate endpoints |
-| Hydration/ions | Unique oxygen/ion neighbors, per-residue states and conditioned means | Coordination, **not** electrostatic free energy |
-| Local membrane | Thickness, quadratic curvature, local `-S_CH` | Comparable phosphate anchors, planar/small-slope approximation |
-| Lipid density maps | TM-centered, per-leaflet maps, molecule density and fold | Maps do **not** divide by protein-excluded accessible area |
-| Shared states | Replica-balanced standardized k-means; population, transitions and first/second-half diagnostics | Geometric clusters, not validated metastable states or thermodynamic free energies |
+The [measurement inventory](developer/mechanism-decomposition.md#measurement-inventory-and-ownership)
+defines the independently selectable estimators, units and missingness.
+Use residue-wide measurements for discovery and predefined motifs for focused
+hypotheses. Geometric contacts, occlusion, coordination and clustered states
+do not by themselves establish affinity, causal coupling or metastability.
 
 **Release topology:** each protomer has three **covalently attached** HS chains. Attachments: PROA **S39/S61/S63**, PROB **S309/S331/S333**. HS sugars share protein chain IDs, so `hs_auto` follows the **bonded glycan components**, requiring one protein attachment per chain. Rebuilt topologies need re-auditing. The audited six-replica release reports **GGIVG in both protomers**, at topology residue indices PROA 152–156 and PROB 422–426. These are zero-based topology indices, not YAML `resid` selections. A missing required motif indicates a topology/selection mismatch and should fail validation, not be treated as a missing biological motif.
 
@@ -429,4 +419,4 @@ The former SDC4 mechanism bundle is independently selectable as
 per-sugar water coordination. Shared definitions do not enable measurements.
 See the [complete measurement inventory and numerical reuse policy](developer/mechanism-decomposition.md)
 for estimators, units, selections, persisted products and existing consumers.
-Scientific figure layouts are unchanged.
+

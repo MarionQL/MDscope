@@ -70,15 +70,13 @@ Metric-level inference controls: [Configuration](configuration.md#selective-metr
 
 ## Data flow
 
-| Stage | Operations | Extra XTC pass? |
-|---|---|---|
-| Shared source loop | RMSD/RMSF/Rg, bilayer geometry/APL/MSD, lipid order/normals/enrichment, density, contacts, H bonds, serial DSSP, SASA, SDC4, residue distances | No extra pass for enabled fused observers |
-| Optional/specialized | Multi-origin MSD, potassium bridge audit, some DSSP backends | **Yes**, independently restartable |
-| `summarize_replicate` | Merge framewise output; compute profiles and interaction derivatives | No |
-| `statistics`/`finalize` | Replica/bootstrap comparisons, RDF/diffusion/coupling, shared states, coverage and findings | No |
-| `plotting`/`report` | Render saved tables and figures | No |
-
-**Source frames remain unrotated by protein fitting.** Protein H bonds/DSSP reuse MDAnalysis private `_single_frame` interfaces: rerun real-data parity tests after MDAnalysis upgrades. Per-leaflet lipid order fixes initial cohorts; normals/enrichment recalculate leaflets. See [Scientific contracts](developer/scientific-contracts.md).
+See [Architecture](developer/architecture.md#data-flow) for shared execution,
+specialized passes and offline processing. A schema-only `mdscope plan`
+lists the selected work and registered outputs. Protein fitting never rotates
+source-frame membrane measurements. Protein H bonds/DSSP use MDAnalysis private
+`_single_frame` interfaces: rerun real-data parity after backend upgrades.
+Fixed and dynamic leaflet populations differ; see
+[Scientific contracts](developer/scientific-contracts.md).
 
 ## Restart and file retention
 
@@ -108,8 +106,8 @@ Metric-level inference controls: [Configuration](configuration.md#selective-metr
 | `project_summary/statistics/evidence/findings.parquet` | Full unfiltered estimates, uncertainty, categories, support and provenance |
 | `project_summary/statistics/evidence/ranked_findings.parquet` | Configured deterministic review view |
 | `project_summary/statistics/evidence/patterns.parquet` | Exploratory patterns linked to their exact member findings |
-| `statistics/coverage/contrast_coverage.parquet` | All registered comparisons, including unavailable status |
-| `statistics/output_inventory.parquet` | Saved products and Parquet row counts |
+| `project_summary/statistics/coverage/contrast_coverage.parquet` | All registered comparisons, including unavailable status |
+| `project_summary/statistics/output_inventory.parquet` | Saved products and Parquet row counts |
 | `project_summary/shared_states/` | Model, frame assignments and replica populations |
 
 ```bash
@@ -128,7 +126,7 @@ mdscope scan-residue-regions /path/to/project_summary/statistics
 When replica products are complete, statistics, residue-response regions, lipid-contact matrices and figures are recomputed from saved data only:
 
 ```bash
-mdscope statistics analysis.yaml            # archives the previous statistics export first
+mdscope statistics analysis.yaml            # validates/reuses unchanged families
 mdscope plotting analysis.yaml
 mdscope scan-residue-regions RESULTS/project_summary/statistics   # residue-response tables from a complete export
 mdscope statistics analysis.yaml --results-dir PATH   # finalize results stored elsewhere
@@ -143,9 +141,8 @@ Changing `analyses.lipid_contacts.classes` or `statistics.residue_response` sett
 Use a new `project.output`; do not combine historical residue profiles with corrected producers. From the updated checkout and activated ARC environment:
 
 ```bash
-git fetch origin
-git switch fix/finalize-residue-identity-missingness
-git pull --ff-only origin fix/finalize-residue-identity-missingness
+git switch main
+git pull --ff-only origin main
 python -m pip install -e '.[sasa]'
 python - <<'PYCONFIG'
 from pathlib import Path

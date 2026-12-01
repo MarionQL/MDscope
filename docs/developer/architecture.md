@@ -178,17 +178,18 @@ A file's existence or a completion marker is not proof of validity: `registry.re
 
 All inference reads saved replica products. Replicas, not frames, are the independent units. `statistics/__init__.py` imports nothing heavy; `statistics/dispatch.py` owns project inference and imports estimators only when a family runs. `statistics/manifest.py` is the read-only manifest reader: planning, plotting and findings require an explicitly `complete` manifest.
 
-| Family | Input | Output folder |
-|---|---|---|
-| `time_series` | Scalar and group series (plus the optional `matched_time_series` window) | `statistics/time_series/` |
-| `profiles` | RMSF, density, DSSP/SASA, residue distances, lipid order, occlusion | `statistics/profiles/` |
-| `interactions` | Saved presence, events, lifetimes | `statistics/interactions/` |
-| `solvation_rdfs` | RDF curves and shell integrals | `statistics/solvation/` |
-| `diffusion` | Multi-origin curves refitted on common lags | `statistics/diffusion/` |
-| `coupling` | Matched-grid replicate correlations | `statistics/coupling/` |
-| `lipid_contacts` | Lipid contact matrices | `statistics/lipid_contacts/` |
+The generated configuration reference and `mdscope plan --format json`
+expose registered family paths, candidates and schemas from
+`contracts.statistics`. `statistics/common.py` owns shared inference
+primitives; `statistics/shared_states.py` fits one saved-feature model across
+replicas. Contrast coverage is saved under `statistics/coverage/`.
 
-Contrast coverage is written to `statistics/coverage/contrast_coverage.parquet`. `statistics/common.py` holds the shared inference primitives; `statistics/shared_states.py` fits one state model across replicas from saved features. Estimator assumptions: [Scientific contracts](scientific-contracts.md).
+`statistics/evidence.py` normalizes completed saved estimates and ranks a
+separate review view; `statistics/patterns.py` derives exploratory patterns.
+Neither reruns inference nor reads trajectories. Family receipts support
+independent reuse, and cross-project integration verifies observable identities
+and provenance. See [Evidence synthesis](evidence-synthesis.md) and
+[Scientific contracts](scientific-contracts.md).
 
 ## Reporting and Studio
 

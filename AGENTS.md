@@ -8,6 +8,8 @@ Read the guides relevant to the change:
 | Ownership, execution, recovery | [Architecture](docs/developer/architecture.md) |
 | Architecture decisions and compatibility gates | [ADR-0002](docs/developer/adr/0002-evidence-first-architecture.md) |
 | Coordinates, PBC, units, identities, estimators | [Scientific contracts](docs/developer/scientific-contracts.md) |
+| Saved-data inference, evidence and reuse | [Evidence synthesis](docs/developer/evidence-synthesis.md) |
+| Independent mechanism measurements and migration | [Mechanism contracts](docs/developer/mechanism-decomposition.md) |
 | Known scientific limits and verification gaps | [Scientific audit](docs/developer/scientific-audit.md) |
 | Checks, commands and evidence reuse | [Check policy](docs/developer/check-policy.md) |
 | SDC4 numerical references | [SDC4 fixtures](docs/developer/sdc4-fixtures.md) |

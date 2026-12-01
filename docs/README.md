@@ -11,6 +11,7 @@
 | Independent mechanism estimators and numerical reuse | [Mechanism contracts](developer/mechanism-decomposition.md) |
 | Package layout, ownership, execution and recovery | [Architecture](developer/architecture.md) · [ADR-0002](developer/adr/0002-evidence-first-architecture.md) |
 | Preserve units, PBC and numerical meaning | [Scientific contracts](developer/scientific-contracts.md) |
+| Saved-data evidence, categories and recovery | [Evidence synthesis](developer/evidence-synthesis.md) |
 | Scientific caveats, unverified claims and test coverage | [Scientific audit](developer/scientific-audit.md) |
 | Validate SDC4 fixtures and release evidence | [SDC4 fixtures](developer/sdc4-fixtures.md) · [Release checklist](developer/release-validation.md) |
 | Contribute or refactor | [Contributing](developer/contributing.md) · [Check policy](developer/check-policy.md) |
