@@ -76,6 +76,8 @@ def test_hydration_fused_unique_water_aggregation_and_time_grid(tmp_path):
     _run(tmp_path, cfg)
     sugar = pd.read_parquet(tmp_path / OUTPUT)
     sugar = sugar.loc[sugar.compartment.eq("hs")].merge(pd.read_parquet(tmp_path / "extensions/hydration/target_metadata.parquet"), on=["compartment", "target_id"], validate="many_to_one")
+    # pandas merge ordering varies; compare in physical frame/sugar order.
+    sugar = sugar.sort_values(["time_ps", "sugar_position"]).reset_index(drop=True)
     assert sugar.resid.tolist() == [99, 41, 15] * 2
     assert sugar.water_count.tolist() == [2, 1, 0, 1, 1, 0]
     assert sugar.time_ps.tolist() == [10.] * 3 + [15.] * 3
