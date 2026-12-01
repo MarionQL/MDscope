@@ -26,7 +26,7 @@ from ..core.persistence import (
     ensure_dir,
 )
 from ..core.sequence import residue_label
-from ..interactions.hydrogen_bonds import write_hydrogen_bonds
+from ..interactions.hydrogen_bonds import write_hbond_identity, write_hydrogen_bonds
 from ..interactions.lipid_hydrogen_bonds import (
     lipid_molecule_map,
     write_lipid_hydrogen_bonds,
@@ -363,6 +363,8 @@ class FusedExtensions:
             out = self.repout / "interactions" / name
             events = atomic_parquet_parts(out / "events.parquet", event_parts)
             atomic_parquet_parts(out / "count_timeseries.parquet", count_parts, fill_missing=0)
+            if name == "hydrogen_bonds":
+                write_hbond_identity(entry["hba"], self.cfg, self.repout)
             if name == "lipid_hydrogen_bonds":
                 if audit is None:
                     raise ValueError("Missing lipid hydrogen-bond chunks")

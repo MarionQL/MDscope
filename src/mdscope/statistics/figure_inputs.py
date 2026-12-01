@@ -21,6 +21,9 @@ DSSP = "profiles/dssp/assignments.parquet"
 HBONDS = "interactions/hydrogen_bonds"
 EVENTS = f"{HBONDS}/events.parquet"
 COUNTS = f"{HBONDS}/count_timeseries.parquet"
+AXIS = f"{HBONDS}/residue_axis.parquet"
+ROLES = f"{HBONDS}/static_roles.parquet"
+FRAME_GRID = "summary/timeseries.parquet"
 
 
 def dssp_contrasts(conditions, population):
@@ -40,8 +43,14 @@ def dssp_contrasts(conditions, population):
 
 
 def _write_dssp(dest, records, population, settings):
-    tables = [replica_diversity(pd.read_parquet(rep / DSSP)).assign(system=system, replicate=rep.name)
-              for system, rep in records if (rep / DSSP).is_file()]
+    tables = []
+    for system, rep in records:
+        if not (rep / DSSP).is_file():
+            continue
+        grid = (pd.read_parquet(rep / FRAME_GRID, columns=["time_ps"]).time_ps.to_numpy(float)
+                if (rep / FRAME_GRID).is_file() else None)
+        tables.append(replica_diversity(pd.read_parquet(rep / DSSP), grid).assign(
+            system=system, replicate=rep.name))
     if not tables or not any(len(table) for table in tables):
         return "unavailable"
     replicas = pd.concat(tables, ignore_index=True)
@@ -89,9 +98,12 @@ def _write_hbonds(dest, records, population, spec):
     for system, rep in records:
         row = dict(system=system, replicate=rep.name, n_frames=0, status="missing_saved_inputs")
         coverage.append(row)
-        if not all((rep / source).is_file() for source in (DSSP, EVENTS, COUNTS)):
+        if not all((rep / source).is_file() for source in (EVENTS, COUNTS)):
             continue
-        assignments = pd.read_parquet(rep / DSSP, columns=["topology_residue_index", "residue"])
+        if not (rep / AXIS).is_file():
+            row["status"] = "missing_protein_axis"
+            continue
+        assignments = pd.read_parquet(rep / AXIS, columns=["topology_residue_index", "residue"])
         if assignments.empty:
             row["status"] = "missing_protein_axis"
             continue
@@ -99,16 +111,17 @@ def _write_hbonds(dest, records, population, spec):
         axis = residue_axis(assignments)
         products = hbond_profiles(pd.read_parquet(rep / EVENTS), counts, axis)
         row.update(n_frames=len(counts), status="observed_events_only")
-        observed.append((row, products, axis))
+        roles = pd.read_parquet(rep / ROLES) if (rep / ROLES).is_file() else None
+        observed.append((row, products, axis, roles))
     if observed and static_protein:
-        candidates = pd.concat([products["atomic"] for _, products, _ in observed], ignore_index=True)
+        candidates = pd.concat([products["atomic"] for _, products, _, _ in observed], ignore_index=True)
         candidates = candidates.drop(columns=["occupancy", "mean_bonds", "n_frames",
                                              "alpha_i_to_i_minus_4"]).drop_duplicates()
-        for row, products, axis in observed:
-            if not products["atomic"].empty:
-                eligible_zeros(products, candidates, axis, row["n_frames"])
-                row["status"] = "static_roles_partially_verified"
-    for row, products, _ in observed:
+        for row, products, axis, roles in observed:
+            if roles is not None and not roles.empty:
+                eligible_zeros(products, candidates, axis, row["n_frames"], roles)
+                row["status"] = "static_roles_attested"
+    for row, products, _, _ in observed:
         for name, product in products.items():
             tables.setdefault(name, []).append(product.assign(system=row["system"], replicate=row["replicate"]))
     atomic_parquet(dest / "replica_coverage.parquet", pd.DataFrame(coverage))
@@ -130,15 +143,15 @@ def write_figure_inputs(cfg, root, source, destination, system_repouts, previous
     settings = synthesis_settings(cfg)
     statuses = {}
     for family, sources, module in [
-        ("dssp", (DSSP,), "secondary_structure.py"),
-        ("hydrogen_bonds", (DSSP, EVENTS, COUNTS), "hbond_profiles.py"),
+        ("dssp", (DSSP, FRAME_GRID), "secondary_structure.py"),
+        ("hydrogen_bonds", (AXIS, ROLES, EVENTS, COUNTS), "hbond_profiles.py"),
     ]:
         previous = source / "figure_inputs" / family
         target = destination / "figure_inputs" / family
         status = "disabled"
         if analyses.get(family, {}).get("enabled"):
             dependencies = {
-                "schema_version": 1,
+                "schema_version": 2,
                 "replicas_in_condition_order": list(population.items()),
                 "inputs": [
                     (system, rep.name, os.path.relpath(rep / relative, root),
@@ -149,7 +162,7 @@ def write_figure_inputs(cfg, root, source, destination, system_repouts, previous
                          for name in (Path(__file__).name, module, "secondary_structure.py")},
                 "settings": ({"min_region_length": settings["min_region_length"]}
                              if family == "dssp" else {}),
-                "measurement": {name: analyses.get(name, {}) for name in sorted({"dssp", family})},
+                "measurement": analyses.get(family, {}),
                 "protein_selection": cfg.get("selections", {}).get("protein"),
             }
             if previous_complete and reuse_family(previous, target, dependencies):

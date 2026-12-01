@@ -25,17 +25,23 @@ def entropy(probabilities):
     return -(p * np.log(np.where(p > 0, p, 1.0))).sum(axis=-1) / np.log(len(STATES))
 
 
-def replica_diversity(assignments):
+def replica_diversity(assignments, expected_times=None):
     """Require one recognized state per residue at every saved sample time."""
     axis = residue_axis(assignments)
     times = assignments.time_ps.to_numpy(float)
     if not np.isfinite(times).all() or assignments.duplicated(["time_ps", RESIDUE[0]]).any():
         raise ValueError("Invalid DSSP assignment grid")
+    grid = np.unique(times) if expected_times is None else np.asarray(expected_times, dtype=float)
+    if not np.isfinite(grid).all() or (np.diff(grid) <= 0).any():
+        raise ValueError("Invalid expected DSSP sampled frame grid")
+    if not np.isin(times, grid).all():
+        raise ValueError("DSSP assignment outside expected sampled frame grid")
     valid = assignments.loc[assignments.dssp.isin(STATES)]
     counts = (valid.groupby([*RESIDUE, "dssp"]).size().unstack(fill_value=0)
               .reindex(columns=STATES, fill_value=0).reset_index())
     table = axis.merge(counts, on=RESIDUE, how="left", validate="one_to_one")
-    table["n_frames"] = assignments.time_ps.nunique()
+    table["n_frames"] = len(grid)
+    table["grid_source"] = "replicate_summary" if expected_times is not None else "assignments_only"
     table["n_frames_observed"] = table[list(STATES)].sum(axis=1).astype(int)
     complete = table.n_frames_observed.eq(table.n_frames) & table.n_frames.gt(0)
     table[list(STATES)] = table[list(STATES)].astype(float).div(table.n_frames, axis=0)

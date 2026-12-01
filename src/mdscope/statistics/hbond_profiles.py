@@ -22,8 +22,8 @@ def hbond_profiles(events, counts, sequence):
     """Measure any-event occupancy and mean atomic multiplicity on the full grid.
 
     The saved DSSP axis identifies protein residues and sequence offsets.
-    Products are sparse: historical files attest frame coverage but cannot
-    attest that an unobserved atom or residue pair was eligible.
+    Products are sparse. The separately saved protein scope and static roles
+    establish membership and eligibility of union candidates.
     """
     times = counts.time_ps.to_numpy(float)
     if not len(times) or not np.isfinite(times).all() or (np.diff(times) <= 0).any():
@@ -84,19 +84,28 @@ def hbond_profiles(events, counts, sequence):
     }
 
 
-def eligible_zeros(products, atomic_candidates, sequence, n_frames):
-    """Fill absent observed-union identities using replica-local role evidence.
+def eligible_zeros(products, atomic_candidates, sequence, n_frames, roles):
+    """Fill observed-union identities only with actual persisted static roles.
 
-    This applies only to the static protein-to-protein search. Each candidate
-    must have its donor/hydrogen pair and acceptor independently observed in
-    this replica. Either role missing leaves the candidate unsupported.
+    Do not enumerate all theoretical donor/acceptor pairs. Each role label
+    must identify exactly one topology atom, including in event-free replicas.
     """
     atomic = products["atomic"]
-    if atomic.empty:
-        return products
-    donors = atomic[["donor", "hydrogen"]].drop_duplicates()
-    eligible = atomic_candidates.merge(donors, on=["donor", "hydrogen"], how="inner")
-    eligible = eligible.loc[eligible.acceptor.isin(atomic.acceptor)]
+    if not set(roles.role) <= {"donor", "acceptor"}:
+        raise ValueError("Unknown saved H-bond role")
+    donors = roles.loc[roles.role.eq("donor")]
+    acceptors = roles.loc[roles.role.eq("acceptor")]
+    labels = pd.concat([roles[["atom_index", "atom"]].rename(columns={"atom_index": "index", "atom": "label"}),
+                        donors[["hydrogen_index", "hydrogen"]].rename(
+                            columns={"hydrogen_index": "index", "hydrogen": "label"})]).drop_duplicates()
+    if labels.isna().any().any() or labels.label.duplicated().any() or labels["index"].duplicated().any():
+        raise ValueError("Ambiguous saved H-bond role identity")
+    pairs = donors[["atom", "hydrogen"]].rename(columns={"atom": "donor"}).drop_duplicates()
+    eligible = atomic_candidates.merge(pairs, on=["donor", "hydrogen"], how="inner")
+    eligible = eligible.loc[eligible.acceptor.isin(acceptors.atom)]
+    observed = atomic[["donor", "hydrogen"]].merge(pairs, on=["donor", "hydrogen"], how="left", indicator=True)
+    if observed._merge.ne("both").any() or not atomic.acceptor.isin(acceptors.atom).all():
+        raise ValueError("Observed H-bond outside attested static roles")
     eligible = eligible.assign(donor_residue=eligible.donor.str.rsplit(":", n=1).str[0],
                                acceptor_residue=eligible.acceptor.str.rsplit(":", n=1).str[0])
     # Rebuild alpha eligibility in this replica's saved topology order.
