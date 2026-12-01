@@ -520,3 +520,28 @@ def test_distance_matrix_invalid_time(extended, tmp_path):
         publish_catalog(cfg, root, tmp_path / "invalid", systems,
                         ["residue_membrane_distance.temporal_matrix"], synthetic=True)
     assert not (tmp_path / "invalid").exists()
+
+
+def test_region_summary_basic(extended, tmp_path):
+    root, cfg, systems = extended
+    source = root.parents[1] / systems[0] / "r1/extensions/molecular_contacts/lipid_region_specificity.parquet"
+    frame = pd.read_parquet(source)
+    frame["local_composition_enrichment"] = np.linspace(.5, 1.5, len(frame))
+    atomic_parquet(source, frame)
+    ids = ["molecular_contacts.region_summary"]
+    out = publish_catalog(cfg, root, tmp_path / "region-summary", systems, ids, synthetic=True)
+    folder = out / "molecular_contacts/molecular_contacts.region_summary"
+    assert list(folder.glob("*.png"))
+    descriptive = pd.read_csv(folder / "region_replica_descriptive_means.csv")
+    assert "local_composition_enrichment" in descriptive
+    assert "n_finite_contact_fraction" in descriptive
+    assert descriptive.loc[descriptive.n_finite_contact_fraction.gt(0), "contact_fraction"].notna().all()
+    raw = pd.read_csv(folder / "region_raw_values.csv")
+    assert set(raw.system) == set(systems)
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+    for variant in ("lipid_region_mean_contact_fraction", "lipid_region_mean_local_enrichment",
+                    "lipid_region_mean_matched_local_contact_fraction",
+                    "lipid_region_mean_matched_local_enrichment",
+                    "lipid_region_moiety_contact_fraction"):
+        row, = legacy_dispositions(cfg, [f"sdc4:film:{variant}"])
+        assert row["replacement_candidates"] == ids

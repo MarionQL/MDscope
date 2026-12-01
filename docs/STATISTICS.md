@@ -526,3 +526,6 @@ Optional `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` `occupancy_
 
 
 `dssp.replica_distributions` consolidates saved H/E/C per-replica occupancy distributions across residues, admitting only saved positions with complete frame support when a current derived DSSP coverage product is available. Missing coverage is never reinterpreted as measured zero, and positions are not treated as independent inference samples.
+
+
+`molecular_contacts.region_summary` preserves the five prior SDC4 regional-contact descriptive estimands as one saved-data composition: raw contact fraction, legacy unmatched local enrichment, matched local contact fraction, matched local enrichment, and moiety-resolved contact fraction. Displays group-wise independent replica frame means without new significance calculations; numerical exports include full source rows and finite-frame counts, including measured zeros.

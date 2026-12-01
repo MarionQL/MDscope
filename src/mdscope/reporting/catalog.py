@@ -21,7 +21,7 @@ from .single_origin_review import publish_single_origin_review
 from .integrative_review import publish_qc_review, publish_response_review
 from .state_review import publish_state_review
 from .potassium_review import publish_potassium_review
-from .contact_review import publish_contact_review
+from .contact_review import publish_contact_review, publish_contact_summary
 from .snapshot_review import publish_snapshot_review
 from .autocorrelation_review import publish_autocorrelation_review
 from .distance_matrix_review import publish_distance_matrix_review
@@ -47,6 +47,7 @@ COMPOSITIONS = {
                     "membrane.temporal", "bilayer_normal.temporal",
                     "dssp.temporal", "lipid_contacts.temporal")},
     "molecular_contacts.region_cohort_atlas": publish_contact_review,
+    "molecular_contacts.region_summary": publish_contact_summary,
     "potassium_bridge_audit.coordination_rdf": publish_potassium_review,
     "integrative.residue_response": publish_response_review,
     "quality_control.replica_sampling": publish_qc_review,

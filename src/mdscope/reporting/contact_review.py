@@ -11,7 +11,8 @@ from .replica_products import read_replica, replica_paths, replica_source
 
 def contact_pages(rows, systems, labels, colors):
     keys = ["system", "replicate", "region", "species", "leaflet", "moiety"]
-    fields = [field for field in ("contact_fraction", "matched_local_contact_fraction",
+    fields = [field for field in ("contact_fraction", "local_composition_enrichment",
+                                  "matched_local_contact_fraction",
                                   "matched_local_composition_enrichment") if field in rows]
     if not fields:
         raise ValueError("No saved contact-fraction or matched-enrichment product")
@@ -33,9 +34,8 @@ def contact_pages(rows, systems, labels, colors):
         yield f"molecular_contacts.region_cohort_atlas__page-{offset // 4 + 1}", fig
 
 
-def publish_contact_review(cfg, statistics, destination, systems, *, synthetic=False):
-    systems, labels, colors, products, manifest = prototype_review.review_inputs(
-        cfg, statistics, systems, synthetic=synthetic, families=())
+def prepare_contact_rows(products, manifest, systems):
+    """Read exact saved per-replica contact frames once for both compositions."""
     tables = []
     for system, replica, path in replica_paths(products, manifest, systems):
         source = path / "extensions/molecular_contacts/lipid_region_specificity.parquet"
@@ -47,7 +47,87 @@ def publish_contact_review(cfg, statistics, destination, systems, *, synthetic=F
     keys = ["system", "replicate", "time_ps", "region", "species", "leaflet", "moiety"]
     if rows.duplicated(keys).any():
         raise ValueError("Duplicate saved molecular contact population")
+    return rows
+
+
+def publish_contact_review(cfg, statistics, destination, systems, *, synthetic=False):
+    systems, labels, colors, products, manifest = prototype_review.review_inputs(
+        cfg, statistics, systems, synthetic=synthetic, families=())
+    rows = prepare_contact_rows(products, manifest, systems)
     return prototype_review.publish_pages(destination, products, {"region_values": rows},
         [contact_pages(rows, systems, labels, colors)], {
             "systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
         }, manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))
+
+
+SUMMARY_FIELDS = (
+    "contact_fraction", "local_composition_enrichment",
+    "matched_local_contact_fraction", "matched_local_composition_enrichment",
+)
+
+
+def summary_pages(rows, systems, labels, colors):
+    """Replica means only; do not pool trajectories or invent confidence bounds."""
+    values = rows.groupby(["region", "species", "leaflet", "moiety", "system", "replicate"],
+                          sort=True, dropna=False)
+    metrics = [field for field in SUMMARY_FIELDS if field in rows]
+    for metric in metrics:
+        for moiety, group in rows.groupby("moiety", sort=True, dropna=False):
+            selected = group.groupby(["region", "species", "leaflet"], sort=True).ngroups
+            if not selected:
+                continue
+            summary = (values[metric].agg(["mean", "count"]).reset_index()
+                       .rename(columns={"mean": "saved_frame_mean", "count": "n_finite_frames"}))
+            summary = summary.loc[summary.moiety.eq(moiety)]
+            identity = summary[["region", "species", "leaflet"]].drop_duplicates().sort_values(
+                ["region", "species", "leaflet"])
+            tuples = list(identity.itertuples(index=False, name=None))
+            for start in range(0, len(tuples), 18):
+                chunk = tuples[start:start + 18]
+                labels_by_row = [" · ".join(map(str, key)) for key in chunk]
+                fig, ax = plt.subplots(figsize=(11, max(5, 2.4 + .35 * len(chunk))),
+                                       layout="constrained")
+                fig.get_layout_engine().set(rect=(0, .10, 1, .90))
+                for i, key in enumerate(chunk):
+                    region, species, leaflet = key
+                    subset = summary.loc[summary.region.eq(region)
+                                         & summary.species.eq(species)
+                                         & summary.leaflet.eq(leaflet)]
+                    for index, (system, color) in enumerate(zip(systems, colors)):
+                        replica_values = subset.loc[subset.system.eq(system)]
+                        offsets = np.linspace(-.08, .08, len(replica_values)) if len(replica_values) > 1 else [0]
+                        ax.scatter(replica_values.saved_frame_mean,
+                                   i + (.13 if index else -.13) + offsets,
+                                   color=color, s=22)
+                ax.set_yticks(range(len(chunk)), labels_by_row)
+                ax.set_ylim(len(chunk) - .5, -.5)
+                ax.set_xlabel(f"{metric.replace('_', ' ')} (saved per-replica frame mean)")
+                if "enrichment" in metric:
+                    ax.axvline(1, color=draw.GREY, lw=.8, ls="--")
+                ax.grid(axis="x", alpha=.17)
+                fig.suptitle(f"Molecular contacts · {str(moiety)} · {metric}\n"
+                             "Each dot: one saved independent replica; no inferred CI",
+                             fontweight="bold")
+                yield (f"molecular_contacts.region_summary__{metric}__"
+                       f"{str(moiety)}__page-{start // 18 + 1}"), fig
+
+
+def publish_contact_summary(cfg, statistics, destination, systems, *, synthetic=False):
+    systems, labels, colors, products, manifest = prototype_review.review_inputs(
+        cfg, statistics, systems, synthetic=synthetic, families=())
+    raw = prepare_contact_rows(products, manifest, systems)
+    metrics = [field for field in SUMMARY_FIELDS if field in raw]
+    if not metrics:
+        raise ValueError("No saved regional contact fields for descriptive summary")
+    group = ["system", "replicate", "region", "species", "leaflet", "moiety"]
+    # Keep zero-valued observations and frame support explicit.
+    summary = raw.groupby(group, sort=True, dropna=False)[metrics].mean().reset_index()
+    counts = raw.groupby(group, sort=True, dropna=False)[metrics].count().add_prefix("n_finite_").reset_index()
+    summary = summary.merge(counts, on=group, validate="one_to_one")
+    return prototype_review.publish_pages(destination, products,
+        {"region_replica_descriptive_means": summary, "region_raw_values": raw},
+        [summary_pages(raw, systems, labels, colors)],
+        {"systems": systems, "labels": labels, "colors": colors, "synthetic": synthetic,
+         "figure_id": "molecular_contacts.region_summary",
+         "uncertainty": "descriptive saved frame means; no replica inference"},
+        manifest.state, code=(__file__, data.__file__, draw.__file__, prototype_review.__file__))

@@ -74,6 +74,12 @@ def legacy_dispositions(cfg, identifiers):
             direct = (f"{owner}.{variant}",)
         elif identifier.startswith("sdc4:") and variant == "vvhplvpl_proline_ramachandran":
             direct = ("motif_environment.ramachandran",)
+        elif identifier.startswith("sdc4:") and variant in {
+                "lipid_region_mean_contact_fraction", "lipid_region_mean_local_enrichment",
+                "lipid_region_mean_matched_local_contact_fraction",
+                "lipid_region_mean_matched_local_enrichment",
+                "lipid_region_moiety_contact_fraction"}:
+            direct = ("molecular_contacts.region_summary",)
         elif identifier == "diffusion:diffusion_coefficients":
             direct = ("membrane.single_origin_diffusion",)
         elif identifier == "solvation:contact_survival":
