@@ -25,9 +25,10 @@ Read only relevant sections, then inspect implementation and tests. Expand readi
 
 ```bash
 python scripts/architecture_map.py --output /tmp/mdscope-architecture
+python scripts/architecture_map.py --affected-tests  # advisory pytest command and reasons
 python scripts/architecture_map.py --check-docs --check-links
 python scripts/architecture_map.py --docs-section 'docs/STATISTICS.md#replicate-statistics-and-identity'
 python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference
 ```
 
-Use `--docs-section FILE` to list headings, or `FILE#ANCHOR` to retrieve just that section. Use generated source locations, signatures, dependencies, documentation-review candidates, YAML schema/defaults and output plans. Regenerate the architecture diagram with `--write-docs` after dependency changes. Never commit duplicate inventories.
+Use `--docs-section FILE` to list headings, or `FILE#ANCHOR` to retrieve just that section. Use generated source locations, signatures, dependencies, documentation-review candidates, YAML schema/defaults and output plans. Regenerate the architecture diagram with `--write-docs` after dependency changes. Never commit duplicate inventories. For focused tests, follow [affected-test selection](docs/VALIDATION.md#affected-test-selection); use the full required CI matrix before merge.

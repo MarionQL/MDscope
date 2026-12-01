@@ -177,7 +177,7 @@ jobs:
       - name: Profile representative numerical kernels (manual only)
         if: github.event_name == 'workflow_dispatch' && matrix.python-version == '3.11'
         run: |
-          pytest -q -s -m benchmark tests/test_performance_benchmarks.py
+          pytest -q -s -m benchmark tests/benchmarks/test_performance_benchmarks.py
 
   minimum-dependencies:
     # Lowest declared versions of direct runtime dependencies (pyproject floors).

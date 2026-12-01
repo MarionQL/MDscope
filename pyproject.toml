@@ -73,8 +73,15 @@ select = ["E9", "F"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-m 'not benchmark'"
-markers = ["benchmark: optional numerical profiling, no wall-clock pass thresholds"]
+markers = [
+    "reference: independent numerical or physical reference contracts",
+    "integration: cross-component or installed entry-point checks",
+    "recovery: restart, checkpoint, replay or persisted integrity contracts",
+    "slow: measured expensive regression case (CI baseline at least 5 seconds)",
+    "benchmark: optional numerical profiling, no wall-clock pass thresholds",
+]
 
 [dependency-groups]
 dev = [

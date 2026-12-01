@@ -18,6 +18,22 @@ Run checks for changed behavior after a coherent milestone; do not repeat heavy 
 
 Follow [agent delivery rules](../AGENTS.md#delivery). Diagnose failed assertions against producer contracts; reuse valid checks and avoid redundant full local suites. Regenerate the architecture diagram with `--write-docs` when dependencies change; verify with `--check-docs --check-links`.
 
+### Affected-test selection
+
+```bash
+python scripts/architecture_map.py --affected-tests
+python scripts/architecture_map.py --affected-tests --baseline HEAD
+python scripts/architecture_map.py --affected-tests --changed-file src/mdscope/core/geometry.py
+python scripts/architecture_map.py --test-inventory > /tmp/mdscope-test-inventory.json
+python -m pytest -q tests/core tests/observables
+python -m pytest -q -m reference tests
+python -m pytest -q -m recovery tests
+```
+
+By default compare `origin/main` to HEAD and include staged, unstaged and untracked changes; repeat `--changed-file` to select reproducibly without Git. The JSON gives module paths, reasons, `pytest_command`, applicable non-pytest checks and conservative fallbacks. Run the command, inspect missing dynamic/scientific consumers, and follow the check policy above. Missing baselines, deleted files, shared fixtures and configuration/schema boundaries broaden selection; static imports cannot prove complete runtime coverage. Use `pytest --collect-only -q tests` for actual IDs (the inventory contains static declarations, not parametrized cases).
+
+Markers `reference`, `integration`, `recovery`, `slow` and `benchmark` are orthogonal advisory filters. `slow` initially marks selected cases measured at ≥5 seconds in the pre-migration CI report; remeasure when fixtures change. Only `benchmark` is excluded by default. Do not use marker subsets or affected-test selection as a replacement for merge checks.
+
 ### Development commands
 
 ```bash
@@ -27,7 +43,7 @@ ruff check src tests scripts      # CI-blocking E9/F rules
 ruff check --select F,I,C90,SIM,RET,UP .
 vulture . --exclude ".venv,venv,.git,build,dist" --min-confidence 80
 git ls-files -z '*.sh' | xargs -0 shellcheck
-pytest -q -s -m benchmark tests/test_performance_benchmarks.py
+pytest -q -s -m benchmark tests/benchmarks/test_performance_benchmarks.py
 ```
 
 - Review broader Ruff/Vulture findings within scope; remove confirmed dead code after checking callers and public contracts.
@@ -206,7 +222,7 @@ The fixture covers fused structural/membrane/SDC4/solvation/distance observers a
 - [ ] Run the local real-data checks (`scripts/run_real_data_checks.sh all` on the full `examples/data/` files), then separately all six production replicas and sensitivity/convergence.
 - [ ] Cite [`CITATION.cff`](../CITATION.cff) with actual version/commit and comply with the repository [MIT License](../LICENSE) (retain copyright and license notice).
 
-**Local investigation budget:** ~1 minute / 512 MiB for the tiny reference project with `MDSCOPE_STATS_WORKERS=1`. These are guidance, **not** timed CI assertions or production throughput predictions. Optional profiler: `pytest -q -s -m benchmark tests/test_performance_benchmarks.py`.
+**Local investigation budget:** ~1 minute / 512 MiB for the tiny reference project with `MDSCOPE_STATS_WORKERS=1`. These are guidance, **not** timed CI assertions or production throughput predictions. Optional profiler: `pytest -q -s -m benchmark tests/benchmarks/test_performance_benchmarks.py`.
 
 Record resource-blocked checks as **unverified**, never passed. A short reference run cannot support manuscript-level claims.
 
@@ -234,7 +250,7 @@ Test-data assets are not software releases. Input availability and full-versus-s
 
 **Release procedure** (software releases use `vX.Y.Z` tags; never reuse data tags):
 
-1. On an up-to-date `main` commit whose CI passed, set `__version__` in `src/mdscope/__init__.py` (the single version source) and `version:` in `CITATION.cff`; `tests/test_package_contract.py` and CI fail if they disagree.
+1. On an up-to-date `main` commit whose CI passed, set `__version__` in `src/mdscope/__init__.py` (the single version source) and `version:` in `CITATION.cff`; `tests/contracts/test_package_contract.py` and CI fail if they disagree.
 2. Complete the checklist above; record skips as unverified.
 3. `git tag -a vX.Y.Z -m "MDscope X.Y.Z"` on that commit and push the tag.
 4. From a clean checkout of the tag: `python -m build`, then `sha256sum dist/*` (CI also writes both to the job summary).
@@ -246,7 +262,7 @@ These are **synthetic geometry and restart tests**, not force-field simulations 
 
 ### Reference geometry
 
-`tests/test_sdc4_geometry_references.py`: **45 atoms**, cubic **100 Å** box; chain B precedes A in topology order and repeats some lipid/HS residue numbers.
+`tests/mechanisms/test_sdc4_geometry_references.py`: **45 atoms**, cubic **100 Å** box; chain B precedes A in topology order and repeats some lipid/HS residue numbers.
 
 | Part | Coordinates / selection |
 |---|---|
@@ -278,7 +294,7 @@ These are **synthetic geometry and restart tests**, not force-field simulations 
 
 ### Restart and finalization
 
-`tests/test_mixed_observer_restart.py`: eight synthetic PDB/DCD frames sampled at stride 2, comparing clean chunk-size-3 execution against interrupted chunk-size-1/2 runs.
+`tests/pipeline/test_mixed_observer_restart.py`: eight synthetic PDB/DCD frames sampled at stride 2, comparing clean chunk-size-3 execution against interrupted chunk-size-1/2 runs.
 
 | Injected failure | Must preserve |
 |---|---|
@@ -340,7 +356,7 @@ corrected local-environment/density products.
 ## Reproducible checks
 
 ```bash
-python -m pytest -q tests/test_mechanism_decomposition.py tests/test_mixed_observer_restart.py tests/test_unified_fused_replay.py
+python -m pytest -q tests/integration/test_mechanism_decomposition.py tests/pipeline/test_mixed_observer_restart.py tests/pipeline/test_unified_fused_replay.py
 MDSCOPE_REAL_DATA=examples/data/short python tests/real_data/real_hs_topology_audit.py
 MDSCOPE_REAL_DATA=examples/data/short python tests/real_data/real_hydrophobic_lipid_contacts.py
 # Run sequentially using the same interpreter, input pins and CPU/BLAS limits:
@@ -367,16 +383,16 @@ lipid contacts losing remote anchors, interface reductions depending on group
 order, and missing/unverified surface-site identities. Full-fragment mapping,
 topology-based pair reductions, conditional companions and identity/time-grid
 validation resolve those cases. These are executable independent references in
-`tests/test_mechanism_decomposition.py`, alongside offline completion of motif
+`tests/integration/test_mechanism_decomposition.py`, alongside offline completion of motif
 SASA after specialized SASA, explicit non-SDC4 cohorts/species and corrected
 per-owner Studio provenance.
 
 ## Reference tests
 
 ```bash
-pytest -q tests/test_core_geometry_contracts.py tests/test_multi_origin_msd.py
-pytest -q tests/test_publication_references.py tests/test_scientific_reference_oracles.py
-pytest -q tests/test_mixed_observer_restart.py tests/test_planar_membrane_contracts.py
+pytest -q tests/core/test_core_geometry_contracts.py tests/observables/test_multi_origin_msd.py
+pytest -q tests/statistics/test_publication_references.py tests/integration/test_scientific_reference_oracles.py
+pytest -q tests/pipeline/test_mixed_observer_restart.py tests/core/test_planar_membrane_contracts.py
 ```
 
 Independent numerical references cover PBC, mass/COG, sparse identity, exact permutations/FDR/bootstrap, area, SASA cap/sphere, MSD direct sums, residence and missingness. [Portable release validation](#release-validation) adds saved-output oracles; [SDC4 fixtures](#sdc4-scientific-reference-fixtures) cover SDC4 geometry. Real GROMACS checks and six-production-replica convergence remain separate.

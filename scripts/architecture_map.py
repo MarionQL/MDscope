@@ -15,6 +15,8 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
+import shlex
 import re
 from urllib.parse import unquote, urlsplit
 import platform
@@ -297,7 +299,7 @@ def git_revision(repo_root: Path) -> str | None:
 
 REPO = Path(__file__).resolve().parents[1]
 ARCHITECTURE_DOC = REPO / "docs/ARCHITECTURE.md"
-LAYERING_TEST = REPO / "tests/test_import_layering.py"
+LAYERING_TEST = REPO / "tests/contracts/test_import_layering.py"
 BEGIN = ("<!-- BEGIN GENERATED package dependencies; "
          "regenerate with: python scripts/architecture_map.py --write-docs -->")
 END = "<!-- END GENERATED package dependencies -->"
@@ -481,6 +483,211 @@ def read_documentation_section(repo: Path, reference: str, index: dict) -> str:
     return "".join(lines[section["start_line"]-1:section["end_line"]])
 
 
+def changed_files(repo: Path, baseline: str) -> list[str]:
+    """Include both sides of renames, committed, staged, unstaged and untracked paths."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args])
+
+    # --no-renames exposes both old and new paths and avoids similarity thresholds.
+    common = ("--name-only", "--no-renames", "-z")
+    chunks = [git("diff", *common, baseline, "HEAD", "--"),
+              git("diff", *common, "--cached", "--"),
+              git("diff", *common, "--"),
+              git("ls-files", "--others", "--exclude-standard", "-z")]
+    return sorted({os.fsdecode(part) for chunk in chunks for part in chunk.split(b"\0") if part})
+
+
+def test_inventory(repo: Path, graph: dict) -> dict:
+    """Index test/support imports, fixture requests, markers and source locations.
+
+    This is an AST inventory, not pytest collection: parametrization, plugins,
+    autouse fixtures and dynamically constructed node IDs require pytest itself.
+    """
+    tests = repo / "tests"
+    files = {module_name(path, tests): path for path in sorted(tests.rglob("*.py"))
+             if "__pycache__" not in path.parts}
+    modules = set(graph["modules"]) | set(files)
+    aliases = {name.removeprefix("tests."): name for name in files
+               if name.count(".") == 1}
+    inventory = {}
+    for module, path in files.items():
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(path))
+        deps, literals, functions, fixtures = set(), set(), [], []
+
+        def record(name):
+            name = aliases.get(name, name)
+            if name in modules and name != module:
+                deps.add(name)
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for item in node.names:
+                    record(item.name)
+            elif isinstance(node, ast.ImportFrom):
+                base = import_base(module, node, path.name == "__init__.py")
+                record(base)
+                for item in node.names:
+                    record(".".join(filter(None, (base, item.name))))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                literals.add(node.value)
+                if node.value.startswith(("mdscope.", "tests.")):
+                    record(node.value)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                decorators = [ast.unparse(d) for d in node.decorator_list]
+                if any(d.startswith(("pytest.fixture", "fixture")) for d in decorators):
+                    fixtures.append(node.name)
+                if node.name.startswith("test_"):
+                    functions.append({"name": node.name, "line": node.lineno,
+                                      "arguments": [arg.arg for arg in node.args.args],
+                                      "decorators": decorators})
+        rel = path.relative_to(repo).as_posix()
+        inventory[rel] = {"module": module, "dependencies": sorted(deps),
+                          "literals": sorted(literals), "fixtures": sorted(fixtures),
+                          "declarations": sorted(functions, key=lambda row: row["line"]),
+                          "lines": len(source.splitlines()),
+                          "collected_module_candidate": path.name.startswith("test_")}
+    return inventory
+
+
+def affected_tests(repo: Path, paths: list[str], graph: dict | None = None) -> dict:
+    """Select advisory module-level checks using reverse imports and safety rules.
+
+    Path-only changes cannot prove unchanged estimands, dynamic dispatch or saved
+    schemas. Explicit boundary rules are deliberately broader than static edges.
+    """
+    repo = repo.resolve()
+    graph = graph if graph is not None else inspect_package(repo / "src/mdscope")
+    inventory = test_inventory(repo, graph)
+    candidates = {p: row for p, row in inventory.items() if row["collected_module_candidate"]}
+    reasons: dict[str, set[str]] = {}
+    checks: set[str] = set()
+    fallback: set[str] = set()
+    reverse: dict[str, set[str]] = {}
+    for consumer, dependency in [*graph["imports"], *((row["module"], dep)
+            for row in inventory.values() for dep in row["dependencies"])]:
+        reverse.setdefault(dependency, set()).add(consumer)
+    production = {"src/mdscope/" + row["path"]: name
+                  for name, row in graph["source_index"].items()}
+
+    def add(path, reason):
+        reasons.setdefault(path, set()).add(reason)
+
+    def group(names, reason):
+        for p in candidates:
+            if p.split("/")[1] in names:
+                add(p, reason)
+
+    def full(reason):
+        fallback.add(reason)
+        for p in candidates:
+            add(p, reason)
+
+    def consumers(name, reason):
+        seen, pending = set(), [name]
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            pending.extend(reverse.get(current, ()))
+        for p, row in candidates.items():
+            if row["module"] in seen:
+                add(p, reason)
+        return seen
+
+    normalized = sorted({Path(p).as_posix() for p in paths})
+    for p in normalized:
+        if p == "__unresolved_git_baseline__":
+            full("Git baseline unavailable")
+            checks.update(("configuration validation", "documentation links/diagram",
+                           "figure review", "real-data validation"))
+        elif p in candidates:
+            consumers(inventory[p]["module"], f"changed test or test importer: {p}")
+        elif p.startswith("tests/"):
+            full(f"shared fixture, test asset or deleted test: {p}")
+            if p.startswith(("tests/data/", "tests/real_data/")):
+                checks.add("real-data validation")
+        elif p in production:
+            name = production[p]
+            unit = _unit(name)
+            seen = consumers(name, f"direct/transitive production import: {p}")
+            if not any(row["module"] in seen for row in candidates.values()):
+                full(f"no static test consumer resolved: {p}")
+            group({"contracts"}, f"architecture/registry contracts: {p}")
+            if unit in {"config", "config_schema", "contracts", "registry", "planning", "mdscope"} or p.endswith("/__init__.py"):
+                full(f"shared configuration/registry/schema or package boundary: {p}")
+                checks.add("configuration validation")
+            elif unit in {"core", "observables", "interactions", "mechanisms", "systems"}:
+                group({"integration", "pipeline", "statistics"},
+                      f"scientific/recovery and saved-measurement consumers: {p}")
+                checks.add("real-data validation")
+            elif unit == "statistics":
+                group({"reporting", "integration", "statistics"}, f"saved inference consumers: {p}")
+                checks.add("real-data validation (when affected statistics path requires it)")
+            elif unit == "pipeline":
+                group({"pipeline", "integration", "statistics", "reporting", "interfaces"},
+                      f"dynamic execution, recovery and publication boundaries: {p}")
+                checks.update(("configuration validation", "real-data validation"))
+            elif unit == "reporting":
+                group({"reporting", "integration"}, f"dynamic rendering/publication consumers: {p}")
+                checks.add("figure review")
+            elif unit in {"cli", "studio"}:
+                group({"interfaces", "integration"}, f"CLI/Studio entry points: {p}")
+                checks.add("configuration validation")
+            else:
+                full(f"unclassified production boundary: {p}")
+            checks.add("documentation links/diagram")
+        elif p.endswith(".md"):
+            checks.add("documentation links/diagram")
+            group({"contracts"}, f"documentation contracts: {p}")
+            for path, row in candidates.items():
+                if any(p in value or Path(p).name == value for value in row["literals"]):
+                    add(path, f"documentation reference: {p}")
+            if p in {"README.md", "docs/USAGE.md", "docs/VALIDATION.md"}:
+                group({"integration"}, f"documented executable workflows: {p}")
+        elif p.endswith((".yaml", ".yml", ".toml")):
+            full(f"configuration, environment or CI boundary: {p}")
+            checks.add("configuration validation")
+            if p.startswith(".github/workflows/"):
+                checks.update(("figure review", "real-data validation"))
+        elif p.startswith("scripts/") and (repo / p).is_file():
+            matched = False
+            for path, row in candidates.items():
+                if any(Path(p).name in value for value in row["literals"]):
+                    add(path, f"script reference: {p}")
+                    matched = True
+            if "preview" in p or "gallery" in p:
+                group({"reporting"}, f"dynamic figure review scripts: {p}")
+                checks.add("figure review")
+            elif p.endswith("check_config_contracts.py"):
+                checks.add("configuration validation")
+            elif p.endswith("architecture_map.py"):
+                group({"contracts"}, f"architecture tooling: {p}")
+                checks.add("documentation links/diagram")
+            elif not matched:
+                full(f"script dependency not resolved: {p}")
+                checks.add("real-data validation")
+        else:
+            full(f"unknown or deleted path: {p}")
+            checks.update(("configuration validation", "documentation links/diagram",
+                           "figure review", "real-data validation"))
+    selected = sorted(reasons)
+    argv = ["python", "-m", "pytest", "-q", *selected] if selected else []
+    if selected and len(selected) == len(candidates):
+        argv = ["python", "-m", "pytest", "-q", "tests"]
+    return {"changed_files": normalized, "selected_modules": selected,
+            "reasons": {p: sorted(reasons[p]) for p in selected},
+            "selected_count": len(selected), "full_count": len(candidates),
+            "fallback_reasons": sorted(fallback), "non_pytest_checks": sorted(checks),
+            "pytest_argv": argv, "pytest_command": shlex.join(argv) if argv else None,
+            "optional_benchmark_command": ("python -m pytest -q -s -m benchmark tests/benchmarks"
+                                           if any(p.startswith("tests/benchmarks/") for p in selected) else None),
+            "limitations": ["Advisory module selection; required merge checks are unchanged.",
+                            "Static imports and conservative boundary rules cannot prove runtime coverage.",
+                            "Default pytest markers apply; explicitly run optional benchmarks as required."]}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package-root", type=Path, default=REPO / "src/mdscope")
@@ -495,7 +702,26 @@ def main() -> int:
                         help="List headings or print one section; no source scan")
     parser.add_argument("--check-links", action="store_true",
                         help="Validate local inline Markdown links and heading anchors")
+    parser.add_argument("--affected-tests", action="store_true",
+                        help="Advisory module selection, reasons and executable pytest command (JSON)")
+    parser.add_argument("--baseline", default="origin/main", help="Git comparison ref")
+    parser.add_argument("--changed-file", action="append", default=None,
+                        help="Explicit repository-relative path; repeat to bypass Git discovery")
+    parser.add_argument("--test-inventory", action="store_true",
+                        help="Print static test/support dependency and declaration inventory (JSON)")
     args = parser.parse_args()
+    if args.affected_tests or args.test_inventory:
+        graph = inspect_package(REPO / "src/mdscope")
+        if args.test_inventory:
+            payload = test_inventory(REPO, graph)
+        else:
+            try:
+                paths = args.changed_file if args.changed_file is not None else changed_files(REPO, args.baseline)
+            except (OSError, subprocess.CalledProcessError):
+                paths = ["__unresolved_git_baseline__"]
+            payload = affected_tests(REPO, paths, graph)
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0
     if args.docs_section or args.check_links:
         index = documentation_index(REPO)
         if args.docs_section:
