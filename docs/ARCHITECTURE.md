@@ -418,7 +418,7 @@ python scripts/plot_preview.py --output /tmp/mdscope-preview
 
 Visual review does not certify scientific validity.
 
-### Restart, completeness and verification
+## Restart, completeness and verification
 
 `registry.required_artifacts` describes companion files for configured analyses, not all possible outputs. Required products are checked before resume/finalization: primary columns and Parquet metadata, JSON objects, NPY shapes, NPZ CRC and relevant time/identity agreement. Disabled/optional products are not required.
 

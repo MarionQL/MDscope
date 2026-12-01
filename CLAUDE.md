@@ -1,7 +1,3 @@
 # Claude Code
 
-Read [AGENTS.md](AGENTS.md) for task routing and delivery requirements.
-
-- Development commands and test selection: [Check policy](docs/developer/check-policy.md).
-- Module ownership and graph generation: [Architecture](docs/developer/architecture.md).
-- CLI test subprocesses use the running interpreter's installed console script. For an uninstalled worktree, use that environment's `python -m pytest` with `PYTHONPATH=<worktree>/src` so subprocesses exercise the intended source.
+Follow [AGENTS.md](AGENTS.md). For an uninstalled worktree, use the intended environment's `python -m pytest` with `PYTHONPATH=<worktree>/src`; CLI subprocess tests use that interpreter's installed console script.

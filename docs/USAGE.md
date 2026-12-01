@@ -553,7 +553,7 @@ interface plus TM/motif reductions. Generic membrane-relative measurements
 currently require the validated z-normal reference, with orthorhombic local
 surfaces/maps. Unsupported references fail explicitly.
 
-The complete [inventory, contracts and reuse policy](MEASUREMENTS.md#independent-molecular-mechanism-measurements)
+The complete [measurement inventory](MEASUREMENTS.md#independent-molecular-mechanism-measurements) and [reuse policy](VALIDATION.md#migration-and-numerical-reuse)
 explains the eight switches, preserved historical metric names, corrected
 bonded lipid ownership, density carbon selection and recovery boundaries.
 

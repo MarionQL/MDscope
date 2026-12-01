@@ -376,7 +376,7 @@ The former SDC4 mechanism bundle is independently selectable as
 `residue_environment`, `motif_environment`, `local_membrane`,
 `molecular_contacts` and `molecular_distributions`. Existing `hydration` owns
 per-sugar water coordination. Shared definitions do not enable measurements.
-See the [complete measurement inventory and numerical reuse policy](#independent-molecular-mechanism-measurements)
+See the [measurement inventory](#independent-molecular-mechanism-measurements) and [reuse policy](VALIDATION.md#migration-and-numerical-reuse)
 for estimators, units, selections, persisted products and existing consumers.
 
 ## Independent molecular mechanism measurements

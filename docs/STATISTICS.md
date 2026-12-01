@@ -1,6 +1,6 @@
 # Statistics and evidence
 
-### Residue-response heatmap
+## Residue-response heatmap
 
 
 The ordinary profile statistics phase now writes
@@ -27,7 +27,7 @@ motifs or independently tested region-level confidence intervals.
 
 Heatmaps are saved under `project_summary/figures/profiles/residue_response/` (figure ID `profiles:residue_response:heatmap`). Settings: [configuration](#residue-response-discovery).
 
-### Replicate statistics and identity
+## Replicate statistics and identity
 
 - `core.sequence.residue_label` uses the residue's first topology atom: nonblank `chainID`, then `segid`, then `?`, followed by `:RESNAMEresid`. Atom and residue callers share this owner. Topology indices remain separate identifiers; repeated residue numbers in PROA/PROB stay distinct.
 - Released TPRs have atom chainIDs `PROA`/`PROB` and segids `seg_0_PROA`/`seg_1_PROB`. Rerun trajectory analysis into a fresh output directory after this label correction; mixed historical/new labels are rejected, never reconciled.
@@ -174,7 +174,7 @@ production convergence or validate full-replica SDC4 conclusions.
 
 Observable units are resolved through the shared producer registry, including atom-pair, residue, molecular and occupancy populations. `units_verified` distinguishes explicit units from unresolved producer metadata. Cross-project integration rejects unresolved observable units; it never treats two unknown unit labels as compatible.
 
-### Plot and statistics controls
+## Plot and statistics controls
 
 ```yaml
 plots:
@@ -237,7 +237,7 @@ relative_tolerance: 0.05
 - A 3+3 exact two-sided unpaired permutation test has minimum p = 0.10. CI exclusion is **not** FDR-adjusted significance.
 - Statistics reuse unchanged family products after verifying their consumed inputs and output integrity. Changed products are archived. The active manifest is `running` until complete.
 
-### Selective metric inference
+## Selective metric inference
 
 Use exact **saved** metric identities. Omitting `statistics.metric_selection`
 preserves legacy inference; a family set to `[]` skips its statistics without
@@ -279,7 +279,7 @@ plots:
 - Analyses, metric inference and figures are independent controls. Replica-level uncertainty and pairing remain unchanged.
 - Selective Monte Carlo streams are identity-stable; changing the hypothesis family can change BH q-values. Reruns archive previous statistics.
 
-### Residue-response discovery
+## Residue-response discovery
 
 Cross-metric residue-response discovery is a separate exploratory saved-data
 stage. Configure it independently of profile inference and figure selection:
@@ -325,7 +325,7 @@ These regions remain exploratory groupings of the same estimated effects.
 Pointwise CI exclusions do not validate discovered region boundaries or provide
 selection-adjusted region intervals.
 
-### Raw within-replica residue correlations
+## Raw within-replica residue correlations
 
 ```yaml
 statistics:
@@ -351,7 +351,7 @@ or bootstrap is performed. Output:
   are **not** independent-replica tests, condition effects or causal evidence.
   Interpret individual replicate time traces before drawing conclusions.
 
-### Deterministic scientific evidence
+## Deterministic scientific evidence
 
 Statistics write unfiltered scientific-family tables, a ranked review view and
 exploratory patterns from saved estimates. Rendering does not qualify findings.
