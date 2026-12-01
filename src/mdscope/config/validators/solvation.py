@@ -1,4 +1,6 @@
 """Solvation, motif and glycan hydration validation."""
+
+from ..mechanisms import mechanism_settings
 import numpy as np
 
 
@@ -88,9 +90,12 @@ def validate_hydration(cfg):
     if (not isinstance(references, list) or len(set(map(str, references))) != len(references)
             or any(not isinstance(name, str) or name not in glycans for name in references)):
         raise ValueError("hydration.glycans must list distinct selections.glycans names ([] selects none)")
+    for option in ("include_protein", "include_membrane"):
+        if option in hydration and type(hydration[option]) is not bool:
+            raise ValueError(f"hydration.{option} must be a boolean")
     if hydration.get("enabled"):
         if not (hydration.get("water_oxygen_selection")
-                or cfg["analyses"].get("sdc4_mechanisms", {}).get("water_oxygen_selection")
+                or mechanism_settings(cfg).get("water_oxygen_selection")
                 or solvation.get("water_selection")):
             raise ValueError("hydration requires a water oxygen selection")
         if (not np.isfinite(float(hydration.get("cutoff_A", 3.5)))

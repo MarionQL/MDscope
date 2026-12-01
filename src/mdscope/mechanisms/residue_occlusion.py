@@ -1,10 +1,12 @@
 """Per-residue heavy-atom contact fractions, grouped by partner."""
+
+from ..core.mechanism_products import mechanism_product
+from ..config.mechanisms import mechanism_settings
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from MDAnalysis.lib.distances import capped_distance, self_capped_distance
-from pyarrow.parquet import read_schema
 
 from ..contracts.outputs import RESIDUE_OCCLUSION_FILE
 from ..interactions.interaction_tables import chain_label, residue_label
@@ -15,14 +17,6 @@ WATER_COLUMNS = ("water_count", "polar_atom_count", "water_cutoff_A")
 FRACTION_COLUMNS = tuple(f"{partner}_fraction" for partner in PARTNERS)
 IDENTITY_COLUMNS = ("time_ps", "topology_residue_index", "residue", "heavy_atom_count",
                     "contact_cutoff_A")
-
-
-def residue_environment_pending(path, spec):
-    if not path.is_file():
-        return True
-    return spec.get("residue_water_cutoff_A") is not None and not set(WATER_COLUMNS).issubset(
-        read_schema(path).names
-    )
 
 
 class ResidueOcclusion:
@@ -46,10 +40,8 @@ class ResidueOcclusion:
             raise ValueError("Residue occlusion requires unique chain and residue labels")
         if any(chain_label(atom) == "?" for atom in representatives):
             raise ValueError("Residue occlusion requires chain IDs or segment IDs")
-        self.chains = np.asarray([
-            f"{atom.segindex}:{chain_label(atom)}" for atom in representatives
-        ])[self.atom_to_residue]
-        self.resids = representatives.resids[self.atom_to_residue]
+        from ..core.sequence import residue_context
+        self.chains, self.resids = residue_context(protein)
         self.water, self.water_cutoff = water, water_cutoff
         if water_cutoff is not None:
             if not len(water) or len(np.unique(water.resindices)) != len(water):
@@ -116,8 +108,8 @@ class ResidueOcclusion:
 
 def temporal_residue_occlusion_profiles(repout: Path, cfg: dict) -> dict:
     """Read framewise partner fractions for the ordinary profile statistics."""
-    spec = cfg.get("analyses", {}).get("sdc4_mechanisms", {})
-    path = Path(repout) / "extensions/sdc4_mechanisms" / OCCLUSION_FILE
+    spec = mechanism_settings(cfg, "residue_environment")
+    path = mechanism_product(repout, OCCLUSION_FILE)
     if not spec.get("enabled") or not spec.get("residue_occlusion") or not path.is_file():
         return {}
     hydration = spec.get("residue_water_cutoff_A") is not None

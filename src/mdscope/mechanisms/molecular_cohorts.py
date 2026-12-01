@@ -14,7 +14,7 @@ COLUMNS = (
 )
 
 
-def pool_ceramide_scaffolds(specificity: pd.DataFrame):
+def pool_molecular_cohorts(specificity: pd.DataFrame, *, cohorts, moieties):
     """Return comparable ceramide_head/tail fractions without fictitious zeros."""
     needed = {
         "time_ps", "region", "leaflet", "species", "moiety",
@@ -23,9 +23,15 @@ def pool_ceramide_scaffolds(specificity: pd.DataFrame):
     }
     if not needed.issubset(specificity):
         raise ValueError(f"Ceramide pooling requires {sorted(needed - set(specificity))}")
+    membership = {}
+    for cohort, species in cohorts.items():
+        for label in species:
+            if label in membership:
+                raise ValueError("Molecular comparison cohorts overlap")
+            membership[label] = cohort
     selected = specificity.loc[
-        specificity.species.isin(["GM1a", "BGAL", "CER160"]) &
-        specificity.moiety.isin(["ceramide_head", "ceramide_tail"]),
+        specificity.species.isin(membership) &
+        specificity.moiety.isin(moieties),
         list(needed),
     ].copy()
     if selected.empty:
@@ -33,9 +39,7 @@ def pool_ceramide_scaffolds(specificity: pd.DataFrame):
     key = ["time_ps", "region", "leaflet", "species", "moiety"]
     if selected.duplicated(key).any():
         raise ValueError("Duplicate ceramide specificity molecule counts")
-    selected["cohort"] = np.where(
-        selected.species == "CER160", "CER160", "GM1a+BGAL"
-    )
+    selected["cohort"] = selected.species.map(membership)
     numeric = ["available_molecules", "locally_available_molecules",
                "contacted_molecules", "locally_contacted_molecules"]
     if not np.isfinite(selected[numeric].to_numpy(float)).all() or (

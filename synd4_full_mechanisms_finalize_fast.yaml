@@ -1,155 +1,218 @@
 project:
   name: synd4_full_mechanisms
-  # Separate directory prevents overwriting/archiving the existing baseline run.
   output: results_memb_full_analysis
-
 trajectory:
-  # Raw frame index. This is ~100 ns only if the XTC spacing is 100 ps/frame.
   start: 1000
   stop: null
   stride: 10
-  # Flush high-cardinality solvation and contact tables in bounded chunks.
   chunk_frames: 50
-
 time:
-  # Leave null when the XTC contains correct timestamps.
   dt_ps: null
   origin_ps: 0.0
-
 systems:
   synd4_glycolipids:
-    label: "Synd4 + Glycolipids"
+    label: Synd4 + Glycolipids
     topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep1/step7_production.tpr
     replicates:
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep1.xtc
-        label: rep1
-        plot_label: "Replicate 1"
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep2.xtc
-        label: rep2
-        plot_label: "Replicate 2"
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep3.xtc
-        label: rep3
-        plot_label: "Replicate 3"
-
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep1.xtc
+      label: rep1
+      plot_label: Replicate 1
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep2.xtc
+      label: rep2
+      plot_label: Replicate 2
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep3.xtc
+      label: rep3
+      plot_label: Replicate 3
   synd4_no_glycolipids:
-    label: "Synd4 - Glycolipids"
+    label: Synd4 - Glycolipids
     topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/step7_production.tpr
     replicates:
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep1.xtc
-        label: rep1
-        plot_label: "Replicate 1"
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep2.xtc
-        label: rep2
-        plot_label: "Replicate 2"
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep3.xtc
-        label: rep3
-        plot_label: "Replicate 3"
-
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep1.xtc
+      label: rep1
+      plot_label: Replicate 1
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep2.xtc
+      label: rep2
+      plot_label: Replicate 2
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep3.xtc
+      label: rep3
+      plot_label: Replicate 3
 selections:
-  protein: "protein"
-  alignment: "protein and name CA and (chainID PROA and resid 146-170)"
-  features: "protein and name CA"
+  protein: protein
+  alignment: protein and name CA and (chainID PROA and resid 146-170)
+  features: protein and name CA
   ligand: null
-
   groups:
     chain_A:
-      label: "Chain A"
-      selection: "protein and chainID PROA"
-      linestyle: "-"
-
+      label: Chain A
+      selection: protein and chainID PROA
+      linestyle: '-'
     chain_B:
-      label: "Chain B"
-      selection: "protein and chainID PROB"
-      linestyle: "--"
-
+      label: Chain B
+      selection: protein and chainID PROB
+      linestyle: --
+  mechanisms:
+    axis: z
+    protein_selection: protein
+    residue_water_cutoff_A: 3.5
+    tm_chains:
+      A: protein and chainID PROA and resid 150:170 and name CA
+      B: protein and chainID PROB and resid 420:440 and name CA
+    ectodomains:
+      A: protein and chainID PROA and resid 1:149 and name CA
+      B: protein and chainID PROB and resid 270:419 and name CA
+    hs_chains: {}
+    hs_attachment_sites: {}
+    lipid_anchors: &id001
+      POPC: resname POPC and name P
+      DPPC: resname DPPC and name P
+      POPE: resname POPE and name P
+      POPI: resname POPI and name P
+      POPS: resname POPS and name P
+      PSM: resname PSM and name P
+      DOPC: resname DOPC and name P
+      CHL1: resname CHL1 and name O3
+      GM1a: chainID GM1a and resname CER160 and name NF
+      BGAL: chainID BGAL and resname CER160 and name NF
+      CER160: chainID CER160 and resname CER160 and name NF
+    sasa_run: isolated
+    allow_absent_species: true
+    surface_anchor_species:
+    - POPC
+    - DPPC
+    - POPE
+    - POPI
+    - POPS
+    - PSM
+    - DOPC
+    lipid_contact_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)
+    water_oxygen_selection: resname TIP3 and name OH2
+    ion_selections:
+      K: resname POT
+      Cl: resname CLA
+    motif_selection: protein and name CA
+    motifs:
+      NxIP: N.IP
+      proline_hydrophobic: VVHPLVPL
+      acidic_patch: DDEDVVGPGQESDDFELSGSGDLDDLED
+    require_motifs: true
+    require_gxxxg: true
+    lipid_moiety_selections:
+      glycan: chainID GM1a BGAL and not resname CER160 and not name H*
+      ceramide_head: chainID GM1a BGAL CER160 and resname CER160 and name C1S C2S C3S NF O3 O1 C1F OF
+      ceramide_tail: chainID GM1a BGAL CER160 and resname CER160 and name C4S C5S C6S C7S C8S C9S C10S C11S C12S
+        C13S C14S C15S C16S C17S C18S C2F C3F C4F C5F C6F C7F C8F C9F C10F C11F C12F C13F C14F C15F C16F
+    contact_cutoff_A: 5.0
+    hydration_cutoff_A: 3.5
+    ion_cutoff_A: 4.0
+    map_extent_A: 40.0
+    map_bin_A: 2.0
+    local_radius_A: 20.0
+    local_min_lipids: 8
+    accessible_area_enabled: true
+    accessible_area_grid_A: 2.0
+    protein_footprint_exclusion_A: 3.0
+    protein_footprint_slab_A: 5.0
+    local_order:
+      enabled: true
+      lipid_selection: resname POPC DPPC POPE POPI POPS PSM DOPC
+      min_carbons_per_tail: 4
+    helix_motif_pattern: GGIVG
+    glycan_definition: sdc4_hs
+    lipid_moiety_unions:
+      ceramide:
+      - ceramide_head
+      - ceramide_tail
+    cohorts:
+      GM1a+BGAL:
+      - GM1a
+      - BGAL
+      CER160:
+      - CER160
+    cohort_moieties:
+    - ceramide_head
+    - ceramide_tail
+    proline_positions: [3, 6]
+    motif_roles:
+      proline_geometry: proline_hydrophobic
+      acidic_sasa: acidic_patch
+      reference: NxIP
+  glycans:
+    sdc4_hs:
+      glycan_selection: resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB
+      attachment_selection: protein and resname SER and name OG
+      min_glycan_residues: 3
+      expected_chains: 6
 analyses:
   alignment:
     enabled: true
-    # null falls back to selections.alignment above.
     selection: null
-
   rmsd:
     enabled: true
-
   rmsf:
     enabled: true
-
   radius_of_gyration:
     enabled: true
-    selection: "protein and name CA"
-
+    selection: protein and name CA
   density_1d:
     enabled: true
     axis: z
     bin_width_A: 1.0
     runs:
       membrane_relative:
-        membrane_center_selection: "resname POPC DPPC POPE POPI POPS PSM DOPC and name P"
+        membrane_center_selection: resname POPC DPPC POPE POPI POPS PSM DOPC and name P
         half_width_A: 100.0
     selections:
       water_oxygen:
-        label: "Water oxygen"
-        selection: "resname TIP3 and name OH2"
+        label: Water oxygen
+        selection: resname TIP3 and name OH2
         mode: number
-
       protein_ca:
-        label: "Protein C-alpha"
-        selection: "protein and name CA"
+        label: Protein C-alpha
+        selection: protein and name CA
         mode: number
         groups: true
-
       acyl_tails:
-        label: "Lipid acyl tails"
-        selection: "resname POPC DPPC POPE POPI POPS PSM DOPC CER1 and name C2* C3* C*S C*F"
+        label: Hydrophobic lipid carbons
+        selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not name C2 C3 C21 C31) or (resname
+          PSM CER160 and name C*S C*F and not name C1F C1S C2S C3S) or (resname CHL1 and name C* and not name C3)
         mode: number
-
       lipid_headgroups:
-        label: "Lipid headgroups"
-        selection: "resname POPC DPPC POPE POPI POPS PSM DOPC and name P"
+        label: Lipid headgroups
+        selection: resname POPC DPPC POPE POPI POPS PSM DOPC and name P
         mode: number
-
       cholesterol:
-        label: "Cholesterol"
-        selection: "resname CHL1"
+        label: Cholesterol
+        selection: resname CHL1
         mode: number
-
       ceramide_headgroups:
-        label: "Ceramide headgroups"
-        selection: "chainID CER160 GM1a BGAL and name NF"
+        label: Ceramide headgroups
+        selection: chainID CER160 GM1a BGAL and name NF
         mode: number
-
   membrane:
     enabled: true
     axis: z
-    headgroup_selection: "(resname POPC DPPC POPE POPI POPS PSM DOPC and name P) or (chainID CER160 BGAL GM1a and name NF)"
+    headgroup_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC and name P) or (chainID CER160 BGAL GM1a and
+      name NF)
     area_per_lipid:
       enabled: true
     thickness:
       enabled: true
     msd:
       enabled: true
-      # null reuses membrane.headgroup_selection.
       selection: null
       include_3d: true
       multi_origin: true
       multi_origin_fit_diagnostics: true
       slope_start_fraction: 0.2
-
-
-  # All-atom lipid C-H orientational order. Same lipid selection is reused
-  # for local receptor-centered order; explicit hydrogens and TPR bonds required.
   membrane_order:
     enabled: true
     axis: z
-    tail_preset: charmm36  # sn-1 C3x, sn-2 C2x; new output directory required
-    lipid_selection: "resname POPC DPPC POPE POPI POPS PSM DOPC"
+    tail_preset: charmm36
+    lipid_selection: resname POPC DPPC POPE POPI POPS PSM DOPC
     min_carbons_per_tail: 4
     per_lipid_type: true
     per_leaflet: true
-    leaflet_anchor_selection: "resname POPC DPPC POPE POPI POPS PSM DOPC and name P"
-
-  # Local headgroup surface-normal deviations; missing species are
-  # expected in the no-glycolipid condition.
+    leaflet_anchor_selection: resname POPC DPPC POPE POPI POPS PSM DOPC and name P
   bilayer_normal:
     enabled: true
     axis: z
@@ -158,259 +221,186 @@ analyses:
     min_neighbors: 5
     save_lipid_angles: true
     species_selections:
-      POPC: "resname POPC and name P"
-      DPPC: "resname DPPC and name P"
-      POPE: "resname POPE and name P"
-      POPI: "resname POPI and name P"
-      POPS: "resname POPS and name P"
-      PSM: "resname PSM and name P"
-      DOPC: "resname DOPC and name P"
-      CHL1: "resname CHL1 and name O3"
-      GM1a: "chainID GM1a and resname CER160 and name NF"
-      BGAL: "chainID BGAL and resname CER160 and name NF"
-      CER160: "chainID CER160 and resname CER160 and name NF"
-
-  # Leaflet-normalized near-SDC4 lipid enrichment/depletion, plus
-  # the protein-centered 2D maps in sdc4_mechanisms below.
+      POPC: resname POPC and name P
+      DPPC: resname DPPC and name P
+      POPE: resname POPE and name P
+      POPI: resname POPI and name P
+      POPS: resname POPS and name P
+      PSM: resname PSM and name P
+      DOPC: resname DOPC and name P
+      CHL1: resname CHL1 and name O3
+      GM1a: chainID GM1a and resname CER160 and name NF
+      BGAL: chainID BGAL and resname CER160 and name NF
+      CER160: chainID CER160 and resname CER160 and name NF
   lipid_enrichment:
     enabled: true
     axis: z
     allow_absent_species: true
-    footprint_selection: "protein and ((chainID PROA and resid 146:174) or (chainID PROB and resid 416:444))"
-    shell_edges_A: [0, 5, 10, 20]
+    footprint_selection: protein and ((chainID PROA and resid 146:174) or (chainID PROB and resid 416:444))
+    shell_edges_A:
+    - 0
+    - 5
+    - 10
+    - 20
     exclusion_radius_A: 3.0
     slab_half_width_A: 8.0
     area_grid_size: 64
     contact_cutoff_A: 5.0
-    species_selections: &lipid_anchors
-      POPC: "resname POPC and name P"
-      DPPC: "resname DPPC and name P"
-      POPE: "resname POPE and name P"
-      POPI: "resname POPI and name P"
-      POPS: "resname POPS and name P"
-      PSM: "resname PSM and name P"
-      DOPC: "resname DOPC and name P"
-      CHL1: "resname CHL1 and name O3"
-      GM1a: "chainID GM1a and resname CER160 and name NF"
-      BGAL: "chainID BGAL and resname CER160 and name NF"
-      CER160: "chainID CER160 and resname CER160 and name NF"
-
+    species_selections: *id001
   lipid_contacts:
     enabled: true
     axis: z
     allow_absent_species: true
     classes:
-      phosphatidylcholine: [POPC, DPPC, DOPC]
-      phosphatidylethanolamine: [POPE]
-      anionic_phospholipids: [POPS, POPI]
-      sphingomyelin: [PSM]
-      cholesterol: [CHL1]
-      glycosphingolipids: [GM1a, BGAL]
-      ceramide: [CER160]
-    selection: &whole_lipids "(resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)"
-    species_selections: *lipid_anchors
-
+      phosphatidylcholine:
+      - POPC
+      - DPPC
+      - DOPC
+      phosphatidylethanolamine:
+      - POPE
+      anionic_phospholipids:
+      - POPS
+      - POPI
+      sphingomyelin:
+      - PSM
+      cholesterol:
+      - CHL1
+      glycosphingolipids:
+      - GM1a
+      - BGAL
+      ceramide:
+      - CER160
+    selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)
+    species_selections: *id001
   local_environment:
     enabled: true
-    protein_selection: "protein"
-    lipid_selection: *whole_lipids
-    glycan_selection: "resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB"
-    ion_selection: "resname POT CLA"
+    protein_selection: protein
+    lipid_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)
+    glycan_selection: resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB
+    ion_selection: resname POT CLA
     motifs:
-      NxIP: "N.IP"
-      gxxxg: "GGIVG"
-      proline_hydrophobic: "VVHPLVPL"
-
+      NxIP: N.IP
+      gxxxg: GGIVG
+      proline_hydrophobic: VVHPLVPL
+    species_selections:
+      POPC: resname POPC and name P
+      DPPC: resname DPPC and name P
+      POPE: resname POPE and name P
+      POPI: resname POPI and name P
+      POPS: resname POPS and name P
+      PSM: resname PSM and name P
+      DOPC: resname DOPC and name P
+      CHL1: resname CHL1 and name O3
+      GM1a: chainID GM1a and resname CER160 and name NF
+      BGAL: chainID BGAL and resname CER160 and name NF
+      CER160: chainID CER160 and resname CER160 and name NF
   coupling_screen:
     enabled: true
     include_defaults: true
     block_frames: 5
-
-  # Whole lipid molecules (not just headgroups), with bonded-component
-  # exclusion for intermolecular lipid-lipid hydrogen bonds.
   lipid_hydrogen_bonds:
     enabled: true
-    lipid_selection: *whole_lipids
+    lipid_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)
     d_h_cutoff_A: 1.2
     d_a_cutoff_A: 3.0
     angle_cutoff_deg: 150.0
     exclude_same_residue: true
     exclude_same_molecule: true
     update_selections: false
-
-  # The supplied mature-sequence domain boundary is ...TEVLAA | LIVGGIVG... .
-  # Region selections remain topology-specific; verify against both released TPRs.
-  # Revalidate residue IDs whenever the production topology changes.
-  sdc4_mechanisms:
-    enabled: true
-    axis: z
-    protein_selection: "protein"
-    # Primary discovery uses all protein residues: partner occlusion/hydration,
-    # whole-protomer contact pairs (if enabled), DSSP and SASA.
-    residue_occlusion: true
-    residue_water_cutoff_A: 3.5
-    hs_sugar_water_cutoff_A: 3.5
-    tm_chains:
-      A: "protein and chainID PROA and resid 150:170 and name CA"
-      B: "protein and chainID PROB and resid 420:440 and name CA"
-    ectodomains:
-      A: "protein and chainID PROA and resid 1:149 and name CA"
-      B: "protein and chainID PROB and resid 270:419 and name CA"
-
-    # Real TPR bond audit verified exactly six covalently attached HS
-    # chains: PROA S39/S61/S63 and PROB S309/S331/S333.
-    # HS sugars share the PROA/PROB chainIDs; chainID alone cannot
-    # distinguish the individual HS chains. The topology bond graph can.
-    hs_auto:
-      enabled: true
-      glycan_selection: "resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB"
-      attachment_selection: "protein and resname SER and name OG"
-      min_glycan_residues: 3
-      expected_chains: 6
-    hs_chains: {}
-    hs_attachment_sites: {}
-
-    lipid_anchors: *lipid_anchors
-    sasa_run: isolated
-    allow_absent_species: true
-    # Compare local bilayer surfaces using chemically equivalent P anchors.
-    surface_anchor_species: [POPC, DPPC, POPE, POPI, POPS, PSM, DOPC]
-    lipid_contact_selection: *whole_lipids
-    water_oxygen_selection: "resname TIP3 and name OH2"
-    ion_selections:
-      K: "resname POT"
-      Cl: "resname CLA"
-
-    motif_selection: "protein and name CA"
-    motifs:
-      NxIP: "N.IP"
-      proline_hydrophobic: "VVHPLVPL"
-      acidic_patch: "DDEDVVGPGQESDDFELSGSGDLDDLED"
-    require_motifs: true
-    # Require validated GGIVG on both TM chains; invalid mapping is fatal.
-    require_gxxxg: true
-    motif_lipid_residence: true
-    # Validated CHARMM CER160 topology: explicit polar atoms versus
-    # hydrocarbon carbons. Do not classify all CER160 atoms as tails.
-    lipid_moiety_selections:
-      glycan: "chainID GM1a BGAL and not resname CER160 and not name H*"
-      ceramide_head: "chainID GM1a BGAL CER160 and resname CER160 and name C1S C2S C3S NF O3 O1 C1F OF"
-      ceramide_tail: "chainID GM1a BGAL CER160 and resname CER160 and name C4S C5S C6S C7S C8S C9S C10S C11S C12S C13S C14S C15S C16S C17S C18S C2F C3F C4F C5F C6F C7F C8F C9F C10F C11F C12F C13F C14F C15F C16F"
-    contact_cutoff_A: 5.0
-    hydration_cutoff_A: 3.5
-    ion_cutoff_A: 4.0
-    map_extent_A: 40.0
-    map_bin_A: 2.0
-    local_radius_A: 20.0
-    local_min_lipids: 8
-    # Discretized leaflet-projected protein-excluded local area; operational
-    # steric geometry, not an exact lipid thermodynamic accessible area.
-    accessible_area_enabled: true
-    accessible_area_grid_A: 2.0
-    protein_footprint_exclusion_A: 3.0
-    protein_footprint_slab_A: 5.0
-    local_order:
-      enabled: true
-      lipid_selection: "resname POPC DPPC POPE POPI POPS PSM DOPC"
-      min_carbons_per_tail: 4
-
-  # The separate topology-verified audit sweeps K contact and steric cutoffs
-  # and records shared-water RDF evidence on the same sampled frames.
   potassium_bridge_audit:
     enabled: true
-
-  # Coordination targets use verified terminal oxygens for the bridge pairs.
-  # Other protein/HS/lipid targets contribute counts and RDFs only.
   solvation:
     enabled: true
     preset: detailed
     targets:
       motif:
         acidic_patch:
-          sequence: "DDEDVVGPGQESDDFELSGSGDLDDLED"
-          selection: "protein and name CA and chainID PROA PROB"
-          atom_selection: "name OD1 OD2 OE1 OE2"
+          sequence: DDEDVVGPGQESDDFELSGSGDLDDLED
+          selection: protein and name CA and chainID PROA PROB
+          atom_selection: name OD1 OD2 OE1 OE2
       hs_anionic:
         oxygen:
-          selection: >-
-            chainID PROA PROB and ((resname AIDOA BGLCA and name O61 O62)
-            or (resname AGLCNA and name OS32 OS33 OS34 OS62 OS63 OS64)
-            or (resname AIDOA and name OS22 OS23 OS24))
+          selection: chainID PROA PROB and ((resname AIDOA BGLCA and name O61 O62) or (resname AGLCNA and name OS32
+            OS33 OS34 OS62 OS63 OS64) or (resname AIDOA and name OS22 OS23 OS24))
           group_by: hs_chain
       protein:
         other_acidic_sidechain:
-          selection: >-
-            protein and ((resname ASP and name OD1 OD2) or (resname GLU and name OE1 OE2))
-            and not ((chainID PROA and resid 44:71) or (chainID PROB and resid 314:341))
-        basic_sidechain: "protein and ((resname LYS and name NZ) or (resname ARG and name NE NH1 NH2))"
+          selection: protein and ((resname ASP and name OD1 OD2) or (resname GLU and name OE1 OE2)) and not ((chainID
+            PROA and resid 44:71) or (chainID PROB and resid 314:341))
+        basic_sidechain: protein and ((resname LYS and name NZ) or (resname ARG and name NE NH1 NH2))
       lipid:
-        phospholipid_phosphate: "resname POPC POPE POPI POPS DPPC DOPC PSM and name O11 O12 O13 O14"
-    water_selection: "resname TIP3 and name OH2"
+        phospholipid_phosphate: resname POPC POPE POPI POPS DPPC DOPC PSM and name O11 O12 O13 O14
+    water_selection: resname TIP3 and name OH2
     ion_selections:
-      K: "resname POT"
-      Cl: "resname CLA"
+      K: resname POT
+      Cl: resname CLA
     sasa_run: isolated
     search_radius_A: 8.0
     rdf_bin_width_A: 0.2
     shell_cutoffs_A:
       water: 3.5
       ions: 4.0
-    # Geometric reference excluding the bilayer plus an interfacial buffer.
     aqueous_reference:
-      membrane_selection: "resname POPC DPPC POPE POPI POPS PSM DOPC and name P"
+      membrane_selection: resname POPC DPPC POPE POPI POPS PSM DOPC and name P
       axis: z
       half_width_A: 30.0
-    # OD1 origin, CG axis, OD2 plane of the first Asp in each patch.
     grid_frames:
       motif/acidic_patch/acidic_patch_PROA_1:
-        - "protein and chainID PROA and resid 44 and name OD1"
-        - "protein and chainID PROA and resid 44 and name CG"
-        - "protein and chainID PROA and resid 44 and name OD2"
+      - protein and chainID PROA and resid 44 and name OD1
+      - protein and chainID PROA and resid 44 and name CG
+      - protein and chainID PROA and resid 44 and name OD2
       motif/acidic_patch/acidic_patch_PROB_1:
-        - "protein and chainID PROB and resid 314 and name OD1"
-        - "protein and chainID PROB and resid 314 and name CG"
-        - "protein and chainID PROB and resid 314 and name OD2"
+      - protein and chainID PROB and resid 314 and name OD1
+      - protein and chainID PROB and resid 314 and name CG
+      - protein and chainID PROB and resid 314 and name OD2
     options:
-      track_target_classes: [motif, hs_anionic]
+      track_target_classes:
+      - motif
+      - hs_anionic
       water_hbond_bridges: true
       bridge_spatial_ion: ions/K
       bridge_target_pairs:
-        - [motif/acidic_patch/acidic_patch_PROA_1, hs_anionic/oxygen/PROA_S39]
-        - [motif/acidic_patch/acidic_patch_PROA_1, hs_anionic/oxygen/PROA_S61]
-        - [motif/acidic_patch/acidic_patch_PROA_1, hs_anionic/oxygen/PROA_S63]
-        - [motif/acidic_patch/acidic_patch_PROA_1, hs_anionic/oxygen/PROB_S309]
-        - [motif/acidic_patch/acidic_patch_PROA_1, hs_anionic/oxygen/PROB_S331]
-        - [motif/acidic_patch/acidic_patch_PROA_1, hs_anionic/oxygen/PROB_S333]
-        - [motif/acidic_patch/acidic_patch_PROB_1, hs_anionic/oxygen/PROA_S39]
-        - [motif/acidic_patch/acidic_patch_PROB_1, hs_anionic/oxygen/PROA_S61]
-        - [motif/acidic_patch/acidic_patch_PROB_1, hs_anionic/oxygen/PROA_S63]
-        - [motif/acidic_patch/acidic_patch_PROB_1, hs_anionic/oxygen/PROB_S309]
-        - [motif/acidic_patch/acidic_patch_PROB_1, hs_anionic/oxygen/PROB_S331]
-        - [motif/acidic_patch/acidic_patch_PROB_1, hs_anionic/oxygen/PROB_S333]
-
-  # Fit one ectodomain-only state model across all six replicates.
-  # NxIP accessibility, TM crossing and local bilayer thickness are outcomes,
-  # not predictors, to avoid circular conditional conclusions.
+      - - motif/acidic_patch/acidic_patch_PROA_1
+        - hs_anionic/oxygen/PROA_S39
+      - - motif/acidic_patch/acidic_patch_PROA_1
+        - hs_anionic/oxygen/PROA_S61
+      - - motif/acidic_patch/acidic_patch_PROA_1
+        - hs_anionic/oxygen/PROA_S63
+      - - motif/acidic_patch/acidic_patch_PROA_1
+        - hs_anionic/oxygen/PROB_S309
+      - - motif/acidic_patch/acidic_patch_PROA_1
+        - hs_anionic/oxygen/PROB_S331
+      - - motif/acidic_patch/acidic_patch_PROA_1
+        - hs_anionic/oxygen/PROB_S333
+      - - motif/acidic_patch/acidic_patch_PROB_1
+        - hs_anionic/oxygen/PROA_S39
+      - - motif/acidic_patch/acidic_patch_PROB_1
+        - hs_anionic/oxygen/PROA_S61
+      - - motif/acidic_patch/acidic_patch_PROB_1
+        - hs_anionic/oxygen/PROA_S63
+      - - motif/acidic_patch/acidic_patch_PROB_1
+        - hs_anionic/oxygen/PROB_S309
+      - - motif/acidic_patch/acidic_patch_PROB_1
+        - hs_anionic/oxygen/PROB_S331
+      - - motif/acidic_patch/acidic_patch_PROB_1
+        - hs_anionic/oxygen/PROB_S333
   shared_states:
     enabled: true
     n_states: 3
     seed: 2026
     training_frames_per_replicate: 2000
     bootstrap_draws: 1000
-    min_complete_fraction: 0.80
+    min_complete_fraction: 0.8
     block_frames: null
     features:
-      - sdc4_ectodomain_A_height_A
-      - sdc4_ectodomain_B_height_A
-      - sdc4_ectodomain_A_tilt_deg
-      - sdc4_ectodomain_B_tilt_deg
-
+    - sdc4_ectodomain_A_height_A
+    - sdc4_ectodomain_B_height_A
+    - sdc4_ectodomain_A_tilt_deg
+    - sdc4_ectodomain_B_tilt_deg
   residue_membrane_distance:
     enabled: true
-    selection: "protein and name CA and ((chainID PROA and resid 1:149) or (chainID PROB and resid 270:419))"
+    selection: protein and name CA and ((chainID PROA and resid 1:149) or (chainID PROB and resid 270:419))
     exclude_hydrogens: true
-    # The CA selection chooses residues; all heavy atoms in those residues
-    # are then used for the exact minimum-distance calculation.
     expand_residue_atoms: true
     initial_search_cutoff_A: 6.0
     search_growth_factor: 2.0
@@ -420,45 +410,35 @@ analyses:
     groups: true
     runs:
       full_membrane:
-        label: "Full membrane"
-        membrane_selection: "resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 CER1 or chainID BGAL GM1a CER160"
-
+        label: Full membrane
+        membrane_selection: resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 CER1 or chainID BGAL GM1a CER160
       cer160_only:
-        label: "All ceramide-based lipids"
-        membrane_selection: "chainID BGAL GM1a CER160"
-
+        label: All ceramide-based lipids
+        membrane_selection: chainID BGAL GM1a CER160
   dssp:
     enabled: true
-    selection: "protein"
+    selection: protein
     guess_hydrogens: true
     backend: serial
-
-  # Isolated protein SASA and burial by the membrane and attached HS.
-  # Requires: pip install freesasa
   sasa:
     enabled: true
     runs:
       isolated:
-        target_selection: "protein"
-        occluder_selection: "protein"
-        atom_sasa_selection: "protein and name C* and not name C CA"
-        atom_sasa_sequences: ["VVHPLVPL"]
+        target_selection: protein
+        occluder_selection: protein
+        atom_sasa_selection: protein and name C* and not name C CA
+        atom_sasa_sequences:
+        - VVHPLVPL
         atom_sasa_expected_matches: 2
       environment:
-        target_selection: "protein"
-        occluder_selection: >-
-          protein or resname POPC DPPC POPE POPI POPS PSM DOPC CHL1
-          or chainID GM1a BGAL CER160
+        target_selection: protein
+        occluder_selection: protein or resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 or chainID GM1a BGAL CER160
           or (resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB)
-        # Use the whole, centered coordinates. The dimer spans over half
-        # the box height, outside the compact-target periodic SASA contract.
         periodic: false
         reference_run: isolated
-
   salt_bridges:
     enabled: true
     cutoff_A: 4.0
-
   hydrogen_bonds:
     enabled: true
     mode: protein_protein
@@ -467,51 +447,63 @@ analyses:
     d_a_cutoff_A: 3.0
     angle_cutoff_deg: 150.0
     update_selections: false
-
-  # These simulations have no designated ligand.
   ligand_contacts:
     enabled: false
     cutoff_A: 4.0
     save_atom_events: true
-
   lifetimes:
     enabled: true
     gap_factor: 1.5
-
+  helix_geometry:
+    enabled: true
+  protein_interface:
+    enabled: true
+  glycan_conformation:
+    enabled: true
+  residue_environment:
+    enabled: true
+  motif_environment:
+    enabled: true
+  local_membrane:
+    enabled: true
+  molecular_contacts:
+    enabled: true
+  molecular_distributions:
+    enabled: true
+  hydration:
+    enabled: true
+    water_oxygen_selection: resname TIP3 and name OH2
+    cutoff_A: 3.5
+    glycans:
+    - sdc4_hs
+    include_protein: false
+    include_membrane: false
 statistics:
-  interaction_min_occupancy: 0.20
-  # Finalization-only: omit atom-identity lipid H-bond statistics; raw tables remain.
-  interaction_exclude_kinds: [lipid_hydrogen_bonds]
+  interaction_min_occupancy: 0.2
+  interaction_exclude_kinds:
+  - lipid_hydrogen_bonds
   enabled: true
   bootstrap_draws: 5000
   ci: 0.95
   seed: 2026
-
   block:
     method: moving
     length: auto
     tau_multiplier: 2.0
     max_acf_lag: null
-
   hierarchy:
     block_within_replicate: true
     resample_replicates: true
-
   hypothesis_tests:
     enabled: true
-    # Keep independent unless rep1 vs rep1, rep2 vs rep2, etc. were
-    # deliberately generated as matched simulation pairs.
     design: independent
     method: permutation
     permutation_draws: 10000
     exact_max_assignments: 100000
     multiple_testing: fdr_bh
-
-
 cache:
   aligned_coordinates: true
   dtype: float32
   keep: true
-
 plots:
   enabled: false

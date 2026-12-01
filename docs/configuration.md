@@ -36,7 +36,7 @@ cache: {aligned_coordinates: true, dtype: float32}
 | Statistics families | `statistics.families` | Override specific estimators and CI settings |
 | Interaction screening | `statistics.interaction_min_occupancy` | Filter *statistical identities*, not saved events |
 | Matched analysis window | `statistics.matched_window_ps` | Additional matched-time statistics |
-| Automatic HS identification | `analyses.sdc4_mechanisms.hs_auto` | Requires covalent bond topology |
+| Automatic HS identification | `selections.glycans` + `selections.mechanisms.glycan_definition` | Requires covalent bond topology |
 | Glycan chains for hydration | `selections.glycans` + `analyses.hydration.glycans` | Requires covalent bond topology; [below](#shared-glycan-definitions) |
 
 ## YAML contract for generalization
@@ -44,9 +44,9 @@ cache: {aligned_coordinates: true, dtype: float32}
 - Expose new user-selectable science in the shared validated YAML and CLI; Studio uses the same configuration. Internal extraction alone needs no new option.
 - Declare defaults, schema, units, ranges and semantic validation. Preserve omitted versus explicit-empty selections; reject unsupported options.
 - Configure selections, motif/chain scope, lipid naming, glycan attachments and supported physical references through implemented fields. Named runs work only for analyses that support them.
-- Preserve SDC4 CLI/YAML/output contracts, configured motifs, domains, HS identities, lipid anchors/classes and reference models.
+- Preserve scientific estimators, configured motifs, domains, glycan identities, lipid chemistry and reference models. The retired `analyses.sdc4_mechanisms` interface is rejected; use the independent analyses and shared definitions.
 - Resolve presets/overrides once. Expose effective settings, prerequisites and provenance; preserve Studio import/export. Groups/presets must not enable unrelated work.
-- Verify non-SDC4 behavior and applicable SDC4 numerical references. Keep all three `synd4_*.yaml` configurations loading and round-tripping; document necessary migrations and equivalent requested work.
+- Verify non-SDC4 behavior and applicable SDC4 numerical references. Keep every maintained `synd4_*.yaml` configuration loading and round-tripping; document necessary migrations and equivalent requested work.
 - Examples must use implemented keys. Schema validity and naming presets do not validate chemistry, geometry or numerical parity.
 
 Existing controls include groups, analysis-specific selections, membrane-order tail mappings, SDC4 domain/HS/motif/lipid definitions, metric selection and exact figure IDs. These are not universal keys. Shared motifs/states and residue-response controls are documented below.
@@ -245,12 +245,12 @@ analyses:
   hydration compartment with `chain`, `sugar_type` (`<chain>:<resname>`) and
   `total` unions in `aggregate_counts.parquet`; per-sugar identities are in
   `target_metadata.parquet`, linkages in `glycan_attachments.parquet`.
-- Names are letters, digits, `_`, `.` or `-`, excluding `protein`, `membrane` and `hs`.
+- Names are letters, digits, `_`, `.` or `-`, excluding `protein` and `membrane`.
   Definitions sharing atoms, or overlapping protein/membrane targets, fail.
 - Residue names and bonds come from the force field (TPR/PSF); bare PDBs cannot
   define chains. Check `mdscope validate`, which lists each chain's linkage and
-  sugars, before running. SDC4 keeps `sdc4_mechanisms.hs_auto` (compartment `hs`,
-  `min_glycan_residues: 3`, `expected_chains: 6`).
+  sugars, before running. The SDC4 YAMLs configure the shared `sdc4_hs` definition
+  with `min_glycan_residues: 3` and `expected_chains: 6`.
 
 ## SASA environments
 
@@ -300,7 +300,7 @@ plots:
 - **Distance heatmaps:** `profiles:residue_membrane_distance__<run_id>:<system_id>:distance_heatmap`.
 - **Named static figures:** `profiles:residue_response:heatmap`, `solvation:shell_rdf`, `solvation:water_and_ions`, `solvation:contact_survival`, `diffusion:diffusion_coefficients`, `lipid_enrichment:lipid_enrichment_heatmap`, `lipid_enrichment:lipid_area_density_heatmap`.
 - **Shared-state figures:** `shared_states:state_populations`, `shared_states:state_sampling_diagnostics`.
-- **SDC4 condition figures:** `sdc4:<system_id>:<figure_stem>`; supported stems include `nxip_height_occlusion_joint`, `vvhplvpl_proline_ramachandran`, `lipid_density_maps`, `lipid_enrichment_maps`, and the five `lipid_region_*` charts. PNGs are saved under `project_summary/figures/sdc4_mechanisms/<tier>/`; each independent replica appears as an explicitly labelled panel or trace. The *numerical* Parquet/NPZ measurements remain per replica in `<system_id>/<replicate>/extensions/sdc4_mechanisms/`. Previous per-rep diagnostic PNGs from older runs are not automatically deleted; archive them when regenerating plots. No trajectories or statistical CIs are pooled to draw these condition diagnostics.
+- **SDC4 condition figures:** `sdc4:<system_id>:<figure_stem>`; supported stems include `nxip_height_occlusion_joint`, `vvhplvpl_proline_ramachandran`, `lipid_density_maps`, `lipid_enrichment_maps`, and the five `lipid_region_*` charts. PNGs are saved under `project_summary/figures/<analysis>/<tier>/`; each independent replica appears as an explicitly labelled panel or trace. The *numerical* Parquet/NPZ measurements remain per replica under their independently selected owner in `<system_id>/<replicate>/extensions/<analysis>/`. Previous per-rep diagnostic PNGs from older runs are not automatically deleted; archive them when regenerating plots. No trajectories or statistical CIs are pooled to draw these condition diagnostics.
 - **Lipid-contact figures:** `lipid_contacts:<figure_stem>` for each saved `lipid_contact_matrix_*`, `lipid_contact_difference_*`, `lipid_contact_class_matrix_*` or `lipid_contact_class_difference_*` figure; valid endings are `_pair_count_undirected`, `_neighbors_per_molecule` or `_enrichment`.
 
 Per-figure `plots.options.<plot ID>` accepts `dpi` (integer 50–600), `title` (display string), and `annotations` (list of caption strings). These controls preserve values, units and statistical estimands. Unsupported per-plot keys fail configuration validation.
@@ -642,3 +642,47 @@ selections and downstream statistics/figures in the YAML:
 mdscope statistics analysis.yaml --results-dir PATH
 mdscope plotting analysis.yaml --results-dir PATH
 ```
+
+## Independent mechanism analyses
+
+SDC4 domain/glycan/motif/lipid definitions now live in `selections.mechanisms`;
+shared covalent glycan definitions live in `selections.glycans`. Select each
+measurement independently. Per-analysis options override shared definitions:
+
+```yaml
+selections:
+  mechanisms: {}
+analyses:
+  helix_geometry:
+    enabled: true
+    tm_chains:
+      domain: "protein and resid 20:40 and name CA"
+  protein_interface:
+    enabled: true
+    protein_chains:
+      first: "protein and chainID A"
+      second: "protein and chainID B"
+  residue_environment:
+    enabled: true
+    protein_selection: protein
+    water_oxygen_selection: "resname SOL and name OW"
+    residue_water_cutoff_A: 3.5
+```
+
+This is a generic configuration fragment; disable unrelated default analyses
+and supply the project/systems sections. It requires no membrane or glycan.
+Definitions do not enable an analysis. `protein_chains` selects exact interface
+groups; the legacy `tm_chains` seed behavior remains available for SDC4's full
+interface plus TM/motif reductions. Generic membrane-relative measurements
+currently require the validated z-normal reference, with orthorhombic local
+surfaces/maps. Unsupported references fail explicitly.
+
+The complete [inventory, contracts and reuse policy](developer/mechanism-decomposition.md)
+explains the eight switches, preserved historical metric names, corrected
+bonded lipid ownership, density carbon selection and recovery boundaries.
+
+For glycan-only hydration, set `analyses.hydration.include_protein: false` and
+`include_membrane: false` alongside the selected `glycans`. These switches
+otherwise default to true to preserve existing general hydration behavior.
+Lipid H-bond `species_selections` can explicitly label bonded multi-residue
+species in other force fields; molecular IDs remain full-topology identities.

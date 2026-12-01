@@ -9,6 +9,7 @@ half JS divergence; frame-wise observations are never treated as independent
 replicates for system-level confidence intervals.
 """
 from __future__ import annotations
+from ..config.mechanisms import mechanism_settings
 
 from collections import defaultdict
 from pathlib import Path
@@ -117,8 +118,8 @@ def _fit_shared_states(cfg, root, system_repouts):
     from .state_features import load_state_features
     validate_state_features(spec)
     sdc4 = spec.get("preset", "sdc4") == "sdc4"
-    if sdc4 and not cfg.get("analyses", {}).get("sdc4_mechanisms", {}).get("enabled", False):
-        raise ValueError("shared_states preset sdc4 requires analyses.sdc4_mechanisms.enabled")
+    if sdc4 and not mechanism_settings(cfg).get("enabled", False):
+        raise ValueError("shared_states preset sdc4 requires enabled mechanism analyses")
     features = SDC4_FEATURES if spec.get("features") is None else spec["features"]
     k = int(spec.get("n_states", 3))
     seed = int(spec.get("seed", 2026))
@@ -135,11 +136,10 @@ def _fit_shared_states(cfg, root, system_repouts):
     training = []
     for system, paths in system_repouts.items():
         for repout in paths:
-            path = Path(repout) / "extensions/sdc4_mechanisms/timeseries.parquet"
+            path = Path(repout)
             if sdc4:
-                if not path.is_file():
-                    raise FileNotFoundError(path)
-                data = pd.read_parquet(path)
+                from ..core.mechanism_products import read_mechanism_timeseries
+                data = read_mechanism_timeseries(repout)
             else:
                 data = load_state_features(repout, features, spec["feature_sources"])
                 path = Path(repout)

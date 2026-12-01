@@ -5,6 +5,7 @@ one replicate; no frame-level pooling, cross-replica correlation, or invented
 bootstrap uncertainty occurs here. Missing replicas remain visibly missing.
 """
 from __future__ import annotations
+from ..core.mechanism_products import mechanism_product, read_mechanism_timeseries
 
 import re
 import textwrap
@@ -52,8 +53,13 @@ def _save(fig, cfg, out, system, stem, *, dpi=180):
 def _tables(reps, filename):
     tables = {}
     for rep in reps:
-        path = Path(rep) / "extensions/sdc4_mechanisms" / filename
-        if path.is_file():
+        path = mechanism_product(rep, filename)
+        if filename == "timeseries.parquet":
+            try:
+                tables[Path(rep).name] = read_mechanism_timeseries(rep)
+            except FileNotFoundError:
+                pass
+        elif path.is_file():
             tables[Path(rep).name] = pd.read_parquet(path)
     return tables
 
@@ -211,7 +217,7 @@ def _map_figures(cfg, system, reps, out):
         return
     maps = {}
     for rep in reps:
-        path = Path(rep) / "extensions/sdc4_mechanisms/lipid_density_maps.npz"
+        path = mechanism_product(rep, "lipid_density_maps.npz")
         if not path.is_file():
             continue
         with np.load(path, allow_pickle=False) as data:

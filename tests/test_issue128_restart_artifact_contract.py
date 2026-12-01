@@ -122,13 +122,13 @@ def test_finalizer_rejects_invalid_companions_before_mutation(tmp_path, damage):
     runner.run_replicate(rep, cfg, root, state)
     base = root/'test/rep1'
     if damage == 'json':
-        path = base/'extensions/sdc4_mechanisms/selection_audit.json'
+        path = base/'extensions/helix_geometry/selection_audit.json'
         path.write_text('[]')
     elif damage == 'npz':
-        path = base/'extensions/sdc4_mechanisms/lipid_density_maps.npz'
+        path = base/'extensions/molecular_distributions/lipid_density_maps.npz'
         path.write_bytes(b'not an archive')
     elif damage == 'npz_missing_key':
-        path = base/'extensions/sdc4_mechanisms/lipid_density_maps.npz'
+        path = base/'extensions/molecular_distributions/lipid_density_maps.npz'
         with np.load(path, allow_pickle=False) as maps:
             remaining = {name: maps[name] for name in maps.files if name != 'nframes'}
         np.savez(path, **remaining)

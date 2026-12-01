@@ -14,8 +14,8 @@ import numpy as np
 
 GLYCAN_DEFAULTS = {"glycan_selection": None, "attachment_selection": None,
                    "min_glycan_residues": 1, "expected_chains": None}
-# Hydration compartments; "hs" is the SDC4 hs_auto preset.
-RESERVED_GLYCAN_NAMES = ("protein", "membrane", "hs")
+# Hydration compartments with dedicated non-glycan meanings.
+RESERVED_GLYCAN_NAMES = ("protein", "membrane")
 
 
 def _positive_int(value, minimum):

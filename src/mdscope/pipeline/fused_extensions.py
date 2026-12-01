@@ -32,7 +32,7 @@ from ..interactions.lipid_hydrogen_bonds import (
     write_lipid_hydrogen_bonds,
 )
 from ..mechanisms.local_environment import (
-    local_environment_frame,
+    local_environment_frame, LOCAL_RESIDUE_COLUMNS,
     prepare_local_environment,
 )
 from ..observables.hydration import HydrationObserver
@@ -142,7 +142,7 @@ class FusedExtensions:
         atoms = self.u.select_atoms(selection)
         if not len(atoms):
             raise ValueError("lipid_hydrogen_bonds.lipid_selection matched no atoms")
-        molecule_ids, atom_species = lipid_molecule_map(self.u, atoms)
+        molecule_ids, atom_species = lipid_molecule_map(self.u, atoms, spec.get("species_selections"))
         hydrogens = spec.get("hydrogens_sel")
         acceptors = spec.get("acceptors_sel")
         if hydrogens is None or acceptors is None:
@@ -294,9 +294,7 @@ class FusedExtensions:
                         "time_ps", "topology_residue_index", "residue", "sasa_nm2"
                     ])
                 elif name == "local_residue":
-                    df = pd.DataFrame(rows, columns=[
-                        "time_ps", "resindex", "n_lipid_residues"
-                    ])
+                    df = pd.DataFrame(rows, columns=LOCAL_RESIDUE_COLUMNS)
                 else:
                     df = pd.DataFrame(rows)
                 atomic_parquet(

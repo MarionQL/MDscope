@@ -16,7 +16,7 @@ from mdscope.registry import fused_output, fused_output_plan
     ("dssp", "profiles/dssp/assignments.parquet", "dssp"),
     ("sasa", "profiles/sasa/residue_sasa.parquet", "sasa"),
     ("local_environment", "extensions/local_environment/timeseries.parquet", "local_environment"),
-    ("sdc4_mechanisms", "extensions/sdc4_mechanisms/timeseries.parquet", "sdc4_mechanisms"),
+    ("helix_geometry", "extensions/helix_geometry/timeseries.parquet", "helix_geometry"),
 ])
 def test_fused_contracts(name, relative, marker, tmp_path):
     out = fused_output(tmp_path, name)
@@ -62,7 +62,7 @@ def test_disabled_catalog_is_empty(tmp_path):
 @pytest.mark.parametrize("name", [
     "membrane_order", "bilayer_normal", "lipid_enrichment",
     "hydrogen_bonds", "lipid_hydrogen_bonds", "dssp",
-    "sasa", "local_environment", "sdc4_mechanisms",
+    "sasa", "local_environment", "helix_geometry",
 ])
 def test_single_enabled_analysis_has_one_output(tmp_path, name):
     cfg = deepcopy(DEFAULTS)

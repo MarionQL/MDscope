@@ -1,6 +1,5 @@
 """Synthetic PBC, output, restart and shared-state regression tests for SDC4."""
 import json
-from types import SimpleNamespace
 
 import MDAnalysis as mda
 import numpy as np
@@ -9,17 +8,10 @@ import pytest
 from MDAnalysis.coordinates.memory import MemoryReader
 
 from mdscope.mechanisms.residue_occlusion import ResidueOcclusion
-from mdscope.systems.sdc4.mechanisms import (
-    SDC4Mechanisms,
-    _angle,
-    _backbone_axis,
-    _contacts,
-    _local_surface,
-    _normal_order_setup,
-    _order_by_residue,
-)
+from mdscope.core.mechanism_products import mechanism_product, read_mechanism_timeseries
+from mdscope.mechanisms.fused import (FusedMechanisms)
+from mdscope.mechanisms.geometry import (_angle, _backbone_axis, _contacts, _local_surface, _normal_order_setup, _order_by_residue)
 from mdscope.statistics.shared_states import fit_shared_states
-from mdscope.statistics.profiles import collect_temporal_profiles
 
 
 def _synthetic():
@@ -67,60 +59,65 @@ def _synthetic():
         frames[i, -7:, 1] += .05 * i
     u.load_new(frames, format=MemoryReader,
                dimensions=np.tile([100., 100., 100., 90., 90., 90.], (4, 1)))
+    u.add_TopologyAttr("bonds", [])
     return u
 
 
 def _cfg():
-    return {
-        "selections": {"protein": "protein"},
-        "trajectory": {"start": 0, "stop": 4, "stride": 1, "chunk_frames": 2},
-        "time": {"dt_ps": 10., "origin_ps": 0.},
-        "analyses": {"sdc4_mechanisms": {
-            "enabled": True, "axis": "z",
-            "tm_chains": {
-                "A": "protein and chainID PROA and resid 6:12 and name CA",
-                "B": "protein and chainID PROB and resid 6:12 and name CA",
-            },
-            "ectodomains": {
-                "A": "protein and chainID PROA and resid 1:5 and name CA",
-                "B": "protein and chainID PROB and resid 1:5 and name CA",
-            },
-            "hs_chains": {
-                "A1": "chainID HS_A", "B1": "chainID HS_B",
-            },
-            "hs_attachment_sites": {
-                "A1": "chainID PROA and resid 4 and name CA",
-                "B1": "chainID PROB and resid 4 and name CA",
-            },
-            "lipid_anchors": {
-                "POPC": "resname POPC and name P",
-                "GM1a": "resname GM1a and name NF",
-                "BGAL": "resname BGAL and name NF",
-                "CHL1": "resname CHL1 and name O3",
-            },
-            "lipid_contact_selection": "resname POPC GM1a BGAL CHL1",
-            "surface_anchor_species": ["POPC", "GM1a", "BGAL", "CHL1"],
-            "water_oxygen_selection": "resname TIP3 and name OH2",
-            "ion_selections": {"Na": "resname SOD"},
-            "motif_selection": "protein and name CA",
-            "motifs": {"NxIP": "N.IP"},
-            "require_motifs": True, "require_gxxxg": True,
-            "local_order": {"enabled": False},
-            "local_radius_A": 30., "local_min_lipids": 8,
-            "map_extent_A": 35., "map_bin_A": 5.,
-            "contact_cutoff_A": 5., "hydration_cutoff_A": 3.5,
-            "ion_cutoff_A": 4.,
-        }},
-    }
+    return {'selections': {'protein': 'protein',
+                    'mechanisms': {'axis': 'z',
+                                   'tm_chains': {'A': 'protein and chainID PROA and resid 6:12 and name CA',
+                                                 'B': 'protein and chainID PROB and resid 6:12 and name CA'},
+                                   'ectodomains': {'A': 'protein and chainID PROA and resid 1:5 and name CA',
+                                                   'B': 'protein and chainID PROB and resid 1:5 and name '
+                                                        'CA'},
+                                   'hs_chains': {'A1': 'chainID HS_A', 'B1': 'chainID HS_B'},
+                                   'hs_attachment_sites': {'A1': 'chainID PROA and resid 4 and name CA',
+                                                           'B1': 'chainID PROB and resid 4 and name CA'},
+                                   'lipid_anchors': {'POPC': 'resname POPC and name P',
+                                                     'GM1a': 'resname GM1a and name NF',
+                                                     'BGAL': 'resname BGAL and name NF',
+                                                     'CHL1': 'resname CHL1 and name O3'},
+                                   'lipid_contact_selection': 'resname POPC GM1a BGAL CHL1',
+                                   'surface_anchor_species': ['POPC', 'GM1a', 'BGAL', 'CHL1'],
+                                   'water_oxygen_selection': 'resname TIP3 and name OH2',
+                                   'ion_selections': {'Na': 'resname SOD'},
+                                   'motif_selection': 'protein and name CA',
+                                   'motifs': {'NxIP': 'N.IP'},
+                                   'require_motifs': True,
+                                   'require_gxxxg': True,
+                                   'local_order': {'enabled': False},
+                                   'local_radius_A': 30.0,
+                                   'local_min_lipids': 8,
+                                   'map_extent_A': 35.0,
+                                   'map_bin_A': 5.0,
+                                   'contact_cutoff_A': 5.0,
+                                   'hydration_cutoff_A': 3.5,
+                                   'ion_cutoff_A': 4.0,
+                                   'helix_motif_pattern': 'GGIVG',
+                                   'motif_roles': {'proline_geometry': 'proline_hydrophobic',
+                                                   'acidic_sasa': 'acidic_patch',
+                                                   'reference': 'NxIP'},
+                                   'proline_positions': [3, 6]}},
+     'trajectory': {'start': 0, 'stop': 4, 'stride': 1, 'chunk_frames': 2},
+     'time': {'dt_ps': 10.0, 'origin_ps': 0.0},
+     'analyses': {'helix_geometry': {'enabled': True},
+                  'protein_interface': {'enabled': True},
+                  'glycan_conformation': {'enabled': True},
+                  'residue_environment': {'enabled': False},
+                  'motif_environment': {'enabled': True},
+                  'local_membrane': {'enabled': True},
+                  'molecular_contacts': {'enabled': False},
+                  'molecular_distributions': {'enabled': True}}}
 
 
 def _run(out, resume=False, lipid=False, occlusion=False):
     u, cfg = _synthetic(), _cfg()
-    cfg["analyses"]["sdc4_mechanisms"]["residue_occlusion"] = occlusion
+    cfg["analyses"]["residue_environment"]["enabled"] = occlusion
     if lipid:
         u.add_TopologyAttr("bonds", [])
-        cfg["analyses"]["sdc4_mechanisms"]["motif_lipid_residence"] = True
-    obs = SDC4Mechanisms(u, cfg, out)
+        cfg["analyses"]["molecular_contacts"]["enabled"] = True
+    obs = FusedMechanisms(u, cfg, out)
     if resume:
         for i in range(3):
             obs.update(u.trajectory[i], i)
@@ -128,11 +125,11 @@ def _run(out, resume=False, lipid=False, occlusion=False):
                 obs.flush(0)
         obs.flush(1)
         u, cfg = _synthetic(), _cfg()
-        cfg["analyses"]["sdc4_mechanisms"]["residue_occlusion"] = occlusion
+        cfg["analyses"]["residue_environment"]["enabled"] = occlusion
         if lipid:
             u.add_TopologyAttr("bonds", [])
-            cfg["analyses"]["sdc4_mechanisms"]["motif_lipid_residence"] = True
-        obs = SDC4Mechanisms(u, cfg, out)
+            cfg["analyses"]["molecular_contacts"]["enabled"] = True
+        obs = FusedMechanisms(u, cfg, out)
         obs.prune_from(1)
         start, part = 2, 1
     else:
@@ -152,8 +149,8 @@ def test_sdc4_observer_and_checkpoint_recovery(tmp_path, lipid):
     _run(tmp_path / "clean", lipid=lipid, occlusion=True)
     _run(tmp_path / "resume", resume=True, lipid=lipid, occlusion=True)
     for folder in ("clean", "resume"):
-        out = tmp_path / folder / "extensions/sdc4_mechanisms"
-        data = pd.read_parquet(out / "timeseries.parquet")
+        out = tmp_path / folder
+        data = read_mechanism_timeseries(out)
         assert len(data) == 4
         assert np.all(np.isfinite(data["sdc4_tm_crossing_angle_deg"]))
         assert np.all(np.isfinite(data["sdc4_ectodomain_A_height_A"]))
@@ -161,27 +158,27 @@ def test_sdc4_observer_and_checkpoint_recovery(tmp_path, lipid):
         assert "sdc4_hs_A1_hydration_water_count" in data
         assert np.all(np.isfinite(data["sdc4_local_thickness_A"]))
         assert "sdc4_ectodomain_A_membrane_contact_state" in data
-        with np.load(out / "lipid_density_maps.npz", allow_pickle=False) as maps:
+        with np.load(mechanism_product(out, "lipid_density_maps.npz"), allow_pickle=False) as maps:
             assert int(maps["nframes"]) == 4
             assert int(maps["counts"].sum()) <= 4*20
             assert maps["density_per_nm2"].shape[0] == 8
             assert np.all(np.isfinite(maps["bulk_density_per_nm2"]))
-        audit = json.loads((out / "selection_audit.json").read_text())
+        audit = json.loads((out / "extensions/protein_interface/selection_audit.json").read_text())
         assert len(audit["motif_resindices"]) == 2
         assert all(len(audit["gxxxg_resindices"][chain]) == 5 for chain in ("A", "B"))
         assert audit["gxxxg_tm_sequences"] == {"A": "GGIVGAA", "B": "GGIVGAA"}
-    a = tmp_path / "clean/extensions/sdc4_mechanisms"
-    b = tmp_path / "resume/extensions/sdc4_mechanisms"
-    pd.testing.assert_frame_equal(pd.read_parquet(a / "timeseries.parquet"),
-                                  pd.read_parquet(b / "timeseries.parquet"))
-    pd.testing.assert_frame_equal(pd.read_parquet(a / "residue_occlusion.parquet"),
-                                  pd.read_parquet(b / "residue_occlusion.parquet"))
+    a = tmp_path / "clean"
+    b = tmp_path / "resume"
+    pd.testing.assert_frame_equal(read_mechanism_timeseries(a),
+                                  read_mechanism_timeseries(b))
+    pd.testing.assert_frame_equal(pd.read_parquet(mechanism_product(a, "residue_occlusion.parquet")),
+                                  pd.read_parquet(mechanism_product(b, "residue_occlusion.parquet")))
     if lipid:
         for name in ("lipid_region_specificity", "motif_lipid_residence",
                      "motif_lipid_residence_intermittent", "lipid_residue_contacts"):
-            pd.testing.assert_frame_equal(pd.read_parquet(a / f"{name}.parquet"),
-                                          pd.read_parquet(b / f"{name}.parquet"))
-    with np.load(a / "lipid_density_maps.npz") as left, np.load(b / "lipid_density_maps.npz") as right:
+            pd.testing.assert_frame_equal(pd.read_parquet(mechanism_product(a, f"{name}.parquet")),
+                                          pd.read_parquet(mechanism_product(b, f"{name}.parquet")))
+    with np.load(mechanism_product(a, "lipid_density_maps.npz")) as left, np.load(mechanism_product(b, "lipid_density_maps.npz")) as right:
         np.testing.assert_array_equal(left["counts"], right["counts"])
 
 
@@ -207,34 +204,6 @@ def test_residue_occlusion_counts_target_atoms_and_periodic_partners():
     np.testing.assert_array_equal(frame[4], [1., 1., 0., 1.])
 
 
-def test_completion_matches_fused_occlusion_and_feeds_profile_statistics(tmp_path, monkeypatch):
-    import mdscope.systems.sdc4.mechanisms as mechanisms
-
-    repout = tmp_path / "legacy"
-    cfg = _run(repout)
-    cfg["analyses"]["sdc4_mechanisms"]["residue_occlusion"] = True
-    _run(tmp_path / "fused", occlusion=True)
-    folder = repout / "extensions/sdc4_mechanisms"
-    timeseries = folder / "timeseries.parquet"
-    original = timeseries.read_bytes()
-    rep = SimpleNamespace(system="test", label="rep1", topology="top", trajectory="traj")
-    monkeypatch.setattr(mechanisms, "mda", SimpleNamespace(Universe=lambda *args: _synthetic()))
-    cfg["trajectory"]["stride"] = 2
-    with pytest.raises(ValueError, match="frame count"):
-        mechanisms.complete_residue_occlusion(rep, cfg, repout)
-    assert not (folder / "residue_occlusion.parquet").exists()
-    cfg["trajectory"]["stride"] = 1
-    path = mechanisms.complete_residue_occlusion(rep, cfg, repout)
-    fused = tmp_path / "fused/extensions/sdc4_mechanisms" / path.name
-    pd.testing.assert_frame_equal(pd.read_parquet(path), pd.read_parquet(fused))
-    assert timeseries.read_bytes() == original
-    # Read through the collector used by profile statistics with the enabled config.
-    cfg["analyses"]["rmsf"] = {"enabled": False}
-    profiles = collect_temporal_profiles(repout, cfg)
-    assert set(profiles) == {f"residue_occlusion__{key}" for key in ("protein", "hs", "lipid", "any")}
-    profile = profiles["residue_occlusion__hs"]
-    assert profile["values"].shape == (4, 24)
-    np.testing.assert_array_equal(profile["times"], [0., 10., 20., 30.])
 
 
 def test_missing_ggivg_fails_with_tm_sequence(tmp_path):
@@ -245,7 +214,7 @@ def test_missing_ggivg_fails_with_tm_sequence(tmp_path):
     assert len(b) == 1
     u.residues[b.resindices[0]].resname = "ALA"
     with pytest.raises(ValueError, match="No GGIVG found in TM chain B.*sequence="):
-        SDC4Mechanisms(u, cfg, tmp_path)
+        FusedMechanisms(u, cfg, tmp_path)
 
 
 def test_local_surface_recovers_quadratic_curvature():
@@ -256,7 +225,7 @@ def test_local_surface_recovers_quadratic_curvature():
 
 def test_shared_state_model_replicate_balance_and_sampling(tmp_path):
     cfg = {"analyses": {
-        "sdc4_mechanisms": {"enabled": True},
+        "helix_geometry": {"enabled": True},
         "shared_states": {"enabled": True,
                           "features": ["sdc4_ectodomain_A_height_A",
                                        "sdc4_tm_crossing_angle_deg"],
@@ -396,7 +365,7 @@ def test_lipid_residence_tracks_molecules_and_censors():
 
 def test_shared_states_exports_replica_conditioned_nxip(tmp_path):
     from mdscope.statistics.shared_states import fit_shared_states
-    cfg = {"analyses": {"sdc4_mechanisms": {"enabled": True},
+    cfg = {"analyses": {"helix_geometry": {"enabled": True},
                          "shared_states": {"enabled": True, "features": [
                              "sdc4_ectodomain_A_height_A",
                              "sdc4_ectodomain_B_height_A"],
@@ -545,7 +514,7 @@ def test_intermittent_residence_no_assumed_uniform_sampling():
 
 
 def test_lipid_composition_enrichment_independent_toy_denominators():
-    from mdscope.systems.sdc4.mechanisms import _composition_enrichment
+    from mdscope.mechanisms.geometry import _composition_enrichment
     # 1 GM1 out of 2 contacts, against 1 GM1 in 10 available lipids:
     # 0.5 / 0.1 == 5.0 enrichment. Other lipid: 0.5 / 0.9.
     table = pd.DataFrame({
@@ -588,7 +557,7 @@ def test_accessible_area_grid_pbc_and_excluded_protein_reference():
 
 
 def test_proline_ramachandran_region_reference_and_boundaries():
-    from mdscope.systems.sdc4.mechanisms import _proline_rama_region
+    from mdscope.mechanisms.geometry import _proline_rama_region
     assert _proline_rama_region(-75., 150.) == "PPII_like"
     assert _proline_rama_region(-130., 130.) == "beta_extended_like"
     assert _proline_rama_region(-65., -30.) == "alphaR_like"
@@ -610,7 +579,7 @@ def test_shared_states_do_not_resample_across_unknown_temporal_gaps(tmp_path, mi
     pd.DataFrame({"time_ps": times, "height": x,
                   "sdc4_motif_NxIP_PROA_1_steric_occlusion_fraction": np.nan_to_num(x)/10.
                   }).to_parquet(out / "timeseries.parquet")
-    cfg = {"analyses": {"sdc4_mechanisms": {"enabled": True},
+    cfg = {"analyses": {"helix_geometry": {"enabled": True},
                        "shared_states": {"enabled": True, "features": ["height"],
                                          "n_states": 2, "bootstrap_draws": 20,
                                          "min_complete_fraction": .8}}}
@@ -626,7 +595,7 @@ def test_shared_states_do_not_resample_across_unknown_temporal_gaps(tmp_path, mi
 
 def test_hs_shape_has_independent_linear_chain_reference(tmp_path):
     _run(tmp_path)
-    data=pd.read_parquet(tmp_path/'extensions/sdc4_mechanisms/timeseries.parquet')
+    data=read_mechanism_timeseries(tmp_path)
     # HS_A has two equal-weight sites at z=26 and z=31 Å: Rg=2.5 Å,
     # a perfectly linear shape, and a 5 Å vertical span.
     np.testing.assert_allclose(data.sdc4_hs_A1_radius_of_gyration_A,2.5)
@@ -661,37 +630,3 @@ def test_residue_water_counts_unique_oxygen_and_bootstraps_conditioned_frames():
     np.testing.assert_array_equal(result["point"], [2., 4., np.nan])
     np.testing.assert_array_equal(result["temporal_valid"], [True, False, False])
     np.testing.assert_array_equal(result["draws"][:, 0], 2.)
-
-
-def test_completed_occlusion_reuses_contact_fractions_for_hydration(tmp_path, monkeypatch):
-    import mdscope.systems.sdc4.mechanisms as mechanisms
-
-    def topology():
-        u = _synthetic()
-        u.atoms[4].name = "N"
-        return u
-
-    cfg = _cfg()
-    cfg["analyses"]["sdc4_mechanisms"]["residue_occlusion"] = True
-    u = topology()
-    observer = SDC4Mechanisms(u, cfg, tmp_path)
-    for index, frame in enumerate(u.trajectory):
-        observer.update(frame, index)
-    observer.flush(0)
-    observer.finalize()
-    original = pd.read_parquet(tmp_path / "extensions/sdc4_mechanisms/residue_occlusion.parquet")
-    cfg["analyses"]["sdc4_mechanisms"]["residue_water_cutoff_A"] = 3.5
-    monkeypatch.setattr(mechanisms, "mda", SimpleNamespace(Universe=lambda *args: topology()))
-
-    def forbidden(*args):
-        raise AssertionError("hydration replay recalculated contact fractions")
-
-    monkeypatch.setattr(ResidueOcclusion, "frame", forbidden)
-    rep = SimpleNamespace(system="test", label="rep1", topology="top", trajectory="traj")
-    path = mechanisms.complete_residue_occlusion(rep, cfg, tmp_path)
-    enriched = pd.read_parquet(path)
-    pd.testing.assert_frame_equal(enriched[original.columns], original)
-    assert enriched.polar_atom_count.sum() == 4
-    profiles = collect_temporal_profiles(tmp_path, cfg)
-    assert profiles["residue_water_coordination__all"]["values"].shape == (4, 1)
-    assert profiles["residue_water_coordination__during_hs"]["conditional"]

@@ -13,9 +13,10 @@ from pathlib import Path
 import MDAnalysis as mda
 import numpy as np
 import pandas as pd
-import yaml
 
-from mdscope.systems.sdc4.mechanisms import SDC4Mechanisms
+from mdscope.mechanisms.fused import FusedMechanisms
+from mdscope.contracts.outputs import MECHANISM_ANALYSES
+from mdscope.core.mechanism_products import mechanism_product, read_mechanism_timeseries
 
 DATA = Path(os.environ.get("MDSCOPE_REAL_DATA", "examples/data")).resolve()
 ROOT = Path(os.environ.get("MDSCOPE_REAL_OUTPUT", "real_test_results")).resolve()
@@ -150,9 +151,9 @@ def run():
             "local_radius_A": 25., "local_min_lipids": 8,
             "local_order": {"enabled": False},
         }
-        production = yaml.safe_load(
-            Path("synd4_full_mechanisms.yaml").read_text()
-        )["analyses"]["sdc4_mechanisms"]
+        from mdscope.config import load_config
+        from mdscope.config.mechanisms import mechanism_settings
+        production = mechanism_settings(load_config("synd4_full_mechanisms.yaml", check_paths=False))
         spec["lipid_moiety_selections"] = production["lipid_moiety_selections"]
         chemical = {
             label: u.select_atoms(selection)
@@ -175,9 +176,13 @@ def run():
         assert set(chemical["ceramide_tail"].resnames) == {"CER160"}
         assert set(chemical["ceramide_head"].resnames) == {"CER160"}
         assert not (set(chemical["glycan"].resnames) & {"CER160"})
+        spec.pop("enabled", None)
+        spec.pop("motif_lipid_residence", None)
+        spec.update(helix_motif_pattern="GGIVG", motif_roles=production["motif_roles"],
+                    proline_positions=production["proline_positions"])
         cfg = {
-            "analyses": {"sdc4_mechanisms": spec},
-            "selections": {"protein": "protein"},
+            "analyses": {name: {"enabled": name != "residue_environment"} for name in MECHANISM_ANALYSES},
+            "selections": {"protein": "protein", "mechanisms": spec},
             "trajectory": {"start": 0, "stop": 4, "stride": 1, "chunk_frames": 2},
             "time": {"dt_ps": None, "origin_ps": 0.},
         }
@@ -192,7 +197,7 @@ def run():
                 f"{first_ceramide.atoms.names.tolist()}",
                 flush=True,
             )
-        observer = SDC4Mechanisms(u, cfg, out)
+        observer = FusedMechanisms(u, cfg, out)
         observer.prune_from(0)
         from mdscope.observables.lipid_contacts import LipidContacts
         lipid_contacts = LipidContacts(u, {
@@ -233,7 +238,7 @@ def run():
         assert (matrix.pair_count_undirected <= matrix.possible_pairs).all()
         assert matrix.loc[matrix.molecules_a.eq(0), 'neighbors_per_molecule'].isna().all()
         print(f'REAL LIPID CONTACT MATRIX {system}: rows={len(matrix)}, molecule_pairs_validated=True', flush=True)
-        df = pd.read_parquet(out / "extensions/sdc4_mechanisms/timeseries.parquet")
+        df = read_mechanism_timeseries(out)
         assert len(df) == 4
         assert np.all(np.isfinite(df["sdc4_tm_crossing_angle_deg"]))
         assert np.all(np.isfinite(df["sdc4_ectodomain_A_height_A"]))
@@ -244,11 +249,11 @@ def run():
             "n_frames", "left_censored", "right_censored", "occupancy_fraction",
             "episode_contact_fraction", "observed_span_ps", "duration_convention",
         }
-        events_path = out / "extensions/sdc4_mechanisms/motif_lipid_contact_events.parquet"
-        residence_path = out / "extensions/sdc4_mechanisms/motif_lipid_residence.parquet"
+        events_path = mechanism_product(out, "motif_lipid_contact_events.parquet")
+        residence_path = mechanism_product(out, "motif_lipid_residence.parquet")
         assert events_path.exists() and residence_path.exists()
         intermittent_path = (
-            out / "extensions/sdc4_mechanisms/motif_lipid_residence_intermittent.parquet"
+            mechanism_product(out, "motif_lipid_residence_intermittent.parquet")
         )
         assert intermittent_path.exists()
         intermittent = pd.read_parquet(intermittent_path)
@@ -257,7 +262,7 @@ def run():
 
         assert required_residence_columns.issubset(pd.read_parquet(residence_path).columns)
         residence_audit = json.loads(
-            (out / "extensions/sdc4_mechanisms/selection_audit.json").read_text()
+            (out / "extensions/protein_interface/selection_audit.json").read_text()
         )
         assert residence_audit["motif_lipid_residence_unmapped_fragments"] >= 0
         molecule_counts = residence_audit["motif_lipid_residence_molecules_by_species"]
@@ -271,11 +276,11 @@ def run():
 
 
         specificity = pd.read_parquet(
-            out / "extensions/sdc4_mechanisms/lipid_region_specificity.parquet"
+            mechanism_product(out, "lipid_region_specificity.parquet")
         )
         assert not specificity.empty
         residue_map = pd.read_parquet(
-            out / "extensions/sdc4_mechanisms/lipid_residue_contacts.parquet"
+            mechanism_product(out, "lipid_residue_contacts.parquet")
         )
         assert {"time_ps", "region", "topology_residue_index",
                 "lipid_molecule_id", "species", "leaflet"}.issubset(residue_map)
@@ -321,7 +326,7 @@ def run():
             "max_absolute_contact_fraction_change": float(
                 (any_rows.matched_local_contact_fraction - any_rows.contact_fraction).abs().max()),
         }
-        (out / "extensions/sdc4_mechanisms/matched_local_impact.json").write_text(json.dumps(impact, indent=2))
+        (mechanism_product(out, "matched_local_impact.json")).write_text(json.dumps(impact, indent=2))
         print(f"REAL MATCHED CONTACT AUDIT {system}: {impact}", flush=True)
 
         assert {"local_accessible_area_nm2",
@@ -392,12 +397,12 @@ def run():
         assert df["time_ps"].is_unique
         assert "sdc4_hs_PROA_S39_hydration_water_count" in df
         assert "sdc4_hs_PROB_S333_lipid_contact_lipids" in df
-        with np.load(out / "extensions/sdc4_mechanisms/lipid_density_maps.npz") as maps:
+        with np.load(mechanism_product(out, "lipid_density_maps.npz")) as maps:
             assert int(maps["nframes"]) == 4
             assert maps["counts"].sum() > 0
         print(f"REAL SDC4 SMOKE {system}: PASS {result}", flush=True)
         print(f"REAL SDC4 AUDIT {system}: " +
-              (out / "extensions/sdc4_mechanisms/selection_audit.json").read_text(),
+              (out / "extensions/protein_interface/selection_audit.json").read_text(),
               flush=True)
 
 

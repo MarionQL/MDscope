@@ -74,12 +74,16 @@ ANALYSIS_METADATA = {
     "lipid_contacts": ("Per-molecule lipid neighborhood contacts", ("time_series", "lipid_contacts"), ("lipid_contacts",)),
     "local_environment": ("Protein–lipid/glycan neighborhood observables", ("time_series",), ("time_series",)),
     "coupling_screen": ("Saved-feature coupling diagnostics", ("coupling",), ()),
-    "sdc4_mechanisms": ("SDC4-specific motif, domain and membrane mechanisms", ("time_series", "profiles"), ("sdc4",)),
     "potassium_bridge_audit": ("SDC4 acidic-patch–potassium–HS audit", (), ()),
     "solvation": ("Site-resolved water and ion coordination", ("solvation_rdfs", "time_series"), ("solvation",)),
     "hydration": ("Unique-water hydration per sugar/residue/group", ("profiles", "time_series"), ("profiles",)),
     "shared_states": ("Replicate-balanced shared-state inference", (), ("shared_states",)),
 }
+from .contracts.outputs import MECHANISM_ANALYSES
+from .config.mechanisms import mechanism_names, mechanism_settings
+ANALYSIS_METADATA.update({name: (name.replace("_", " ").capitalize(),
+                                  ("time_series", "profiles"), ("sdc4",))
+                          for name in MECHANISM_ANALYSES})
 REQUIRED_TOPOLOGY = {
     "rmsd": ("alignment atom set",),
     "rmsf": ("alignment atom set",),
@@ -87,7 +91,6 @@ REQUIRED_TOPOLOGY = {
     "membrane_order": ("lipid-tail carbon chains and C-H sites; bonds verify tail naming where available",),
     "sasa": ("target/occluder atoms and radii; optional FreeSASA backend",),
     "solvation": ("target chemical sites and water/ion identities",),
-    "sdc4_mechanisms": ("SDC4 domain identities; topology bonds for hs_auto",),
     "hydration": ("water oxygens, target identities; topology bonds, glycan residues and "
                   "attachment atoms for linear glycan chains",),
     "residue_membrane_distance": ("query residues and membrane atom selection",),
@@ -228,7 +231,8 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                 "label": run.label,
                 "purpose": meta[0] if meta else "Not cataloged",
                 "coordinate_source": _source(name, cfg),
-                "selection_inputs": _selection_inputs(run.spec),
+                "selection_inputs": _selection_inputs(mechanism_settings(cfg, name) if name in MECHANISM_ANALYSES else run.spec),
+                **({"effective_settings": mechanism_settings(cfg, name)} if name in MECHANISM_ANALYSES else {}),
                 **({"state_model_inputs": {
                     "preset": run.spec.get("preset", "sdc4"),
                     "features": (run.spec.get("features") if run.spec.get("features") is not None else SDC4_FEATURES),
@@ -248,7 +252,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                     "tail_preset": order_spec.get("tail_preset"), "tails": order_spec["tails"],
                     "lipid_overrides": order_spec.get("lipid_overrides") or {}}}
                    if name == "membrane_order" or (
-                       name == "sdc4_mechanisms" and (run.spec.get("local_order") or {}).get("enabled"))
+                       name == "local_membrane" and (run.spec.get("local_order") or {}).get("enabled"))
                    else {}),
                 "required_topology": list(REQUIRED_TOPOLOGY.get(name, ())),
                 "topology_requirements_status": ("partial_contract" if name in REQUIRED_TOPOLOGY
@@ -409,7 +413,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                     for system in cfg["systems"]
                 )
             if (family == "sdc4" and
-                    cfg["analyses"]["sdc4_mechanisms"].get("enabled", False)):
+                    bool(mechanism_names(cfg))):
                 ids.extend(
                     f"sdc4:{safe_plot_stem(system)}:{stem}"
                     for system in cfg["systems"]
@@ -431,10 +435,9 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                 configured = {
                     safe_plot_stem(name): name for name in cfg["systems"]
                 }
-                descriptor["analysis"] = "sdc4_mechanisms"
                 descriptor["system"] = configured.get(system)
                 if (descriptor["system"] is None or not
-                        cfg["analyses"]["sdc4_mechanisms"].get("enabled", False)):
+                        descriptor["analysis"] in mechanism_names(cfg)):
                     descriptor["availability"] = "unavailable_unconfigured_analysis_or_system"
             if identifier.startswith("profiles:") and identifier.endswith(":distance_heatmap"):
                 _, stem, system, _ = identifier.split(":")
@@ -870,7 +873,7 @@ def analysis_figure_candidates(cfg, name):
             identifiers.append("solvation:contact_survival")
     if name == "shared_states":
         identifiers += ["shared_states:state_populations", "shared_states:state_sampling_diagnostics"]
-    if name == "sdc4_mechanisms":
+    if name in MECHANISM_ANALYSES:
         identifiers.extend(f"sdc4:{safe_plot_stem(system)}:{stem}" for system in cfg["systems"] for stem in sorted(SDC4_CONDITION_STEMS))
     if name == "lipid_contacts":
         identifiers.extend(f"lipid_contacts:lipid_contact_matrix_{system}_{leaflet}_{metric}"
@@ -879,7 +882,8 @@ def analysis_figure_candidates(cfg, name):
     if name == "membrane" and cfg["analyses"]["membrane"].get("msd", {}).get("enabled"):
         identifiers.append("diffusion:diffusion_coefficients")
     return [dict(figure_descriptor(cfg, identifier),
-                 availability="conditional_on_saved_data") for identifier in identifiers]
+                 availability="conditional_on_saved_data") for identifier in identifiers
+            if figure_descriptor(cfg, identifier)["analysis"] == name]
 
 
 def statistical_figure_candidates(cfg):
@@ -965,7 +969,7 @@ def authoring_catalog(cfg, *, include_inactive=False):
         figures["statistics"] = statistics
     from .registry import scalar_contrast_sources
     overview_owners = {item['analysis'] for item in scalars}
-    overview_owners.update(name for name in ('sdc4_mechanisms', 'local_environment', 'solvation', 'hydration')
+    overview_owners.update(name for name in ('local_environment', 'solvation', 'hydration', *MECHANISM_ANALYSES)
                            if configured['analyses'].get(name, {}).get('enabled'))
     effect_owners = overview_owners | {item['owner'] for item in scalar_contrast_sources(configured) if item['owner']}
     effect_owners.update(name for name in configured['analyses'] if any(

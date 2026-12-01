@@ -4,6 +4,9 @@ One row per observed residue pair/frame plus complete per-residue time series.
 Only contacts across the two selected protein chains count: intra-chain packing,
 HS and other nonprotein atoms are not silently included.
 """
+
+from ..core.mechanism_products import mechanism_product
+from ..config.mechanisms import mechanism_settings
 from pathlib import Path
 
 import numpy as np
@@ -39,15 +42,17 @@ def _protein_chain(protein, tm):
 
 
 class InterprotomerContacts:
-    def __init__(self, protein, tm_chains, cutoff):
+    def __init__(self, protein, tm_chains, cutoff, *, expand_chains=True):
         if len(tm_chains) != 2:
             raise ValueError("Interprotomer contacts require exactly two TM chain selections")
         self.cutoff = float(cutoff)
         if not np.isfinite(self.cutoff) or self.cutoff <= 0:
             raise ValueError("Interprotomer contact cutoff must be positive")
         keys = tuple(tm_chains)
-        self.a = _protein_chain(protein, tm_chains[keys[0]])
-        self.b = _protein_chain(protein, tm_chains[keys[1]])
+        self.a = (_protein_chain(protein, tm_chains[keys[0]]) if expand_chains else protein.intersection(tm_chains[keys[0]]))
+        self.b = (_protein_chain(protein, tm_chains[keys[1]]) if expand_chains else protein.intersection(tm_chains[keys[1]]))
+        if not len(self.a) or not len(self.b):
+            raise ValueError("Protein interface selections must contain protein heavy atoms")
         if np.intersect1d(self.a.indices, self.b.indices).size:
             raise ValueError("Interprotomer protein groups overlap")
         self.keys = keys
@@ -229,8 +234,8 @@ def summarize_interprotomer_contacts(outdir: Path, pair_parts, residue_parts, ti
 
 def temporal_interprotomer_profiles(repout: Path, cfg: dict) -> dict:
     """Expose full-protomer residue response to the existing profile statistics."""
-    spec = cfg.get("analyses", {}).get("sdc4_mechanisms", {})
-    path = Path(repout) / "extensions/sdc4_mechanisms/interprotomer_residue_frames.parquet"
+    spec = mechanism_settings(cfg, "protein_interface")
+    path = mechanism_product(repout, "interprotomer_residue_frames.parquet")
     if not spec.get("enabled") or not spec.get("interprotomer_contacts") or not path.is_file():
         return {}
     data = pd.read_parquet(path, columns=[

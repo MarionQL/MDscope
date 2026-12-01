@@ -13,8 +13,6 @@ import MDAnalysis as mda
 import numpy as np
 import pandas as pd
 from MDAnalysis.analysis.hydrogenbonds.hbond_analysis import HydrogenBondAnalysis
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
 
 from ..core.persistence import atomic_parquet, ensure_dir
 from .interaction_tables import atom_label, count_timeseries
@@ -26,44 +24,9 @@ def ordered_pair(a, b):
     return "__".join(sorted((str(a), str(b))))
 
 
-def lipid_molecule_map(universe, selected_atoms):
-    """Return per-atom bonded molecule IDs and lipid species.
-
-    Graph nodes are the selected lipid atoms. Bonds come from the full TPR,
-    so inter-residue covalent links within GM1a/BGAL are retained. An
-    incomplete selection can split molecules: select *all* atoms of each
-    lipid type, not just headgroup atoms, when running this analysis.
-    """
-    atoms = selected_atoms
-    n = len(universe.atoms)
-    local = np.full(n, -1, dtype=np.int32)
-    local[atoms.indices] = np.arange(len(atoms), dtype=np.int32)
-    try:
-        bonds = np.asarray(universe.bonds.indices, dtype=np.int32)
-    except (AttributeError, mda.exceptions.NoDataError) as exc:
-        raise ValueError(
-            "Lipid molecule identification requires topology bonds (e.g. TPR); "
-            "cannot reliably distinguish multi-residue glycolipids without bonds"
-        ) from exc
-    a = local[bonds[:, 0]]
-    b = local[bonds[:, 1]]
-    valid = (a >= 0) & (b >= 0)
-    a, b = a[valid], b[valid]
-    graph = coo_matrix(
-        (np.ones(len(a), dtype=np.int8), (a, b)),
-        shape=(len(atoms), len(atoms)),
-    ).tocsr()
-    _, component = connected_components(graph, directed=False)
-    molecule_ids = np.full(n, -1, dtype=np.int32)
-    molecule_ids[atoms.indices] = component
-    species = np.asarray(universe.atoms.resnames, dtype=str).copy()
-    try:
-        chainids = np.asarray(universe.atoms.chainIDs, dtype=str)
-        glycolipid = np.isin(chainids, GLYCOLIPID_CHAIN_IDS)
-        species[glycolipid] = chainids[glycolipid]
-    except (AttributeError, mda.exceptions.NoDataError):
-        pass
-    return molecule_ids, species
+def lipid_molecule_map(universe, selected_atoms, species_selections=None):
+    from ..core.molecules import lipid_ownership
+    return lipid_ownership(universe, selected_atoms, species_selections)
 
 
 def tabulate_events(
@@ -122,7 +85,7 @@ def run_lipid_hydrogen_bonds(rep, cfg, repout):
     atoms = universe.select_atoms(selection)
     if not len(atoms):
         raise ValueError("lipid_hydrogen_bonds.lipid_selection matched no atoms")
-    molecule_ids, atom_species = lipid_molecule_map(universe, atoms)
+    molecule_ids, atom_species = lipid_molecule_map(universe, atoms, spec.get("species_selections"))
     hydrogen_sel = spec.get("hydrogens_sel")
     acceptor_sel = spec.get("acceptors_sel")
     if hydrogen_sel is None or acceptor_sel is None:

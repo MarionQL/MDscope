@@ -1,5 +1,6 @@
 """Condition-level SDC4 figures and shared conformational-state diagnostics."""
 from __future__ import annotations
+from ..config.mechanisms import mechanism_settings
 
 from pathlib import Path
 
@@ -67,6 +68,6 @@ def plot_sdc4_mechanisms(cfg, root, system_repouts):
         return
     if plot_enabled(cfg, 'shared_states'):
         _plot_shared_state_figures(cfg,root)
-    if (cfg.get('analyses',{}).get('sdc4_mechanisms',{}).get('enabled',False)
+    if (mechanism_settings(cfg).get('enabled', False)
             and plot_enabled(cfg, 'sdc4')):
         plot_sdc4_condition_figures(cfg,root,system_repouts)

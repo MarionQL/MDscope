@@ -221,11 +221,11 @@ DYNAMIC_VARIABLE_OWNERS = (
     ('profiles', 'dssp_', 'dssp', 'fraction'),
     ('time_series', 'local_', 'local_environment', 'counts; see metric identity'),
     ('profiles', 'lipid_order__', 'membrane_order', '-S_CH'),
-    ('profiles', 'residue_occlusion__', 'sdc4_mechanisms', 'fraction'),
-    ('profiles', 'residue_water_coordination__', 'sdc4_mechanisms', 'water molecules'),
+    ('profiles', 'residue_occlusion__', 'residue_environment', 'fraction'),
+    ('profiles', 'residue_water_coordination__', 'residue_environment', 'water molecules'),
     ('time_series', 'lipid_order_', 'membrane_order', '-S_CH'),
     ('time_series', 'lipid_footprint_', 'lipid_enrichment', 'producer-defined; see metric suffix'),
-    ('time_series', 'sdc4_', 'sdc4_mechanisms', 'producer-defined; see metric suffix'),
+    ('profiles', 'hydration_water_by_', 'hydration', 'water molecules'),
     ('time_series', 'total_sasa_nm2', 'sasa', 'nm^2'),
 )
 GROUP_VARIABLE_UNITS = {

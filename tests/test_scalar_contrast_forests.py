@@ -305,13 +305,13 @@ def test_qc_only_source_does_not_claim_primary_forest_eligibility(tmp_path):
 def test_dynamic_time_series_owners_preserve_group_run_units_and_sign(tmp_path):
     cfg, _ = fixture(tmp_path)
     cfg['plots']['include'] = [f'overview:{owner}:effects' for owner in (
-        'sasa', 'hydration', 'solvation', 'local_environment', 'sdc4_mechanisms', 'membrane_order', 'lipid_enrichment')]
+        'sasa', 'hydration', 'solvation', 'local_environment', 'helix_geometry', 'membrane_order', 'lipid_enrichment')]
     cfg['analyses']['lipid_enrichment']['enabled'] = True
     cases = [('sasa', None, 'total_sasa_nm2', 'nm^2'),
              ('hydration', 'hydration/custom_run/chain_A', 'unique_water_per_site', 'molecules/site'),
              ('solvation', 'solvation/water/custom_site', 'mean_n_solvent', 'molecules'),
              ('local_environment', None, 'local_hs_ion_contacts_count', 'Count'),
-             ('sdc4_mechanisms', None, 'sdc4_tm_crossing_angle_deg', 'degrees'),
+             ('helix_geometry', None, 'sdc4_tm_crossing_angle_deg', 'degrees'),
              ('membrane_order', None, 'lipid_order_POPC_sn1_mean', '-S_CH'),
              ('lipid_enrichment', None, 'lipid_footprint_POPC_upper_0-6A_area_density_ratio', 'ratio')]
     rows = [dict(group=group, metric=metric, system_1='condition_B', system_2='condition_A',

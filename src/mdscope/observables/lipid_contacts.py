@@ -68,25 +68,8 @@ class LipidContacts:
         self.atoms = select_heavy_atoms(universe.select_atoms(spec['selection']), policy='mechanistic')
         if not len(self.atoms):
             raise ValueError('lipid_contacts selection is empty')
-        by_residue = dict(zip(map(int, residues), range(len(residues))))
-        atom_map = np.full(len(universe.atoms), -1, dtype=int)
-        seen = set()
-        try:
-            fragments = self.atoms.fragments
-        except Exception as exc:
-            raise ValueError('lipid_contacts requires bonded molecule identities') from exc
-        for fragment in fragments:
-            anchors = {by_residue[int(r)] for r in fragment.resindices if int(r) in by_residue}
-            if len(anchors) != 1:
-                raise ValueError(f'Every selected lipid molecule needs exactly one anchor residue; found {len(anchors)} in fragment with residues {sorted(set(fragment.resnames))}')
-            anchor = anchors.pop()
-            if anchor in seen:
-                raise ValueError('One anchor cannot identify multiple lipid molecules')
-            seen.add(anchor)
-            atom_map[fragment.indices] = anchor
-        if len(seen) != len(residues):
-            raise ValueError('Lipid contact selection does not cover every anchor molecule')
-        self.owners = atom_map[self.atoms.indices]
+        from ..core.molecules import lipid_anchor_map
+        self.owners = lipid_anchor_map(universe, self.atoms, residues)[self.atoms.indices]
         self.rows, self.series = [], []
         atomic_json(self.out/'selection_audit.json', dict(
             molecules=len(residues), heavy_atoms=len(self.atoms), cutoff_A=self.cutoff,

@@ -19,7 +19,7 @@ Keep role-based packages and fix *ownership* instead:
 
 ## Hard gates for any architectural change
 
-- Preserve CLI/YAML keys and defaults, resolved config hashes, `mdscope plan --format json`, persisted paths and schemas. Internal import paths are not public and get no permanent adapters.
+- Preserve current CLI/YAML keys, defaults, plan contracts and persisted schemas. Deliberate retirements require migrating maintained configurations and consumers, documenting recalculation, and rejecting removed keys. The SDC4 monolithic interface is retired in the [mechanism decomposition](../mechanism-decomposition.md); no permanent adapter or main-branch parity allowlist is required. Internal import paths are not public.
 - Preserve coordinate frames (membrane observers see source coordinates before protein fitting), PBC, units, identities, temporal order, replica independence and missing-versus-zero meaning.
 - Preserve restart safety: atomic publication, failure before mutation, no-op reruns that reread nothing, and no additional full trajectory traversal without measured justification.
 - Keep planning, validation and the CLI import-light.

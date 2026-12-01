@@ -16,8 +16,9 @@ from ..config.runs import extensions_enabled_names as extension_enabled
 from ..config.runs import membrane_enabled_names as membrane_enabled
 from ..core.persistence import ensure_dir
 from ..core.progress import track
-from ..systems.sdc4.mechanisms import SDC4Mechanisms
-from ..systems.sdc4.mechanisms import enabled as sdc4_enabled
+from ..mechanisms.fused import build_mechanism_observers
+from ..config.mechanisms import mechanism_names
+
 from .fused_distance import FusedDistances
 from .fused_extensions import FusedExtensions
 from .fused_membrane import FusedMembrane
@@ -58,7 +59,8 @@ def run_fused_only(rep, cfg, repout, *, only=None, validate_summary_grid=False,
         run_id for run_id in distance_enabled(cfg)
         if wants("residue_membrane_distance", run_id)
     )
-    want_sdc4 = sdc4_enabled(cfg) and wants("sdc4_mechanisms")
+    mechanisms = tuple(name for name in mechanism_names(cfg) if wants(name))
+    want_sdc4 = bool(mechanisms)
     if not (membrane or selected_extensions or distance or want_sdc4):
         return {}
 
@@ -91,7 +93,7 @@ def run_fused_only(rep, cfg, repout, *, only=None, validate_summary_grid=False,
         if want_sdc4:
             options = ({"cache_dir": staging("sdc4")}
                        if requested is not None else {})
-            observers.append(SDC4Mechanisms(u, cfg, repout, **options))
+            observers.extend(build_mechanism_observers(u, cfg, repout, names=mechanisms, **options))
         for observer in observers:
             observer.prune_from(0)
         frames = u.trajectory[slice(tr.get("start"), tr.get("stop"), int(tr["stride"]))]
@@ -122,7 +124,10 @@ def run_fused_only(rep, cfg, repout, *, only=None, validate_summary_grid=False,
         for observer in observers:
             result = (observer.finalize(rep) if isinstance(observer, FusedDistances)
                       else observer.finalize())
-            results[type(observer).__name__] = result
+            key = type(observer).__name__
+            if key in results:
+                key += f"-{len(results)}"
+            results[key] = result
             if on_finalized is not None:
                 on_finalized()
         return results

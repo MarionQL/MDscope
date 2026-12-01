@@ -4,6 +4,8 @@ Box-density-normalized radial distributions are NOT corrected for inaccessible v
 All distances are Å and times ps; the actual water/ion atom selections are
 explicit to avoid guessing CHARMM lipid and glycan atom chemistry.
 """
+
+from ..config.mechanisms import mechanism_settings
 from collections import defaultdict
 from itertools import combinations, product
 from pathlib import Path
@@ -279,7 +281,7 @@ class SolvationObserver:
         if self.bridges_on:
             self.events_on = True
         hs_auto = self.spec.get("hs_auto") or (
-            cfg.get("analyses", {}).get("sdc4_mechanisms", {}).get("hs_auto") or {})
+            mechanism_settings(cfg).get("hs_auto") or {})
         from ..core.motifs import resolve_motifs
         self.motif_audit = resolve_motifs(universe, cfg.get("selections", {}).get("motifs", {}))
         self.targets = _targets(universe, {**self.spec, "hs_auto": hs_auto},

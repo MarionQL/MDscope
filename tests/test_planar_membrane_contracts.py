@@ -114,7 +114,7 @@ def test_tilted_plane_analytic_angle_and_sparse_unavailable():
 def test_normals_and_local_surfaces_share_known_height_fields(tmp_path, shape, wrap):
     from test_sdc4_geometry_references import _fixture
 
-    from mdscope.systems.sdc4.mechanisms import SDC4Mechanisms
+    from mdscope.mechanisms.fused import FusedMechanisms
 
     u, cfg = _fixture()
     anchors = u.select_atoms('name P')
@@ -131,11 +131,11 @@ def test_normals_and_local_surfaces_share_known_height_fields(tmp_path, shape, w
     cfg['analyses']['bilayer_normal'] = dict(enabled=True, species_selections={'POPC':'name P'},
         neighbor_radius_A=35., min_neighbors=3, save_lipid_angles=True)
     normals = FusedMembrane(u, cfg, tmp_path/'normals')
-    mechanism = SDC4Mechanisms(u, cfg, tmp_path/'mechanism')
+    mechanism = FusedMechanisms(u, cfg, tmp_path/'mechanism')
     before = u.atoms.positions.copy()
     normals.update(u.trajectory.ts, 0)
     mechanism.update(u.trajectory.ts, 0)
-    row = mechanism.rows['timeseries'][0]
+    row = mechanism.component_rows['local_membrane'][0]
     assert row['sdc4_local_thickness_A'] == pytest.approx(32., abs=1e-5)
     for leaf in ('upper', 'lower'):
         assert row[f'sdc4_local_{leaf}_curvature_Ainv'] == pytest.approx(

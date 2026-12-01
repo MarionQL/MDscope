@@ -109,6 +109,11 @@ def _source_files(root, system_repouts, family):
                 if folder:
                     paths += list((rep/'extensions'/folder).glob('*.parquet'))
                     paths += list((rep/'extensions'/folder).glob('*.npz'))
+                if family == 'sdc4':
+                    from ..contracts.outputs import MECHANISM_ANALYSES
+                    for owner in MECHANISM_ANALYSES:
+                        paths += list((rep/'extensions'/owner).glob('*.parquet'))
+                        paths += list((rep/'extensions'/owner).glob('*.npz'))
                 if family == 'profiles':
                     paths += list((rep/'cache').glob('*.npz'))
                 if family in ('time_series','other','overview'):

@@ -819,7 +819,7 @@ def test_inactive_catalog_normalizes_boolean_imports_without_mutation():
     from mdscope.config import DEFAULTS, merge
     from mdscope.planning import authoring_catalog
     doc = new_document()
-    doc["analyses"]["sdc4_mechanisms"] = False
+    doc["analyses"]["motif_environment"] = False
     doc["analyses"]["rmsd"] = True
     before = deepcopy(doc)
     catalog = authoring_catalog(merge(DEFAULTS, doc), include_inactive=True)
@@ -830,7 +830,7 @@ def test_inactive_catalog_normalizes_boolean_imports_without_mutation():
 def test_delete_disabled_run_removes_optional_contract_choices():
     from mdscope.studio.model import delete_named_run
     doc = new_document()
-    doc["analyses"]["sdc4_mechanisms"] = False
+    doc["analyses"]["motif_environment"] = False
     doc["analyses"]["residue_membrane_distance"] = {"enabled": False, "runs": {
         "old": {"enabled": False}, "keep": {"enabled": False}}}
     profile = "residue_membrane_distance__old__fraction_frames_within_cutoff"
@@ -862,12 +862,12 @@ def test_return_to_default_run_prunes_choices_and_protects_external_references(t
     doc["statistics"]["metric_selection"]["profiles"] = [{"profile": profile}]
     choices = {"statistics": [f"profiles:{profile}:profile"]}
     doc["plots"] = {"enabled": True, "include": choices["statistics"][:]}
-    doc["analyses"]["sdc4_mechanisms"] = {"enabled": False, "sasa_run": "custom"}
+    doc["analyses"]["motif_environment"] = {"enabled": False, "sasa_run": "custom"}
     before = deepcopy(doc)
     with pytest.raises(ValueError, match="referenced"):
         clear_named_runs(doc, "sasa", choices=choices)
     assert doc == before
-    doc["analyses"]["sdc4_mechanisms"] = False
+    doc["analyses"]["motif_environment"] = False
     clear_named_runs(doc, "sasa", choices=choices)
     assert "runs" not in doc["analyses"]["sasa"]
     assert choices["statistics"] == []

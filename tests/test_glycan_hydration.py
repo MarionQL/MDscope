@@ -87,6 +87,29 @@ def _aggregate(table, compartment, level, group):
     return int(rows.water_count.iloc[0])
 
 
+@pytest.mark.parametrize("damage", ["sugar", "compartment", "empty", "cutoff", "unknown"])
+def test_saved_hydration_profiles_reject_incomplete_or_stale_counts(tmp_path, damage):
+    from mdscope.observables.hydration import temporal_hydration_profiles
+    cfg = _cfg()
+    directory = _run(tmp_path, cfg)
+    path = directory / "counts.parquet"
+    counts = pd.read_parquet(path)
+    if damage == "sugar":
+        first = counts.loc[counts.compartment.eq("o_glycan"), "target_id"].iloc[0]
+        counts = counts.loc[~(counts.compartment.eq("o_glycan") & counts.target_id.eq(first))]
+    elif damage == "compartment":
+        counts = counts.loc[~counts.compartment.eq("n_glycan")]
+    elif damage == "empty":
+        counts = counts.iloc[:0]
+    elif damage == "cutoff":
+        counts.loc[counts.compartment.eq("o_glycan"), "water_cutoff_A"] = 99.
+    else:
+        counts.loc[counts.compartment.eq("o_glycan"), "target_id"] = "unmapped"
+    counts.to_parquet(path, index=False)
+    with pytest.raises(ValueError, match="coverage|cutoff"):
+        temporal_hydration_profiles(tmp_path, cfg, np.array([0.]))
+
+
 def test_non_sdc4_glycoprotein_per_sugar_chain_and_total_hydration(tmp_path):
     out = _run(tmp_path, _cfg())
     meta = pd.read_parquet(out / "target_metadata.parquet")
@@ -145,39 +168,6 @@ def test_one_definition_may_span_chemistries_without_merging_chains(tmp_path):
     assert _aggregate(aggregate, "glycans", "total", "all") == 2
 
 
-def test_generic_definition_reproduces_sdc4_hs_preset(tmp_path):
-    from test_fused_hydration import _universe as hs_universe
-    hs = {"glycan_selection": "resname BXYL BGAL", "attachment_selection": "name OG"}
-    sdc4 = {"trajectory": {"start": 0, "stop": 2, "stride": 1, "chunk_frames": 1},
-            "time": {"origin_ps": 10., "dt_ps": 5.},
-            "analyses": {"sdc4_mechanisms": {"hs_sugar_water_cutoff_A": 1.4,
-                                             "water_oxygen_selection": "name OW",
-                                             "hs_auto": hs}}}
-    generic = {"selections": {"protein": "resname SER ALA", "glycans": {"heparan": hs}},
-               "trajectory": sdc4["trajectory"], "time": sdc4["time"],
-               "analyses": {"hydration": {"enabled": True, "cutoff_A": 1.4,
-                                          "water_oxygen_selection": "name OW",
-                                          "protein_selection": "resname ALA",
-                                          "glycans": ["heparan"]}}}
-    tables = {}
-    for name, cfg in (("sdc4", sdc4), ("generic", generic)):
-        universe = hs_universe()
-        fused = FusedExtensions(universe, cfg, tmp_path / name)
-        for i, ts in enumerate(universe.trajectory):
-            fused.update(ts, i)
-            fused.flush(i)
-        fused.finalize()
-        counts = pd.read_parquet(tmp_path / name / "extensions/hydration/counts.parquet")
-        aggregate = pd.read_parquet(tmp_path / name / "extensions/hydration/aggregate_counts.parquet")
-        compartment = "hs" if name == "sdc4" else "heparan"
-        tables[name] = [
-            counts.loc[counts.compartment.eq(compartment)].drop(columns="compartment")
-            .reset_index(drop=True),
-            aggregate.loc[aggregate.compartment.eq(compartment)].drop(columns="compartment")
-            .reset_index(drop=True)]
-    for before, after in zip(tables["sdc4"], tables["generic"]):
-        pd.testing.assert_frame_equal(before, after)
-    assert tables["generic"][0].target_id.tolist()[:3] == ["PROA_S39:1", "PROA_S39:2", "PROA_S39:3"]
 
 
 @pytest.mark.parametrize("change, message", [
@@ -263,7 +253,7 @@ def test_glycan_yaml_roundtrip_plan_and_omitted_vs_empty(tmp_path):
     (lambda d: d["analyses"]["hydration"].update(glycans=["unknown"]), "hydration.glycans"),
     (lambda d: d["analyses"]["hydration"].update(glycans=None), "hydration.glycans"),
     (lambda d: d["analyses"]["hydration"].update(glycans=["o_glycan", "o_glycan"]), "hydration.glycans"),
-    (lambda d: d["selections"].update(glycans={"hs": O_GLYCAN}), "names must"),
+    (lambda d: d["selections"].update(glycans={"protein": O_GLYCAN}), "names must"),
     (lambda d: d["selections"].update(glycans=[]), "selections.glycans must be a mapping"),
     (lambda d: d["selections"]["glycans"]["o_glycan"].update(min_glycan_residues=0), "min_glycan_residues"),
     (lambda d: d["selections"]["glycans"]["o_glycan"].update(expected_chains=0), "expected_chains"),
@@ -277,17 +267,22 @@ def test_invalid_glycan_choices_fail_at_yaml_boundary(edit, message):
         resolve_config(doc, check_paths=False)
 
 
-def test_maintained_sdc4_yaml_keeps_hs_preset_and_no_generic_glycans(tmp_path):
+def test_maintained_sdc4_yaml_uses_shared_hs_definition_and_generic_hydration(tmp_path):
     from mdscope.config import load_config
     from mdscope.planning import build_plan
     for name in ("synd4_full_mechanisms.yaml", "synd4_full_mechanisms_finalize_fast.yaml",
                  "synd4_baseline.yaml"):
         cfg = load_config(ROOT / name, check_paths=False)
-        assert cfg["selections"]["glycans"] == {}
-        assert cfg["analyses"]["hydration"]["glycans"] == []
         plan = build_plan(cfg, ROOT / name)
-        assert not any("glycan_attachments" in o["path_within_replica"] for o in plan["registered_replica_outputs"])
-    hs = load_config(ROOT / "synd4_full_mechanisms.yaml", check_paths=False)["analyses"]["sdc4_mechanisms"]["hs_auto"]
+        if name == "synd4_baseline.yaml":
+            assert cfg["selections"]["glycans"] == {}
+            assert cfg["analyses"]["hydration"]["glycans"] == []
+        else:
+            assert set(cfg["selections"]["glycans"]) == {"sdc4_hs"}
+            assert cfg["analyses"]["hydration"]["glycans"] == ["sdc4_hs"]
+            assert any("glycan_attachments" in o["path_within_replica"] for o in plan["registered_replica_outputs"])
+    from mdscope.config.mechanisms import mechanism_settings
+    hs = mechanism_settings(load_config(ROOT / "synd4_full_mechanisms.yaml", check_paths=False))["hs_auto"]
     assert hs == {"enabled": True,
                   "glycan_selection": "resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB",
                   "attachment_selection": "protein and resname SER and name OG",
@@ -296,4 +291,18 @@ def test_maintained_sdc4_yaml_keeps_hs_preset_and_no_generic_glycans(tmp_path):
     bad["min_glycan_residues"] = 1
     from mdscope.core.glycans import validate_glycan_spec
     with pytest.raises(ValueError, match=">= 2"):
-        validate_glycan_spec(bad, "sdc4_mechanisms.hs_auto", min_residues=2)
+        validate_glycan_spec(bad, "glycan_conformation.hs_auto", min_residues=2)
+
+
+def test_glycan_only_hydration_does_not_implicitly_measure_protein_or_membrane(tmp_path):
+    from mdscope.observables.hydration import HydrationObserver
+    cfg = _cfg()
+    cfg['analyses']['hydration'].update(include_protein=False, include_membrane=False,
+                                       membrane_selection='resname BGALNA BGAL BGLCNA')
+    observer = HydrationObserver(_universe(), cfg, tmp_path)
+    assert set(item['compartment'] for item in observer.targets) == {'o_glycan','n_glycan'}
+    assert len(observer.targets) == 4
+    for filename in ('synd4_full_mechanisms.yaml','synd4_full_mechanisms_finalize_fast.yaml','synd4_targeted_corrections.yaml'):
+        raw = yaml.safe_load((ROOT/filename).read_text())
+        assert raw['analyses']['hydration']['include_protein'] is False
+        assert raw['analyses']['hydration']['include_membrane'] is False

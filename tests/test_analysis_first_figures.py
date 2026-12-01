@@ -33,7 +33,7 @@ def fixture(root):
     ('profiles:lipid_order__POPC__sn1:profile', 'membrane_order', 'primary'),
     ('profiles:mystery:profile', 'unmapped', 'primary'),
     ('profiles:residue_response:heatmap', 'integrative', 'primary'),
-    ('sdc4:condition:nxip_height_occlusion_joint', 'sdc4_mechanisms', 'secondary'),
+    ('sdc4:condition:nxip_height_occlusion_joint', 'motif_environment', 'secondary'),
     ('shared_states:state_sampling_diagnostics', 'shared_states', 'tertiary'),
     ('diffusion:diffusion_coefficients', 'membrane', 'primary'),
 ])
@@ -267,8 +267,8 @@ def test_namespace_unit_notes_do_not_mix_incompatible_effects(tmp_path, monkeypa
                        mean_difference_ci_high=2., ci_level=.95)
                   for metric in ('sdc4_tm_crossing_angle_deg', 'sdc4_local_thickness_A',
                                  'sdc4_local_upper_curvature_Ainv')]).to_parquet(folder/'system_comparisons.parquet')
-    cfg = merge(DEFAULTS, {'analyses': {'sdc4_mechanisms': {'enabled': True}},
-                          'plots': {'enabled': True, 'include': ['overview:sdc4_mechanisms:effects']}})
+    cfg = merge(DEFAULTS, {'analyses': {'helix_geometry': {'enabled': True}, 'local_membrane': {'enabled': True}},
+                          'plots': {'enabled': True, 'include': ['overview:helix_geometry:effects', 'overview:local_membrane:effects']}})
     captured = []
     original = overview.draw_effect_intervals
     def inspect(ax, rows, *, unit):

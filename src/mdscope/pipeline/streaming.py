@@ -44,8 +44,8 @@ from ..interactions import (
     residue_label,
     salt_bridge_events,
 )
-from ..systems.sdc4.mechanisms import SDC4Mechanisms
-from ..systems.sdc4.mechanisms import enabled as sdc4_enabled
+from ..mechanisms.fused import MechanismObservers
+from ..config.runs import mechanisms_enabled
 from ..observables.density_1d import DensityProfileAccumulator
 from ..observables.membrane import initialize_membrane, membrane_metrics
 from ..observables.msd import open_msd_universe
@@ -327,7 +327,7 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
         fused = FusedMembrane(universe, cfg, repout) if membrane_enabled_names(cfg) else None
         extensions = FusedExtensions(universe, cfg, repout) if extensions_enabled_names(cfg) else None
         distances = FusedDistances(universe, cfg, repout) if distance_enabled_names(cfg) else None
-        sdc4 = SDC4Mechanisms(universe, cfg, repout) if sdc4_enabled(cfg) else None
+        mechanisms = MechanismObservers(universe, cfg, repout) if mechanisms_enabled(cfg) else None
 
         # Resolve metric-specific group filters once; grouping itself is shared.
         metric_groups = {}
@@ -409,8 +409,8 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
                 profiler.call("fused_extensions_update", extensions.update, ts, processed)
             if distances is not None:
                 profiler.call("fused_distances_update", distances.update, ts, processed)
-            if sdc4 is not None:
-                profiler.call("sdc4_mechanisms_update", sdc4.update, ts, processed)
+            if mechanisms is not None:
+                profiler.call("mechanisms_mechanisms_update", mechanisms.update, ts, processed)
             for density in densities:
                 profiler.call("density_update", density.update, universe, tps)
             membrane_values = profiler.call(
@@ -552,8 +552,8 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
                     extensions.flush(part)
                 if distances is not None:
                     distances.flush(part)
-                if sdc4 is not None:
-                    sdc4.flush(part)
+                if mechanisms is not None:
+                    mechanisms.flush(part)
                 rows, group_rows, salt_rows, ligand_rows, coords, coord_times = [], [], [], [], [], []
                 part += 1
                 _checkpoint_payload(
@@ -594,8 +594,8 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
                 extensions.flush(part)
             if distances is not None:
                 distances.flush(part)
-            if sdc4 is not None:
-                sdc4.flush(part)
+            if mechanisms is not None:
+                mechanisms.flush(part)
             part += 1
             _checkpoint_payload(
                 checkpoint,
@@ -612,7 +612,7 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
         fused_results = fused.finalize() if fused is not None else {}
         extension_results = extensions.finalize() if extensions is not None else {}
         distance_results = distances.finalize(rep) if distances is not None else {}
-        sdc4_results = sdc4.finalize() if sdc4 is not None else {}
+        mechanisms_results = mechanisms.finalize() if mechanisms is not None else {}
 
         if cfg["cache"].get("aligned_coordinates", True):
             atomic_parquet(
@@ -716,7 +716,7 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
             "fused_membrane": fused_results,
             "fused_extensions": extension_results,
             "fused_distances": distance_results,
-            "sdc4_mechanisms": sdc4_results,
+            "mechanisms_mechanisms": mechanisms_results,
         }
     finally:
         universe.trajectory.close()

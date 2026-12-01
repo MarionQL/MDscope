@@ -1,5 +1,6 @@
 """Configuration authoring without Streamlit, trajectory reads or result writes."""
 from __future__ import annotations
+from ..config.mechanisms import mechanism_settings
 
 from copy import deepcopy
 from pathlib import Path
@@ -511,11 +512,11 @@ def _delete_named_run(document, name, run_id, *, choices=None):
         raise ValueError("Last run: turn off Configure named runs to return to the default analysis")
     references = [key for key, value in runs.items() if key != run_id
                   and isinstance(value, dict) and value.get("reference_run") == run_id]
-    mechanism = document["analyses"].get("sdc4_mechanisms", {})
+    mechanism = mechanism_settings(document, "motif_environment")
     if not isinstance(mechanism, dict):
         mechanism = {}
     if name == "sasa":
-        references += [f"sdc4_mechanisms.{key}" for key in ("sasa_run", "environment_sasa_run")
+        references += [f"motif_environment.{key}" for key in ("sasa_run", "environment_sasa_run")
                        if mechanism.get(key) == run_id]
     if references:
         raise ValueError(f"Run {run_id!r} is referenced by {', '.join(references)}; change those references before deletion")
@@ -531,11 +532,11 @@ def _clear_named_runs(document, name, *, choices=None):
         raise ValueError(f"{name} does not support named runs")
     spec = document["analyses"][name]
     run_ids = set(spec.get("runs") or {})
-    mechanism = document["analyses"].get("sdc4_mechanisms", {})
+    mechanism = mechanism_settings(document, "motif_environment")
     if name == "sasa" and isinstance(mechanism, dict):
         references = [key for key in ("sasa_run", "environment_sasa_run") if mechanism.get(key) in run_ids]
         if references:
-            raise ValueError("Named SASA runs are referenced by sdc4_mechanisms: " + ", ".join(references))
+            raise ValueError("Named SASA runs are referenced by motif_environment: " + ", ".join(references))
     previous = deepcopy(document)
     spec.pop("runs", None)
     _prune_removed_catalog_outputs(previous, document, choices)

@@ -1,50 +1,41 @@
 project:
   name: synd4_lipid_contacts_hydrophobic
-  # Separate from the original whole-molecule contact analysis.
   output: results_lipid_contacts_hydrophobic
-
 trajectory:
-  # Raw frame index. This is ~100 ns only if the XTC spacing is 100 ps/frame.
   start: 1000
   stop: null
   stride: 10
-  # Flush high-cardinality solvation and contact tables in bounded chunks.
   chunk_frames: 50
-
 time:
-  # Leave null when the XTC contains correct timestamps.
   dt_ps: null
   origin_ps: 0.0
-
 systems:
   synd4_glycolipids:
-    label: "Synd4 + Glycolipids"
+    label: Synd4 + Glycolipids
     topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep1/step7_production.tpr
     replicates:
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep1.xtc
-        label: rep1
-        plot_label: "Replicate 1"
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep2.xtc
-        label: rep2
-        plot_label: "Replicate 2"
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep3.xtc
-        label: rep3
-        plot_label: "Replicate 3"
-
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep1.xtc
+      label: rep1
+      plot_label: Replicate 1
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep2.xtc
+      label: rep2
+      plot_label: Replicate 2
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep3.xtc
+      label: rep3
+      plot_label: Replicate 3
   synd4_no_glycolipids:
-    label: "Synd4 - Glycolipids"
+    label: Synd4 - Glycolipids
     topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/step7_production.tpr
     replicates:
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep1.xtc
-        label: rep1
-        plot_label: "Replicate 1"
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep2.xtc
-        label: rep2
-        plot_label: "Replicate 2"
-      - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep3.xtc
-        label: rep3
-        plot_label: "Replicate 3"
-
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep1.xtc
+      label: rep1
+      plot_label: Replicate 1
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep2.xtc
+      label: rep2
+      plot_label: Replicate 2
+    - trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep3.xtc
+      label: rep3
+      plot_label: Replicate 3
 analyses:
   alignment:
     enabled: false
@@ -64,38 +55,40 @@ analyses:
     enabled: true
     axis: z
     allow_absent_species: true
-    # These lipid classes are for offline aggregation of unique molecule
-    # pairs; no trajectory reread is needed when matrix.parquet exists.
     classes:
-      phosphatidylcholine: [POPC, DPPC, DOPC]
-      phosphatidylethanolamine: [POPE]
-      anionic_phospholipids: [POPS, POPI]
-      sphingomyelin: [PSM]
-      cholesterol: [CHL1]
-      glycosphingolipids: [GM1a, BGAL]
-      ceramide: [CER160]
-    # Carbon-only hydrocarbon regions; exclude glycerol, carbonyls and polar backbone.
+      phosphatidylcholine:
+      - POPC
+      - DPPC
+      - DOPC
+      phosphatidylethanolamine:
+      - POPE
+      anionic_phospholipids:
+      - POPS
+      - POPI
+      sphingomyelin:
+      - PSM
+      cholesterol:
+      - CHL1
+      glycosphingolipids:
+      - GM1a
+      - BGAL
+      ceramide:
+      - CER160
     cutoff_A: 5.0
-    selection: >-
-      (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3*
-      and not name C2 C3 C21 C31)
-      or (resname PSM CER160 and name C*S C*F
-      and not name C1F C1S C2S C3S)
-      or (resname CHL1 and name C* and not name C3)
+    selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not name C2 C3 C21 C31) or (resname PSM
+      CER160 and name C*S C*F and not name C1F C1S C2S C3S) or (resname CHL1 and name C* and not name C3)
     species_selections:
-      POPC: "resname POPC and name P"
-      DPPC: "resname DPPC and name P"
-      POPE: "resname POPE and name P"
-      POPI: "resname POPI and name P"
-      POPS: "resname POPS and name P"
-      PSM: "resname PSM and name P"
-      DOPC: "resname DOPC and name P"
-      CHL1: "resname CHL1 and name O3"
-      GM1a: "chainID GM1a and resname CER160 and name NF"
-      BGAL: "chainID BGAL and resname CER160 and name NF"
-      CER160: "chainID CER160 and resname CER160 and name NF"
-
-
+      POPC: resname POPC and name P
+      DPPC: resname DPPC and name P
+      POPE: resname POPE and name P
+      POPI: resname POPI and name P
+      POPS: resname POPS and name P
+      PSM: resname PSM and name P
+      DOPC: resname DOPC and name P
+      CHL1: resname CHL1 and name O3
+      GM1a: chainID GM1a and resname CER160 and name NF
+      BGAL: chainID BGAL and resname CER160 and name NF
+      CER160: chainID CER160 and resname CER160 and name NF
 statistics:
   enabled: true
   bootstrap_draws: 5000
@@ -112,11 +105,9 @@ statistics:
     permutation_draws: 10000
     exact_max_assignments: 100000
     multiple_testing: fdr_bh
-
 cache:
   aligned_coordinates: false
   keep: true
-
 plots:
   enabled: true
   dpi: 200

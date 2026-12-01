@@ -30,13 +30,13 @@ def main():
         for system, (top, traj) in SYSTEMS.items()
     }
     cfg["trajectory"] = {"start": 0, "stop": 40, "stride": 1, "chunk_frames": 10}
-    enabled = {"alignment", "rmsd", "dssp", "sasa", "sdc4_mechanisms"}
+    enabled = {"alignment", "rmsd", "dssp", "sasa", "protein_interface", "residue_environment", "hydration"}
     for name in list(cfg["analyses"]):
         if name not in enabled:
             cfg["analyses"][name] = {"enabled": False}
-    mechanism = cfg["analyses"]["sdc4_mechanisms"]
+    mechanism = cfg["selections"]["mechanisms"]
     mechanism["local_order"] = {"enabled": False}
-    mechanism["ceramide_scaffold_pooling"] = False
+    mechanism["cohorts"] = {}
     cfg["cache"]["aligned_coordinates"] = False
     cfg["statistics"]["bootstrap_draws"] = 100
     cfg["statistics"]["matched_window_ps"] = None

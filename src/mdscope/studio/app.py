@@ -60,11 +60,11 @@ def display_metric(name):
 
 # Presentation-only grouping. Backend schemas/catalogs remain authoritative.
 ANALYSIS_CATEGORIES = (
-    ("Protein structure & dynamics", ("alignment", "rmsd", "rmsf", "radius_of_gyration", "dssp", "helix", "tilt", "helix_contacts")),
-    ("Membrane structure & dynamics", ("membrane", "membrane_order", "leaflet_normal", "lipid_alignment", "lipid_contacts", "lipid_diffusion", "local_geometry", "residue_membrane_distance")),
-    ("Solvation & ion coordination", ("solvation", "hydration", "water", "ion", "rdf", "sasa")),
-    ("Molecular interactions", ("hydrogen_bonds", "salt_bridges", "lipid_hydrogen_bonds", "lipid_contacts", "lipid_lifetimes", "lifetimes", "interactions")),
-    ("Glycans & carbohydrates", ("hs", "glycan", "sugar")),
+    ("Protein structure & dynamics", ("alignment", "rmsd", "rmsf", "radius_of_gyration", "dssp", "helix", "tilt", "helix_contacts", "helix_geometry")),
+    ("Membrane structure & dynamics", ("membrane", "membrane_order", "leaflet_normal", "lipid_alignment", "lipid_contacts", "lipid_diffusion", "local_geometry", "residue_membrane_distance", "local_membrane", "molecular_distributions")),
+    ("Solvation & ion coordination", ("solvation", "hydration", "water", "ion", "rdf", "sasa", "residue_environment")),
+    ("Molecular interactions", ("hydrogen_bonds", "salt_bridges", "lipid_hydrogen_bonds", "lipid_contacts", "lipid_lifetimes", "lifetimes", "interactions", "protein_interface", "motif_environment", "molecular_contacts")),
+    ("Glycans & carbohydrates", ("hs", "glycan", "sugar", "glycan_conformation")),
     ("Advanced & specialized", ("coupling", "coupling_screen", "density_1d", "sdcc_mechanisms", "position_bridge_audit")),
 )
 

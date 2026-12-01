@@ -1,4 +1,6 @@
 """Replicate-aware MDscope statistics with explicit functional ownership."""
+
+from ..config.mechanisms import mechanism_settings
 from importlib import import_module
 
 from ..contracts.statistics import STATISTICS_FAMILIES
@@ -125,8 +127,8 @@ def analyze_project(cfg, root, system_repouts, *, output_root=None):
         archive_output(scaffold_folder, output_root / ".archives/statistics/ceramide_scaffold",
                        "previous")
     manifest.setdefault("derived", {})["ceramide_scaffold"] = "disabled"
-    if cfg.get("analyses", {}).get("sdc4_mechanisms", {}).get(
-            "ceramide_scaffold_pooling", False):
+    from ..config.mechanisms import mechanism_names, cohort_comparisons_requested
+    if "molecular_contacts" in mechanism_names(cfg) and cohort_comparisons_requested(mechanism_settings(cfg, "molecular_contacts")):
         from .ceramide_scaffold import write_scaffold_condition_summary
         with stage_progress("Statistics ceramide scaffold comparisons", enabled=verbose):
             count = profiler.call("ceramide_scaffold",

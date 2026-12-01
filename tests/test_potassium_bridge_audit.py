@@ -59,7 +59,8 @@ def test_audit_requires_bonded_charged_sites_and_tracks_periodic_steric_referenc
     config = {"analyses": {
         "solvation": {"water_selection": "resname TIP3 and name OH2", "targets": {
             "motif": {"acidic_patch": {"selection": "protein and name CA", "sequence": "D"}}}},
-        "sdc4_mechanisms": {"hs_auto": {"glycan_selection": "resname BGLCA AGLCNA",
+    }, "selections": {
+        "mechanisms": {"hs_auto": {"glycan_selection": "resname BGLCA AGLCNA",
             "attachment_selection": "resname SER and name OG", "min_glycan_residues": 2,
             "expected_chains": 2}},
     }}

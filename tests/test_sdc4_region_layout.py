@@ -116,7 +116,7 @@ def test_plot_only_rerender_never_rewrites_legacy_replica_csvs(tmp_path):
                  for rep in reps for path in rep.rglob('*') if path.is_file()}
     from mdscope.reporting.sdc4_figures import plot_sdc4_mechanisms
     cfg = _config()
-    cfg['analyses'] = {'sdc4_mechanisms': {'enabled': True}}
+    cfg['analyses'] = {'motif_environment': {'enabled': True}}
     for _ in range(2):
         plot_sdc4_mechanisms(cfg, tmp_path, {'control': reps})
     assert {path: (path.read_bytes(), path.stat().st_mtime_ns)
@@ -186,7 +186,7 @@ def test_all_missing_replicas_archive_stale_export_through_production_renderer(t
     rep=tmp_path/'control/rep1'
     export=tmp_path/'project_summary/reporting_exports/sdc4/control/rep1/lipid_region_replicate_summary.csv'
     export.parent.mkdir(parents=True); export.write_bytes(b'old presentation summary')
-    cfg=_config(); cfg['analyses']={'sdc4_mechanisms':{'enabled':True}}
+    cfg=_config(); cfg['analyses']={'motif_environment':{'enabled':True}}
     plot_sdc4_mechanisms(cfg,tmp_path,{'control':[rep]})
     assert not export.exists()
     assert next((tmp_path/'.archives').rglob('*.csv')).read_bytes()==b'old presentation summary'

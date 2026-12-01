@@ -4,6 +4,7 @@ Planning and execution both consume these paths, companion artifacts and
 schemas. Executable replica tasks live in pipeline.replica_tasks.
 """
 from __future__ import annotations
+from .config.mechanisms import mechanism_settings
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,9 +13,7 @@ from .config import analysis_enabled, analysis_runs
 from .contracts.outputs import (
     FUSED_OUTPUTS,
     GLYCAN_ATTACHMENTS_FILE,
-    HS_SUGAR_HYDRATION_PATH,
     OUTPUT_DESCRIPTORS,
-    RESIDUE_OCCLUSION_FILE,
 )
 from .contracts.outputs import RUN_SCOPED_OUTPUTS as RUN_SCOPED_OUTPUTS
 from .contracts.outputs import (
@@ -69,7 +68,7 @@ def fused_output_plan(cfg: dict, repout: Path) -> tuple[FusedOutput, ...]:
         membrane_enabled_names as membrane_enabled,
     )
     from .config.runs import (
-        sdc4_enabled,
+        mechanisms_enabled,
     )
     entries = [fused_output(repout, name) for name in membrane_enabled(cfg)]
     extensions = extensions_enabled(cfg)
@@ -80,8 +79,10 @@ def fused_output_plan(cfg: dict, repout: Path) -> tuple[FusedOutput, ...]:
                        for run in analysis_runs(cfg, "sasa"))
     entries.extend(fused_output(repout, "residue_membrane_distance", run_id=run_id)
                    for run_id in distance_enabled(cfg))
-    if sdc4_enabled(cfg):
-        entries.append(fused_output(repout, "sdc4_mechanisms"))
+    from .config.mechanisms import mechanism_names
+    if mechanisms_enabled(cfg):
+        entries.extend(fused_output(repout, name) for name in
+                       mechanism_names(cfg))
     return tuple(entries)
 
 
@@ -140,6 +141,14 @@ def required_artifacts(entry: FusedOutput, cfg: dict) -> tuple[Path, ...]:
     companions = descriptor.companions if descriptor is not None else ()
     paths = [entry.path, *(directory / filename for filename in companions)]
     spec = cfg['analyses'].get(name, {})
+    if name == 'local_membrane':
+        from .config.mechanisms import mechanism_settings
+        if mechanism_settings(cfg, name).get('residue_surface_sites'):
+            paths.append(directory / 'residue_surface_sites.parquet')
+    if name == 'molecular_contacts':
+        from .config.mechanisms import mechanism_settings, cohort_comparisons_requested
+        if cohort_comparisons_requested(mechanism_settings(cfg, name)):
+            paths.append(directory / 'ceramide_scaffold_pooled.parquet')
     if name == 'sasa':
         spec = next(run.spec for run in analysis_runs(cfg, name)
                     if run.run_id == (entry.run_id or 'default'))
@@ -147,23 +156,9 @@ def required_artifacts(entry: FusedOutput, cfg: dict) -> tuple[Path, ...]:
             paths.append(directory/'atom_sasa.parquet')
         if spec.get('reference_run') is not None:
             paths.extend(directory/f for f in ('residue_burial.parquet', 'residue_burial_summary.parquet'))
-    if name == 'sdc4_mechanisms' and spec.get('residue_occlusion', False):
-        paths.append(directory / RESIDUE_OCCLUSION_FILE)
-    if name == 'sdc4_mechanisms' and spec.get('interprotomer_contacts', False):
-        paths.extend(directory/f for f in (
-            'interprotomer_pair_frames.parquet', 'interprotomer_residue_frames.parquet',
-            'interprotomer_pair_summary.parquet', 'interprotomer_residue_summary.parquet'))
-    if name == 'sdc4_mechanisms' and spec.get('ceramide_scaffold_pooling', False):
-        paths.append(directory/'ceramide_scaffold_pooled.parquet')
-    if name == 'sdc4_mechanisms' and spec.get('motif_lipid_residence', False):
-        paths.extend(directory/f for f in ('motif_lipid_contact_events.parquet',
-            'motif_lipid_residence.parquet', 'motif_lipid_residence_intermittent.parquet',
-            'lipid_region_specificity.parquet', 'lipid_residue_contacts.parquet'))
     if name == 'hydration' and spec.get('enabled') and spec.get('glycans'):
         # Optional for HS-only runs, so pre-existing SDC4 outputs stay reusable.
         paths.append(directory / GLYCAN_ATTACHMENTS_FILE)
-    if name == 'hydration' and cfg['analyses'].get('sdc4_mechanisms', {}).get('hs_sugar_water_cutoff_A') is not None:
-        paths.append(Path(entry.path).parents[2] / HS_SUGAR_HYDRATION_PATH)
     if name == 'solvation':
         options = spec.get('options') or {}
         bridges = options.get('bridges', spec.get('preset', 'standard') != 'standard')
@@ -326,14 +321,14 @@ def configured_profile_variables(cfg, *, include_optional=False):
                 for group in analysis_groups(cfg):
                     add("density_1d", f"density_1d__{run.run_id}__{key}__{group}", unit,
                         "Conditional: target/group intersection must be nonempty; compatible grids required", run.run_id)
-    sdc4 = cfg["analyses"].get("sdc4_mechanisms", {})
+    sdc4 = mechanism_settings(cfg, "protein_interface")
     if sdc4.get("enabled") and sdc4.get("interprotomer_contacts"):
         for metric, unit in (
             ("interprotomer_contact_occupancy", "fraction"),
             ("interprotomer_partner_count", "residues"),
             ("interprotomer_atom_contact_fraction", "fraction"),
         ):
-            add("sdc4_mechanisms", metric, unit,
+            add("protein_interface", metric, unit,
                 "Saved frame-resolved full-protomer interface required")
     for run in analysis_runs(cfg, "residue_membrane_distance"):
         names = [("mean_min_distance_A", "angstrom"), ("median_min_distance_A", "angstrom")]
@@ -453,6 +448,10 @@ def statistical_variable_owner(cfg, family, identity):
         kind = identity.get('interaction_type')
         return (kind, {'occupancy': 'fraction', 'event_rate_per_ns': '1/ns'}.get(
             variable, 'ps' if variable.endswith('_ps') else 'unspecified')) if kind in config['analyses'] and variable in INTERACTION_METRICS else ('unmapped', 'unspecified')
+    from .contracts.outputs import MECHANISM_METRIC_OWNERS
+    for owner_family, prefix, owner, unit in MECHANISM_METRIC_OWNERS:
+        if family == owner_family and variable.startswith(prefix):
+            return owner, unit
     descriptors = (configured_profile_variables(config, include_optional=True)
                    if family == 'profiles' else scalar_contracts(config, include_figures=False))
     key = 'profile' if family == 'profiles' else 'metric'
@@ -533,6 +532,8 @@ def scalar_contrast_sources(cfg, analysis=None):
     owners = {item['analysis'] for item in scalar_contracts(cfg, include_figures=False)}
     from .contracts.statistics import DYNAMIC_VARIABLE_OWNERS
     owners.update(item[2] for item in DYNAMIC_VARIABLE_OWNERS if item[0] == 'time_series')
+    from .contracts.outputs import MECHANISM_METRIC_OWNERS
+    owners.update(item[2] for item in MECHANISM_METRIC_OWNERS if item[0] == 'time_series')
     owners.update(('solvation', 'hydration', 'lipid_contacts'))
     result = []
     for family, folder, _, contrast_file, _, _ in CONTRAST_SOURCES:

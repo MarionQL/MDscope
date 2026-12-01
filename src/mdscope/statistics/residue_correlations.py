@@ -3,6 +3,9 @@
 No frame pooling across replicas, bootstrap, p-values or condition-level inference.
 Time and topology-residue joins are exact; unavailable variables remain missing.
 """
+
+from ..core.mechanism_products import mechanism_product
+from ..config.mechanisms import mechanism_settings
 from pathlib import Path
 
 import numpy as np
@@ -49,7 +52,8 @@ def _series(repout: Path, metric: str, *, sasa_runs=None, cache=None):
             return None, {}
         relative = ("profiles/sasa/" + (run + "/" if run != "default" else "")
                     + "residue_sasa.parquet")
-    path = repout / relative
+    path = (mechanism_product(repout, Path(relative).name)
+            if "sdc4_mechanisms" in str(relative) else repout / relative)
     if not path.is_file():
         return None, {}
     # Occlusion provides several metrics; read its saved table only once per replica.
@@ -166,7 +170,7 @@ def write_raw_residue_correlations(cfg, root, system_repouts):
     from ..config.validators.statistics import residue_correlations_settings
     settings = residue_correlations_settings(cfg)
     pairs = settings["pairs"] if settings["pairs"] is not None else DEFAULT_PAIRS
-    mechanism = cfg.get("analyses", {}).get("sdc4_mechanisms", {})
+    mechanism = mechanism_settings(cfg)
     sasa_runs = {
         "sasa_isolated": mechanism.get("sasa_run", "default"),
         "sasa_environment": mechanism.get("environment_sasa_run"),

@@ -18,25 +18,21 @@ def test_sugar_hydration_with_reversed_residue_ids_and_shared_water(tmp_path):
     u.atoms.positions = [[1, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0],
                          [8, 0, 0], [19, 0, 0], [18, 0, 0]]
     u.dimensions = [20, 20, 20, 90, 90, 90]
-    cfg = {
-        "trajectory": {"stride": 1},
-        "time": {"dt_ps": 1.},
-        "analyses": {"sdc4_mechanisms": {
-            "hs_sugar_water_cutoff_A": 4.5, "water_oxygen_selection": "name OH2",
-            "hs_auto": {"glycan_selection": "resname BXYL BGAL",
-                        "attachment_selection": "name OG"},
-        }},
-    }
+    cfg = {"selections": {"glycans": {"hs": {
+        "glycan_selection": "resname BXYL BGAL", "attachment_selection": "name OG"}}},
+        "analyses": {"hydration": {"enabled": True, "glycans": ["hs"],
+            "water_oxygen_selection": "name OH2", "cutoff_A": 4.5,
+            "include_protein": False, "include_membrane": False}}}
     observer = hs_hydration.HydrationObserver(u, cfg, tmp_path)
     observer.update(u.trajectory.ts, 0, 0.)
     observer.flush(0)
     observer.finalize()
-    data = pd.read_parquet(tmp_path / hs_hydration.OUTPUT)
-    assert list(data.sugar_resid) == [99, 40, 15]
+    data = pd.read_parquet(tmp_path / "extensions/hydration/counts.parquet").merge(pd.read_parquet(tmp_path / "extensions/hydration/target_metadata.parquet"), on=["compartment", "target_id"])
+    assert list(data.resid) == [99, 40, 15]
     assert list(data.water_count) == [1, 1, 0]
-    profiles = hs_hydration.temporal_hs_hydration_profiles(tmp_path, cfg, np.array([0.]))
-    by_position = profiles["hs_water_by_position__PROA_S39"]
-    by_type = profiles["hs_water_by_sugar_type__PROA_S39"]
+    profiles = hs_hydration.temporal_hydration_profiles(tmp_path, cfg, np.array([0.]))
+    by_position = profiles["hydration_water_by_position__hs__PROA_S39"]
+    by_type = profiles["hydration_water_by_sugar_type__hs__PROA_S39"]
     assert list(by_position["labels"]) == ["1:BXYL", "2:BGAL", "3:BGAL"]
     assert list(by_type["labels"]) == ["BGAL (2,3)", "BXYL (1)"]
     np.testing.assert_array_equal(by_type["values"], [[.5, 1.]])
@@ -45,14 +41,14 @@ def test_sugar_hydration_with_reversed_residue_ids_and_shared_water(tmp_path):
 @pytest.mark.parametrize("cfg", [
     {},
     {"statistics": {"bootstrap_draws": 32}},
-    {"analyses": {"sdc4_mechanisms": {"hs_sugar_water_cutoff_A": None}}},
+    {"analyses": {"hydration": {"enabled": False}}},
 ])
 def test_optional_hs_hydration_is_ignored_without_a_cutoff(tmp_path, cfg):
     # Other profile statistics must not require the optional hydration analysis.
-    assert hs_hydration.temporal_hs_hydration_profiles(tmp_path, cfg) == {}
+    assert hs_hydration.temporal_hydration_profiles(tmp_path, cfg) == {}
 
 
 def test_configured_hs_hydration_requires_saved_data(tmp_path):
-    cfg = {"analyses": {"sdc4_mechanisms": {"hs_sugar_water_cutoff_A": 4.5}}}
-    with pytest.raises(ValueError, match="Missing HS sugar hydration"):
-        hs_hydration.temporal_hs_hydration_profiles(tmp_path, cfg)
+    cfg = {"analyses": {"hydration": {"enabled": True, "glycans": ["hs"], "cutoff_A": 4.5}}}
+    with pytest.raises(FileNotFoundError):
+        hs_hydration.temporal_hydration_profiles(tmp_path, cfg)

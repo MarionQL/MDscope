@@ -74,6 +74,7 @@ def option_schema(defaults):
     from .core.glycans import GLYCAN_DEFAULTS
     schema["selections"]["glycans"] = {"*": dict.fromkeys(GLYCAN_DEFAULTS)}
     analyses = schema["analyses"]
+    _extend(analyses["hydration"], include_protein=None, include_membrane=None)
     analyses["shared_states"]["feature_sources"] = {"*": dict.fromkeys(
         ("source", "group", "metric", "units"))}
     for name in analyses:
@@ -93,6 +94,7 @@ def option_schema(defaults):
         "headgroup_selection": None, "glycan_selection": None,
         "ion_selection": None, "anchor_selection": None,
         "contact_cutoff_A": None, "motifs": {"*": None},
+        "species_selections": {"*": None},
     }
     analyses["coupling_screen"] = {
         "enabled": None, "label": None, "include_defaults": None,
@@ -124,6 +126,7 @@ def option_schema(defaults):
     _extend(analyses["hydrogen_bonds"],
             between=None, donors_sel=None, hydrogens_sel=None,
             acceptors_sel=None, restrict_search_to_protein=None)
+    analyses["lipid_hydrogen_bonds"]["species_selections"] = {"*": None}
     _extend(analyses["dssp"], heavyatom_names=None, hydrogen_name=None)
 
     sasa = analyses["sasa"]
@@ -134,17 +137,28 @@ def option_schema(defaults):
             n_points=None, n_slices=None, n_threads=None)
     sasa["element_radii_A"] = {"*": None}
 
-    mechanism = analyses["sdc4_mechanisms"]
+    from .config.defaults import MECHANISM_DEFAULTS
+    mechanism = deepcopy(MECHANISM_DEFAULTS)
+    _extend(mechanism, enabled=None, label=None)
     _extend(mechanism, sasa_run=None, environment_sasa_run=None,
             motif_lipid_residence=None, accessible_area_enabled=None,
             accessible_area_grid_A=None, protein_footprint_exclusion_A=None,
             protein_footprint_slab_A=None)
-    for field in ("tm_chains", "ectodomains", "hs_chains",
+    for field in ("protein_chains", "tm_chains", "ectodomains", "hs_chains",
                   "hs_attachment_sites", "lipid_anchors", "ion_selections",
                   "motifs", "residue_surface_sites", "lipid_moiety_selections"):
         mechanism[field] = {"*": None}
     _extend(mechanism["local_order"],
             by_species_leaflet=None, min_carbons_per_tail=None)
+
+    from .contracts.outputs import MECHANISM_ANALYSES, MECHANISM_OPTIONS
+    _extend(mechanism, glycan_definition=None, cohort_moieties=None, cohorts={"*": None}, motif_roles={"*": None}, lipid_moiety_unions={"*": None}, helix_motif_pattern=None, proline_positions=None, map_reference_direction=None)
+    schema["selections"]["mechanisms"] = deepcopy(mechanism)
+    for key in ("enabled", "label"):
+        schema["selections"]["mechanisms"].pop(key, None)
+    for name in MECHANISM_ANALYSES:
+        analyses[name] = {key: deepcopy(value) for key, value in mechanism.items()
+                          if key in MECHANISM_OPTIONS[name] or key in {"enabled", "label"}}
 
     solvation = analyses["solvation"]
     _extend(solvation, sasa_run=None, neighbor_method=None,
