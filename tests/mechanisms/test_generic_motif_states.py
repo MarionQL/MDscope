@@ -325,10 +325,11 @@ def test_disabled_states_do_not_read_inputs_or_create_outputs(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("definition", [None, [], {"x": {"sequence": "DE", "pattern": "D.E"}},
-    {"x": {"pattern": "["}}, {"x": {"pattern": ".*"}}, {"x": {"sequence": "de"}},
-    {"x": {"sequence": "DE", "chains": "A"}}, {"x": {"sequence": "DE", "missing": "zero"}},
-    {"x": {"sequence": "DE", "overlap": "yes"}}, {"x": {"sequence": "DE", "selection": ""}}])
+# Duplicate invalid motif mappings are covered above with the stronger diagnostic assertion.
+@pytest.mark.parametrize("definition", [None, [], {"x": {"pattern": ".*"}},
+    {"x": {"sequence": "de"}}, {"x": {"sequence": "DE", "chains": "A"}},
+    {"x": {"sequence": "DE", "selection": ""}}],
+    ids=["None", "definition1", "definition4", "definition5", "definition6", "definition9"])
 def test_invalid_motif_definitions_fail_before_topology(definition):
     from mdscope.core.motifs import validate_motifs
     with pytest.raises(ValueError):

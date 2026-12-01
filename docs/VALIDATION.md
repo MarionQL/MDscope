@@ -34,6 +34,8 @@ By default compare `origin/main` to HEAD and include staged, unstaged and untrac
 
 Markers `reference`, `integration`, `recovery`, `slow` and `benchmark` are orthogonal advisory filters. `slow` initially marks selected cases measured at ≥5 seconds in the pre-migration CI report; remeasure when fixtures change. Only `benchmark` is excluded by default. Do not use marker subsets or affected-test selection as a replacement for merge checks.
 
+Reuse expensive immutable fixture products when measured savings justify the complexity; rebuild cheap synthetic inputs in isolated temporary directories. Never share mutable configuration, provenance, checkpoint files or output directories. Keep independent numerical oracles, distinct invalid-input cases and transaction failure injection. See [test architecture](ARCHITECTURE.md#test-architecture).
+
 ### Development commands
 
 ```bash

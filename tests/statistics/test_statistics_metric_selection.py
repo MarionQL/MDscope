@@ -313,8 +313,13 @@ def test_descriptive_only_interaction_has_no_ci_or_p_value(tmp_path):
     ("interactions", {"kind": "salt_bridges", "inference": None}),
     ("profiles", {"profile": "rmsf", "inference": 1}),
     ("diffusion", {"metric": "DOPC", "inference": []}),
+    ("solvation_rdfs", {"solvent": "water", "target_class": "protein",
+                       "site_class": "acidic", "hypothesis_tests": True}),
+    ("diffusion", {"metric": "DOPC", "hypothesis_tests": False}),
+    ("coupling", {"mechanism": "membrane_coupling", "hypothesis_tests": True}),
+    ("time_series", {"metric": "rmsd_A", "inference": False, "ci": True}),
 ])
-def test_per_metric_inference_flag_must_be_boolean(family, entry):
+def test_invalid_estimator_flags_rejected(family, entry):
     from mdscope.contracts.statistics import validate_metric_selection
     with pytest.raises(ValueError, match="metric_selection"):
         validate_metric_selection({"metric_selection": {family: [entry]}})
@@ -370,17 +375,7 @@ def test_selected_time_series_estimator_independence(
     assert replicas.bootstrap_draws.eq(50 if ci_enabled else 0).all()
 
 
-@pytest.mark.parametrize("family,entry", [
-    ("solvation_rdfs", {"solvent": "water", "target_class": "protein",
-                       "site_class": "acidic", "hypothesis_tests": True}),
-    ("diffusion", {"metric": "DOPC", "hypothesis_tests": False}),
-    ("coupling", {"mechanism": "membrane_coupling", "hypothesis_tests": True}),
-    ("time_series", {"metric": "rmsd_A", "inference": False, "ci": True}),
-])
-def test_unsupported_or_contradictory_estimator_flags_rejected(family, entry):
-    from mdscope.contracts.statistics import validate_metric_selection
-    with pytest.raises(ValueError, match="metric_selection"):
-        validate_metric_selection({"metric_selection": {family: [entry]}})
+
 
 
 def test_mixed_interaction_inference_draw_counts_do_not_share_incompatible_weights():
