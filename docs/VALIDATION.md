@@ -73,3 +73,15 @@ pytest -q tests/test_mixed_observer_restart.py tests/test_planar_membrane_contra
 ```
 
 Independent numerical references cover PBC, mass/COG, sparse identity, exact permutations/FDR/bootstrap, area, SASA cap/sphere, MSD direct sums, residence and missingness. [Portable release validation](#release-validation) adds saved-output oracles; [SDC4 fixtures](#sdc4-scientific-reference-fixtures) cover SDC4 geometry. Real GROMACS checks and six-production-replica convergence remain separate.
+
+### Scientific review
+
+- Define behavior, inputs/outputs, units, populations, provenance and failure outcomes.
+- Check assumptions, mathematics, state/data flow, integration, verification gaps and recovery.
+- Preserve coordinate frames, PBC, mass weighting, selection chemistry, time alignment, replica independence and missing-versus-zero meaning.
+- Reproduce substantive bugs and verify the affected entry point; prefer independent analytical references. Never weaken assertions to pass CI.
+- Check artifact identity, integrity, completeness and provenance; file existence alone is insufficient.
+- Preserve fused/sparse processing; measure trajectory passes, memory, I/O and dense pair allocations when changing hot paths.
+- Review behavior and scientific evidence regardless of code origin. Use targeted fault injection where practical; green CI does not establish convergence.
+
+Details: [Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts) · [Scientific audit](#scientific-audit) · [Check policy](#check-policy).
