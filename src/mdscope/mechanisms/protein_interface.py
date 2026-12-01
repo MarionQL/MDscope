@@ -6,6 +6,12 @@ import pandas as pd
 from .geometry import (_contacts, _tm_contact_metrics)
 
 def measure(self, frame, row):
+    """Reduce whole-interface events to TM and motif contact scalars.
+
+    Reuse the shared residue-pair table when available; otherwise perform
+    one periodic TM search. Atom-pair multiplicity and unique residue pairs
+    remain distinct. Updates both the scalar row and shared frame table.
+    """
     box = frame.get("box")
     first, second = self.chain_names if len(self.chain_names) == 2 else (None, None)
     pair_frame = frame.get("pair_frame")

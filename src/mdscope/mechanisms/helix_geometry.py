@@ -7,6 +7,13 @@ from .mechanistic_common import heavy, unit
 from .geometry import (_angle, _backbone_axis, _center, _contacts, _vector)
 
 def measure(self, frame, row):
+    """Append domain heights (Å), orientation angles (degrees) and contacts.
+
+    Uses unfitted periodic coordinates and sequence-oriented CA axes.
+    TM tilt is acute; crossing angle is directed. Unsupported local normals
+    or degenerate axes yield NaN. Contact counts are topology residues,
+    not bonded lipid molecules. Mutates the supplied scalar row.
+    """
     box = frame.get("box")
     anchors = frame.get("anchors")
     leaf = frame.get("leaf")

@@ -7,6 +7,14 @@ from ..core.lipid_geometry import accessible_area_grid
 from .geometry import (_center)
 
 def measure(self, frame, row):
+    """Accumulate region/species/leaflet/moiety molecular contacts.
+
+    Deduplicate by bonded owner, assign leaflets by anchors and restrict
+    matched-local numerators to the same disk as their denominators.
+    Missing owners/anchors fail; absent denominators yield NaN fractions.
+    Append sparse residue/molecule events and specificity rows; reuse
+    compatible motif queries without repeating distance searches.
+    """
     box = frame.get("box")
     t = frame["time_ps"]
     anchors = frame.get("anchors")

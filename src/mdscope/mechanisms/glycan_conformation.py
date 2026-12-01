@@ -7,6 +7,13 @@ from .mechanistic_common import unit
 from .geometry import (_center, _contacts, _vector)
 
 def measure(self, frame, row):
+    """Append attachment-relative glycan shape, hydration and contact metrics.
+
+    Shape uses equal heavy-atom weights in the attachment's periodic image;
+    distances are Å. Water/ion counts deduplicate selected atom identities.
+    Lipid atom pairs, topology residues and bonded molecules are distinct
+    counts. A collapsed chain has undefined anisotropy/orientation.
+    """
     box = frame.get("box")
     midpoint = frame.get("midpoint")
     mid_z = frame.get("mid_z")
