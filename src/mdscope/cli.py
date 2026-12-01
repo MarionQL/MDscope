@@ -145,6 +145,22 @@ def cmd_finalize(args, phase="statistics"):
     print(finalize_project(args.config, phase=phase, results_dir=getattr(args, "results_dir", None)))
 
 
+def cmd_evidence(args):
+    import yaml
+    from .statistics.projects import integrate_projects
+    cfg = yaml.safe_load(args.config.read_text()) if args.config else None
+    if len(args.project) == 1 and args.output is None:
+        from .statistics.evidence import write_evidence
+        source = args.project[0]
+        if not (source / 'manifest.json').is_file():
+            source = source / 'project_summary/statistics'
+        print(write_evidence(source, cfg))
+    else:
+        if args.output is None:
+            raise ValueError('Combining saved projects requires --output')
+        print(integrate_projects(args.project, args.output, cfg))
+
+
 def cmd_report(args):
     from .reporting.report import generate_report
 
@@ -199,6 +215,11 @@ def main():
     p.add_argument("statistics_dir", type=Path)
     p.add_argument("--config", help="Use validated YAML discovery settings instead of saved methods")
     p.set_defaults(func=cmd_scan_residue_regions)
+    p = sub.add_parser("evidence", help="Synthesize compatible saved statistics without trajectory access")
+    p.add_argument("--project", type=Path, action="append", required=True)
+    p.add_argument("--output", type=Path)
+    p.add_argument("--config", type=Path, help="Optional synthesis settings YAML")
+    p.set_defaults(func=cmd_evidence)
     p = sub.add_parser("report", help="Summarize bootstrap findings from a completed statistics directory")
     p.add_argument("statistics_dir", type=Path)
     p.set_defaults(func=cmd_report)

@@ -9,7 +9,7 @@ from ..config import statistics_family_config
 from ..core.persistence import atomic_parquet
 from .selection import metric_estimator_enabled, simple_family_selection
 from .common import _regular_times
-from .replicate_contrasts import replicate_mean_contrasts
+from .replicate_contrasts import replicate_mean_contrasts, replicate_condition_statistics
 
 PAIRS=[
  ("lipid_proximity","local_hs_lipid_contact_pairs_count","local_protein_lipid_contact_residues_count"),
@@ -117,5 +117,8 @@ def analyze_coupling(cfg, root, system_repouts):
         ) if not inference_values.empty else pd.DataFrame()
     )
     atomic_parquet(dest / "replicate_correlations.parquet", frame)
+    atomic_parquet(dest / "system_statistics.parquet",
+                   replicate_condition_statistics(values, ["mechanism", "x", "y"], system_repouts, cfg["statistics"],
+                       inference_identities=set(inference_values[["mechanism", "x", "y"]].itertuples(index=False, name=None))))
     if not comparisons.empty:
         atomic_parquet(dest / "system_comparisons.parquet", comparisons)

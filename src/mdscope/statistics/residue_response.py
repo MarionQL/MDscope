@@ -197,5 +197,37 @@ def write_residue_response(replicates, contrasts, expected_replicates, outdir, c
         atomic_parquet(outdir / "residue_response_matrix.parquet", matrix)
         atomic_parquet(outdir / "residue_response_regions.parquet", regions)
     record["status"] = status
+    record["receipt"] = _screen_receipt(outdir)
     atomic_json(manifest, record)
     return record
+
+
+def refresh_residue_response(outdir, cfg, system_repouts):
+    """Refresh a derived screen after primary profile inference was reused."""
+    import json
+    from ..config import residue_response_settings
+    manifest = outdir / 'residue_response_manifest.json'
+    settings = residue_response_settings(cfg)
+    if manifest.is_file():
+        try:
+            saved = json.loads(manifest.read_text())
+        except (OSError, ValueError):
+            saved = {}
+        if (saved.get('settings') == settings and saved.get('status') != 'running'
+                and saved.get('receipt') == _screen_receipt(outdir)):
+            return
+    replicas = outdir / 'replicate_profiles.parquet'
+    contrasts = outdir / 'system_comparisons.parquet'
+    write_residue_response(pd.read_parquet(replicas) if replicas.is_file() else pd.DataFrame(),
+                          pd.read_parquet(contrasts) if contrasts.is_file() else pd.DataFrame(),
+                          {system:[path.name for path in paths] for system,paths in system_repouts.items()},
+                          outdir,cfg)
+
+
+def _screen_receipt(outdir):
+    from pathlib import Path
+    from ..core.provenance import file_digest
+    files = ('replicate_profiles.parquet','system_comparisons.parquet',
+             'residue_response_matrix.parquet','residue_response_regions.parquet')
+    return {'code_sha256':file_digest(Path(__file__)),
+            'files':{name:file_digest(outdir / name) for name in files if (outdir / name).is_file()}}

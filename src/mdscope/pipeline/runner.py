@@ -329,6 +329,10 @@ def _plan_fused_replay(cfg: dict, repout: Path):
 def run_replicate(rep, cfg: dict, root: Path, state: RunState):
     prefix = _replicate_state_prefix(rep)
     repout = ensure_dir(root / rep.system / rep.label)
+    from ..core.provenance import validate_numerical_provenance
+    validate_numerical_provenance(rep, repout)
+    provenance_eligible = ((repout / 'numerical_provenance.json').is_file() or
+                           not any(repout.rglob('*.parquet')))
     metadata = environment_metadata()
     metadata.update({
         "system": rep.system, "replicate": rep.label,
@@ -502,6 +506,9 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
     if cfg["analyses"].get("hydration", {}).get("enabled"):
         times = pd.read_parquet(whole, columns=["time_ps"]).time_ps.to_numpy(float)
         temporal_hydration_profiles(repout, cfg, times)
+    from ..core.provenance import write_numerical_provenance
+    if provenance_eligible and any(item['stage'] in {'streaming', 'fused-only', 'fused-recovery'} for item in stage_timings):
+        write_numerical_provenance(rep, cfg, repout)
     if stage_timings:
         atomic_json(repout / "stage_timings.json", {
             "system": rep.system, "replicate": rep.label,
@@ -685,11 +692,13 @@ def finalize_project(config_path: str | Path, cfg=None, root=None, state=None, p
                     for paths in system_repouts.values():
                         for repout in paths:
                             summarize_lipid_composition(repout)
-            timed("statistics", analyze_project, cfg, root, system_repouts, output_root=generation_root)
+            timed("statistics", analyze_project, cfg, root, system_repouts, output_root=generation_root, synthesize=False)
             timed("shared_states", publish_shared_states, shared_generation, generation_root)
             timed("diffusion_summary", summarize_project_diffusion, generation_root, system_repouts)
             timed("multi_origin_summary", summarize_project_multi_origin, generation_root, system_repouts, cfg)
             if cfg.get("statistics", {}).get("enabled", True):
+                from ..statistics.evidence import write_evidence
+                timed("evidence", write_evidence, project_summary / "statistics", cfg)
                 from ..reporting.report import generate_report
                 timed("findings", generate_report, project_summary / "statistics", project_root=root)
             with publish_directory(project_summary, root / "project_summary",

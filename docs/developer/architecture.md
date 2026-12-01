@@ -74,9 +74,9 @@ flowchart TD
     pipeline --> systems
     planning -.-> reporting
     registry --> config_config_schema
-    reporting --> registry
     reporting --> statistics
     statistics --> mechanisms
+    statistics --> registry
     studio -.-> pipeline
     systems --> observables
 ```

@@ -675,3 +675,21 @@ def _delete_system(document, system_id, *, choices=None):
     previous = deepcopy(document)
     del systems[system_id]
     _prune_removed_catalog_outputs(previous, document, choices)
+
+
+def saved_evidence_summary(statistics_dir):
+    """Read the canonical scientific product; Studio never qualifies findings."""
+    import json
+    from pathlib import Path
+    import pandas as pd
+    root = Path(statistics_dir) / 'evidence'
+    manifest = root / 'manifest.json'
+    if not manifest.is_file():
+        return {'status': 'missing', 'categories': {}, 'patterns': 0}
+    metadata = json.loads(manifest.read_text())
+    if metadata.get('status') != 'complete':
+        return {'status': 'incomplete', 'categories': {}, 'patterns': 0}
+    findings = pd.read_parquet(root / 'findings.parquet')
+    patterns = pd.read_parquet(root / 'patterns.parquet')
+    return {'status': 'complete', 'categories': findings.evidence_category.value_counts().to_dict(),
+            'patterns': len(patterns), 'settings': metadata['settings']}

@@ -67,7 +67,7 @@ def test_cli_reports_changed_project_config_as_user_error(tmp_path, project):
     ({"a": 4, "b": 4}, 2 / 70),
 ])
 def test_independent_exact_resolution(counts, expected):
-    from mdscope.reporting.report import _design_resolution
+    from mdscope.statistics.support import _design_resolution
     manifest = {"methods": {"hypothesis_tests": {"design": "independent"}},
                 "replicate_paths": [f"{system}/{index}" for system, n in counts.items()
                                     for index in range(n)]}
@@ -78,7 +78,7 @@ def test_independent_exact_resolution(counts, expected):
 
 
 def test_paired_resolution_uses_intersection_not_smallest_count():
-    from mdscope.reporting.report import _design_resolution
+    from mdscope.statistics.support import _design_resolution
     manifest = {"methods": {"hypothesis_tests": {"design": "paired"}},
                 "replicate_paths": ["a/r1", "a/r2", "a/r3", "b/r1", "b/r2", "b/r3", "b/other"]}
     _, floor = _design_resolution(manifest)
@@ -86,7 +86,7 @@ def test_paired_resolution_uses_intersection_not_smallest_count():
 
 
 def test_monte_carlo_resolution_is_explicitly_not_exact():
-    from mdscope.reporting.report import _design_resolution
+    from mdscope.statistics.support import _design_resolution
     manifest = {"methods": {"hypothesis_tests": {
         "design": "independent", "exact_max_assignments": 10, "permutation_draws": 99}},
         "replicate_paths": [f"{system}/{index}" for system in ("a", "b") for index in range(3)]}
@@ -153,30 +153,22 @@ def test_source_identity_dirty_checkout_and_foreign_cwd(monkeypatch, tmp_path):
     assert provenance._source_identity()["git_dirty"] is True
 
 
-def test_findings_support_counts_only_replicas_with_metric_rows(tmp_path):
+def test_findings_support_counts_only_finite_replicas_with_metric_rows(tmp_path):
+    import json
     import pandas as pd
-
-    from mdscope.reporting.report import _replicate_support, _support_floor
-    from mdscope.statistics.coverage import _identity
-    path = tmp_path / "time_series"
+    from mdscope.statistics.evidence import normalize_products
+    path = tmp_path / 'time_series'
     path.mkdir()
-    table = pd.DataFrame([
-        {"system": "a", "replicate": "r1", "group": "", "metric": "rmsd"},
-        {"system": "a", "replicate": "r2", "group": "", "metric": "rmsd"},
-        {"system": "b", "replicate": "r1", "group": "", "metric": "rmsd"},
-        {"system": "a", "replicate": "r3", "group": "", "metric": "rg"},
-    ])
-    table.to_parquet(path / "replicate_statistics.parquet")
-    identity = _identity(table.iloc[:1], ("group", "metric"))[0]
-    assert _replicate_support(tmp_path, lambda family: family == "time_series") == {}
-    support = _replicate_support(tmp_path, lambda family: False)
-    assert support["matched_time_series", identity, "a"] == {"r1", "r2"}
-    assert ("matched_time_series", identity, "a") not in _replicate_support(
-        tmp_path, lambda family: family == "matched_time_series")
-    a = support["time_series", identity, "a"]
-    b = support["time_series", identity, "b"]
-    assert a == {"r1", "r2"}
-    assert b == {"r1"}
-    minimum, kind = _support_floor(a, b, {"hypothesis_tests": {"design": "independent"}})
-    assert minimum == pytest.approx(1 / 3)  # 2 vs 1 unequal groups; see oracle test
-    assert kind == "exact"
+    (tmp_path / 'manifest.json').write_text(json.dumps({'status':'complete',
+        'families':{'time_series':'enabled'},'replica_population':{'a':['r1','r2'],'b':['r1','r2']}}))
+    pd.DataFrame([dict(system=s,replicate=r,group=None,metric='rmsd_A',mean=v,median=v)
+                  for s,r,v in [('a','r1',1.),('a','r2',2.),('b','r1',3.),('b','r2',float('nan'))]]).to_parquet(path/'replicate_statistics.parquet')
+    pd.DataFrame([dict(group=None,metric='rmsd_A',system_1='a',system_2='b',
+                      mean_difference_system2_minus_system1=1.,mean_difference_ci_low=.5,mean_difference_ci_high=2.,
+                      median_difference_system2_minus_system1=1.,median_difference_ci_low=.5,median_difference_ci_high=2.)]).to_parquet(path/'system_comparisons.parquet')
+    result,_,_=normalize_products(tmp_path)
+    contrast=result.loc[result.record_type.eq('contrast')]
+    assert contrast.n_replicates_1.eq(2).all() and contrast.n_replicates_2.eq(1).all()
+    assert contrast.min_attainable_p.eq(1/3).all()
+    assert contrast.evidence_category.eq('missing_uncertainty').all()
+    assert not result.family.eq('matched_time_series').any()

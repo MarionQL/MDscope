@@ -36,7 +36,16 @@ def _input_snapshot(root, replicate_paths):
     return records
 
 
-def analyze_project(cfg, root, system_repouts, *, output_root=None):
+def measurement_definitions(cfg):
+    """Persist producer selections using the existing scientific identity owner."""
+    from ..config.mechanisms import measurement_identity
+    from ..contracts.outputs import MECHANISM_ANALYSES
+    return {name: measurement_identity(cfg,name) if name in MECHANISM_ANALYSES else
+            {'analysis':spec, 'selections':{k:v for k,v in cfg.get('selections',{}).items() if k != 'mechanisms'}}
+            for name,spec in cfg.get('analyses',{}).items()}
+
+
+def analyze_project(cfg, root, system_repouts, *, output_root=None, synthesize=True):
     import os
     from pathlib import Path
     from time import perf_counter
@@ -49,6 +58,14 @@ def analyze_project(cfg, root, system_repouts, *, output_root=None):
     families = STATISTICS_FAMILIES
     output_root = Path(output_root) if output_root is not None else Path(root)
     dest = output_root / "project_summary/statistics"
+    from .dependencies import family_dependencies, reuse_family, output_receipt
+    import json
+    previous_dir = Path(root) / "project_summary/statistics"
+    try:
+        previous_complete = json.loads((previous_dir / "manifest.json").read_text()).get('status') == 'complete'
+    except (OSError, ValueError, AttributeError):
+        previous_complete = False
+
     if (dest / "manifest.json").exists():
         archive_output(dest / "manifest.json", output_root / ".archives/statistics/manifests",
                        "previous.json")
@@ -60,8 +77,17 @@ def analyze_project(cfg, root, system_repouts, *, output_root=None):
                    else "disabled")
             for name in families
         },
+        "replica_population": {system: [rep.name for rep in reps] for system, reps in system_repouts.items()},
+        "reuse": {},
+        "numerical_provenance": {
+            system: {rep.name: json.loads((rep / 'numerical_provenance.json').read_text())
+                     if (rep / 'numerical_provenance.json').is_file() else None for rep in reps}
+            for system, reps in system_repouts.items()
+        },
         "methods": cfg.get("statistics", {}),
         "input_analyses": cfg.get("analyses", {}),
+        "input_selections": cfg.get("selections", {}),
+        "measurement_definitions": measurement_definitions(cfg),
         "status": "running",
         "replicate_paths": [Path(os.path.relpath(rep, root)).as_posix()
                             for reps in system_repouts.values() for rep in reps],
@@ -98,9 +124,17 @@ def analyze_project(cfg, root, system_repouts, *, output_root=None):
         manifest["residue_correlation_rows"] = count
     for family in STATISTICS_FAMILIES:
         folder = STATISTICS_FAMILIES[family]
+        dependencies = (family_dependencies(cfg, family, system_repouts)
+                        if manifest['families'][family] == 'enabled' else None)
+        if (manifest["families"][family] == "enabled" and previous_complete
+                and reuse_family(previous_dir / folder, dest / folder, dependencies)):
+            manifest["reuse"][family] = "reused"
+            if family == 'profiles':
+                from .residue_response import refresh_residue_response
+                refresh_residue_response(dest / folder, cfg, system_repouts)
+            continue
         if (dest / folder).exists():
-            archive_output(dest / folder, output_root / ".archives/statistics" / folder,
-                           "previous")
+            archive_output(dest / folder, output_root / ".archives/statistics" / folder, "previous")
         if manifest["families"][family] == "disabled":
             if verbose:
                 print(f"Statistics {family}: skipped (disabled)", flush=True)
@@ -109,6 +143,10 @@ def analyze_project(cfg, root, system_repouts, *, output_root=None):
             module, function = _ANALYZERS[family]
             analyze = getattr(import_module(f".{module}", __package__), function)
             profiler.call(family, analyze, cfg, output_root, system_repouts)
+            manifest["reuse"][family] = "computed"
+            atomic_json(dest / folder / "dependencies.json", {
+                "dependencies": dependencies, "outputs": output_receipt(dest / folder),
+            })
     matched_folder = dest / "matched_time_series"
     if matched_folder.exists():
         archive_output(matched_folder, output_root / ".archives/statistics/matched_time_series", "previous")
@@ -152,6 +190,14 @@ def analyze_project(cfg, root, system_repouts, *, output_root=None):
             raise RuntimeError('Persisted statistics inputs changed during finalization; retry on stable outputs')
     manifest["status"] = "complete"
     atomic_json(dest / "manifest.json", manifest)
+    from .evidence import write_evidence
+    try:
+        if synthesize:
+            write_evidence(dest, cfg)
+    except BaseException:
+        manifest['status'] = 'failed_evidence'
+        atomic_json(dest / 'manifest.json', manifest)
+        raise
     if profiler.enabled:
         measured = sum(profiler.seconds.values())
         total = perf_counter() - started_total

@@ -249,10 +249,13 @@ def analyze_time_series(
     # Selected identities are discovered from actual saved products before
     # allocating bootstrap draws or writing statistics. Reject typos rather
     # than silently publishing an incomplete selection.
+    # Species-pair lipid inference has one canonical owner. Raw scalar views
+    # remain available to saved-feature consumers, but are not inferred twice.
+    sources = set(SAVED_SCALAR_SOURCE_FILES) - {'lipid_contacts'}
     selected_series = None
     if selected is not None:
         selected_series = {
-            (system, repout): collect_time_series(repout, selected=selected)
+            (system, repout): collect_time_series(repout, sources=sources, selected=selected)
             for system, reps in system_repouts.items() for repout in reps
         }
         discovered = set().union(*(series.keys() for series in selected_series.values()))
@@ -281,7 +284,7 @@ def analyze_time_series(
             if verbose:
                 print(f"Statistics {output_name}: loading {system}/{repout.name}", flush=True)
             series = (selected_series[(system, repout)] if selected_series is not None
-                      else collect_time_series(repout))
+                      else collect_time_series(repout, sources=sources))
             if verbose:
                 print(f"Statistics {output_name}: processing {len(series)} observables "
                       f"for {system}/{repout.name}", flush=True)

@@ -47,14 +47,14 @@ def test_documented_quickstart_reaches_findings(tmp_path):
     # Independent closed form: chain separation 3 Å + offset + mean jitter 0.1 Å.
     var_z = np.var([36., 32., 28., 24., 20., 12., 8., 4., 0., -4., -8., -12.])
     expected = np.sqrt(var_z + (4.1/2)**2) - np.sqrt(var_z + (3.1/2)**2)
-    findings = pd.read_parquet(statistics/"findings.parquet")
+    findings = pd.read_parquet(statistics/"evidence/ranked_findings.parquet")
     metric = findings.observable.map(lambda value: json.loads(value)["metric"])
     assert set(metric) == {"radius_of_gyration_A"}
     assert set(findings.estimator) == {"mean", "median"}
-    assert (findings.status == "above_zero").all()
+    assert (findings.pointwise_result == "excludes_reference").all()
     # 60 uniform jitters per condition: sampling error of the separation
     # difference is ~0.01 Å, i.e. ~6e-4 Å in radius of gyration.
-    np.testing.assert_allclose(findings.difference_system2_minus_system1, expected, atol=2e-3)
+    np.testing.assert_allclose(findings.estimate, expected, atol=2e-3)
     np.testing.assert_allclose(findings[["p_value", "q_value"]], [[.1, .2]]*2)
 
     coverage = pd.read_parquet(statistics/"coverage/contrast_coverage.parquet")

@@ -476,7 +476,7 @@ relative_tolerance: 0.05
 - Profile positions align by labels; unsupported/missing positions remain unavailable, not zero.
 - RDF pointwise means/SD remain descriptive, regardless of `bootstrap` settings.
 - A 3+3 exact two-sided unpaired permutation test has minimum p = 0.10. CI exclusion is **not** FDR-adjusted significance.
-- Rerunning statistics archives old family tables/manifests under `.archives/statistics`. The active manifest is `running` until complete.
+- Statistics reuse unchanged family products after verifying their consumed inputs and output integrity. Changed products are archived. The active manifest is `running` until complete.
 
 ## Selective metric inference
 
@@ -686,3 +686,32 @@ For glycan-only hydration, set `analyses.hydration.include_protein: false` and
 otherwise default to true to preserve existing general hydration behavior.
 Lipid H-bond `species_selections` can explicitly label bonded multi-residue
 species in other force fields; molecular IDs remain full-topology identities.
+
+## Deterministic scientific evidence
+
+Statistics write unfiltered scientific-family tables, a ranked review view and
+exploratory patterns from saved estimates. Rendering does not qualify findings.
+
+```yaml
+statistics:
+  synthesis:
+    enabled: true
+    alpha: 0.05
+    min_replicas: 2
+    min_region_length: 3
+    min_families: 2
+    persistence_occupancy: 0.2
+    persistence_lifetime_ps: null
+    include_categories: [adjusted_finding, pointwise_excludes_reference]
+    max_ranked: null
+    family_rules: {}  # metric glob -> scientific family, e.g. sasa_*: accessibility
+    sort_by: [category_priority, n_replicates_min, evidence_id]
+```
+
+Priority and replica counts sort descending; names and final identity ties sort
+ascending. Filters affect only the review view. Original complete tables remain
+available. Region discovery and multimetric scores never create formal region CIs.
+Lipid pair inference selectors belong to `metric_selection.lipid_contacts`;
+`time_series` selectors with `group: lipid_contacts/...` are rejected.
+See [evidence contracts and inventory](developer/evidence-synthesis.md) for
+categories, source compatibility, missingness and recovery.

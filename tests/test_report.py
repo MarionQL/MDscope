@@ -13,7 +13,7 @@ def test_findings_from_saved_coverage_and_shared_states_are_deterministic(tmp_pa
     stats = project_summary / "statistics"
     (stats / "coverage").mkdir(parents=True)
     manifest = stats / "manifest.json"
-    manifest.write_text(json.dumps({"status": "complete", "replicate_paths": ["a/rep1"]}))
+    manifest.write_text(json.dumps({"status": "complete", "replicate_paths": ["a/rep1","a/rep2","b/rep1","b/rep2"], "families":{"profiles":"enabled"}}))
     base = dict(family="profiles", estimator="saved", system_1="a", system_2="b",
                 source_table="profiles/system_comparisons.parquet", ci_level=.90)
     rows = []
@@ -24,7 +24,7 @@ def test_findings_from_saved_coverage_and_shared_states_are_deterministic(tmp_pa
         ("missing", .1, None, None, "incomplete_replica_coverage"),
         ("invalid", .4, .5, .3, "above_zero"),
     ]:
-        rows.append(dict(base, observable=json.dumps({"profile": name}),
+        rows.append(dict(base, observable=json.dumps({"profile": name,"position_label":"PROA:ALA1"}),
                          difference_system2_minus_system1=diff, ci_low=low, ci_high=high,
                          status=status))
     coverage = stats / "coverage/contrast_coverage.parquet"
@@ -32,7 +32,14 @@ def test_findings_from_saved_coverage_and_shared_states_are_deterministic(tmp_pa
     original = coverage.read_bytes()
     source = stats / base["source_table"]
     source.parent.mkdir()
-    pd.DataFrame({"position": [1, 2]}).to_parquet(source)
+    saved = pd.DataFrame(rows).rename(columns={'ci_low':'difference_ci_low','ci_high':'difference_ci_high', 'status':'ci_status'})
+    saved['profile'] = saved.observable.map(lambda v: json.loads(v)['profile'])
+    saved['position_label']='PROA:ALA1'
+    saved.loc[saved.ci_status.isin(['above_zero','below_zero','includes_zero']), 'ci_status'] = None
+    saved.to_parquet(source)
+    pd.DataFrame([dict(system=system,replicate=rep,profile=json.loads(row['observable'])['profile'],
+                      position_label='PROA:ALA1',value=1.) for row in rows
+                  for system in ('a','b') for rep in ('rep1','rep2')]).to_parquet(source.parent/'replicate_profiles.parquet')
     replica_dir = tmp_path / "a/rep1/profiles"
     replica_dir.mkdir(parents=True)
     pd.DataFrame({"value": [2.]}).to_parquet(replica_dir / "saved.parquet")
@@ -44,13 +51,15 @@ def test_findings_from_saved_coverage_and_shared_states_are_deterministic(tmp_pa
                        replicate_bootstrap_ci_high=.4)]).to_parquet(
         shared / "state_conditioned_nxip_comparisons.parquet",
     )
+    from mdscope.statistics.evidence import write_evidence
+    write_evidence(stats)
     result = generate_report(stats)
     first = result.read_bytes()
     assert b"strict_positive" in first and b"strict_negative" in first
     assert b"at_zero" not in first and b"profile=invalid" not in first
     assert b"incomplete_replica_coverage" in first and b"90% [0.2, 0.6]" in first
-    findings = pd.read_parquet(stats / "findings.parquet")
-    assert len(findings) == 3
+    findings = pd.read_parquet(stats / "evidence/ranked_findings.parquet")
+    assert len(findings) == 2
     assert set(findings.system_2) == {"b"}
     inventory = pd.read_parquet(stats / "output_inventory.parquet").set_index("path")
     assert inventory.loc[base["source_table"], "role"] == "comparison source"
@@ -82,4 +91,4 @@ def test_findings_prerequisite_errors_are_actionable_and_non_destructive(
     assert str(manifest if failure != "missing_coverage"
                else stats / "coverage/contrast_coverage.parquet") in str(caught.value)
     assert sentinel.read_bytes() == b"existing findings"
-    assert not (stats / "findings.parquet").exists()
+    assert not (stats / "evidence/ranked_findings.parquet").exists()

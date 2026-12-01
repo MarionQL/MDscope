@@ -133,6 +133,8 @@ def validate_metric_selection(stats):
                     "statistics.metric_selection.time_series entries require a nonempty "
                     "metric and optional nonempty group"
                 )
+            if str(entry.get('group') or '').startswith('lipid_contacts/'):
+                raise ValueError('Lipid pair inference belongs to statistics.metric_selection.lipid_contacts; remove the duplicate time_series selector')
             key = (entry.get("group"), entry["metric"])
             if key in seen:
                 raise ValueError(f"Duplicate statistics.metric_selection.time_series: {key!r}")
@@ -184,10 +186,10 @@ STATISTICS_CANDIDATES = {
                      "system_interaction_metrics.parquet",
                      "system_interaction_comparisons.parquet"),
     "solvation_rdfs": ("replicate_rdf.parquet", "system_rdf.parquet",
-                      "replicate_rdf_shells.parquet", "rdf_shell_comparisons.parquet"),
+                      "replicate_rdf_shells.parquet", "system_statistics.parquet", "rdf_shell_comparisons.parquet"),
     "diffusion": ("replicate_common_lag_slopes.parquet",
-                  "common_lag_comparisons.parquet"),
-    "coupling": ("replicate_correlations.parquet", "system_comparisons.parquet"),
+                  "system_statistics.parquet", "common_lag_comparisons.parquet"),
+    "coupling": ("replicate_correlations.parquet", "system_statistics.parquet", "system_comparisons.parquet"),
     "lipid_contacts": ("replicate_statistics.parquet", "system_statistics.parquet",
                        "system_comparisons.parquet"),
 }

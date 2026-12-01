@@ -8,7 +8,7 @@ from ..config import statistics_family_config
 from ..core.persistence import atomic_parquet
 from ..observables.multi_origin_msd import fit_multi_origin_curve
 from .selection import metric_estimator_enabled, simple_family_selection
-from .replicate_contrasts import replicate_mean_contrasts
+from .replicate_contrasts import replicate_mean_contrasts, replicate_condition_statistics
 
 
 def analyze_multi_origin_diffusion(cfg, root, system_repouts):
@@ -109,5 +109,8 @@ def analyze_multi_origin_diffusion(cfg, root, system_repouts):
     )
     dest = Path(root) / "project_summary" / "statistics" / "diffusion"
     atomic_parquet(dest / "replicate_common_lag_slopes.parquet", replicas)
+    atomic_parquet(dest / "system_statistics.parquet",
+                   replicate_condition_statistics(replicas, ["metric"], system_repouts, cfg["statistics"],
+                       inference_identities=set(infer[["metric"]].itertuples(index=False, name=None))))
     if not comparisons.empty:
         atomic_parquet(dest / "common_lag_comparisons.parquet", comparisons)

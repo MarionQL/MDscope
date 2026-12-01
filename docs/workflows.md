@@ -105,7 +105,9 @@ Metric-level inference controls: [Configuration](configuration.md#selective-metr
 | `<system>/<replica>/interactions/` | Events, occupancy, residence/lifetimes |
 | `<system>/<replica>/extensions/` | Solvation, lipid neighbors/footprint, SDC4/HS and K audits |
 | `project_summary/statistics/findings.md` | Fast review of valid interval exclusions and coverage |
-| `statistics/findings.parquet` | Exact finite contrasts excluding zero (exploratory until multiplicity checked) |
+| `project_summary/statistics/evidence/findings.parquet` | Full unfiltered estimates, uncertainty, categories, support and provenance |
+| `project_summary/statistics/evidence/ranked_findings.parquet` | Configured deterministic review view |
+| `project_summary/statistics/evidence/patterns.parquet` | Exploratory patterns linked to their exact member findings |
 | `statistics/coverage/contrast_coverage.parquet` | All registered comparisons, including unavailable status |
 | `statistics/output_inventory.parquet` | Saved products and Parquet row counts |
 | `project_summary/shared_states/` | Model, frame assignments and replica populations |
@@ -161,3 +163,7 @@ sbatch --dependency=afterok:"${finalize_job}" slurm/plotting_mdscope.sh synd4_re
 ```
 
 The analysis job runs the replica array; dependent finalize computes statistics, then the plotting job renders saved products. If statistics fails, fix the reported cause and resubmit only finalize. For a separate plotting rerun: `mdscope plotting synd4_residue_identity_clean.yaml`. Check configured topology/trajectory paths and ensure the new output directory is unused before submitting.
+
+Independent saved projects can be combined with `mdscope evidence --project A
+--project B --output combined`. Unknown or incompatible provenance is rejected;
+see [saved-data evidence](developer/evidence-synthesis.md).

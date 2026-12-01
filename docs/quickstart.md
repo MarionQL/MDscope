@@ -13,7 +13,7 @@ python -m pip install -e '.[test]'
 python tests/validation_fixture.py quickstart ../mdscope-quickstart
 mdscope validate ../mdscope-quickstart/quickstart.yaml
 mdscope run ../mdscope-quickstart/quickstart.yaml
-python -c "import pandas as pd; print(pd.read_parquet('../mdscope-quickstart/results/project_summary/statistics/findings.parquet').drop(columns='source_table').to_string())"
+python -c "import pandas as pd; print(pd.read_parquet('../mdscope-quickstart/results/project_summary/statistics/evidence/ranked_findings.parquet').drop(columns='source_table').to_string())"
 ```
 
 - **A checkout is required.** The generator reuses the analytic test geometry
@@ -43,21 +43,21 @@ Only alignment, RMSD, RMSF and radius of gyration run. Project name
 | Path under `../mdscope-quickstart/` | Content |
 |---|---|
 | `results/project_summary/statistics/findings.md` | Coverage per family and the comparisons whose interval excludes zero |
-| `results/project_summary/statistics/findings.parquet` | Those comparisons, one row per estimator |
+| `results/project_summary/statistics/evidence/ranked_findings.parquet` | Those comparisons, one row per estimator |
 | `results/project_summary/statistics/coverage/contrast_coverage.parquet` | Every registered comparison, including `includes_zero` and unavailable rows |
 | `results/project_summary/statistics/time_series/system_comparisons.parquet` | Full time-series contrasts with permutation p/q values |
 | `results/synthetic_displaced/rep1/summary/timeseries.parquet` | Per-frame `time_ps`, `rmsd_A`, `radius_of_gyration_A` for one replica |
 
 ## Interpret the Parquet tables
 
-`findings.parquet` columns: `family`, `observable` (JSON identity, here
-`metric`), `system_1`/`system_2`, `estimator` (`mean`/`median`), `status`,
-`difference_system2_minus_system1` (source units), `ci_low`/`ci_high`,
+`evidence/ranked_findings.parquet` columns: `family`, `observable` (JSON identity, here
+`metric`), `system_1`/`system_2`, `estimator` (`mean`/`median`), `pointwise_result`,
+`estimate` (system 2 minus system 1, source units), `ci_low`/`ci_high`,
 `ci_level`, `p_value`, `q_value`, `source_table`.
 
 | Row | Expected | Why |
 |---|---|---|
-| `radius_of_gyration_A`, both estimators | `above_zero`, ≈ +0.058 Å | Analytic: `sqrt(var_z + (4.1/2)²) − sqrt(var_z + (3.1/2)²)`, with `var_z` the variance of the 24 CA z coordinates |
+| `radius_of_gyration_A`, both estimators | `excludes_reference`, ≈ +0.058 Å | Analytic: `sqrt(var_z + (4.1/2)²) − sqrt(var_z + (3.1/2)²)`, with `var_z` the variance of the 24 CA z coordinates |
 | `rmsd_A` (coverage only) | `includes_zero` | RMSD is relative to each replica's first frame, which already carries the offset |
 | RMSF profiles (coverage only) | `includes_zero` | Per-atom fluctuations come from the same jitter in both conditions |
 | `p_value` 0.1, `q_value` 0.2 | Floor, not weak data | Three versus three replicas allow only 20 permutation assignments; FDR then adjusts |

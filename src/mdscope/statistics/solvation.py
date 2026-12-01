@@ -9,7 +9,7 @@ import pandas as pd
 from ..config import statistics_family_config
 from ..core.persistence import atomic_parquet, ensure_dir
 from .selection import metric_estimator_enabled, simple_family_selection
-from .replicate_contrasts import replicate_mean_contrasts
+from .replicate_contrasts import replicate_mean_contrasts, replicate_condition_statistics
 
 RDF_KEYS = ["solvent", "target_class", "site_class", "r_inner_A", "r_outer_A"]
 
@@ -91,12 +91,7 @@ def analyze_solvation_rdfs(cfg, root, system_repouts):
     dest = ensure_dir(Path(root)/"project_summary"/"statistics"/"solvation")
     atomic_parquet(dest/"replicate_rdf.parquet", reps)
     atomic_parquet(dest/"system_rdf.parquet", system)
-    shell_selected = reps.loc[
-        [metric_estimator_enabled(cfg, "solvation_rdfs", (row.solvent, row.target_class, row.site_class), "ci")
-         for row in reps.itertuples(index=False)]
-    ]
-    if not shell_selected.empty:
-        _write_shell_contrasts(shell_selected, dest, cfg, system_repouts)
+    _write_shell_contrasts(reps, dest, cfg, system_repouts)
 
 
 def _write_shell_contrasts(reps, dest, cfg, system_repouts):
@@ -129,9 +124,15 @@ def _write_shell_contrasts(reps, dest, cfg, system_repouts):
     if not rows:
         return
     shell_values = pd.DataFrame(rows)
-    comparisons = replicate_mean_contrasts(
-        shell_values, [*keys, "normalization", "shell_cutoff_A"], system_repouts, cfg.get("statistics", {})
-    )
+    contrast_keys = [*keys, "normalization", "shell_cutoff_A"]
+    infer = shell_values.loc[[metric_estimator_enabled(cfg, "solvation_rdfs",
+            (row.solvent, row.target_class, row.site_class), "ci")
+            for row in shell_values.itertuples(index=False)]]
+    comparisons = (replicate_mean_contrasts(infer, contrast_keys, system_repouts, cfg.get("statistics", {}))
+                   if not infer.empty else pd.DataFrame())
     atomic_parquet(dest / "replicate_rdf_shells.parquet", shell_values)
+    atomic_parquet(dest / "system_statistics.parquet",
+                   replicate_condition_statistics(shell_values, contrast_keys, system_repouts, cfg.get("statistics", {}),
+                       inference_identities=set(infer[contrast_keys].itertuples(index=False, name=None))))
     if not comparisons.empty:
         atomic_parquet(dest / "rdf_shell_comparisons.parquet", comparisons)

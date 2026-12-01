@@ -71,3 +71,44 @@ def replicate_mean_contrasts(values, keys, system_repouts, stats):
                 row["bootstrap_draws"] = draws
             rows.append(row)
     return pd.DataFrame(rows)
+
+
+def replicate_condition_statistics(values, keys, system_repouts, stats, *, inference_identities=None):
+    """Equal-replica absolute means and between-replica percentile intervals.
+
+    Uses the same complete-population and bootstrap controls as contrasts.
+    No temporal or model-fitting uncertainty is invented for these inputs.
+    """
+    if values.duplicated([*keys, 'system', 'replicate']).any():
+        raise ValueError('Duplicate replica estimates for condition statistics')
+    rows = []
+    for identity, group in values.groupby(keys, sort=True, dropna=False):
+        identity = identity if isinstance(identity, tuple) else (identity,)
+        for system, table in group.groupby('system', sort=True):
+            finite = table.loc[np.isfinite(table.value)].set_index('replicate').value.sort_index()
+            expected = {p.name for p in system_repouts[system]}
+            row = dict(zip(keys, identity), system=system, mean=finite.mean(),
+                       n_replicates=len(finite), expected_replicates=len(expected),
+                       mean_ci_low=np.nan, mean_ci_high=np.nan,
+                       ci_level=float(stats.get('ci', .95)), bootstrap_draws=0,
+                       ci_method='replicate_percentile', ci_status=None)
+            hierarchy = stats.get('hierarchy', {})
+            draws = int(stats.get('bootstrap_draws', 2000))
+            if set(finite.index) != expected:
+                row['ci_status'] = 'incomplete_replica_coverage'
+            elif inference_identities is not None and identity not in inference_identities:
+                row['ci_status'] = 'inference_disabled'
+            elif len(finite) < 2:
+                row['ci_status'] = 'insufficient_replicates'
+            elif not (draws > 0 and stats.get('bootstrap', True) and hierarchy.get('enabled', True)
+                      and hierarchy.get('resample_replicates', True)):
+                row['ci_status'] = 'bootstrap_disabled'
+            else:
+                salt = int.from_bytes(sha256(repr((system, tuple(finite.index))).encode()).digest()[:8], 'little')
+                rng = np.random.default_rng(np.random.SeedSequence([int(stats.get('seed', 2026)), salt]))
+                boot = finite.to_numpy()[rng.integers(len(finite), size=(draws, len(finite)))].mean(axis=1)
+                alpha = (1 - row['ci_level']) / 2
+                row['mean_ci_low'], row['mean_ci_high'] = np.quantile(boot, [alpha, 1-alpha])
+                row['bootstrap_draws'] = draws
+            rows.append(row)
+    return pd.DataFrame(rows)

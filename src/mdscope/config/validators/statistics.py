@@ -11,6 +11,8 @@ from .common import _validate_time_window
 
 def validate_statistics(cfg):
     stats = cfg.get("statistics", {})
+    from ...contracts.evidence import synthesis_settings
+    synthesis_settings(cfg)
     residue_response_settings(cfg)
     residue_correlations_settings(cfg)
     from ...contracts.statistics import validate_metric_selection
