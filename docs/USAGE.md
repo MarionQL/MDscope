@@ -777,6 +777,14 @@ mdscope-studio
 Settings and reuse rules: [Configuration](#existing-results-and-readiness).
 
 
+### Saved scientific figure inputs
+
+DSSP diversity uses the saved replica summary clock when present. Protein
+H-bond profiles use the H-bond producer's residue axis and static role
+companions, not DSSP assignments. If historical H-bond outputs lack those
+companions, regenerate that analysis for the new profiles; no additional
+trajectory pass is needed for current outputs.
+
 ### Optional membrane density snapshot
 
 Run the extraction explicitly for an orthorhombic, membrane-relative z density

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mdscope.statistics.figure_inputs import COUNTS, DSSP, EVENTS, write_figure_inputs
+from mdscope.statistics.figure_inputs import AXIS, COUNTS, DSSP, EVENTS, FRAME_GRID, ROLES, write_figure_inputs
 from mdscope.statistics.hbond_profiles import eligible_zeros, hbond_profiles
 from mdscope.statistics.secondary_structure import replica_diversity, residue_axis, state_regions
 
@@ -107,7 +107,7 @@ def test_hbonds_counts_any_event_multiplicity_chemistry_and_alpha(tmp_path):
         hbond_profiles(events.assign(time_ps=10), counts, axis)
     assert hbond_profiles(events, counts, axis.drop(index=2))["alpha"].empty
 
-    save(a, DSSP, sequence)
+    save(a, AXIS, axis[["topology_residue_index", "residue"]])
     save(a, EVENTS, events)
     save(a, COUNTS, counts)
     outdir = tmp_path / "statistics"
@@ -116,7 +116,7 @@ def test_hbonds_counts_any_event_multiplicity_chemistry_and_alpha(tmp_path):
                         tmp_path, outdir, outdir, {"A": [a, missing]}, False)
     saved = outdir / "figure_inputs/hydrogen_bonds"
     coverage = pd.read_parquet(saved / "replica_coverage.parquet")
-    assert coverage.status.tolist() == ["static_roles_partially_verified", "missing_saved_inputs"]
+    assert coverage.status.tolist() == ["observed_events_only", "missing_saved_inputs"]
     assert set(pd.read_parquet(saved / "replica_pairs.parquet").replicate) == {"r1"}
 
 
@@ -140,7 +140,7 @@ def test_snapshot_uses_periodic_slab_and_bilayer_origin():
 
 
 @pytest.mark.reference
-def test_hbond_zero_needs_both_roles_in_the_same_static_replica():
+def test_hbond_zero_needs_both_attested_roles_in_the_same_replica():
     axis = residue_axis(assignments())
     cols = ["time_ps", "donor", "hydrogen", "acceptor", "interaction_class"]
     events = pd.DataFrame([(0., "P:PHE400:N", "P:PHE400:H", "P:GLY200:O", "intra_P"),
@@ -151,10 +151,69 @@ def test_hbond_zero_needs_both_roles_in_the_same_static_replica():
     candidates = hbond_profiles(other, counts, axis)["atomic"].drop(
         columns=["occupancy", "mean_bonds", "n_frames", "alpha_i_to_i_minus_4"])
     assert base["alpha"].empty
-    eligible_zeros(base, candidates, axis, len(counts))
+    roles = pd.DataFrame([
+        ("donor", 1, "P:PHE400:N", 2, "P:PHE400:H"),
+        ("donor", 3, "P:ILE201:N", 4, "P:ILE201:H"),
+        ("acceptor", 5, "P:GLY200:O", -1, ""),
+        ("acceptor", 6, "P:ALA10:O", -1, ""),
+    ], columns=["role", "atom_index", "atom", "hydrogen_index", "hydrogen"])
+    eligible_zeros(base, candidates, axis, len(counts), roles)
     assert base["alpha"].occupancy.tolist() == [0.]
     assert base["pairs"].query("residue_1 == 'P:ALA10' and residue_2 == 'P:PHE400'").occupancy.tolist() == [0.]
     assert "P:SER350:O" not in base["atomic"].acceptor.tolist()
+
+    empty = hbond_profiles(events.iloc[:0], counts.assign(hydrogen_bond_total_count=0), axis)
+    eligible_zeros(empty, candidates, axis, len(counts), roles)
+    assert empty["alpha"].occupancy.tolist() == [0.]
+    assert empty["pairs"].occupancy.eq(0).all()
+
+
+@pytest.mark.reference
+def test_dssp_grid_detects_entirely_missing_frame(tmp_path):
+    rep = tmp_path / "rep"
+    dest = tmp_path / "statistics"
+    dest.mkdir()
+    save(rep, DSSP, assignments("HH"))
+    save(rep, FRAME_GRID, pd.DataFrame({"time_ps": [0., 1., 2.]}))
+    cfg = {"analyses": {"dssp": {"enabled": True}}}
+    write_figure_inputs(cfg, tmp_path, dest, dest, {"A": [rep]}, False)
+    table = pd.read_parquet(dest / "figure_inputs/dssp/replica_diversity.parquet")
+    assert table.n_frames.eq(3).all()
+    assert table.n_frames_observed.eq(2).all()
+    assert table.within_entropy.isna().all()
+    assert table.grid_source.eq("replicate_summary").all()
+    with pytest.raises(ValueError, match="outside expected"):
+        replica_diversity(assignments("HH"), [0., 2.])
+
+
+@pytest.mark.reference
+def test_hbond_roles_supply_zero_in_event_free_replica_without_dssp(tmp_path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    dest = tmp_path / "statistics"
+    dest.mkdir()
+    axis = residue_axis(assignments())[["topology_residue_index", "residue"]]
+    roles = pd.DataFrame([
+        ("donor", 1, "P:PHE400:N", 2, "P:PHE400:H"),
+        ("acceptor", 3, "P:ALA10:O", -1, ""),
+    ], columns=["role", "atom_index", "atom", "hydrogen_index", "hydrogen"])
+    event = pd.DataFrame([(0., "P:PHE400:N", "P:PHE400:H", "P:ALA10:O", "intra_P")],
+                         columns=["time_ps", "donor", "hydrogen", "acceptor", "interaction_class"])
+    for rep, observed in [(first, True), (second, False)]:
+        save(rep, AXIS, axis)
+        save(rep, ROLES, roles)
+        save(rep, EVENTS, event if observed else event.iloc[:0])
+        save(rep, COUNTS, pd.DataFrame({"time_ps": [0., 1.],
+                                        "hydrogen_bond_total_count": [int(observed), 0]}))
+    cfg = {"analyses": {"hydrogen_bonds": {"enabled": True}}}
+    write_figure_inputs(cfg, tmp_path, dest, dest, {"A": [first, second]}, False)
+    path = dest / "figure_inputs/hydrogen_bonds"
+    condition = pd.read_parquet(path / "condition_pairs.parquet")
+    assert condition.occupancy.tolist() == [.25]
+    assert condition.n_replicates_observed.tolist() == [2]
+    assert pd.read_parquet(path / "replica_coverage.parquet").status.eq("static_roles_attested").all()
+    (second / ROLES).unlink()
+    write_figure_inputs(cfg, tmp_path, dest, dest, {"A": [first, second]}, True)
+    assert pd.read_parquet(path / "condition_pairs.parquet").occupancy.isna().all()
 
 
 @pytest.mark.reference

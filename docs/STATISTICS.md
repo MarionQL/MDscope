@@ -153,7 +153,10 @@ DSSP diversity uses entropy divided by log(3). Within-replica diversity is
 the mean replica entropy. Pooled diversity computes entropy after averaging
 the three occupancy fractions with equal replica weights. Replica disagreement
 is pooled minus within-replica entropy. Every expected replica must provide
-a complete recognized state grid at the residue. Spatial runs follow adjacent
+a complete recognized state grid at the residue. The replica summary time grid,
+when present, defines the expected sampled times; an entirely missing frame
+then invalidates the distribution. Without that independent grid, only saved
+assignment times are attested, as recorded in the replica grid_source column. Spatial runs follow adjacent
 topology indices within a chain, use the configured evidence minimum length
 and describe normalized entropy at least 0.5 or dominant occupancy at least 0.9.
 These runs describe sequence extent, with no kinetic interpretation. Condition
@@ -167,18 +170,23 @@ H-bond occupancy is the fraction of sampled frames with at least one
 matching event. Mean bonds is unique atomic triplets per sampled frame.
 Participation counts either endpoint once per event, including self-pairs.
 Alpha contacts match N(i) to O(i−4) within one mapped chain, with all intervening
-topology positions present. Existing event files lack a complete donor/acceptor
-eligibility inventory. Verified zero-event frames contribute to every denominator.
-For a static protein-to-protein search, an absent candidate observed elsewhere
-can receive zero only when its donor/hydrogen pair and acceptor were both
-independently observed in that replica. Other unobserved identities remain
-missing. Condition means and contrasts require complete configured replica support, and coverage
-tables distinguish missing input files from a verified empty event table.
-The protein footprint is limited to saved DSSP residue membership, so a DSSP
-subset yields a subset of protein H-bond identities.
+topology positions present. The H-bond producer persists its own protein residue axis and static roles
+once per replica, independently of DSSP. The actual detector supplies
+donor-hydrogen pairs and acceptors for topology-bonded, non-updating default
+protein-to-protein searches. Distance-paired donors, dynamic selections and
+custom between groups do not attest complete static roles. Verified zero-event
+frames contribute to every denominator. Absent candidates in the observed
+project union receive zero only with both attested roles in that replica,
+including wholly event-free replicas; never enumerate all theoretical pairs.
+Other unobserved identities remain missing. Condition means and contrasts require
+complete configured replica support. Historical event files without the
+independent residue axis cannot supply these new derived profiles; original
+atomic inference is unaffected.
 
-Saved DSSP assignments and H-bond event/count tables can be reused via offline
-statistics. Existing intervals and lipid measurements do not require recalculation.
+Saved DSSP assignments and current H-bond event/count and identity tables can
+be reused via offline statistics. Missing H-bond identity companions require
+regenerating the H-bond output if these profiles are requested; do not substitute
+a DSSP selection. Existing intervals and lipid measurements do not require recalculation.
 An optional snapshot reads one explicitly selected frame and is never a trigger
 for numerical reanalysis. Representative SDC4 products and selection eligibility
 still require real-data acceptance in #325.

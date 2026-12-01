@@ -203,7 +203,8 @@ and provenance. See [Evidence synthesis](STATISTICS.md#deterministic-saved-data-
 
 Offline statistics owns the [figure input products](STATISTICS.md#numerical-inputs-for-scientific-figures).
 Its DSSP and protein H-bond reducers publish through statistics staging, with
-their own source and output receipts. The optional density snapshot extractor
+their own source and output receipts. The H-bond producer owns its protein axis
+and static role metadata; the reducer does not depend on DSSP. The optional density snapshot extractor
 has a separate entry point and opens only the explicitly requested source frame.
 
 - `contracts.plot_validation` owns figure prerequisites, tiers and canonical path encoding; `registry.figure_descriptor` joins exact producer ownership; `plot_ids.save_figure` applies shared destinations and presentation text. `figure_generation` stages PNG/PDF/CSV writers, publishes with rollback, archives obsolete selected pages and preserves numerical products. Presets expand over saved identities through planning; descriptive lipid species matrices can use raw saved products, while class, pair-count and comparison figures require completed statistics.
