@@ -25,6 +25,7 @@ class SavedProducts:
         self.digests = {}
         self.synthetic = synthetic
         self._evidence_manifest = None
+        self._figure_input_receipts = set()
 
     def validate_evidence(self):
         """Admit current evidence once and retain the receipt's exact dependencies."""
@@ -52,10 +53,45 @@ class SavedProducts:
         self.digests.update(dependencies)
         self._evidence_manifest = manifest
 
+    def validate_figure_inputs(self, family):
+        """Verify the saved derived generation without opening trajectories or source replicas."""
+        from ..statistics.dependencies import output_receipt
+        from ..statistics.evidence import file_digest
+
+        if family in self._figure_input_receipts:
+            return
+        relative = f"figure_inputs/{family}/dependencies.json"
+        receipt = self.folder / relative
+        if not receipt.is_file():
+            if not self.synthetic:
+                raise ValueError(f"Missing figure-input receipt: {family}")
+            self.digests[relative] = None
+            self._figure_input_receipts.add(family)
+            return
+        digest = file_digest(receipt)
+        record = json.loads(receipt.read_text())
+        outputs = record.get("outputs")
+        if (not isinstance(record.get("dependencies"), dict)
+                or not isinstance(outputs, dict)
+                or outputs != output_receipt(receipt.parent)):
+            raise ValueError(f"Invalid figure-input receipt: {family}")
+        if file_digest(receipt) != digest:
+            raise ValueError(f"Figure-input receipt changed: {family}")
+        dependencies = {relative: digest, **{
+            f"figure_inputs/{family}/{name}": value for name, value in outputs.items()
+        }}
+        for name, value in dependencies.items():
+            if name in self.digests and self.digests[name] != value:
+                raise ValueError(f"Saved figure input changed: {name}")
+        self.digests.update(dependencies)
+        self._figure_input_receipts.add(family)
+
     def read(self, path, *, optional=False):
         from ..statistics.evidence import file_digest
 
         source = self.folder / path
+        if path.startswith("figure_inputs/"):
+            self.validate_figure_inputs(path.split("/")[1])
         if path.startswith("evidence/") and self._evidence_manifest is None:
             self.validate_evidence()
         if path.startswith("evidence/") and self._evidence_manifest is not None:

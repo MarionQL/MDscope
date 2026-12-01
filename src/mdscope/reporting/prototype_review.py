@@ -35,6 +35,7 @@ def review_inputs(cfg, statistics, systems, *, synthetic, families):
                    for system in systems)
     products = data.SavedProducts(statistics, synthetic=synthetic)
     products.digests["manifest.json"] = manifest_digest
+    products.validate_evidence()
     return systems, labels, colors, products, manifest
 
 
@@ -46,7 +47,6 @@ def publish_review(cfg, statistics, destination, systems, *, synthetic=False, re
     plots = cfg.get("plots", {})
     annotations = sequence_annotations(plots)
     species_order = list(cfg.get("analyses", {}).get("lipid_contacts", {}).get("species_selections", {}))
-    products.validate_evidence()
     forest_species = list(cfg.get("analyses", {}).get("bilayer_normal", {}).get("species_selections", {}))
     forest = data.bilayer(products, systems, forest_species)
     means, comparisons, axis, regions = data.dssp(products, systems, plots)

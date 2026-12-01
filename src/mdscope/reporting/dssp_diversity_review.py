@@ -99,6 +99,8 @@ def publish_diversity_review(cfg, statistics, destination, systems, *, synthetic
         cfg, statistics, systems, synthetic=synthetic, families=())
     plots = cfg.get("plots", {})
     annotations = sequence_annotations(plots)
+    if not synthetic and manifest.payload.get("derived", {}).get("figure_inputs", {}).get("dssp") != "complete":
+        raise ValueError("DSSP figure-input generation is not complete")
     conditions, comparisons, regions = prepare_diversity(products, systems, plots)
     return prototype_review.publish_pages(destination, products, {
         "dssp_diversity_absolute_values": conditions, "dssp_diversity_contrasts": comparisons,

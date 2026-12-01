@@ -48,3 +48,27 @@ def test_dssp_review_preserves_unequal_grids_and_saved_regions(tmp_path):
     svg = (review / "dssp.diversity_regions__X__page-1.svg").read_text()
     assert "Synthetic site" in svg and "Descriptive contrast" in svg
     assert "pointwise CI" not in svg
+
+
+
+def test_derived_receipt_admission_and_tampering(tmp_path):
+    import json
+    import pytest
+    from mdscope.statistics.dependencies import output_receipt
+
+    root = tmp_path / "statistics"
+    folder = root / "figure_inputs/dssp"
+    path = folder / "condition_diversity.parquet"
+    atomic_parquet(path, pd.DataFrame({"value": [1.]}))
+    relative = "figure_inputs/dssp/condition_diversity.parquet"
+    with pytest.raises(ValueError, match="Missing figure-input receipt"):
+        SavedProducts(root).read(relative)
+    receipt = folder / "dependencies.json"
+    receipt.write_text(json.dumps({"dependencies": {"schema_version": 2},
+                                   "outputs": output_receipt(folder)}))
+    products = SavedProducts(root)
+    assert products.read(relative).value.tolist() == [1.]
+    assert "figure_inputs/dssp/dependencies.json" in products.digests
+    atomic_parquet(path, pd.DataFrame({"value": [2.]}))
+    with pytest.raises(ValueError, match="Invalid figure-input receipt"):
+        SavedProducts(root).read(relative)
