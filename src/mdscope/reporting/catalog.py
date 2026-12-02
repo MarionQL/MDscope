@@ -108,7 +108,7 @@ def assemble_pdf_reports(staging, figure_ids):
         owner = identifier.split(".", 1)[0]
         folder = staging / owner / identifier
         pages = sorted(folder.glob("*.pdf"), key=lambda path: [
-            int(part) if part.isdigit() else part for part in re.split(r"(\\d+)", path.name)
+            int(part) if part.isdigit() else part for part in re.split(r"(\d+)", path.name)
         ])
         if not pages:
             raise ValueError(f"Selected composition has no source vector PDF: {identifier}")
@@ -134,8 +134,8 @@ def assemble_pdf_reports(staging, figure_ids):
                 if file_digest(path) != page["sha256"]:
                     raise ValueError(f"Source PDF changed during assembly: {path}")
                 writer.append(str(path))
-            writer.add_metadata({"\/Title": f"MDscope {name.replace('_', ' ')} figures",
-                                 "\/Creator": "MDscope"})
+            writer.add_metadata({"/Title": f"MDscope {name.replace('_', ' ')} figures",
+                                 "/Creator": "MDscope"})
             with output.open("wb") as stream:
                 writer.write(stream)
         finally:
