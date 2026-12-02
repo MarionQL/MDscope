@@ -696,14 +696,14 @@ def test_catalog_reuses_current_generation_and_invalidates_changed_source(extend
     assert {p.relative_to(output): p.read_bytes()
             for p in output.rglob("*") if p.is_file()} == before
 
-    changed = root / "solvation/replicate_rdf_shells.parquet"
+    changed = root / "solvation/system_rdf.parquet"
     # The RDF source change affects one scientific composition but not the ACF.
     # Reuse is checked against the exact saved input digest, not a timestamp.
     with monkeypatch.context() as patch:
         patch.setitem(catalog.COMPOSITIONS, chosen[0], unwanted)
         with pytest.raises(RuntimeError, match="Unchanged figure was rerendered"):
             table = pd.read_parquet(changed)
-            table.iloc[0, table.columns.get_loc("g_bulk")] += 0.1
+            table.iloc[0, table.columns.get_loc("mean_g_bulk")] += 0.1
             atomic_parquet(changed, table)
             catalog.publish_catalog(cfg, root, output, systems, chosen, synthetic=True)
     # A failed replacement leaves the previous generation and every byte intact.

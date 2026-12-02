@@ -199,7 +199,7 @@ def _source_current(statistics, relative, expected):
 
 def _reusable_composition(source, statistics, target, session):
     """Reuse the existing dependency/output receipt; do not invent a cache."""
-    from ..statistics.dependencies import output_receipt, reuse_family
+    from ..statistics.dependencies import reuse_family
 
     if not source.is_dir() or source.is_symlink():
         return False
@@ -273,6 +273,8 @@ def _catalog_current(destination, statistics, previous, request, figure_ids,
             or previous.get("table_analyses") != list(table_analyses)
             or previous.get("table_inventory") != table_inventory):
         return False
+    if set(previous.get("table_results", {})) != set(table_analyses):
+        return False
     if any(not _reusable_composition(
             destination / identifier.split(".", 1)[0] / identifier,
             statistics, destination / identifier.split(".", 1)[0] / identifier, None)
@@ -314,6 +316,13 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
     if (destination == statistics or destination in statistics.parents
             or statistics in destination.parents):
         raise ValueError("Review destination must be outside the saved statistics generation")
+    if not synthetic:
+        from ..statistics.manifest import read_statistics_manifest
+        from ..statistics.evidence import validate_evidence
+
+        if read_statistics_manifest(statistics / "manifest.json").state != "complete":
+            raise ValueError("Catalog reuse requires completed saved statistics")
+        validate_evidence(statistics)
     request = _publication_request(cfg, systems, synthetic)
     inventory = _table_inventory(statistics) if table_analyses else {}
     previous = {}
