@@ -103,7 +103,8 @@ The architecture map derives test imports, declarations and fixture requests fro
 | YAML defaults, named runs, group-filter and multi-run capabilities (`GROUP_ANALYSES`, `MULTI_RUN_ANALYSES`) | `config/defaults.py` | validators, option schema, streaming, planning, Studio |
 | Whether an analysis or family is enabled | `config/runs.py` | registry, pipeline, `systems/sdc4` |
 | Validation order and messages | `config/validation.py` dispatching to `config/validators/` | `mdscope validate`, Studio |
-| Editor option schema | `config_schema.py` | Studio, unknown-key validation |
+| Supported option names | `config_schema.py` (defaults plus optional/dynamic keys) | unknown-key validation, editor view |
+| Editor primitive constraints | `config/editor.py` (derived typed view; unsupported scientific structures explicitly backend-validated) | generated Draft 7 schema, dependency-free raw value checks |
 | Persisted paths, companions, column/array schemas, producer constants | `contracts/outputs.py` | producers, registry, persisted-input checks |
 | Configuration-dependent outputs and required companions | `registry.py` (`analysis_output_plan`, `fused_output_plan`, `saved_output_plan`, `required_artifacts`) | runner, planning, Studio |
 | Statistics families → output folders; figure families | `contracts/statistics.STATISTICS_FAMILIES`, `contracts/reporting.COMPOSITION_BINDINGS` | YAML validation, `statistics/dispatch.py`, planning |

@@ -5,6 +5,7 @@ import math
 from copy import deepcopy
 
 from ..defaults import DEFAULTS
+from ..options import OPTION_RULES, option_choices
 from ..runs import replicate_specs
 from .common import _validate_time_window
 
@@ -20,15 +21,15 @@ def validate_statistics(cfg):
     for field in ("block", "hypothesis_tests"):
         if stats.get(field) is not None and not isinstance(stats[field], dict):
             raise ValueError(f"statistics.{field} must be a mapping")
-    if int(stats.get("bootstrap_draws", 2000)) < 100:
+    if int(stats.get("bootstrap_draws", 2000)) < OPTION_RULES["statistics.bootstrap_draws"]["minimum"]:
         raise ValueError("statistics.bootstrap_draws must be >= 100")
-    if not 0 < float(stats.get("ci", 0.95)) < 1:
+    if not OPTION_RULES["statistics.ci"]["exclusiveMinimum"] < float(stats.get("ci", 0.95)) < OPTION_RULES["statistics.ci"]["exclusiveMaximum"]:
         raise ValueError("statistics.ci must be between 0 and 1")
     for key in ("interaction_include_kinds", "interaction_exclude_kinds"):
         value = stats.get(key)
         if value is not None and (not isinstance(value, list) or any(not isinstance(x, str) for x in value)):
             raise ValueError(f"statistics.{key} must be a list of kinds")
-    if int(stats.get("interaction_progress_every", 1000)) < 1:
+    if int(stats.get("interaction_progress_every", 1000)) < OPTION_RULES["statistics.interaction_progress_every"]["minimum"]:
         raise ValueError("statistics.interaction_progress_every must be positive")
     _validate_time_window(stats.get("scalar_window_ps"), "statistics.scalar_window_ps")
     if stats.get("matched_window_ps") != "auto":
@@ -50,10 +51,10 @@ def validate_statistics(cfg):
             tolerances = {"absolute_tolerance", "relative_tolerance"}
             if (not isinstance(adaptive, dict) or not counts <= adaptive.keys()
                     or adaptive.keys() - counts - tolerances
-                    or any(type(adaptive[k]) is not int or adaptive[k] < 1 for k in counts)
+                    or any(type(adaptive[k]) is not int or adaptive[k] < OPTION_RULES[f"statistics.adaptive_hierarchy.{k}"]["minimum"] for k in counts)
                     or not 100 <= adaptive["min_draws"] <= adaptive["max_draws"]
                     or any(type(adaptive.get(k, 0)) not in (int, float)
-                           or not math.isfinite(adaptive.get(k, 0)) or adaptive.get(k, 0) < 0
+                           or not math.isfinite(adaptive.get(k, 0)) or adaptive.get(k, 0) < OPTION_RULES[f"statistics.adaptive_hierarchy.{k}"]["minimum"]
                            for k in tolerances)
                     or not any(adaptive.get(k, 0) > 0 for k in tolerances)):
                 raise ValueError("statistics.families.time_series.adaptive_hierarchy requires valid "
@@ -61,9 +62,9 @@ def validate_statistics(cfg):
         for key in ("enabled", "bootstrap", "hypothesis_tests"):
             if key in option and not isinstance(option[key], bool):
                 raise ValueError(f"statistics.families.{name}.{key} must be boolean")
-        if "bootstrap_draws" in option and int(option["bootstrap_draws"]) < 100:
+        if "bootstrap_draws" in option and int(option["bootstrap_draws"]) < OPTION_RULES["statistics.bootstrap_draws"]["minimum"]:
             raise ValueError(f"statistics.families.{name}.bootstrap_draws must be >= 100")
-        if "ci" in option and not 0 < float(option["ci"]) < 1:
+        if "ci" in option and not OPTION_RULES["statistics.ci"]["exclusiveMinimum"] < float(option["ci"]) < OPTION_RULES["statistics.ci"]["exclusiveMaximum"]:
             raise ValueError(f"statistics.families.{name}.ci must be between 0 and 1")
         hierarchy = option.get("hierarchy", {})
         if (not isinstance(hierarchy, dict) or set(hierarchy) - {"enabled", "block_within_replicate", "resample_replicates"}
@@ -86,26 +87,26 @@ def validate_statistics(cfg):
             raise ValueError("A metric cannot belong to multiple hypothesis families")
         seen.update(metrics)
     block = stats.get("block", {}) or {}
-    if str(block.get("method", "moving")) != "moving":
+    if str(block.get("method", "moving")) not in option_choices("statistics.block.method"):
         raise ValueError("statistics.block.method currently supports only 'moving'")
     length = block.get("length", "auto")
-    if length != "auto" and int(length) < 1:
+    if length != "auto" and int(length) < OPTION_RULES["statistics.block.length"]["anyOf"][1]["minimum"]:
         raise ValueError("statistics.block.length must be 'auto' or an integer >= 1")
-    if float(block.get("tau_multiplier", 2.0)) <= 0:
+    if float(block.get("tau_multiplier", 2.0)) <= OPTION_RULES["statistics.block.tau_multiplier"]["exclusiveMinimum"]:
         raise ValueError("statistics.block.tau_multiplier must be > 0")
     max_acf_lag = block.get("max_acf_lag")
-    if max_acf_lag is not None and int(max_acf_lag) < 1:
+    if max_acf_lag is not None and int(max_acf_lag) < OPTION_RULES["statistics.block.max_acf_lag"]["minimum"]:
         raise ValueError("statistics.block.max_acf_lag must be null or >= 1")
     tests = stats.get("hypothesis_tests", {}) or {}
     alpha = tests.get("alpha", .05)
-    if isinstance(alpha, bool) or not 0 < float(alpha) < 1:
+    if isinstance(alpha, bool) or not OPTION_RULES["statistics.hypothesis_tests.alpha"]["exclusiveMinimum"] < float(alpha) < OPTION_RULES["statistics.hypothesis_tests.alpha"]["exclusiveMaximum"]:
         raise ValueError("statistics.hypothesis_tests.alpha must be between 0 and 1")
     tests_active = tests.get("enabled", True) or any(
         isinstance(option, dict) and option.get("enabled", True) and option.get("hypothesis_tests", False)
         for option in families.values())
     if tests_active:
         design = str(tests.get("design", "independent"))
-        if design not in {"independent", "paired"}:
+        if design not in option_choices("statistics.hypothesis_tests.design"):
             raise ValueError(
                 "statistics.hypothesis_tests.design must be independent or "
                 "paired"
@@ -126,19 +127,19 @@ def validate_statistics(cfg):
                         f"labels across systems; {reference_system!r} and "
                         f"{system!r} differ"
                     )
-        if str(tests.get("method", "permutation")) != "permutation":
+        if str(tests.get("method", "permutation")) not in option_choices("statistics.hypothesis_tests.method"):
             raise ValueError(
                 "statistics.hypothesis_tests.method currently supports only permutation"
             )
-        if int(tests.get("permutation_draws", 10000)) < 100:
+        if int(tests.get("permutation_draws", 10000)) < OPTION_RULES["statistics.hypothesis_tests.permutation_draws"]["minimum"]:
             raise ValueError(
                 "statistics.hypothesis_tests.permutation_draws must be >= 100"
             )
-        if int(tests.get("exact_max_assignments", 100000)) < 1:
+        if int(tests.get("exact_max_assignments", 100000)) < OPTION_RULES["statistics.hypothesis_tests.exact_max_assignments"]["minimum"]:
             raise ValueError(
                 "statistics.hypothesis_tests.exact_max_assignments must be >= 1"
             )
-        if str(tests.get("multiple_testing", "fdr_bh")) not in {"fdr_bh", "none"}:
+        if str(tests.get("multiple_testing", "fdr_bh")) not in option_choices("statistics.hypothesis_tests.multiple_testing"):
             raise ValueError("statistics.hypothesis_tests.multiple_testing must be fdr_bh or none")
 
 
@@ -174,11 +175,11 @@ def residue_response_settings(cfg):
     if unsupported:
         raise ValueError(f"Unsupported statistics.residue_response profiles: {unsupported}")
     length = settings["min_length"]
-    if type(length) is not int or length < 2:
+    if type(length) is not int or length < OPTION_RULES["statistics.residue_response.min_length"]["minimum"]:
         raise ValueError("statistics.residue_response.min_length must be an integer >= 2")
     cosine = settings["minimum_cosine"]
     if (isinstance(cosine, bool) or not isinstance(cosine, (int, float)) or
-            not math.isfinite(cosine) or not 0 <= cosine <= 1):
+            not math.isfinite(cosine) or not OPTION_RULES["statistics.residue_response.minimum_cosine"]["minimum"] <= cosine <= OPTION_RULES["statistics.residue_response.minimum_cosine"]["maximum"]):
         raise ValueError("statistics.residue_response.minimum_cosine must be finite between 0 and 1")
     return settings
 
@@ -194,7 +195,7 @@ def residue_correlations_settings(cfg):
     settings = {**deepcopy(defaults), **deepcopy(supplied)}
     if type(settings["enabled"]) is not bool:
         raise ValueError("statistics.residue_correlations.enabled must be boolean")
-    if type(settings["min_frames"]) is not int or settings["min_frames"] < 3:
+    if type(settings["min_frames"]) is not int or settings["min_frames"] < OPTION_RULES["statistics.residue_correlations.min_frames"]["minimum"]:
         raise ValueError("statistics.residue_correlations.min_frames must be an integer >= 3")
     pairs = settings["pairs"]
     if pairs is not None:

@@ -114,6 +114,27 @@ CI publishes the same `mdscope-config-reference` artifact. Plans include registe
 | Inference | [Statistics](STATISTICS.md#plot-and-statistics-controls) |
 | Bonded glycan definitions | `selections.glycans`; see [glycans](#shared-glycan-definitions) |
 
+### YAML editor support
+
+Generate `mdscope.schema.json` with the configuration-reference command above.
+Associate it with a YAML using a first-line comment (relative to the YAML):
+
+```yaml
+# yaml-language-server: $schema=./mdscope.schema.json
+```
+
+VS Code users can install Red Hat's YAML extension (`redhat.vscode-yaml`). Other
+YAML language-server clients use the same comment. No editor is required at
+runtime. The generated Draft 7 schema suggests supported keys, enum values,
+defaults and exact catalog IDs, and diagnoses misspellings and primitive errors.
+Defaults are annotations: the editor does not resolve or rewrite your YAML.
+Named runs inherit parent options; custom system/group/run/species names stay
+free. Fields marked **Dynamic/scientific value** require backend validation,
+including chemical selections, metric identities, cross-field prerequisites,
+topology and saved-product eligibility. A green editor diagnostic is not
+scientific approval. Run `mdscope plan CONFIG` and explicitly request topology
+validation before execution. Regenerate the schema when updating MDscope.
+
 ### YAML contract for generalization
 
 - New user-selectable science uses shared YAML/CLI/Studio validation: declare defaults, units, ranges and semantic constraints; distinguish omitted from empty selections and reject unsupported keys.

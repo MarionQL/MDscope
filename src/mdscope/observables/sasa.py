@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import time_ps
+from ..contracts.sasa import SASA_DEFAULTS
 from ..core.persistence import atomic_parquet, ensure_dir
 from ..core.progress import track
 from ..core.sequence import residue_label
@@ -128,7 +129,7 @@ def sasa_instances(universe, cfg, *, validate_only=False):
             raise ValueError(f"SASA run {run.run_id}: no radii for elements {missing}")
         radii = [float(radii_model[e]) for e in symbols]
         params = freesasa.Parameters() if freesasa is not None else None
-        algorithm = str(spec.get("algorithm", "shrake_rupley")).lower()
+        algorithm = str(spec.get("algorithm", SASA_DEFAULTS["algorithm"])).lower()
         if algorithm in {"shrake_rupley", "shrake-rupley", "sr"}:
             if params is not None:
                 params.setAlgorithm(freesasa.ShrakeRupley)
@@ -153,13 +154,13 @@ def sasa_instances(universe, cfg, *, validate_only=False):
             "selected_atom_names": target.names[atom_positions],
             "residues": residues, "mapping": mapping, "params": params,
             "residue_identities": [(int(r.ix), residue_label(r)) for r in residues],
-            "library": freesasa, "periodic": bool(spec.get("periodic", False)),
+            "library": freesasa, "periodic": bool(spec.get("periodic", SASA_DEFAULTS["periodic"])),
             "reference_run": spec.get("reference_run"),
             "target_atoms": np.asarray(target.indices, dtype=int),
             "target_radii": np.asarray(radii, dtype=float)[target_idx],
-            "probe_radius": float(spec.get("probe_radius_A", 1.4)),
+            "probe_radius": float(spec.get("probe_radius_A", SASA_DEFAULTS["probe_radius_A"])),
             "settings": (algorithm, spec.get("n_points"), spec.get("n_slices"),
-                         spec.get("probe_radius_A", 1.4)),
+                         spec.get("probe_radius_A", SASA_DEFAULTS["probe_radius_A"])),
         }
     for run_id, state in instances.items():
         reference = state["reference_run"]

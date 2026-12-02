@@ -1,5 +1,6 @@
 """Independent analysis validators, in historical evaluation order."""
 import numpy as np
+from ..options import SASA_ALGORITHMS, DENSITY_MODES, OPTION_RULES
 from ..defaults import DEFAULT_INSTANCE_ID
 from ..defaults import GROUP_ANALYSES
 from ..runs import analysis_groups, analysis_runs, _validate_path_component
@@ -27,11 +28,11 @@ def validate_alignment_and_groups(cfg):
 def validate_sasa(cfg):
     for run in analysis_runs(cfg, "sasa"):
         spec = run.spec
-        if str(spec.get("algorithm", "shrake_rupley")).lower() not in {"shrake_rupley", "shrake-rupley", "sr", "lee_richards", "lee-richards", "lr"}:
+        if str(spec.get("algorithm", "shrake_rupley")).lower() not in SASA_ALGORITHMS:
             raise ValueError(f"sasa[{run.run_id}].algorithm is unsupported")
         for field in ("n_points", "n_slices", "n_threads"):
             value = spec.get(field)
-            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < OPTION_RULES[f"analyses.sasa.{field}"]["minimum"]):
                 raise ValueError(f"sasa[{run.run_id}].{field} must be a positive integer")
         radius_options = spec.get("element_radii_A") or {}
         if not isinstance(radius_options, dict):
@@ -87,7 +88,7 @@ def validate_density_1d(cfg):
                     "is missing selection"
                 )
             mode = str(selection_spec.get("mode", "number")).lower()
-            if mode not in {"number", "mass"}:
+            if mode not in DENSITY_MODES:
                 raise ValueError(
                     f"density_1d[{run.run_id}].selections.{selection_id}.mode "
                     "must be number or mass"
