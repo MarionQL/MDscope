@@ -162,9 +162,7 @@ def cmd_evidence(args):
 
 
 def cmd_report(args):
-    from .reporting.report import generate_report
-
-    print(generate_report(args.statistics_dir))
+    cmd_finalize(args, phase="plotting")
 
 
 def cmd_scan_residue_regions(args):
@@ -220,8 +218,9 @@ def main():
     p.add_argument("--output", type=Path)
     p.add_argument("--config", type=Path, help="Optional synthesis settings YAML")
     p.set_defaults(func=cmd_evidence)
-    p = sub.add_parser("report", help="Summarize bootstrap findings from a completed statistics directory")
-    p.add_argument("statistics_dir", type=Path)
+    p = sub.add_parser("report", help="Publish selected saved-data compositions, statistical tables and PDF reports")
+    p.add_argument("config", type=Path)
+    p.add_argument("--results-dir", type=Path)
     p.set_defaults(func=cmd_report)
     args = parser.parse_args()
     try:

@@ -256,32 +256,6 @@ def test_batched_duration_oracle_and_single_observation():
             sampled_episode_durations([0., 3., 7., 12.], first, last)
 
 
-def test_corrected_enrichment_figures_and_inventory(tmp_path):
-    from mdscope.reporting.figure_inventory import figure_inventory
-    from mdscope.reporting.sdc4_figures import plot_sdc4_mechanisms
-    dest = tmp_path / "carb/rep1/extensions/sdc4_mechanisms"
-    dest.mkdir(parents=True)
-    pd.DataFrame({
-        "region": ["TM_A", "TM_A"], "species": ["GM1a", "GM1a"],
-        "leaflet": ["upper", "upper"], "moiety": ["any", "any"],
-        "contact_fraction": [.1, .2], "local_composition_enrichment": [2., 4.],
-        "matched_local_contact_fraction": [.25, .5],
-        "matched_local_composition_enrichment": [1., np.nan],
-    }).to_parquet(dest / "lipid_region_specificity.parquet")
-    paths = {"carb": [tmp_path / "carb/rep1"]}
-    plot_sdc4_mechanisms({"analyses": {"motif_environment": {"enabled": True}}}, tmp_path, paths)
-    summary_path = (tmp_path / "project_summary/reporting_exports/sdc4"
-                    / "carb/rep1/lipid_region_replicate_summary.csv")
-    summary = pd.read_csv(summary_path)
-    assert not (dest / "lipid_region_replicate_summary.csv").exists()
-    assert summary.mean_matched_local_enrichment.item() == 1.
-    assert summary.mean_local_enrichment.item() == 3.
-    assert summary.n_matched_enrichment_frames.item() == 1
-    inventory = figure_inventory(tmp_path, paths).set_index("figure")
-    prefix = "project_summary/figures/molecular_contacts/"
-    assert inventory.loc[prefix + "primary/sdc4@carb@lipid_region_mean_matched_local_enrichment.png", "kind"] == "primary"
-    assert inventory.loc[prefix + "secondary/sdc4@carb@lipid_region_mean_local_enrichment.png", "kind"] == "secondary"
-    assert not list(dest.glob("*.png")), "SDC4 PNGs should be condition-level only"
 
 
 def test_rdf_excluded_volume_and_cell_density_reference_oracle():

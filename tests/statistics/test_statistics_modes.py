@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from tests.statistics.test_interaction_statistics_reference import fixture
 
-from mdscope.reporting.figure_inventory import current_statistics
+from mdscope.statistics.manifest import current_statistics
 from mdscope.statistics.dispatch import analyze_project
 from mdscope.statistics.interactions import analyze_interactions
 from mdscope.statistics.profiles import (

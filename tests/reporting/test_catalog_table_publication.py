@@ -8,7 +8,7 @@ import pytest
 from pypdf import PdfReader
 
 from mdscope.reporting.catalog import publish_catalog
-from tests.reporting.test_analysis_table_reports import small_fixture
+from tests.oracles.table_fixtures import small_fixture
 
 
 def test_table_only_selection_preserves_exact_rows_and_pdf(tmp_path):
@@ -261,18 +261,16 @@ def test_exact_legacy_table_ids(tmp_path):
     from pathlib import Path
 
     from mdscope.config import load_config
-    from mdscope.contracts.plot_validation import safe_plot_stem
+    from mdscope.contracts.reporting import saved_identity_stem as safe_plot_stem
     from mdscope.core.persistence import atomic_parquet
     from mdscope.planning import authoring_catalog
-    from mdscope.reporting.catalog_audit import legacy_dispositions
 
     cfg = load_config(Path(__file__).resolve().parents[2] /
                       "synd4_full_mechanisms.yaml", check_paths=False)
     catalog = authoring_catalog(cfg, include_inactive=True)
-    ids = {item["id"] for group in catalog["figures"].values() for item in group}
-    expected = {row["legacy_id"]: row["analysis"]
-                for row in legacy_dispositions(cfg, ids)
-                if row["disposition"] == "publication_pending"}
+    expected = {row["legacy_id"]: row["analysis"] for row in json.loads(
+        (Path(__file__).parents[1] / "oracles/legacy_figure_dispositions.json").read_text())
+        if row["disposition"] == "publication_pending"}
     assert len(expected) == 158
     statistics = tmp_path / "project_summary/statistics"
     systems = tuple(cfg["systems"])[:2]

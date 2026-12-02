@@ -24,12 +24,12 @@ def test_production_order_statistics_feed_six_column_analysis_report(tmp_path, m
     analyze_profiles(cfg, tmp_path, reps)
     wanted = [f'lipid_order__POPC__{tail}{leaf}' for tail in ('sn1', 'sn2')
               for leaf in ('__lower', '__upper', '')]
-    cfg['plots'].update(enabled=True, bootstrap_tables=False,
-                        include=[f'profiles:{profile}:comparison_table' for profile in wanted])
+    cfg['plots'].update(enabled=True, include=[], tables=['membrane_order'])
     # Plotting/collection cannot reopen trajectories or rerun inference.
     monkeypatch.setattr(mda, 'Universe', lambda *a, **k: pytest.fail('reporting opened a trajectory'))
-    rows = collect_statistical_reports(cfg, tmp_path)
-    assert set(rows.profile) == set(wanted)
+    rows = collect_statistical_reports(cfg, tmp_path, analysis_filter=["membrane_order"])
+    assert set(wanted) <= set(rows.profile)
+    rows = rows.loc[rows.section.eq("comparison") & rows.profile.isin(wanted)].copy()
     assert rows.analysis.unique().tolist() == ['membrane_order']
     assert set(zip(rows.system_1, rows.system_2)) == {('A', 'B'), ('A', 'C'), ('B', 'C')}
     assert set(rows.condition_1_n_replicates) == {1, 2}

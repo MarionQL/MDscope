@@ -1,37 +1,14 @@
 """Production publication from canonical saved statistics and exact selections."""
 
-from itertools import combinations
+import json
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
-from ..contracts.reporting import resolve_reporting_selection
+from ..contracts.reporting import publication_plan
 from ..core.persistence import atomic_json, publish_directory
 from ..statistics.manifest import read_statistics_manifest
-
-
-def publication_plan(cfg):
-    """Resolve the same deterministic publication request for planning and execution."""
-    plots = cfg.get("plots", {})
-    ids = resolve_reporting_selection(plots)
-    if plots.get("include") is None:
-        ids = [identifier for identifier in ids
-               if identifier.split(".", 1)[0] in {"quality_control", "integrative"}
-               or cfg.get("analyses", {}).get(identifier.split(".", 1)[0], {}).get("enabled", False)]
-    tables = plots.get("tables", [])
-    if not isinstance(tables, list) or any(not isinstance(owner, str) for owner in tables):
-        raise ValueError("plots.tables must be a list of analysis-owned statistical tables")
-    if len(set(tables)) != len(tables):
-        raise ValueError("plots.tables contains duplicate owners")
-    owners = set(cfg.get("analyses", {})) | {"evidence", "integrative", "coupling_screen"}
-    unknown = set(tables) - owners
-    if unknown:
-        raise ValueError(f"Unknown statistical table owners: {sorted(unknown)}")
-    if not plots.get("enabled", False):
-        tables = []
-    return {"figure_ids": ids, "table_analyses": tables,
-            "comparisons": list(combinations(cfg.get("systems", {}), 2))}
 
 
 def publish_project(cfg, root):
@@ -45,28 +22,41 @@ def publish_project(cfg, root):
     root = Path(root).resolve()
     selection = publication_plan(cfg)
     destination = root / "project_summary/figures"
-    if not selection["figure_ids"] and not selection["table_analyses"]:
+    if not cfg.get("plots", {}).get("enabled", False):
         return destination
-    if not selection["comparisons"]:
-        raise ValueError("The scientific catalog requires two configured conditions for publication")
+    empty = not selection["figure_ids"] and not selection["table_analyses"]
+    if empty and not destination.exists():
+        return destination
     statistics = root / "project_summary/statistics"
-    facts = read_statistics_manifest(statistics / "manifest.json")
-    if not facts.complete:
-        raise ValueError(f"Reporting requires completed saved statistics at {statistics}; run mdscope statistics first")
+    if not empty:
+        finalization = root / ".state/finalization.json"
+        if finalization.is_file():
+            state = json.loads(finalization.read_text())
+            if state.get("status") != "complete":
+                raise RuntimeError(f"Project finalization did not complete: {finalization}; finish statistics first")
+        manifest = statistics / "manifest.json"
+        facts = read_statistics_manifest(manifest)
+        if not facts.complete:
+            raise ValueError(f"Reporting requires completed saved statistics: {manifest} "
+                             f"({facts.state}: {facts.error or facts.status}); run mdscope statistics first")
+        if not selection["comparisons"]:
+            raise ValueError("The scientific catalog requires two configured conditions for publication")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with _catalog_lock(destination):
         with TemporaryDirectory(prefix=".production-reporting-", dir=destination.parent) as scratch:
             staging = Path(scratch) / "figures"
-            if destination.exists():
-                if destination.is_symlink() or any(path.is_symlink() for path in destination.rglob("*")):
-                    raise ValueError("Existing publication contains symbolic links")
-                shutil.copytree(destination, staging)
-            else:
-                staging.mkdir()
+            if destination.is_symlink():
+                raise ValueError("Existing publication contains symbolic links")
+            staging.mkdir()
             selected_pairs = []
-            for first, second in selection["comparisons"]:
-                name = quote(first, safe="") + "__" + quote(second, safe="")
+            for first, second in ([] if empty else selection["comparisons"]):
+                name = quote(first, safe="").replace("_", "%5F") + "__" + quote(second, safe="").replace("_", "%5F")
                 selected_pairs.append(name)
+                previous = destination / name
+                if previous.exists():
+                    if previous.is_symlink() or any(path.is_symlink() for path in previous.rglob("*")):
+                        raise ValueError("Existing publication contains symbolic links")
+                    shutil.copytree(previous, staging / name)
                 try:
                     publish_catalog(cfg, statistics, staging / name, (first, second),
                                     selection["figure_ids"], table_analyses=selection["table_analyses"])

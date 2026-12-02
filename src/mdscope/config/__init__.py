@@ -106,29 +106,10 @@ def normalize_analysis_booleans(cfg):
         elif not isinstance(value, dict):
             raise ValueError(f"analyses.{name} must be a mapping or boolean")
 
-def plot_enabled(cfg, family):
-    """Resolve master/family switches; skip entirely unselected families."""
-    options = cfg.get("plots", {})
-    if (not options.get("enabled", True)
-            or not options.get("families", {}).get(family, True)
-            or not options.get(family, True)):
-        return False
-    selected = options.get("include")
-    if family == "overview" and selected is None and options.get("presets") is None:
-        return False
-    return selected is None or any(item.startswith(f"{family}:") for item in selected)
-
-
 def figure_enabled(cfg, plot_id):
-    """A specific figure is eligible only when all its switches allow it."""
-    if not plot_enabled(cfg, plot_id.split(":", 1)[0]):
-        return False
-    selected = cfg.get("plots", {}).get("include")
-    if selected is not None:
-        return plot_id in selected
-    from ..contracts.plot_validation import plot_tier
-    presets = cfg.get("plots", {}).get("presets")
-    return presets is None or plot_tier(plot_id) in presets
+    """Resolve an exact composition using the production selection contract."""
+    from ..contracts.reporting import publication_plan
+    return plot_id in publication_plan(cfg)["figure_ids"]
 
 
 def statistics_family_config(cfg, family):
@@ -164,6 +145,6 @@ __all__ = [
     "analysis_enabled", "analysis_groups", "group_label", "iter_replicates",
     "profile_dir", "project_root", "replicate_label", "replicate_specs",
     "system_label", "time_ps", "merge", "load_config", "resolve_config",
-    "normalize_analysis_booleans", "validate_config", "plot_enabled",
+    "normalize_analysis_booleans", "validate_config",
     "figure_enabled", "residue_response_settings", "statistics_family_config",
 ]

@@ -43,7 +43,7 @@ def episode_project(tmp_path):
 
 
 def test_episode_basic(episode_project, tmp_path):
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     root, cfg, systems = episode_project
     figure_ids = [f"{kind}.{view}"

@@ -65,6 +65,7 @@ flowchart TD
     studio["studio/"]
     systems["systems/"]
     cli -.-> pipeline
+    cli -.-> planning
     config_config_schema --> core
     config_config_schema --> errors
     core --> contracts
@@ -72,7 +73,7 @@ flowchart TD
     mechanisms --> interactions
     mechanisms --> observables
     observables --> config_config_schema
-    pipeline -.-> planning
+    pipeline -.-> reporting
     pipeline --> systems
     planning -.-> reporting
     registry --> config_config_schema
@@ -80,6 +81,7 @@ flowchart TD
     statistics --> mechanisms
     statistics --> registry
     studio -.-> pipeline
+    studio --> planning
     systems --> observables
 ```
 
@@ -106,7 +108,7 @@ The architecture map derives test imports, declarations and fixture requests fro
 | Configuration-dependent outputs and required companions | `registry.py` (`analysis_output_plan`, `fused_output_plan`, `saved_output_plan`, `required_artifacts`) | runner, planning, Studio |
 | Statistics families → output folders; figure families | `contracts/statistics.STATISTICS_FAMILIES`, `contracts/plot_validation.FIGURE_FAMILIES` | YAML validation, `statistics/dispatch.py`, planning |
 | Saved statistics catalog and analysis display metadata | `contracts/statistics.py` (statistics metadata), `planning.py` (`ANALYSIS_METADATA`, `authoring_catalog`) | `mdscope plan`, Studio |
-| Figure IDs and renderer destinations | `contracts/plot_validation.py` (IDs and metadata), `registry.figure_descriptor` (producer ownership), `reporting/plot_ids.py` (reversible saved-path identity) | plotting, inventory, planning |
+| Figure IDs and renderer destinations | `contracts/reporting.py` (exact compositions, ownership and selection), `reporting/catalog.py` (derived renderer bindings) | plotting, inventory, planning |
 | Validity of existing outputs (schema, time grid, provenance) | `pipeline/persisted_inputs.py` | runner, Studio, finalization |
 | Atomic writes, archiving, checkpoint inventory | `core/persistence.py`, `core/checkpoints.py` | all producers (kernels never write files directly) |
 | Covalent glycan chains; sequence motifs | `core/glycans.py`; `core/motifs.py` + `core/sequence.py` | Independent mechanisms, hydration, solvation, K-bridge audit, Studio |
@@ -223,20 +225,12 @@ their own source and output receipts. The H-bond producer owns its protein axis
 and static role metadata; the reducer does not depend on DSSP. The optional density snapshot extractor
 has a separate entry point and opens only the explicitly requested source frame.
 
-- `contracts.plot_validation` owns figure prerequisites, tiers and canonical path encoding; `registry.figure_descriptor` joins exact producer ownership; `plot_ids.save_figure` applies shared destinations and presentation text. `figure_generation` stages PNG/PDF/CSV writers, publishes with rollback, archives obsolete selected pages and preserves numerical products. Presets expand over saved identities through planning; descriptive lipid species matrices can use raw saved products, while class, pair-count and comparison figures require completed statistics.
-- `reporting/` renders saved results only. `table_reports` owns transactional PDF/CSV publication and its manifest; `statistical_tables` joins and paginates selected saved rows into analysis-owned reports using registry variable ownership; `record_generated_figures` alone writes `figure_provenance.json`; `figure_inventory` lists published figures and marks legacy PDFs without publication identity as unverified. Panels of the same observable share axis limits via `reporting.shared_scales`.
-- Studio authors YAML and never runs trajectories, inference or production rendering. `studio.model` owns the detached draft, group/run edits and export reconciliation; `studio.app` renders widgets; figure candidates come from `planning.authoring_catalog`, topology checks from `pipeline.preflight`, and saved-output checks from `pipeline.persisted_inputs`. User guide: [Studio](USAGE.md#mdscope-studio).
+- `contracts.reporting` owns exact composition IDs, bindings, subjects and the selection plan. Configuration, planning, CLI and Studio consume that contract without importing plotting libraries.
+- `reporting.production` publishes configured comparisons as a project transaction. `reporting.catalog` derives renderer bindings and owns per-comparison publication, selective reuse, source verification and vector report assembly. `statistical_tables` retains the scientific collector and paginator; `table_reports` contains PDF/digest integrity helpers only.
+- Studio edits YAML without running trajectories, inference or rendering. `planning.authoring_catalog` supplies the same composition metadata as execution. Numerical ownership and row schemas remain in the existing analysis/statistics contracts.
+- Legacy renderers, tier registries, authoring options and independent publication sessions were deleted. Frozen historical identity/disposition oracles live under `tests/oracles/`; production never imports them. Real-data acceptance and matched performance remain deferred to #325.
 
-The isolated #321 review lets `reporting.prototype_data` prepare exact saved identities and `reporting.prototype_draw` render fixed-canvas pages. `reporting.prototype_review` reuses `core.persistence.publish_directory` for the page, value and receipt transaction. The explicit review script is independent of the production figure catalog, CLI and Studio.
-
-The density, DSSP diversity, and lipid atlas review modes share the same
-saved-input reader and page transaction. Density identities come from
-`configured_profile_variables`; the lipid metrics come from the existing
-statistics producer. The replacement catalog in `reporting.catalog` binds exact composition IDs to
-these renderers. Its review entry point remains outside legacy production figure
-selection until cutover.
-
-### Change map
+## Change map
 
 | Editing | Check together | Target tests |
 |---|---|---|
@@ -322,31 +316,16 @@ See the [original decision and measured outcomes](https://github.com/MarionQL/MD
 
 ### Contract
 
-- Scientific owner and presentation tier are independent of storage/statistics family.
-- `contracts/plot_validation.py`: IDs, prerequisites, tiers, legacy and canonical destinations.
-- `registry.figure_descriptor`: exact configured variable ownership, reusing the statistics/table owner. Unrecognized identities are `unmapped`; ambiguous normalized identities fail before publication.
-- `reporting/plot_ids.py`: reversible filenames, presentation text and disk saving. Existing IDs survive migration.
-- `reporting/templates.py`: paginated, unit-explicit heatmaps shared by interaction, lipid-contact and standardized residue-response renderers. `overview.py`: replica violins and saved-effect intervals; existing profile/trace drawing paths remain shared production renderers.
-- `figure_generation`: prepare, validate and publish with rollback; obsolete selected pages retire only after successful rendering. Unselected user files survive. Per-analysis tables share `<analysis>/secondary/` with detail plots.
-
-The generated [historical migration matrix](https://github.com/MarionQL/MDscope/blob/6d3895f3030cbb846a488c4b73c3251eebf92dd6/docs/developer/figure-migration.csv) audits maintained YAML identities plus synthetic saved-data examples. It is review evidence, not a metadata registry. Unknown dynamic identities remain visible instead of acquiring an owner from a guessed biological label. Diffusion/shared-state PNGs move into the hierarchy; their numerical tables stay in place. Historical replica SDC4 PNGs remain rejected legacy products. PDFs retain exact source-row/page identities.
+The accepted 69-composition catalog is the production authority. Selection uses exact IDs or scientific subjects, independent analysis-table owners and PDF report settings. Empty lists remain authoritative. Both plotting and report CLI commands enter `finalize_project(..., phase="plotting")`, which returns before replica preflight or statistics and delegates saved-data publication. Slurm plotting jobs use that same CLI.
 
 ### Reproduce visual review
 
 ```bash
-python scripts/plot_preview.py --output /tmp/mdscope-full
-python scripts/plot_preview.py --output /tmp/mdscope-primary --preset primary
-python scripts/plot_preview.py --output /tmp/mdscope-generic-primary --preset primary --generic
-python scripts/plot_preview.py --output /tmp/mdscope-generic-full --generic
-python scripts/preview_gallery.py --preview /tmp/mdscope-full --output /tmp/mdscope-full/index.html
-python scripts/figure_gallery.py --base /tmp/mdscope-before --head /tmp/mdscope-full --output /tmp/mdscope-review/index.html
+MDSCOPE_CAPTURE_PRODUCTION_FIXTURES=/tmp/production-fixtures pytest tests/reporting
+python scripts/production_reporting_review.py /tmp/production-fixtures
 ```
 
-- Previews use production renderers and deterministic saved Parquet/NPZ fixtures; each image says **SYNTHETIC EXAMPLE — NOT MD RESULTS**. Different revisions match by stable ID even when files move.
-- Primary views preserve zeros, signed effects and finite replica support. Units/estimands get separate facets. Diamonds on effect plots mean finite ordered CI excludes zero, independently of FDR; distributions show one violin and mean per replica, never frame-pooled inferential CIs.
-- Large interaction/species/residue heatmaps and saved table views paginate without ranking away rows. Solvation RDF, trace and survival pages preserve every supported group. Configured occupancy filtering and documented zero-only footprint suppression remain explicit legacy display policies.
-- Review includes named groups, uneven/missing replicas, invalid/NaN bounds, all-zero matrices, 61×61 species matrices, source/config staleness, migration, interrupted publication and page-count shrinkage.
-- This validates saved-data rendering and organization. Full six-replica production readability/convergence remains an ARC review; no synthetic fixture establishes biological significance.
+Accepted deterministic fixture tests retain independent numerical identities, reversed contrasts, missingness, uncertainty, symmetry, scales and pagination checks. The production review seals explicit synthetic saved-data receipts and replays every captured composition through the actual CLI with normal provenance validation. Artifacts are synthetic examples, never MD results. Figure-review CI retains composition pages, numerical exports, table PDFs and production receipts.
 
 ### Evidence
 
@@ -391,18 +370,8 @@ separate validation obligations. No new inference or trajectory read is introduc
 
 ### Compact statistics-table PDFs
 
-- `plots.table_reports_pdf: true` publishes one paginated PDF and full-precision CSV per analysis under `project_summary/figures/<analysis>/secondary/statistics_tables.*`. Reports read saved Parquet statistics only; plot-only runs need no trajectories and perform no inference.
-- Historical `*:bootstrap_table` / `*:comparison_table` IDs select exact source rows within the consolidated report. Selecting multiple IDs produces one report with all selected sources; it does not expand to sibling metrics. `bootstrap_tables: false` suppresses descriptive/bootstrap and diagnostic sections while keeping comparisons. `table_reports_pdf: false` (the unchanged default) retains legacy per-metric PNGs. Enable PDF mode for consolidated reports.
-- Comparison tables join condition means/CIs and available replica support on exact saved identities. Separate sections retain condition/replica summaries and saved diagnostics. Integrated autocorrelation, effective N and block summaries are included; full lag curves remain in their original Parquet and dedicated autocorrelation plots rather than being copied into PDF tables. Unregistered metrics remain visible under `unmapped`; no top-N filter is applied. Lipid order has pointwise six-column tail/leaflet contrast-CI matrices, with N-acyl/sphingosine kept separate from sn1/sn2. Absent/unselected entries are N/A, not zero.
-- Red contrast intervals strictly exclude zero (finite, ordered bounds); bold q values fall below `statistics.hypothesis_tests.alpha` (default `0.05`). These criteria are distinct. PDF values are rounded for display; classification and CSV use full precision. The interval's saved `ci_level` is included; no fixed confidence level is assumed.
-- PDF, CSV and manifest publish together with rollback; prior reports and selected old table PNGs are archived after rendering succeeds. The manifest records every source ID and input digest. Inventory rejects changed/missing sources or damaged companions. Incomplete/invalid statistics cannot replace existing reports. Legacy statistics without a publication manifest retain the existing unverified policy.
-- `plots.bootstrap_tables` controls bootstrap pages; comparison pages remain eligible independently. Exact includes and family switches still apply; saved statistics are required.
-- After successful PDF publication, superseded table PNGs move to `.archives/figure_tables/`. Other figures and full-precision Parquet remain unchanged.
-- Each PDF's `statistics_tables.manifest.json` records ordered page identities, count, completion and digest. Inventory includes PDFs and PNGs; `formats=('png',)` restricts it.
-- Rerenders archive each superseded PDF/manifest together under `.archives/figure_tables/pdf_reports/<figure directory>/<UTC timestamp>/`.
-- Empty/unselected/disabled sessions archive stale PDFs and leave a manifest with status, old identities and archive path. Repeated runs preserve that state without archiving twice; `include_rejected=True` exposes it. Inventory paths are project-relative POSIX paths.
-- Publication failure preserves the previous PDF/metadata. Use one table-report writer per project; overlapping plotting sessions are unsupported.
-- `plots.enabled: false` renders nothing; inventory marks its products disabled. PDFs are presentation, not numerical exports.
+`plots.tables` selects analysis owners. The canonical collector joins exact saved condition and contrast identities, preserves full precision and unavailable values, and paginates native vector tables. The catalog publisher assembles scientific/QC books from source PDFs without rerendering tables. Every selected table records source IDs, page counts and byte digests; the historical 158-ID oracle is independent of production selection. There is one table assembly and publication workflow.
+
 
 ## Contributing
 
@@ -435,7 +404,7 @@ Migrate callers and remove superseded paths unless public compatibility or a tra
 #### Visual review
 
 ```bash
-python scripts/plot_preview.py --output /tmp/mdscope-preview
+python scripts/production_reporting_review.py /tmp/production-fixtures
 ```
 
 - Inspect PNGs in `/tmp/mdscope-preview/project_summary/figures` for labels, legends, axes, units and clipping.

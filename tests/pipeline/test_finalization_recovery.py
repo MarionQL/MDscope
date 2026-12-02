@@ -118,7 +118,7 @@ def test_failed_shared_state_preparation_invalidates_latest_publication(tmp_path
     assert not read_statistics_manifest(manifest).complete
 
 
-@pytest.mark.parametrize("identifier", ["diffusion:diffusion_coefficients", "shared_states:state_populations"])
+@pytest.mark.parametrize("identifier", ["membrane.single_origin_diffusion", "shared_states.populations"])
 def test_derived_descriptive_plot_rejects_unfinished_generation(tmp_path, identifier):
     from mdscope.core.persistence import atomic_json
     from mdscope.pipeline import runner

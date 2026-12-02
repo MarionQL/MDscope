@@ -234,21 +234,12 @@ DEFAULTS = {
     "plots": {
         "enabled": False,
         "include": None,
-        "options": {},
+        "subjects": None,
+        "tables": [],
+        "reports": ["scientific", "quality_control"],
         "annotations": {"sequence": []},
-        "min_occupancy": 0.05,
-        "time_series": True,
-        "time_series_rolling_window_ns": None,
-        "distributions": False,
-        "autocorrelation": False,
-        "bootstrap_tables": False,
-        "table_reports_pdf": False,
-        "profiles": True,
-        "interactions": True,
-        "replicate_lightness_range": [0.28, 0.72],
-        "font_sizes": {"base": 13, "title": 16, "suptitle": 18, "legend": 10, "ticks": 11},
-        "dpi": 250,
     },
+
 }
 
 

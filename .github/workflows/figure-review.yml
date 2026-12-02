@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - 'src/mdscope/reporting/**'
-      - 'src/mdscope/contracts/plot_validation.py'
+      - 'src/mdscope/contracts/reporting.py'
       - 'src/mdscope/planning.py'
       - 'src/mdscope/registry.py'
       - 'src/mdscope/config/**'
@@ -38,136 +38,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e '.[test]' Pillow
-      - name: Resolve comparison base
-        id: base
-        env:
-          BASE_REF: ${{ inputs.base_ref }}
-        run: |
-          set -euo pipefail
-          head_sha=$(git rev-parse HEAD)
-          if [[ -n "$BASE_REF" ]]; then
-            base_sha=$(git rev-parse --verify --quiet "${BASE_REF}^{commit}" \
-              || git rev-parse --verify --quiet "origin/${BASE_REF}^{commit}") || {
-              echo "::error::base_ref '${BASE_REF}' is not a commit, branch or tag in this repository"
-              exit 1
-            }
-            described="$BASE_REF"
-          else
-            base_sha=$(git merge-base HEAD origin/main) || {
-              echo "::error::no merge base between ${GITHUB_REF_NAME} and origin/main; set base_ref"
-              exit 1
-            }
-            described="merge base with main"
-          fi
-          if [[ "$base_sha" == "$head_sha" ]]; then
-            echo "::notice::Base equals head (${head_sha}); figures will be identical. Set base_ref to compare an older revision."
-          fi
-          revisions="previous ${base_sha:0:12} (${described}) vs updated ${head_sha:0:12} (${GITHUB_REF_NAME})"
-          echo "sha=${base_sha}" >> "$GITHUB_OUTPUT"
-          echo "revisions=${revisions}" >> "$GITHUB_OUTPUT"
-          echo "Figure review compares: ${revisions}" >> "$GITHUB_STEP_SUMMARY"
-      - name: Create independent base checkout
-        env:
-          BASE_SHA: ${{ steps.base.outputs.sha }}
-        run: git worktree add --detach "$RUNNER_TEMP/mdscope-base" "$BASE_SHA"
-      - name: Render identical synthetic inputs with base and head renderers
-        env:
-          REVISIONS: ${{ steps.base.outputs.revisions }}
-        run: |
-          PYTHONPATH="$RUNNER_TEMP/mdscope-base/src" python scripts/plot_preview.py \
-            --output "$RUNNER_TEMP/mdscope-plot-review/review/previous"
-          PYTHONPATH="$GITHUB_WORKSPACE/src" python scripts/plot_preview.py \
-            --output "$RUNNER_TEMP/mdscope-plot-review/current"
-          python scripts/figure_gallery.py \
-            --base "$RUNNER_TEMP/mdscope-plot-review/review/previous" \
-            --head "$RUNNER_TEMP/mdscope-plot-review/current" \
-            --output "$RUNNER_TEMP/mdscope-plot-review/review/index.html" \
-            --revisions "$REVISIONS"
-          # Include the analysis-first baseline and non-SDC4 views in the same
-          # downloadable artifact, using production renderers and saved fixtures.
-          python scripts/plot_preview.py \
-            --output "$RUNNER_TEMP/mdscope-plot-review/primary" --preset primary
-          python scripts/plot_preview.py \
-            --output "$RUNNER_TEMP/mdscope-plot-review/generic-full" --generic
-          python scripts/plot_preview.py \
-            --output "$RUNNER_TEMP/mdscope-plot-review/generic-primary" --generic --preset primary
-          for fixture in primary generic-full generic-primary; do
-            python scripts/preview_gallery.py \
-              --preview "$RUNNER_TEMP/mdscope-plot-review/$fixture" \
-              --output "$RUNNER_TEMP/mdscope-plot-review/$fixture/index.html"
-          done
-          # Deliberately probe the new allowlist: older base revisions
-          # render extra figures, while plot-ID aware heads render only one.
-          PYTHONPATH="$RUNNER_TEMP/mdscope-base/src" python scripts/plot_preview.py \
-            --output "$RUNNER_TEMP/mdscope-plot-review/review/previous-selected" \
-            --include time_series:rmsd_A:timeseries
-          PYTHONPATH="$GITHUB_WORKSPACE/src" python scripts/plot_preview.py \
-            --output "$RUNNER_TEMP/mdscope-plot-review/review/updated-selected" \
-            --include time_series:rmsd_A:timeseries
-          python scripts/figure_gallery.py \
-            --base "$RUNNER_TEMP/mdscope-plot-review/review/previous-selected" \
-            --head "$RUNNER_TEMP/mdscope-plot-review/review/updated-selected" \
-            --output "$RUNNER_TEMP/mdscope-plot-review/review/selection/index.html" \
-            --only-name time_series@rmsd_A@timeseries.png --revisions "$REVISIONS"
-          python scripts/preview_gallery.py \
-            --preview "$RUNNER_TEMP/mdscope-plot-review/current" \
-            --output "$RUNNER_TEMP/mdscope-plot-review/index.html"
-          # Retain numeric examples only for the current-condition preview.
-          # Prior revision and selection outputs are developer comparisons:
-          # their extra Parquet/CSV copies do not belong in a user-facing ZIP.
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          root = Path(__import__("os").environ["RUNNER_TEMP"]) / "mdscope-plot-review"
-          selected_id = "time_series:rmsd_A:timeseries"
-          legacy_name = "rmsd_A__timeseries.png"
-          for relative in ("review/previous", "review/previous-selected",
-                           "review/updated-selected"):
-              folder = root / relative
-              manifest = folder / "preview_manifest.json"
-              record = json.loads(manifest.read_text())
-              def selected(name):
-                  return (record.get("plot_ids", {}).get(name) == selected_id or
-                          Path(name).name == legacy_name)
-              if relative.endswith("-selected"):
-                  record["unselected_generated_plots"] = sum(
-                      not selected(name) for name in record["plots"])
-                  record["plots"] = [
-                      name for name in record["plots"]
-                      if selected(name)
-                  ]
-                  if len(record["plots"]) != 1 or not (folder / record["plots"][0]).is_file():
-                      raise RuntimeError(f"Missing exact selected preview in {relative}")
-              retained_plots = set(record["plots"])
-              record.pop("table_previews", None)
-              record.pop("table_inventory_csv", None)
-              manifest.write_text(json.dumps(record, indent=2) + "\n")
-              for file in folder.rglob("*"):
-                  if not file.is_file() or file == manifest:
-                      continue
-                  if file.suffix == ".png" and (
-                      not relative.endswith("-selected") or file.relative_to(folder).as_posix() in retained_plots):
-                      continue
-                  file.unlink()
-              for directory in sorted(
-                      (p for p in folder.rglob("*") if p.is_dir()),
-                      key=lambda p: len(p.parts), reverse=True):
-                  if not any(directory.iterdir()):
-                      directory.rmdir()
-          (root / "README.txt").write_text(
-              f"Compared: {__import__('os').environ['REVISIONS']}\n"
-              "Start with index.html: one condition-centered preview, not a diff.\n"
-              "current/: updated code's figures and synthetic numeric inputs.\n"
-              "current/table_previews/table_inventory.csv: readable Parquet table index.\n"
-              "primary/index.html: recommended primary baseline.\n"
-              "generic-full/index.html and generic-primary/index.html: non-SDC4 fixtures.\n"
-              "review/index.html: previous vs updated *source-code* figures.\n"
-              "review/selection/index.html: one requested plot and counts of extras.\n"
-              "review/previous*, review/updated-selected: rendered revision examples,\n"
-              "  not additional simulation conditions or independent datasets.\n"
-              "All figures and data are SYNTHETIC EXAMPLES — NOT MD RESULTS.\n"
-          )
-          PY
       - name: Render saved-data replacement review fixture
         env:
           MDSCOPE_REVIEW_ARTIFACT: ${{ runner.temp }}/mdscope-plot-review/replacement-321
@@ -176,6 +46,7 @@ jobs:
       - name: Render catalog review fixtures and retain numerical exports
         env:
           MPLBACKEND: Agg
+          MDSCOPE_CAPTURE_PRODUCTION_FIXTURES: ${{ runner.temp }}/mdscope-plot-review/production-324
         run: |
           python -m pytest -q --basetemp "$RUNNER_TEMP/catalog-fixtures" \
             tests/reporting/test_density_review.py \
@@ -239,21 +110,12 @@ jobs:
             "$RUNNER_TEMP/mdscope-plot-review/replacement-322/acceptance.json"
           python scripts/audit_reporting_catalog.py synd4_full_mechanisms.yaml \
             "$RUNNER_TEMP/mdscope-plot-review/replacement-322/catalog-audit"
-          python - <<'PY'
-          import collections
-          import json
-          import os
-          from pathlib import Path
-
-          base = Path(os.environ["RUNNER_TEMP"]) / "mdscope-plot-review/replacement-322"
-          coverage = json.loads((base / "acceptance.json").read_text())
-          dispositions = json.loads((base / "catalog-audit/legacy_dispositions.json").read_text())
-          print("Replacement exact-ID coverage:", len(coverage["executed_ids"]),
-                "of", len(coverage["implemented_ids"]))
-          print("Rendered synthetic pages:", coverage["totals"]["png_pages"])
-          print("Exact legacy ID dispositions:", len(dispositions),
-                dict(sorted(collections.Counter(row["disposition"] for row in dispositions).items())))
-          PY
+      - name: Execute every captured composition through the production CLI
+        env:
+          MPLBACKEND: Agg
+        run: |
+          python scripts/production_reporting_review.py "$RUNNER_TEMP/mdscope-plot-review/production-324"
+          python -m pytest -q tests/reporting/test_production_cutover.py tests/pipeline/test_planned_figures.py
       - name: Upload HTML and figure comparisons
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

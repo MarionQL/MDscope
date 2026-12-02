@@ -7,7 +7,7 @@ import pytest
 from mdscope.config.defaults import DEFAULTS, merge
 from mdscope.core.persistence import atomic_json, atomic_parquet
 from mdscope.reporting.catalog import publish_catalog
-from mdscope.reporting.catalog_audit import legacy_dispositions
+from tests.oracles.legacy_reporting import legacy_dispositions
 
 
 @pytest.fixture

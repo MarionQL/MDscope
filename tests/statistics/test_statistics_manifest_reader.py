@@ -4,7 +4,7 @@ import json
 import pytest
 
 from mdscope.planning import inspect_saved_statistics
-from mdscope.reporting.figure_inventory import statistics_status
+from mdscope.statistics.manifest import statistics_status
 from mdscope.reporting.report import generate_report
 from mdscope.statistics.manifest import read_statistics_manifest
 

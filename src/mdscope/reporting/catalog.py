@@ -24,7 +24,7 @@ COMPOSITIONS = {
 }
 
 
-def assemble_pdf_reports(staging, figure_ids, table_results=None):
+def assemble_pdf_reports(staging, figure_ids, table_results=None, *, selected_reports=None):
     """Build selected scientific/QC PDF books from the completed vector page files.
 
     A source page retains the exact composition identity and byte digest. These
@@ -74,6 +74,8 @@ def assemble_pdf_reports(staging, figure_ids, table_results=None):
 
     reports = {}
     for name, pages in groups.items():
+        if selected_reports is not None and name not in selected_reports:
+            continue
         directory = staging / "reports"
         directory.mkdir(exist_ok=True)
         output = directory / f"{name}.pdf"
@@ -356,7 +358,8 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
                         read_saved=products.read, synthetic=synthetic)
                 register_catalog_sources(products)
             verify_catalog_sources(reads)
-            reports = assemble_pdf_reports(staging, figure_ids, table_results)
+            reports = assemble_pdf_reports(staging, figure_ids, table_results,
+                                           selected_reports=cfg.get("plots", {}).get("reports"))
             atomic_json(staging / "catalog.json", {
                 "figure_ids": figure_ids, "table_analyses": table_analyses,
                 "table_results": table_results, "request": request,

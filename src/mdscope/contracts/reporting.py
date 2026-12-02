@@ -4,6 +4,9 @@ This module stays independent of plotting imports so config and Studio can
 describe the accepted catalog without reading numerical or topology files.
 """
 
+from itertools import combinations
+
+
 COMPOSITION_BINDINGS = {'density_1d.snapshot': ('mdscope.reporting.snapshot_review', 'publish_snapshot_review', {}),
  'quality_control.autocorrelation': ('mdscope.reporting.autocorrelation_review',
                                      'publish_autocorrelation_review',
@@ -249,3 +252,34 @@ def resolve_reporting_selection(plots):
     return [identifier for identifier in COMPOSITION_BINDINGS
             if composition_descriptor(identifier)["collection"] == "overview"
             and (subjects is None or identifier.split(".", 1)[0] in subjects)]
+
+
+def saved_identity_stem(value):
+    """Preserve the persisted table source-ID normalization used before cutover."""
+    return "".join(ch if ch.isalnum() or ch in "-_." else "_"
+                   for ch in str(value)).strip("_")
+
+
+def publication_plan(cfg):
+    """Resolve the same deterministic publication request for planning and execution."""
+    plots = cfg.get("plots", {})
+    ids = resolve_reporting_selection(plots)
+    if plots.get("include") is None:
+        ids = [identifier for identifier in ids
+               if identifier.split(".", 1)[0] in {"quality_control", "integrative"}
+               or cfg.get("analyses", {}).get(identifier.split(".", 1)[0], {}).get("enabled", False)]
+    tables = plots.get("tables", [])
+    if not isinstance(tables, list) or any(not isinstance(owner, str) for owner in tables):
+        raise ValueError("plots.tables must be a list of analysis-owned statistical tables")
+    if len(set(tables)) != len(tables):
+        raise ValueError("plots.tables contains duplicate owners")
+    owners = set(cfg.get("analyses", {})) | {"evidence", "integrative", "coupling_screen"}
+    unknown = set(tables) - owners
+    if unknown:
+        raise ValueError(f"Unknown statistical table owners: {sorted(unknown)}")
+    if not plots.get("enabled", False):
+        tables = []
+    return {"figure_ids": ids, "table_analyses": tables,
+            "comparisons": [list(pair) for pair in combinations(cfg.get("systems", {}), 2)]}
+
+

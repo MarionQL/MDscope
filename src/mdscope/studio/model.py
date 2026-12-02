@@ -80,7 +80,7 @@ def set_figure_selection(document, catalog, identifiers):
     ))
     candidate = deepcopy(document)
     candidate.setdefault("plots", {})["include"] = ordered
-    candidate["plots"]["enabled"] = bool(ordered)
+    candidate["plots"]["enabled"] = bool(ordered or candidate["plots"].get("tables"))
     commit_draft(document, candidate)
     return choices
 
@@ -188,53 +188,6 @@ def _change_group(document, old_id, new_id=None, *, duplicate=False, choices=Non
                 if item["profile"] not in profile_mapping
                 or profile_mapping[item["profile"]] is not None
             ]
-        from ..contracts.plot_validation import safe_plot_stem
-        old_scalars = {
-            figure["id"]: (item["analysis"], figure["id"].rsplit(":", 1)[-1])
-            for item in before["scalars"] if item["group"] == old_id
-            for figure in item["figures"]
-        }
-        new_scalars = {
-            (item["analysis"], figure["id"].rsplit(":", 1)[-1]): figure["id"]
-            for item in after["scalars"] if item["group"] == new_id
-            for figure in item["figures"]
-        }
-        known = {
-            figure["id"] for figures in before["figures"].values()
-            for figure in figures
-        }
-        after_ids = {
-            figure["id"] for figures in after["figures"].values()
-            for figure in figures
-        }
-        mapping = {
-            identifier: (new_scalars.get(identity) if new_id is not None else None)
-            for identifier, identity in old_scalars.items()
-        }
-        for old_profile, new_profile in profile_mapping.items():
-            old_stem = safe_plot_stem(old_profile)
-            new_stem = safe_plot_stem(new_profile) if new_profile else None
-            prefix = "profiles:" + old_stem + ":"
-            for identifier in known:
-                if not identifier.startswith(prefix):
-                    continue
-                replacement = (
-                    "profiles:" + new_stem + identifier[len(prefix) - 1:]
-                    if new_stem else None
-                )
-                mapping[identifier] = (
-                    replacement if replacement in after_ids else None
-                )
-
-        def migrate(ids):
-            return [mapping.get(identifier, identifier) for identifier in ids
-                    if identifier not in mapping or mapping[identifier] is not None]
-        plots = document.get("plots", {})
-        if plots.get("include") is not None:
-            plots["include"] = migrate(plots["include"])
-        if choices is not None:
-            for owner in choices:
-                choices[owner] = migrate(choices[owner])
 
 def review(document, base, choices=None, *, inventory=None):
     """Return validated YAML + production plan, filtering inactive figure choices.
@@ -272,7 +225,7 @@ def review(document, base, choices=None, *, inventory=None):
                     for owner, figures in active["figures"].items()}
         ids = []
         for owner, selected in choices.items():
-            active = (cfg["statistics"].get("enabled") if owner == "statistics"
+            active = (True if owner in {"integrative", "quality_control"} else cfg["statistics"].get("enabled") if owner == "statistics"
                       else authoring_cfg["analyses"].get(owner, {}).get("enabled"))
             if active:
                 ids.extend(identifier for identifier in selected
@@ -286,20 +239,7 @@ def review(document, base, choices=None, *, inventory=None):
             raise ValueError("Imported figures lack authoring ownership contracts: " + ", ".join(unknown) +
                              ". Leave the imported selection unchanged or explicitly remove these IDs before exact export.")
         plots = raw.setdefault("plots", {})
-        plots.update(enabled=bool(ids), include=list(dict.fromkeys(ids)))
-        # Exact figure choices supersede imported legacy switches that would
-        # otherwise suppress their production renderers. Unrelated switches
-        # and the original editable document remain unchanged.
-        for family in {identifier.split(":", 1)[0] for identifier in ids}:
-            if family in plots:
-                plots[family] = True
-            if family in plots.get("families", {}):
-                plots["families"][family] = True
-        for variant, flag in (("distribution", "distributions"),
-                              ("autocorrelation", "autocorrelation"),
-                              ("bootstrap_table", "bootstrap_tables")):
-            if any(identifier.endswith(":" + variant) for identifier in ids):
-                plots[flag] = True
+        plots.update(enabled=bool(ids or plots.get("tables")), include=list(dict.fromkeys(ids)))
         cfg = resolve_config(raw, base=Path(base))
     plan = build_plan(cfg, Path(base) / "analysis.yaml")
     return yaml.safe_dump(raw, sort_keys=False, allow_unicode=True), plan
@@ -340,7 +280,7 @@ def _saved_source_catalog(cfg, inventory):
     statistical = authoring_catalog(configuration_with_saved_sources(cfg, inventory, statistics=True))
     for key in ("scalars", "profiles"):
         catalog[key] = statistical[key]
-    catalog["figures"]["statistics"] = statistical["figures"].get("statistics", [])
+
     return catalog
 
 

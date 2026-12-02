@@ -7,7 +7,6 @@ Run this *same script* with alternate PYTHONPATHs to compare renderer versions.
 """
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 
@@ -17,9 +16,7 @@ matplotlib.use("Agg")
 
 import numpy as np
 import pandas as pd
-from PIL import Image, ImageDraw
 
-from mdscope.reporting.plotting import plot_all
 
 STAMP = "SYNTHETIC EXAMPLE — NOT MD RESULTS"
 
@@ -355,125 +352,3 @@ def add_scalar_contrast_fixture(root, cfg):
     cfg['analyses'] = config['analyses']
 
 
-def mark_synthetic(path: Path):
-    """Add a visible caption *outside* the renderer's axes and title."""
-    from PIL import ImageFont
-
-    with Image.open(path) as original:
-        figure = original.convert("RGB")
-    caption_height = 40
-    captioned = Image.new("RGB", (figure.width, figure.height + caption_height), "white")
-    captioned.paste(figure, (0, caption_height))
-    draw = ImageDraw.Draw(captioned)
-    try:
-        font = ImageFont.truetype("DejaVuSans.ttf", 17)
-    except OSError:
-        font = ImageFont.load_default()
-    draw.text((12, 9), STAMP, fill="black", font=font)
-    draw.line((0, caption_height - 1, figure.width, caption_height - 1),
-              fill=(140, 140, 140), width=1)
-    captioned.save(path)
-
-
-def render_preview(root: Path, *, include: list[str] | None = None, presets=None, generic=False):
-    root = Path(root)
-    if root.exists() and any(root.iterdir()):
-        raise FileExistsError(f"Refusing to replace preview or results in nonempty {root}")
-    root.mkdir(parents=True, exist_ok=True)
-    cfg, system_repouts = create_fixture(root)
-    cfg["plots"]["table_reports_pdf"] = True
-    if generic:
-        cfg['analyses'].update({name: {'enabled': False} for name in ('helix_geometry', 'motif_environment', 'molecular_contacts', 'molecular_distributions')})
-        cfg['plots']['families']['sdc4'] = False
-    if presets is not None:
-        from mdscope.config import DEFAULTS, merge
-        cfg = merge(DEFAULTS, cfg)
-        for name in ('rmsd', 'radius_of_gyration', 'membrane', 'membrane_order', 'salt_bridges', 'solvation', 'shared_states'):
-            cfg['analyses'][name]['enabled'] = True
-        cfg['selections']['groups'] = {name: {'selection': 'protein', 'label': name}
-                                       for name in ('chain_A', 'chain_B')}
-        for system in cfg['systems'].values():
-            system['topology'] = 'SYNTHETIC_NO_TOPOLOGY.pdb'
-            for replica in system['replicates']:
-                replica['trajectory'] = 'SYNTHETIC_NO_TRAJECTORY.xtc'
-        if generic:
-            cfg['analyses'].update({name: {'enabled': False} for name in ('helix_geometry', 'motif_environment', 'molecular_contacts', 'molecular_distributions')})
-            cfg['plots']['families']['sdc4'] = False
-        cfg['plots']['presets'] = list(presets)
-        from mdscope.planning import resolve_figure_presets
-        cfg, omissions = resolve_figure_presets(cfg, root, root / 'synthetic.yaml')
-        (root / 'preset_omissions.json').write_text(json.dumps(omissions, indent=2))
-    if include is not None:
-        cfg["plots"]["include"] = list(include)
-    # These are the same plotting functions used by runner.finalize_project.
-    from mdscope.reporting.membrane_figures import (
-        plot_lipid_contacts,
-        plot_lipid_enrichment_matrix,
-        plot_project_diffusion,
-    )
-    from mdscope.reporting.sdc4_figures import plot_sdc4_mechanisms
-    from mdscope.reporting.solvation_figures import plot_solvation
-
-    from mdscope.reporting.figure_inventory import figure_generation
-    with figure_generation(cfg, root, system_repouts) as staging:
-        plot_all(cfg, staging, system_repouts)
-        plot_lipid_enrichment_matrix(cfg, staging)
-        plot_sdc4_mechanisms(cfg, staging, system_repouts)
-        plot_lipid_contacts(cfg, staging, system_repouts)
-        plot_project_diffusion(cfg, staging)
-        plot_solvation(cfg, staging, system_repouts)
-    figures = sorted(
-        path for path in root.rglob("*.png")
-        if ("project_summary" in path.parts or
-            ("extensions" in path.parts and any(name in path.parts for name in ("helix_geometry", "motif_environment", "molecular_contacts", "molecular_distributions"))))
-    )
-    minimum = 1 if include is not None or presets is not None else 15
-    if len(figures) < minimum:
-        raise RuntimeError(f"Expected at least {minimum} figure preview(s); got {len(figures)}")
-    for path in figures:
-        mark_synthetic(path)
-    # Export only schema and a bounded first-row sample, never full MD tables.
-    from runpy import run_path
-    export = run_path(str(Path(__file__).with_name("preview_tables.py")))[
-        "export_preview_tables"
-    ]
-    tables = export(root, sample_rows=5)
-    import mdscope
-    record = {
-        "notice": STAMP,
-        "renderer_module": str(Path(mdscope.__file__).resolve()),
-        "input_data_kind": "deterministic synthetic Parquet",
-        "requested_plot_ids": include,
-        "plots": [str(path.relative_to(root)) for path in figures],
-        "reports": [path.relative_to(root).as_posix() for path in sorted(root.rglob("statistics_tables.pdf"))],
-        "table_previews": tables,
-        "table_inventory_csv": "table_previews/table_inventory.csv",
-        "plot_ids": {},
-    }
-    try:
-        from mdscope.reporting.plot_ids import id_from_figure_path
-    except ImportError:
-        id_from_figure_path = None
-    if id_from_figure_path is not None:
-        record["plot_ids"] = {
-            str(path.relative_to(root)): identifier
-            for path in figures
-            if (identifier := id_from_figure_path(path)) is not None
-        }
-    (root / "preview_manifest.json").write_text(json.dumps(record, indent=2) + "\n")
-    return record
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--include", action="append", help="Select exact plot ID (repeatable)")
-    parser.add_argument("--preset", action="append", choices=("primary", "secondary", "tertiary"))
-    parser.add_argument("--generic", action="store_true", help="Exclude SDC4 biological presentation")
-    args = parser.parse_args()
-    record = render_preview(args.output, include=args.include, presets=args.preset, generic=args.generic)
-    print(f"Rendered {len(record['plots'])} marked synthetic previews in {args.output}")
-
-
-if __name__ == "__main__":
-    main()

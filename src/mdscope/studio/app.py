@@ -100,20 +100,6 @@ def analysis_title(name):
     return display_metric(name).replace("Radius Of", "Radius of")
 
 
-def figure_title(fig):
-    return fig.get("label", fig["id"]).replace("_A", " (Å)").replace("_ps", " (ps)").replace("_deg", " (°)")
-
-
-def figure_stat_type(identifier):
-    """Classify statistical figures by the exact production plot variant."""
-    variant = identifier.rsplit(":", 1)[-1]
-    return {
-        "bootstrap_table": "Bootstrap & replicate statistics",
-        "comparison_table": "Hypothesis tests & condition comparisons",
-        "autocorrelation": "Autocorrelation",
-        "effects": "Saved condition contrast confidence intervals",
-    }.get(variant, "Other figures")
-
 
 def yaml_editor(label, value, key, *, height=140, help=None):
     text = st.text_area(label, yaml.safe_dump(value, sort_keys=False), key=key, height=height, help=help)
@@ -823,162 +809,45 @@ def main():
             except (ValueError, TypeError, KeyError, yaml.YAMLError) as exc:
                 errors.append(str(exc)); st.error(str(exc))
     with tabs[3]:
-        st.caption("Select figures from the current analysis and statistics configuration. "
-                   "Figures are optional; this does not execute plotting.")
-        plots = doc.get("plots", {})
-        # One hierarchy for imported family switches and exact selections.
-        # Imported configurations are not converted until a checkbox is changed.
-        st.caption("Figures · select all, whole categories, or individual outputs.")
-        from mdscope.config import figure_enabled, merge
+        st.caption("Scientific compositions use saved numerical products. Topology files are optional for authoring.")
+        from mdscope.config import merge
         from mdscope.planning import authoring_catalog
+        from mdscope.reporting.production import publication_plan
         merged = merge(DEFAULTS, doc)
         catalog = authoring_catalog(merged, include_inactive=True)["figures"]
         active_catalog = authoring_catalog(merged)["figures"]
+        plots = doc.setdefault("plots", {})
+        initial = publication_plan(merged)["figure_ids"]
+        selected_ids = []
+        for subject, figures in catalog.items():
+            with st.expander(subject.replace("_", " ").title()):
+                active = subject in active_catalog
+                for fig in figures:
+                    identifier = fig["id"]
+                    checked = st.checkbox(fig["label"], value=identifier in initial,
+                                          key=f"figure:catalog:{identifier}",
+                                          help=identifier)
+                    st.caption(f'{fig["kind"]} · views: {", ".join(fig["views"])}')
+                    if not active:
+                        st.caption("Analysis disabled in this draft. Saved compatible products are required for publication.")
+                    if checked:
+                        selected_ids.append(identifier)
+        table_owners = sorted(set(merged["analyses"]) - {"alignment", "lifetimes"} | {"evidence", "integrative"})
+        tables = st.multiselect("Statistical tables", table_owners, default=plots.get("tables", []),
+                                help="Full precision saved statistics by analysis owner")
+        reports = st.multiselect("PDF reports", ["scientific", "quality_control"],
+                                 default=plots.get("reports", ["scientific", "quality_control"]))
+        enabled = st.checkbox("Enable saved-data publication", value=plots.get("enabled", False))
+        plots.update(enabled=enabled, include=selected_ids, tables=tables, reports=reports)
+        state.choices = {owner: [fig["id"] for fig in figures if fig["id"] in selected_ids]
+                         for owner, figures in catalog.items()}
+        st.caption(f"Selected {len(selected_ids)} compositions and {len(tables)} statistical tables. "
+                   "Execution validates saved identities and reports missing or ineligible products.")
+        exact_figures = False
         inventory_fresh = (
             state.get("studio:results_inventory_path") == results_dir
-            and state.get("studio:results_inventory_config") ==
-            yaml.safe_dump(doc, sort_keys=True))
-        if inventory_fresh:
-            from mdscope.studio.model import saved_source_catalog
-            saved_catalog = saved_source_catalog(doc, base, state.get("studio:results_inventory", []))["figures"]
-            for owner, figures in saved_catalog.items():
-                known = {fig["id"] for fig in active_catalog.get(owner, [])}
-                active_catalog.setdefault(owner, []).extend(fig for fig in figures if fig["id"] not in known)
-            for owner, figures in active_catalog.items():
-                known = {fig["id"] for fig in catalog.get(owner, [])}
-                catalog.setdefault(owner, []).extend(fig for fig in figures if fig["id"] not in known)
-            st.caption("Saved-only figure sources require all configured replicas to pass the same input checks used by finalization.")
-            saved_readiness_details(state.get("studio:results_inventory"))
-        figures_by_family = {}
-        for owner, figures in active_catalog.items():
-            for fig in figures:
-                family = fig["id"].split(":", 1)[0]
-                figures_by_family.setdefault(family, []).append((owner, fig))
-        if not figures_by_family:
-            st.info("No eligible figures. Enable an analysis or statistics producer first.")
-        else:
-            st.caption("Only currently eligible outputs appear below. Imported selections are preserved until edited.")
-        all_ids = list(dict.fromkeys(
-            fig["id"] for entries in figures_by_family.values() for _, fig in entries))
-        exact_import = plots.get("include") is not None
-        resolved_figure_cfg = resolve_config(doc) if not exact_import else None
-        initial = set(plots.get("include") or []) if exact_import else {
-            identifier for identifier in all_ids
-            if figure_enabled(resolved_figure_cfg, identifier)
-        }
-        initial.update(identifier for values in state.choices.values() for identifier in values
-                       if exact_import)
-        def selected(identifier):
-            return state.get(f"figure:tree:{identifier}", identifier in initial)
-        def sync_parents():
-            for family, entries in figures_by_family.items():
-                ids = {fig["id"] for _, fig in entries}
-                state[f"figure:tree:family:{family}"] = all(selected(i) for i in ids)
-            state["figure:tree:all"] = bool(all_ids) and all(selected(i) for i in all_ids)
-        def set_figures(ids, checked):
-            for identifier in ids:
-                state[f"figure:tree:{identifier}"] = checked
-            state["figure:tree:edited"] = True
-            sync_parents()
-        def changed_figure():
-            state["figure:tree:edited"] = True
-            sync_parents()
-        def select_tier(tier, replace=False):
-            if replace:
-                set_figures(all_ids, False)
-            ids = [fig["id"] for entries in figures_by_family.values() for _, fig in entries
-                   if fig.get("tier") == tier]
-            set_figures(ids, True)
-        if all_ids:
-            buttons = st.columns(3)
-            buttons[0].button("Use primary baseline", on_click=lambda: select_tier("primary", True),
-                              help="Replace the selection with eligible primary overviews.")
-            buttons[1].button("Add secondary details", on_click=lambda: select_tier("secondary"))
-            buttons[2].button("Add tertiary diagnostics", on_click=lambda: select_tier("tertiary"))
-        if all_ids:
-            st.checkbox("Select All", value=all(selected(i) for i in all_ids),
-                        key="figure:tree:all",
-                        on_change=lambda: set_figures(all_ids, state["figure:tree:all"]))
-        # Retain the established family-level selection controls for existing
-        # workflows and imported YAML; the browsing hierarchy below is scientific.
-        with st.expander("Select by output type (advanced)"):
-            for family, entries in figures_by_family.items():
-                ids = list(dict.fromkeys(fig["id"] for _, fig in entries))
-                st.checkbox(f"Select all {family.replace('_', ' ')}",
-                            value=all(selected(i) for i in ids),
-                            key=f"figure:tree:family:{family}",
-                            on_change=lambda ids=ids, family=family: set_figures(
-                                ids, state[f"figure:tree:family:{family}"]))
-        # Statistical outputs are grouped by inference type before source family.
-        # Exact plot IDs stay authoritative; this is presentation only.
-        by_category = {}
-        for family, entries in figures_by_family.items():
-            for owner, fig in entries:
-                owner = fig.get("analysis", owner)
-                category = analysis_category(owner)
-                method = fig.get("tier", "unmapped").title()
-                by_category.setdefault(category, {}).setdefault(method, {}).setdefault(owner, {}).setdefault(family, []).append(fig)
+            and state.get("studio:results_inventory_config") == yaml.safe_dump(doc, sort_keys=True))
 
-        stat_entries = {}
-        for entries in figures_by_family.values():
-            for _, fig in entries:
-                if fig.get('requires_statistics'):
-                    method = figure_stat_type(fig['id'])
-                    stat_entries.setdefault(method, {}).setdefault(fig.get('analysis', 'unmapped'), {}).setdefault(fig['family'], []).append(fig)
-        if stat_entries:
-            st.markdown("**Select by statistical output type**")
-            st.caption("Toggle an entire class of figures. Bootstrap summaries and hypothesis-test comparisons are independent; autocorrelation is a diagnostic, not a hypothesis test.")
-            for method, owners in stat_entries.items():
-                ids = list(dict.fromkeys(
-                    fig["id"] for families in owners.values()
-                    for figs in families.values() for fig in figs))
-                key = f"figure:tree:method:{method}"
-                # A previously checked type checkbox must update when individual
-                # children are modified, without overwriting child choices.
-                state[key] = bool(ids) and all(selected(i) for i in ids)
-                st.checkbox(f"{method} · {len(ids)} figures",
-                            key=key,
-                            on_change=lambda ids=ids, key=key: set_figures(ids, state[key]))
-
-        for category, methods in by_category.items():
-            count = sum(len(figs) for owners in methods.values()
-                        for families in owners.values() for figs in families.values())
-            with st.expander(f"{category} · {count} figures"):
-                for method, owners in methods.items():
-                    method_context = st.expander(f"{method} · " + str(sum(
-                        len(figs) for families in owners.values() for figs in families.values())))
-                    with method_context:
-                        for owner, families in owners.items():
-                            with st.expander(analysis_title(owner)):
-                                for family, figs in families.items():
-                                    ids = list(dict.fromkeys(fig["id"] for fig in figs))
-                                    with st.expander(f"{family.replace('_', ' ').title()} · {len(ids)} outputs"):
-                                        st.checkbox(f"Select all {analysis_title(owner)} / {method} / {family.replace('_', ' ')}",
-                                                    value=all(selected(i) for i in ids),
-                                                    key=f"figure:tree:family:{family}:owner:{owner}:method:{method}",
-                                                    on_change=lambda ids=ids, owner=owner, family=family, method=method: set_figures(
-                                                        ids, state[f"figure:tree:family:{family}:owner:{owner}:method:{method}"]))
-                                        for fig in figs:
-                                            identifier = fig["id"]
-                                            st.checkbox(figure_title(fig), value=identifier in initial,
-                                                        key=f"figure:tree:{identifier}", help=identifier,
-                                                        on_change=changed_figure)
-                                            st.caption(fig["destination"])
-        exact_figures = exact_import or bool(state.get("figure:tree:edited"))
-        if exact_import and not state.get("figure:tree:edited") and not state.choices:
-            state.choices = {
-                owner: [fig["id"] for fig in figures if fig["id"] in initial]
-                for owner, figures in catalog.items()
-            }
-        if state.get("figure:tree:edited"):
-            from mdscope.studio.model import set_figure_selection
-            chosen = {identifier for identifier in all_ids if selected(identifier)}
-            state.choices = set_figure_selection(doc, catalog, chosen)
-            if not exact_import:
-                st.warning("Editing individual figures converts category switches to exact IDs. "
-                           "Figures whose identities depend on unavailable topology/data "
-                           "may not be listed; review the exported figure list.")
-    
     with tabs[4]:
         try:
             missing_groups = [group_id for group_id, spec in doc.get("selections", {}).get("groups", {}).items()

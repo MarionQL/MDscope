@@ -80,7 +80,7 @@ def test_statistical_plot_manifest_failure_preserves_existing_figures(
     raw = yaml.safe_load(config.read_text())
     raw["plots"] = {
         "enabled": True,
-        "include": ["time_series:rmsd_A:bootstrap_table"],
+        "include": ["rmsd.distribution_effects"],
     }
     config.write_text(yaml.safe_dump(raw))
     root.mkdir()
@@ -91,7 +91,7 @@ def test_statistical_plot_manifest_failure_preserves_existing_figures(
     if manifest_content is not None:
         manifest.parent.mkdir(parents=True)
         manifest.write_text(manifest_content)
-    with pytest.raises(RuntimeError, match="completed statistics") as failure:
+    with pytest.raises(ValueError, match="completed saved statistics") as failure:
         finalize_project(
             config, cfg=load_config(config, check_paths=False),
             root=root, phase="plotting"

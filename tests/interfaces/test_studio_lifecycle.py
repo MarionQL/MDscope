@@ -38,7 +38,7 @@ def test_disabled_analysis_prunes_export_but_preserves_editable_choices(tmp_path
     doc["statistics"].update(enabled=True)
     doc["statistics"]["metric_selection"]["time_series"] = [{"metric": "membrane_thickness_A"}]
     doc["statistics"]["metric_selection"]["profiles"] = [{"profile": "rmsf"}]
-    doc["plots"] = {"enabled": True, "include": ["time_series:membrane_thickness_A:timeseries", "profiles:rmsf:profile"]}
+    doc["plots"] = {"enabled": True, "include": ["membrane.temporal", "rmsf.residue_profile"]}
     original = deepcopy(doc)
     exported = yaml.safe_load(review(doc, tmp_path, {})[0])
     assert exported["statistics"]["metric_selection"]["time_series"] == []
@@ -72,14 +72,14 @@ def test_run_deletion_migrates_selectors_and_preserves_referenced_runs():
         "isolated": {}, "environment": {"reference_run": "isolated"}}}
     selectors = doc["statistics"]["metric_selection"]
     selectors["profiles"] = [{"profile": "sasa_mean__environment"}, {"profile": "sasa_buried_nm2__environment"}]
-    doc["plots"] = {"enabled": True, "include": ["profiles:sasa_mean__environment:profile"]}
+    doc["plots"] = {"enabled": True, "include": ["sasa.residue_accessibility"]}
     before = deepcopy(doc)
     with pytest.raises(ValueError, match="referenced"):
         delete_named_run(doc, "sasa", "isolated")
     assert doc == before
     delete_named_run(doc, "sasa", "environment")
     assert doc["statistics"]["metric_selection"]["profiles"] == []
-    assert doc["plots"]["include"] == []
+    assert doc["plots"]["include"] == ["sasa.residue_accessibility"]
     with pytest.raises(ValueError, match="Last run"):
         delete_named_run(doc, "sasa", "isolated")
 
@@ -100,15 +100,15 @@ def test_group_lifecycle_migrates_density_distance_and_figure_choices():
     doc["analyses"]["residue_membrane_distance"] = {"enabled": True, "groups": True}
     profiles = ["density_1d__default__target__patch", "residue_membrane_distance__default__group_patch__mean_min_distance_A"]
     doc["statistics"]["metric_selection"]["profiles"] = [{"profile": item} for item in profiles]
-    ids = [f"profiles:{item}:profile" for item in profiles]
+    ids = ["density_1d.profiles", "residue_membrane_distance.sequence_profile"]
     doc["plots"] = {"enabled": True, "include": ids}
     choices = {"statistics": list(ids)}
     change_group(doc, "patch", "new", choices=choices)
     expected = [item.replace("patch", "new") for item in profiles]
     assert [item["profile"] for item in doc["statistics"]["metric_selection"]["profiles"]] == expected
-    assert doc["plots"]["include"] == choices["statistics"] == [f"profiles:{item}:profile" for item in expected]
+    assert doc["plots"]["include"] == choices["statistics"] == ids
     change_group(doc, "new", choices=choices)
-    assert doc["plots"]["include"] == choices["statistics"] == []
+    assert doc["plots"]["include"] == choices["statistics"] == ids
     assert doc["statistics"]["metric_selection"]["profiles"] == []
 
 
@@ -140,12 +140,12 @@ def test_delete_disabled_run_removes_optional_contract_choices():
         "old": {"enabled": False}, "keep": {"enabled": False}}}
     profile = "residue_membrane_distance__old__fraction_frames_within_cutoff"
     doc["statistics"]["metric_selection"]["profiles"] = [{"profile": profile}]
-    doc["plots"] = {"enabled": True, "include": [f"profiles:{profile}:profile"]}
-    choices = {"statistics": [f"profiles:{profile}:profile"], "residue_membrane_distance": ["profiles:residue_membrane_distance__old:condition1:distance_heatmap"]}
+    doc["plots"] = {"enabled": True, "include": ["residue_membrane_distance.sequence_profile"]}
+    choices = {"statistics": ["residue_membrane_distance.sequence_profile"], "residue_membrane_distance": ["residue_membrane_distance.temporal_matrix"]}
     delete_named_run(doc, "residue_membrane_distance", "old", choices=choices)
-    assert all(value == [] for value in choices.values())
+    assert choices["residue_membrane_distance"] == ["residue_membrane_distance.temporal_matrix"]
     assert doc["statistics"]["metric_selection"]["profiles"] == []
-    assert doc["plots"]["include"] == []
+    assert doc["plots"]["include"] == ["residue_membrane_distance.sequence_profile"]
     assert list(doc["analyses"]["residue_membrane_distance"]["runs"]) == ["keep"]
 
 
@@ -165,8 +165,8 @@ def test_return_to_default_run_prunes_choices_and_protects_external_references(t
     doc["analyses"]["sasa"] = {"enabled": True, "runs": {"custom": {}}}
     profile = "sasa_mean__custom"
     doc["statistics"]["metric_selection"]["profiles"] = [{"profile": profile}]
-    choices = {"statistics": [f"profiles:{profile}:profile"]}
-    doc["plots"] = {"enabled": True, "include": choices["statistics"][:]}
+    choices = {"sasa": ["sasa.residue_accessibility"]}
+    doc["plots"] = {"enabled": True, "include": choices["sasa"][:]}
     doc["analyses"]["motif_environment"] = {"enabled": False, "sasa_run": "custom"}
     before = deepcopy(doc)
     with pytest.raises(ValueError, match="referenced"):
@@ -175,8 +175,8 @@ def test_return_to_default_run_prunes_choices_and_protects_external_references(t
     doc["analyses"]["motif_environment"] = False
     clear_named_runs(doc, "sasa", choices=choices)
     assert "runs" not in doc["analyses"]["sasa"]
-    assert choices["statistics"] == []
-    assert doc["plots"]["include"] == []
+    assert choices["sasa"] == ["sasa.residue_accessibility"]
+    assert doc["plots"]["include"] == choices["sasa"]
     assert yaml.safe_load(review(doc, tmp_path, choices)[0])["statistics"]["metric_selection"]["profiles"] == []
 
 

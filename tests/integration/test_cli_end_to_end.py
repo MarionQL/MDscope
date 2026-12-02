@@ -51,14 +51,15 @@ def test_replicate_finalize_and_report_cli(tmp_path, project):
     content = findings.read_bytes()
     assert b"MDscope findings" in content
     assert not list(root.rglob("*.png"))
-    invoke(tmp_path, "report", statistics_dir)
+    invoke(tmp_path, "report", cfg)
     assert findings.read_bytes() == content
     resolved = (root / "resolved_config.yaml").read_bytes()
     options = yaml.safe_load(cfg.read_text())
-    options["plots"] = {"enabled": True, "families": {"profiles": False, "interactions": False}}
+    options["plots"] = {"enabled": True, "include": ["rmsd.temporal"]}
     cfg.write_text(yaml.safe_dump(options))
-    invoke(tmp_path, "plotting", cfg)
-    assert list((root / "project_summary" / "figures").rglob("*@timeseries.png"))
+    failure = invoke(tmp_path, "plotting", cfg, ok=False)
+    assert "two configured conditions" in failure.stderr
+    assert not (root / "project_summary/figures").exists()
     assert (root / "resolved_config.yaml").read_bytes() == resolved
     assert findings.read_bytes() == content
 

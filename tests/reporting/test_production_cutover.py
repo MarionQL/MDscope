@@ -18,5 +18,5 @@ def test_planning_and_execution_use_exact_selection_order():
                      "tables": ["rmsd"]}}
     plan = publication_plan(cfg)
     assert plan["figure_ids"] == cfg["plots"]["include"]
-    assert plan["comparisons"] == [("film", "solution"), ("film", "third"), ("solution", "third")]
+    assert plan["comparisons"] == [["film", "solution"], ["film", "third"], ["solution", "third"]]
     assert plan["table_analyses"] == ["rmsd"]

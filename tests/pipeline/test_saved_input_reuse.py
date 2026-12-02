@@ -26,7 +26,7 @@ def test_reporting_changes_and_saved_only_products_remain_reusable(tmp_path):
     doc, cfg, root, _, _ = saved_project(tmp_path)
     doc["analyses"]["sasa"]["enabled"] = False
     doc["statistics"]["bootstrap_draws"] = 300
-    doc["plots"]["dpi"] = 300
+    doc["plots"]["reports"] = []
     row = _row(doc, tmp_path, root)
     assert row["status"] == "verified_existing"
     assert row["scheduled"] is False
@@ -78,11 +78,11 @@ def test_saved_catalog_and_exact_export_keep_source_disabled(tmp_path):
     doc["statistics"]["metric_selection"] = {"profiles": [{"profile": "sasa_mean"}]}
     rows = inspect_results_directory(doc, tmp_path, root)
     catalog = saved_source_catalog(doc, tmp_path, rows)
-    ids = {f["id"] for f in catalog["figures"]["statistics"]}
-    assert "profiles:sasa_mean:profile" in ids
-    text, _ = review(doc, tmp_path, {"statistics": ["profiles:sasa_mean:profile"]}, inventory=rows)
+    ids = {f["id"] for f in catalog["figures"]["sasa"]}
+    assert "sasa.residue_accessibility" in ids
+    text, _ = review(doc, tmp_path, {"sasa": ["sasa.residue_accessibility"]}, inventory=rows)
     exported = yaml.safe_load(text)
-    assert exported["plots"]["include"] == ["profiles:sasa_mean:profile"]
+    assert exported["plots"]["include"] == ["sasa.residue_accessibility"]
     assert exported["analyses"]["sasa"]["enabled"] is False
 
 
