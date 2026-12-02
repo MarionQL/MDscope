@@ -13,20 +13,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from ..config import plot_enabled
-from ..contracts.plot_validation import safe_plot_stem
+from ..contracts.reporting import saved_identity_stem as safe_plot_stem
 from ..contracts.statistics import STATISTICS_CANDIDATES
 from ..contracts.evidence import interval_result
 from ..registry import statistical_variable_owner
-from .figure_inventory import current_statistics, statistics_status
-from .table_reports import (
-    REPORT_NAME,
-    add_report_data,
-    add_table_page,
-    file_digest,
-    table_page_enabled,
-    table_selection,
-)
+from ..statistics.manifest import current_statistics, statistics_status
+from .table_reports import file_digest
+
 
 
 def _source_id(family, row, variant):
@@ -85,20 +78,11 @@ def _profile_identity_columns(data):
 def collect_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=None):
     """Return selected full-precision rows, with exact-key condition joins."""
     root = Path(root)
-    # The replacement catalog selects whole analysis-owned report products,
-    # independently of old per-metric PNG selectors. Legacy callers preserve
-    # their original exact source-ID filtering.
-    catalog_mode = analysis_filter is not None
-    analysis_filter = set(analysis_filter or ())
+    if analysis_filter is None:
+        raise ValueError("Statistical tables require exact selected analysis owners")
+    analysis_filter = set(analysis_filter)
     frames = []
     for family in ('time_series', 'profiles', 'interactions'):
-        if not catalog_mode and not plot_enabled(cfg, family):
-            continue
-        selected = None if catalog_mode else cfg.get('plots', {}).get('include')
-        if selected is not None and not any(identifier.startswith(f'{family}:') and
-                identifier.endswith((':bootstrap_table', ':comparison_table')) and
-                table_page_enabled(cfg, identifier) for identifier in selected):
-            continue
         directory = root / 'project_summary/statistics' / family
         # Full lag curves/episodes are separate products, not bootstrap summary
         # rows. Their integrated diagnostics already live in replica statistics.
@@ -109,16 +93,9 @@ def collect_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=N
             if paths and statistics_status(cfg, root, family) not in {'disabled', 'unavailable'}:
                 raise ValueError(f'Cannot publish tables from {statistics_status(cfg, root, family)} statistics: {directory}')
             continue
-        wants_comparisons = catalog_mode or selected is None or any(identifier.startswith(f'{family}:') and
-                            identifier.endswith(':comparison_table') for identifier in selected)
-        wants_bootstrap = catalog_mode or (cfg.get('plots', {}).get('bootstrap_tables', True) and (selected is None or any(
-                            identifier.startswith(f'{family}:') and identifier.endswith(':bootstrap_table') for identifier in selected)))
         tables = {path.name: (read_saved(path.relative_to(directory.parent).as_posix())
                               if read_saved is not None else pd.read_parquet(path))
-                  for path in paths
-                  if (wants_comparisons if 'comparisons' in path.name else
-                      wants_bootstrap or (wants_comparisons and path.name in
-                          {'system_profiles.parquet', 'system_statistics.parquet', 'system_interaction_metrics.parquet'}))}
+                  for path in paths}
         condition_name = {'profiles': 'system_profiles.parquet',
                           'time_series': 'system_statistics.parquet',
                           'interactions': 'system_interaction_metrics.parquet'}[family]
@@ -134,11 +111,6 @@ def collect_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=N
             variant = 'comparison_table' if comparison else 'bootstrap_table'
             data = data.copy()
             data['source_id'] = [_source_id(family, row, variant) for row in data.to_dict('records')]
-            if not catalog_mode:
-                data = data.loc[data.source_id.map(
-                    lambda identifier: table_page_enabled(cfg, identifier))].copy()
-            if family == 'interactions':
-                data = data.loc[~data.interaction_type.isin(cfg.get('plots', {}).get('interaction_exclude_kinds', []))]
             if data.empty:
                 continue
             if comparison:
@@ -153,10 +125,9 @@ def collect_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=N
             data['analysis'] = [item[0] for item in owners]
             data['units'] = [item[1] for item in owners]
             data['family'] = family
-            if catalog_mode:
-                data = data.loc[data.analysis.isin(analysis_filter)].copy()
-                if data.empty:
-                    continue
+            data = data.loc[data.analysis.isin(analysis_filter)].copy()
+            if data.empty:
+                continue
             data['section'] = ('comparison' if comparison else 'diagnostics' if 'autocorrelation' in filename or
                                'profile_statistics' in filename else 'replica' if filename.startswith('replicate') else 'condition')
             data['source_table'] = (directory / filename).relative_to(root).as_posix()
@@ -175,8 +146,7 @@ def collect_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=N
                 q = 'mean_q_value_below_alpha' if family == 'time_series' else 'q_value_below_alpha'
                 data['q_below_alpha'] = data.get(q, False)
             frames.append(data)
-    if catalog_mode:
-        frames.extend(_additional_family_tables(cfg, root, analysis_filter, read_saved))
+    frames.extend(_additional_family_tables(cfg, root, analysis_filter, read_saved))
     return pd.concat(frames, ignore_index=True, sort=False) if frames else pd.DataFrame()
 
 
@@ -305,7 +275,7 @@ def _interval(low, high):
 
 
 def _pages(frame, title, path, identifiers, *, alpha=.05, columns_per_page=7,
-           save_page=None):
+           save_page):
     """Fixed paper, wrapped cells, repeated identities and column continuation."""
     frame = frame.copy()
     frame.insert(0, 'row', np.arange(1, len(frame) + 1))
@@ -332,13 +302,9 @@ def _pages(frame, title, path, identifiers, *, alpha=.05, columns_per_page=7,
                 end += 1
             heights = [max(cell.count('\n') + 1 for cell in row) for row in wrapped[start:end]]
             total = sum(heights) + header_height
-            # Only the replacement vector report adapts its physical height.
-            # A few rows should not consume an entire blank A3 page. Legacy
-            # reports retain their historically verified fixed A3 contract.
-            page_height = (11.69 if save_page is None
-                           else max(4.6, min(11.69, 2.25 + .17 * total)))
-            table_height = (total / 54 if save_page is None
-                            else min(.97, total * .17 / (.77 * page_height)))
+            # Adapt physical height so short tables do not consume blank A3 pages.
+            page_height = max(4.6, min(11.69, 2.25 + .17 * total))
+            table_height = min(.97, total * .17 / (.77 * page_height))
             fig, ax = plt.subplots(figsize=(16.54, page_height))
             try:
                 fig.subplots_adjust(left=.035, right=.965, top=.88, bottom=.11)
@@ -370,10 +336,7 @@ def _pages(frame, title, path, identifiers, *, alpha=.05, columns_per_page=7,
                         elif chosen[c].endswith('q_value') and bool(value.get(f'{chosen[c]}_below_alpha', False)):
                             text.set_weight('bold')
                 fig.text(.035, .035, f'Red: finite ordered contrast CI strictly excludes zero. Bold q: q ≤ {alpha:g}. These are separate criteria. N/A: unavailable.\nDelta = condition 2 - condition 1. Intervals use the saved ci_level; no inference is recomputed. Full precision and source identities: companion CSV.', fontsize=9, color='#465565')
-                if save_page is None:
-                    add_table_page(fig, path, identifier=identifiers[0], source_ids=identifiers)
-                else:
-                    save_page(fig, identifiers)
+                save_page(fig, identifiers)
             finally:
                 plt.close(fig)
             start = end
@@ -404,7 +367,7 @@ def _lipid_matrix(data):
     return matrix
 
 
-def _render_analysis_pages(cfg, rows, analysis, path, *, save_page=None):
+def _render_analysis_pages(cfg, rows, analysis, path, *, save_page):
     """One canonical paginated table layout shared by old and new publishers."""
     alpha = cfg.get('statistics', {}).get('hypothesis_tests', {}).get('alpha', .05)
     matrix = _lipid_matrix(rows) if 'profile' in rows else pd.DataFrame()
@@ -447,31 +410,27 @@ def _render_analysis_pages(cfg, rows, analysis, path, *, save_page=None):
                 'position', 'position_label', 'system', 'system_1', 'system_2', 'replicate'}]
             _pages(table.drop(columns=diagnostics), title, path, ids, alpha=alpha,
                    save_page=save_page)
-            if cfg.get('plots', {}).get('bootstrap_tables', True) or save_page is not None:
-                _pages(table[[*identity, *diagnostics]], title + ' | diagnostics',
-                       path, ids, alpha=alpha, save_page=save_page)
+            _pages(table[[*identity, *diagnostics]], title + ' | diagnostics',
+                   path, ids, alpha=alpha, save_page=save_page)
         else:
             _pages(table, title, path, ids, alpha=alpha, save_page=save_page)
 
 
 def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=None,
-                               destination=None, synthetic=False):
+                               destination, synthetic=False):
     """Render analysis-owned full-precision tables without duplicate estimators.
 
-    Existing PDF/CSV publication is unchanged when destination is omitted.
-    An isolated catalog destination instead writes directly into its staged
-    transaction, selecting by registered analysis owner, never per-metric PNG.
+    The catalog provides a staged destination and exact analysis owners.
+    Tables retain source identities and missingness in native vector pages.
     """
     from matplotlib.backends.backend_pdf import PdfPages
     from ..core.persistence import atomic_json
     from .table_reports import pdf_digest
 
-    if destination is not None and analysis_filter is None:
+    if analysis_filter is None:
         raise ValueError('Catalog table publication needs exact selected analysis owners')
     data = collect_statistical_reports(cfg, root, analysis_filter=analysis_filter,
                                        read_saved=read_saved)
-    if data.empty and destination is None:
-        return
     root = Path(root)
     alpha = cfg.get('statistics', {}).get('hypothesis_tests', {}).get('alpha', .05)
     results = {}
@@ -483,30 +442,25 @@ def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=No
         rows = rows.sort_values(order, kind='stable', na_position='last').dropna(
             axis=1, how='all').reset_index(drop=True)
         identifiers = sorted(rows.source_id.unique())
-        old_path = root / 'project_summary/figures' / safe_plot_stem(analysis) / 'secondary' / 'consolidated.png'
-        folder = None
-        if destination is None:
-            _render_analysis_pages(cfg, rows, analysis, old_path)
-        else:
-            if not analysis.replace('_', '').isalnum() or analysis.startswith('.'):
-                raise ValueError(f'Unsafe saved analysis owner: {analysis}')
-            folder = Path(destination) / analysis
-            folder.mkdir(parents=True, exist_ok=True)
-            pdf = folder / 'statistics.pdf'
-            page_count = 0
-            with PdfPages(pdf, metadata={
-                    'Title': f'MDscope {analysis} saved statistics',
-                    'Creator': 'MDscope', 'CreationDate': None, 'ModDate': None}) as writer:
-                def write_page(fig, source_ids):
-                    nonlocal page_count
-                    if synthetic:
-                        fig.text(.99, .955, "SYNTHETIC FIXTURE · NOT MD RESULTS",
-                                 fontsize=8, ha="right", va="top", color="0.45")
-                    writer.savefig(fig, bbox_inches=None)
-                    page_count += 1
-                _render_analysis_pages(cfg, rows, analysis, pdf, save_page=write_page)
-            if not page_count:
-                raise ValueError(f'No rendered statistical table pages for {analysis}')
+        if not analysis.replace('_', '').isalnum() or analysis.startswith('.'):
+            raise ValueError(f'Unsafe saved analysis owner: {analysis}')
+        folder = Path(destination) / analysis
+        folder.mkdir(parents=True, exist_ok=True)
+        pdf = folder / 'statistics.pdf'
+        page_count = 0
+        with PdfPages(pdf, metadata={
+                'Title': f'MDscope {analysis} saved statistics',
+                'Creator': 'MDscope', 'CreationDate': None, 'ModDate': None}) as writer:
+            def write_page(fig, source_ids):
+                nonlocal page_count
+                if synthetic:
+                    fig.text(.99, .955, "SYNTHETIC FIXTURE · NOT MD RESULTS",
+                             fontsize=8, ha="right", va="top", color="0.45")
+                writer.savefig(fig, bbox_inches=None)
+                page_count += 1
+            _render_analysis_pages(cfg, rows, analysis, pdf, save_page=write_page)
+        if not page_count:
+            raise ValueError(f'No rendered statistical table pages for {analysis}')
         sources = set(rows.source_table.unique())
         if 'condition_source_table' in rows:
             sources.update(rows.condition_source_table.dropna().unique())
@@ -516,38 +470,31 @@ def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=No
             sources.append(manifest.relative_to(root).as_posix())
         metadata = {
             'analysis': analysis, 'source_ids': identifiers,
-            'selection': table_selection(cfg) if destination is None
-                         else {'analyses': sorted(analysis_filter)},
+            'selection': {'analyses': sorted(analysis_filter)},
             'sources': [{'path': source, 'sha256': file_digest(root / source)}
                         for source in sources],
             'alpha': alpha, 'row_count': len(rows),
-            'selection_policy': 'selected analysis owners, with exact saved row/source IDs'
-                                if destination is not None else
-                                'exact source IDs; legacy IDs select rows, never duplicate reports',
+            'selection_policy': 'selected analysis owners, with exact saved row/source IDs',
         }
-        if destination is None:
-            add_report_data(old_path.with_name(REPORT_NAME), rows, metadata)
-        else:
-            rows.to_csv(folder / 'statistics.csv', index=False, na_rep='N/A')
-            metadata.update(status='complete', page_count=page_count,
-                            synthetic=synthetic,
-                            pdf='statistics.pdf', csv='statistics.csv',
-                            pdf_sha256=pdf_digest(pdf),
-                            csv_sha256=file_digest(folder / 'statistics.csv'))
-            atomic_json(folder / 'manifest.json', metadata)
-            results[analysis] = metadata
-    if destination is not None:
-        if "evidence" in analysis_filter:
-            evidence = _render_saved_evidence(cfg, root, destination, read_saved,
-                                              synthetic)
-            if evidence is not None:
-                results["evidence"] = evidence
-        for analysis in sorted(analysis_filter):
-            results.setdefault(analysis, {
-                'analysis': analysis, 'status': 'unavailable_no_selected_saved_rows',
-                'row_count': 0, 'page_count': 0,
-            })
-        return results
+        rows.to_csv(folder / 'statistics.csv', index=False, na_rep='N/A')
+        metadata.update(status='complete', page_count=page_count,
+                        synthetic=synthetic,
+                        pdf='statistics.pdf', csv='statistics.csv',
+                        pdf_sha256=pdf_digest(pdf),
+                        csv_sha256=file_digest(folder / 'statistics.csv'))
+        atomic_json(folder / 'manifest.json', metadata)
+        results[analysis] = metadata
+    if "evidence" in analysis_filter:
+        evidence = _render_saved_evidence(cfg, root, destination, read_saved,
+                                          synthetic)
+        if evidence is not None:
+            results["evidence"] = evidence
+    for analysis in sorted(analysis_filter):
+        results.setdefault(analysis, {
+            'analysis': analysis, 'status': 'unavailable_no_selected_saved_rows',
+            'row_count': 0, 'page_count': 0,
+        })
+    return results
 
 
 def _render_saved_evidence(cfg, root, destination, read_saved, synthetic):

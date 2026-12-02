@@ -88,7 +88,8 @@ selections:
     - POPS
     - PSM
     - DOPC
-    lipid_contact_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)
+    lipid_contact_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID
+      GM1a BGAL CER160)
     water_oxygen_selection: resname TIP3 and name OH2
     ion_selections:
       K: resname POT
@@ -102,9 +103,11 @@ selections:
     require_gxxxg: true
     lipid_moiety_selections:
       glycan: chainID GM1a BGAL and not resname CER160 and not name H*
-      ceramide_head: chainID GM1a BGAL CER160 and resname CER160 and name C1S C2S C3S NF O3 O1 C1F OF
-      ceramide_tail: chainID GM1a BGAL CER160 and resname CER160 and name C4S C5S C6S C7S C8S C9S C10S C11S C12S
-        C13S C14S C15S C16S C17S C18S C2F C3F C4F C5F C6F C7F C8F C9F C10F C11F C12F C13F C14F C15F C16F
+      ceramide_head: chainID GM1a BGAL CER160 and resname CER160 and name C1S C2S
+        C3S NF O3 O1 C1F OF
+      ceramide_tail: chainID GM1a BGAL CER160 and resname CER160 and name C4S C5S
+        C6S C7S C8S C9S C10S C11S C12S C13S C14S C15S C16S C17S C18S C2F C3F C4F C5F
+        C6F C7F C8F C9F C10F C11F C12F C13F C14F C15F C16F
     contact_cutoff_A: 5.0
     hydration_cutoff_A: 3.5
     ion_cutoff_A: 4.0
@@ -136,7 +139,9 @@ selections:
     cohort_moieties:
     - ceramide_head
     - ceramide_tail
-    proline_positions: [3, 6]
+    proline_positions:
+    - 3
+    - 6
     motif_roles:
       proline_geometry: proline_hydrophobic
       acidic_sasa: acidic_patch
@@ -202,7 +207,8 @@ analyses:
     bin_width_A: 1.0
     runs:
       membrane_relative_v2:
-        membrane_center_selection: resname POPC DPPC POPE POPI POPS PSM DOPC and name P
+        membrane_center_selection: resname POPC DPPC POPE POPI POPS PSM DOPC and name
+          P
         half_width_A: 100.0
     selections:
       water_oxygen:
@@ -216,8 +222,9 @@ analyses:
         groups: true
       acyl_tails:
         label: Hydrophobic lipid carbons
-        selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not name C2 C3 C21 C31) or (resname
-          PSM CER160 and name C*S C*F and not name C1F C1S C2S C3S) or (resname CHL1 and name C* and not name C3)
+        selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not
+          name C2 C3 C21 C31) or (resname PSM CER160 and name C*S C*F and not name
+          C1F C1S C2S C3S) or (resname CHL1 and name C* and not name C3)
         mode: number
       lipid_headgroups:
         label: Lipid headgroups
@@ -242,18 +249,21 @@ analyses:
       isolated:
         target_selection: protein
         occluder_selection: protein
-        atom_sasa_selection: protein and ((name C* and not name C CA) or (resname ASP GLU and name OD1 OD2 OE1 OE2))
+        atom_sasa_selection: protein and ((name C* and not name C CA) or (resname
+          ASP GLU and name OD1 OD2 OE1 OE2))
         atom_sasa_sequences: &id001
         - VVHPLVPL
         - DDEDVVGPGQESDDFELSGSGDLDDLED
         atom_sasa_expected_matches: 4
       environment:
         target_selection: protein
-        occluder_selection: protein or resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 or chainID GM1a BGAL CER160
-          or (resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB)
+        occluder_selection: protein or resname POPC DPPC POPE POPI POPS PSM DOPC CHL1
+          or chainID GM1a BGAL CER160 or (resname AGLCNA AIDOA BGLCA BGAL BXYL and
+          chainID PROA PROB)
         periodic: false
         reference_run: isolated
-        atom_sasa_selection: protein and ((name C* and not name C CA) or (resname ASP GLU and name OD1 OD2 OE1 OE2))
+        atom_sasa_selection: protein and ((name C* and not name C CA) or (resname
+          ASP GLU and name OD1 OD2 OE1 OE2))
         atom_sasa_sequences: *id001
         atom_sasa_expected_matches: 4
   helix_geometry:
@@ -293,8 +303,12 @@ cache:
   keep: true
 plots:
   enabled: true
-  profiles: true
-  time_series: true
-  bootstrap_tables: true
-  table_reports_pdf: true
-  dpi: 200
+  include:
+  - molecular_distributions.spatial_atlas
+  - molecular_contacts.region_summary
+  - motif_environment.height_occlusion_joint
+  - motif_environment.ramachandran
+  - quality_control.autocorrelation
+  - dssp.temporal
+  tables:
+  - dssp

@@ -166,26 +166,6 @@ def test_survival_risk_counts_include_ties_censoring_and_exclude_unknown_origins
     np.testing.assert_allclose(result.survival_probability,[.8,.8/3,.8/3])
 
 
-def test_survival_plot_uses_the_persisted_duration_axis(tmp_path, monkeypatch):
-    import matplotlib.axes
-
-    from mdscope.reporting.solvation_figures import solvation_survival_figure
-    rep=tmp_path/'condition/rep1';directory=rep/'extensions/solvation'
-    directory.mkdir(parents=True)
-    pd.DataFrame({'solvent':'ions/K','target_id':'acid',
-        'duration_ps':[1.,2.,3.],'survival_probability':[1.,.5,0.]}).to_parquet(directory/'survival.parquet')
-    observed=[];original=matplotlib.axes.Axes.step
-    def capture(ax,x,y,**kwargs):
-        observed.append(list(x));return original(ax,x,y,**kwargs)
-    monkeypatch.setattr(matplotlib.axes.Axes,'step',capture)
-    assert solvation_survival_figure({'condition':[rep]}) is not None
-    assert observed==[[1.,2.,3.]]
-    # Readable older exports used time_ps for this duration axis.
-    pd.DataFrame({'solvent':'ions/K','target_id':'acid',
-        'time_ps':[1.,2.,3.],'survival_probability':[1.,.5,0.]}).to_parquet(directory/'survival.parquet')
-    observed.clear()
-    assert solvation_survival_figure({'condition':[rep]}) is not None
-    assert observed==[[1.,2.,3.]]
 
 
 def test_solvation_shared_contracts_keep_original_exports_and_identity():

@@ -8,7 +8,7 @@ import pytest
 from pypdf import PdfReader
 
 from mdscope.reporting.catalog import publish_catalog
-from tests.reporting.test_analysis_table_reports import small_fixture
+from tests.oracles.table_fixtures import small_fixture
 
 
 def test_table_only_selection_preserves_exact_rows_and_pdf(tmp_path):
@@ -205,7 +205,9 @@ def test_catalog_publication_single_writer_and_lock_cleanup(tmp_path):
             publish_catalog(cfg, source.parent, target, ("A", "B"), [],
                             synthetic=True, table_analyses=["rmsd"])
         assert (tmp_path / ".locked.catalog.lock").is_file()
-    assert not (tmp_path / ".locked.catalog.lock").exists()
+    assert (tmp_path / ".locked.catalog.lock").is_file()
+    with _catalog_lock(target):
+        pass  # released OS lock can be reacquired despite its stable inode
     result = publish_catalog(cfg, source.parent, target, ("A", "B"), [],
                              synthetic=True, table_analyses=["rmsd"])
     assert (result / "tables/rmsd/statistics.pdf").is_file()
@@ -261,18 +263,16 @@ def test_exact_legacy_table_ids(tmp_path):
     from pathlib import Path
 
     from mdscope.config import load_config
-    from mdscope.contracts.plot_validation import safe_plot_stem
+    from mdscope.contracts.reporting import saved_identity_stem as safe_plot_stem
     from mdscope.core.persistence import atomic_parquet
     from mdscope.planning import authoring_catalog
-    from mdscope.reporting.catalog_audit import legacy_dispositions
 
     cfg = load_config(Path(__file__).resolve().parents[2] /
                       "synd4_full_mechanisms.yaml", check_paths=False)
     catalog = authoring_catalog(cfg, include_inactive=True)
-    ids = {item["id"] for group in catalog["figures"].values() for item in group}
-    expected = {row["legacy_id"]: row["analysis"]
-                for row in legacy_dispositions(cfg, ids)
-                if row["disposition"] == "publication_pending"}
+    expected = {row["legacy_id"]: row["analysis"] for row in json.loads(
+        (Path(__file__).parents[1] / "oracles/legacy_figure_dispositions.json").read_text())
+        if row["disposition"] == "publication_pending"}
     assert len(expected) == 158
     statistics = tmp_path / "project_summary/statistics"
     systems = tuple(cfg["systems"])[:2]
@@ -371,6 +371,27 @@ def test_exact_legacy_table_ids(tmp_path):
             assert rows.condition_1_mean.iloc[0] == pytest.approx(value)
             assert rows.condition_2_mean.iloc[0] == pytest.approx(value + .25)
             assert bool(rows.ci_excludes_zero.iloc[0])
+    # Execute the same exhaustive numerical identity oracle through the actual
+    # production report command with normal receipt validation and no inputs.
+    import shutil
+    import subprocess
+    import sys
+    from scripts.production_reporting_review import prepare_fixture
+    strict = tmp_path / "production-exact"
+    shutil.copytree(statistics, strict / "project/project_summary/statistics")
+    (strict / "request.json").write_text(json.dumps({
+        "config": cfg, "systems": systems, "figure_ids": [],
+        "table_analyses": sorted(set(expected.values()))}))
+    config, production_root = prepare_fixture(strict)
+    completed = subprocess.run([sys.executable, "-m", "mdscope.cli", "report", str(config),
+                                "--results-dir", str(production_root)], capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    production = production_root / "project_summary/figures/statistics"
+    native = pd.concat([pd.read_csv(path) for path in (production / "tables").glob("*/statistics.csv")], ignore_index=True)
+    assert set(native.source_id) == set(expected)
+    assert len(native) == len(data) == 237
+    for owner in expected.values():
+        assert (production / "tables" / owner / "statistics.pdf").is_file()
     # Explicit missingness: removing the selected owner's only saved source
     # must not create a fabricated table or an empty output directory.
     missing = tmp_path / "missing/project_summary/statistics"

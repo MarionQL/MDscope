@@ -78,8 +78,9 @@ analyses:
         groups: true
       acyl_tails:
         label: Hydrophobic lipid carbons
-        selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not name C2 C3 C21 C31) or (resname
-          PSM CER160 and name C*S C*F and not name C1F C1S C2S C3S) or (resname CHL1 and name C* and not name C3)
+        selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not
+          name C2 C3 C21 C31) or (resname PSM CER160 and name C*S C*F and not name
+          C1F C1S C2S C3S) or (resname CHL1 and name C* and not name C3)
         mode: number
       lipid_headgroups:
         label: Lipid headgroups
@@ -96,8 +97,8 @@ analyses:
   membrane:
     enabled: true
     axis: z
-    headgroup_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC and name P) or (chainID CER160 BGAL GM1a and
-      name NF)
+    headgroup_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC and name P) or
+      (chainID CER160 BGAL GM1a and name NF)
     area_per_lipid:
       enabled: true
     thickness:
@@ -121,7 +122,8 @@ analyses:
     runs:
       full_membrane:
         label: Full membrane
-        membrane_selection: resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 CER1 or chainID BGAL GM1a CER160
+        membrane_selection: resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 CER1 or
+          chainID BGAL GM1a CER160
       cer160_only:
         label: All ceramide-based lipids
         membrane_selection: chainID BGAL GM1a CER160
@@ -176,3 +178,5 @@ cache:
   keep: true
 plots:
   enabled: false
+  include: []
+  tables: []

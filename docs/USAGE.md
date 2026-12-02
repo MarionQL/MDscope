@@ -110,7 +110,7 @@ CI publishes the same `mdscope-config-reference` artifact. Plans include registe
 |---|---|
 | Protein groups | `selections.groups` |
 | Named density/distance/SASA runs | `analyses.<name>.runs` |
-| Figures | `plots.enabled`, `plots.families` |
+| Figures | `plots.enabled`, `plots.include`, `plots.subjects`, `plots.tables`, `plots.reports` |
 | Inference | [Statistics](STATISTICS.md#plot-and-statistics-controls) |
 | Bonded glycan definitions | `selections.glycans`; see [glycans](#shared-glycan-definitions) |
 
@@ -350,111 +350,33 @@ Default geometric radii (Å): H 1.20; C 1.70; N 1.55; O 1.52; P/S 1.80; F 1.47; 
 
 ### Select individual figures
 
-When both `plots.include` and `plots.presets` are absent, the existing family-level plot switches are unchanged. To produce **only** specific supported figures, provide exact plot IDs:
+`plots` uses the canonical scientific composition IDs shown by `mdscope plan CONFIG --format json` and Studio. Publication reads saved numerical products exclusively.
 
 ```yaml
 plots:
   enabled: true
-  include:
-    - time_series:rmsd_A:timeseries
-    - time_series:rmsd_A__group_chain_A:distribution
-    - solvation:shell_rdf
-  options:
-    time_series:rmsd_A:timeseries:
-      dpi: 300
+  include: [rmsd.distribution_effects, dssp.state_profiles, lipid_contacts.enrichment_atlas]
+  tables: [rmsd, dssp, lipid_contacts, evidence]
+  reports: [scientific, quality_control]
 ```
 
-- **Dynamic IDs:** `time_series:<saved_metric_or_group_stem>:<timeseries|distribution|autocorrelation|bootstrap_table|comparison_table>`; `profiles:<saved_profile_stem>:<profile|distribution|system_difference|bootstrap_table|comparison_table>`; `interactions:<kind>:<occupancy_heatmap|lifetime_distribution>`, with an additional `:<metric>:<bootstrap_table|comparison_table>` for interaction statistics tables.
-- **Distance heatmaps:** `profiles:residue_membrane_distance__<run_id>:<system_id>:distance_heatmap`.
-- **Named static figures:** `profiles:residue_response:heatmap`, `solvation:shell_rdf`, `solvation:water_and_ions`, `solvation:contact_survival`, `diffusion:diffusion_coefficients`, `lipid_enrichment:lipid_enrichment_heatmap`, `lipid_enrichment:lipid_area_density_heatmap`.
-- **Shared-state figures:** `shared_states:state_populations`, `shared_states:state_sampling_diagnostics`.
-- **SDC4 condition figures:** `sdc4:<system_id>:<figure_stem>`; supported stems include `nxip_height_occlusion_joint`, `vvhplvpl_proline_ramachandran`, `lipid_density_maps`, `lipid_enrichment_maps`, and the five `lipid_region_*` charts. PNGs are saved under `project_summary/figures/<analysis>/<tier>/`; each independent replica appears as an explicitly labelled panel or trace. The *numerical* Parquet/NPZ measurements remain per replica under their independently selected owner in `<system_id>/<replicate>/extensions/<analysis>/`. Previous per-rep diagnostic PNGs from older runs are not automatically deleted; archive them when regenerating plots. No trajectories or statistical CIs are pooled to draw these condition diagnostics.
-- **Lipid-contact figures:** `lipid_contacts:<figure_stem>` for each saved `lipid_contact_matrix_*`, `lipid_contact_difference_*`, `lipid_contact_class_matrix_*` or `lipid_contact_class_difference_*` figure; valid endings are `_pair_count_undirected`, `_neighbors_per_molecule` or `_enrichment`.
+`include: null` selects overview compositions for enabled analyses, optionally restricted by `subjects: [rmsd, dssp]`. Exact `include` overrides subjects; `include: []` selects no compositions. Tables and PDF reports are independent exact selections; their empty lists are authoritative. `enabled: false` performs no publication. Old colon-separated IDs, tier presets, family/variant switches and per-figure options are rejected.
 
-Per-figure `plots.options.<plot ID>` accepts `dpi` (integer 50–600), `title` (display string), and `annotations` (list of caption strings). These controls preserve values, units and statistical estimands. Unsupported per-plot keys fail configuration validation.
+Run `mdscope plotting CONFIG --results-dir RESULTS` or `mdscope report CONFIG --results-dir RESULTS`. Both publish through the same workflow. Each configured condition pair gets `project_summary/figures/<condition1>__<condition2>/`, containing composition folders by scientific subject, full-precision CSV exports, vector PDF books and `catalog.json` receipts. A two-condition combined publication includes its analysis tables there. Table-only and multi-condition table requests publish once under `figures/statistics/`, retaining every saved condition and contrast. Direction is condition 2 minus condition 1, following YAML order. The project `publication.json` records the exact request. Missing or incompatible products fail with the affected comparison and saved-product reason. Publication never triggers statistics or trajectory work.
 
-- IDs match exactly; no wildcards/substrings. Invalid formats and unknown static IDs fail validation.
-- Saved inputs and family prerequisites are still required; enabling a figure does not compute missing statistics.
-- Data-dependent metrics/runs/species/systems are verified against existing products, not syntax alone.
-- Explicit solvation IDs need no extra family opt-in. `plots.include: []` disables all figures.
+Publication stages every selected comparison and replaces the complete generation only after validation. A failure preserves the previous generation; a single-writer lock prevents concurrent publication. Process-scoped locks release automatically after interruption; retry against the preserved complete generation. Completed source-current compositions are reused; changed presentation settings rerender from unchanged numerical products. Numerical products and `resolved_config.yaml` remain untouched. Previous publications are archived.
 
 #### Analysis-first tiers and presets
 
-```yaml
-plots:
-  enabled: true
-  presets: [primary]  # optionally add secondary and tertiary
-  options:
-    overview:rmsd:distributions:
-      title: Protein motion across conditions
-      annotations: ["Diamonds are independent replica means."]
-```
+Tiers and presets were removed at the production cutover. Use exact scientific composition IDs or `subjects` with overview defaults.
 
-- `primary`: analysis overviews, comparable profiles, signed condition differences and contact/species heatmaps. `overview:<analysis>:distributions` facets saved scalar metrics/groups without pooling replicas; `overview:<analysis>:effects` displays existing scalar contrast intervals, separated by units and contrast. Unsupported inference is never recomputed.
-- `secondary`: individual traces/distributions, focused mechanism panels and statistical tables. `tertiary`: autocorrelation and state-sampling diagnostics. ESS/block summaries remain available in saved tables; absent diagnostics are not invented.
-- Exact `include` overrides presets, including `include: []`. Presets filter eligible IDs deterministically and respect analysis, statistics and figure-family switches. Secondary and tertiary lists are additive only when listed together. Existing family/variant controls still apply.
-- PNG destinations are `project_summary/figures/<analysis>/<tier>/<encoded-ID>.png`. `@` separates reversibly encoded ID components; named runs, groups and conditions retain their exact plot identity. Companion pages append `@page_…`; there is no top-N display cutoff. Unknown saved metrics remain explicitly `unmapped`; residue-response screens are `integrative`.
-- `mdscope plotting CONFIG.yaml` expands presets against saved products. `mdscope plan CONFIG.yaml --format json` exposes configured/saved candidates and prerequisites. `figure_coverage.json` records requested/rendered/unavailable products; `preset_selection.json` records expansion and omissions. No trajectories, bootstrap or FDR run during plotting.
-- Figure publication stages renderers together, validates PNGs, then publishes figures/provenance with rollback. Successfully replaced selected legacy images and obsolete pages are archived; unrelated files survive. Numerical Parquet/NPY/NPZ locations are unchanged. Source fingerprints and display options detect newly stale PNGs; historical products retain their unverified status.
-- See the [figure organization guide](ARCHITECTURE.md#figure-organization-and-validation) for renderer coverage and reproducible previews.
+#### Primary scalar contrast forests
 
-#### Saved scalar contrast forests
-
-Use `overview:<analysis>:effects` to display saved mean contrasts, or
-`presets: [primary]` to discover eligible plots. For example:
-
-```yaml
-plots:
-  enabled: true
-  include: ["overview:bilayer_normal:effects", "overview:membrane:effects",
-            "overview:solvation:effects", "overview:coupling_screen:effects"]
-```
-
-Direction is condition 2 minus condition 1. Diamonds identify finite intervals
-excluding zero, not FDR significance. Units, estimands, confidence metadata
-and coverage stay distinct; missing uncertainty is never invented.
-See the [forest contract](ARCHITECTURE.md#scalar-contrast-product-audit--302)
-for eligible products, facets, pagination, unavailable intervals and provenance.
+Scalar compositions preserve saved signed contrasts, confidence definitions, units and replica support. Finite intervals excluding zero and multiple-testing evidence remain separate. Missing intervals are explicit; measured zeros remain visible.
 
 #### Compact statistics-table PDFs
 
-Set `plots.table_reports_pdf: true` to consolidate selected saved statistical
-tables into a PDF and full-precision CSV per analysis. Exact table IDs and
-family switches still select the source rows; `bootstrap_tables: false` omits
-bootstrap/diagnostic sections without disabling comparison tables.
-The default false retains individual table PNGs. See the
-[table-report contract](ARCHITECTURE.md#compact-statistics-table-pdfs)
-for paths, interpretation, pagination and publication/recovery.
-
-#### Suppressing uninformative lipid-footprint traces
-
-A lipid-footprint metric whose available sampled values are **all exactly
-zero** across every configured condition and replicate produces no descriptive
-time-series, distribution or autocorrelation PNG. This avoids empty-looking
-flat-line figures (for example, an unobserved BGAL leaflet/region), including
-after applying the trailing rolling window. A metric with any nonzero finite
-observation is still plotted, and non-footprint metrics retain their zero-valued
-traces. Missing values are not interpreted as zeros.
-
-Previously generated PNGs for the suppressed metric are moved into
-`<project_output>/.archives/zero_only_footprint_figures/`, not deleted.
-Full-precision numerical statistics, Parquet outputs and bootstrap/comparison
-table reports remain available regardless of figure suppression.
-
-#### Time-series rolling averages
-
-Use a trailing window measured in saved `time_ps`, not a fixed frame count:
-
-```yaml
-plots:
-  enabled: true
-  time_series: true
-  time_series_rolling_window_ns: 100
-```
-
-- `null` (default): raw traces. Positive finite ns: mean over `(t - window, t]`, using available initial samples.
-- Smooth each replica independently; exclude nonfinite values. Entirely missing windows stay missing.
-- Display only: distributions, ACFs, bootstrap/CIs and saved measurements are unchanged.
+`tables` selects whole analysis owners. Each owner gets a native vector `statistics.pdf`, a full-precision `statistics.csv` and a source/page manifest under the comparison's `tables/<analysis>/` folder. Source IDs preserve scientific row provenance, including all 158 accepted historical table identities; historical IDs are not configuration selectors.
 
 ### Preview the work without analyzing a trajectory
 
@@ -486,7 +408,7 @@ Preflight first confirms optional backends required by enabled analyses (FreeSAS
 
 - Expected YAML/options/path/backend/preflight/index errors and interrupted `init` prompts print `mdscope: error: ...` to stderr and exit 2. Unexpected faults retain tracebacks.
 - `mdscope --debug <command>` or `MDSCOPE_DEBUG=1` also traces expected errors.
-- `report STATISTICS_DIR` requires a complete manifest and contrast coverage.
+- `report CONFIG --results-dir RESULTS` publishes the configured saved-data figures, statistical tables and PDF reports.
 - Use `statistics.block.*`; retired aliases, `analyses.autocorrelation` and `analyses.distribution_statistics` are unsupported.
 
 [Scientific estimators](MEASUREMENTS.md#scientific-analyses) · [Workflow and restart](#workflows-and-saved-results) · [Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts)
@@ -661,7 +583,7 @@ Use one finalization/plotting writer per project. Failed publication preserves p
 | `project_summary/shared_states/` | Model, frame assignments and replica populations |
 
 ```bash
-mdscope report /path/to/project_summary/statistics
+mdscope report analysis.yaml --results-dir /path/to/results
 mdscope scan-residue-regions /path/to/project_summary/statistics
 ```
 
@@ -734,7 +656,7 @@ mdscope-studio
 1. **Project & systems:** project, conditions, replicas, paths, sampling and reusable groups.
 2. **Selections & analyses:** global/analysis settings and named runs. Group fitting belongs under RMSD. Group RMSD intersects `selections.features`; group Rg intersects its own selection. Group filters retain the global scalar.
 3. **Statistics:** choose inference and exact metric identities.
-4. **Figures:** browse analysis → primary/secondary/tertiary; use **Use primary baseline**, then optionally **Add secondary details** or **Add tertiary diagnostics**. Statistical-type controls and exact IDs remain available. New projects stay opt-in.
+4. **Figures:** browse scientific subjects, composition types and available views. Select exact compositions, analysis-owned statistical tables and PDF report settings. Schema-only authoring needs no topology files; execution validates saved-product eligibility. New projects stay opt-in.
 5. **Review & export:** run explicit production preflight when topology-verified export is enabled. Background metadata does not replace it.
 
 #### Topology inspection
@@ -760,9 +682,9 @@ mdscope-studio
 
 ### Import and export
 
-- New inference/figure defaults are off; inactive scalar figures are removed.
-- Imported legacy all-variable/all-figure switches survive no-op export until the corresponding hierarchy is edited; no separate Legacy/Exact mode.
-- Explicit figures override conflicting legacy family/variant switches; unrelated switches survive.
+- New projects start with inference and publication disabled.
+- Exact selections, disabled publication and null/subject defaults survive no-op export; editing composition choices creates an exact ID list.
+- Obsolete figure IDs and family/variant switches are rejected. Unrelated analysis and numerical settings retain their meaning.
 - YAML comments/formatting do not survive export. Review before replacing an existing configuration.
 - Wide previews show guaranteed columns only; topology-dependent dimensions/metrics and variable JSON keys are not invented.
 - Exact dynamic identities are checked against saved data during backend execution.

@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from functools import partial
+from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib
@@ -10,93 +11,20 @@ import os
 import shutil
 
 from ..core.persistence import atomic_json, publish_directory
-from .density_review import publish_density_review
-from .dssp_diversity_review import publish_diversity_review, publish_dssp_replicas
-from .prototype_review import publish_lipid_review, publish_reference
-from .scalar_review import publish_scalar_review
-from .sequence_review import publish_sequence_review
-from .interaction_review import publish_interaction_review
-from .saved_curves import publish_rdf_review
-from .temporal_review import publish_temporal_review
-from .spatial_review import publish_spatial_review
-from .survival_review import publish_survival_review, publish_solvation_traces
-from .hbond_review import publish_hbond_review
-from .independent_review import publish_independent_review
-from .single_origin_review import publish_single_origin_review
-from .integrative_review import publish_qc_review, publish_response_review
-from .state_review import publish_state_review
-from .potassium_review import publish_potassium_review
-from .contact_review import publish_contact_review, publish_contact_summary
-from .snapshot_review import publish_snapshot_review
-from .autocorrelation_review import publish_autocorrelation_review
-from .distance_matrix_review import publish_distance_matrix_review
-from .interaction_episode_review import publish_episode_review
-from .motif_joint_review import publish_ramachandran_review, publish_height_occlusion_review
+
+from ..contracts.reporting import COMPOSITION_BINDINGS, composition_descriptor
 from .prototype_data import (SavedProducts, register_catalog_sources, saved_read_session,
                              verify_catalog_sources)
 
-# The owner is part of the stable ID. Keep the legacy production registry live
-# until cutover; the replacement dispatcher and its clients use this catalog.
+# Render bindings are derived from the sole lightweight catalog contract.
+# Consumers that only author or validate selections use COMPOSITION_BINDINGS.
 COMPOSITIONS = {
-    "density_1d.snapshot": publish_snapshot_review,
-    "quality_control.autocorrelation": publish_autocorrelation_review,
-    "residue_membrane_distance.temporal_matrix": publish_distance_matrix_review,
-    "motif_environment.ramachandran": publish_ramachandran_review,
-    "motif_environment.height_occlusion_joint": publish_height_occlusion_review,
-    **{name: partial(publish_episode_review, figure_id=name)
-       for name in ("salt_bridges.occupancy_heatmap", "salt_bridges.lifetime_distribution",
-                    "hydrogen_bonds.occupancy_heatmap", "hydrogen_bonds.lifetime_distribution",
-                    "lipid_hydrogen_bonds.occupancy_heatmap",
-                    "lipid_hydrogen_bonds.lifetime_distribution")},
-    "membrane.single_origin_diffusion": publish_single_origin_review,
-    **{name: partial(publish_temporal_review, figure_id=name)
-       for name in ("rmsd.temporal", "radius_of_gyration.temporal",
-                    "membrane.temporal", "bilayer_normal.temporal",
-                    "dssp.temporal", "lipid_contacts.temporal",
-                    "molecular_distributions.temporal")},
-    "molecular_contacts.region_cohort_atlas": publish_contact_review,
-    "molecular_contacts.region_summary": publish_contact_summary,
-    "potassium_bridge_audit.coordination_rdf": publish_potassium_review,
-    "integrative.residue_response": publish_response_review,
-    "quality_control.replica_sampling": publish_qc_review,
-    "shared_states.populations": publish_state_review,
-    "shared_states.sampling": partial(publish_state_review, figure_id="shared_states.sampling"),
-    "molecular_distributions.spatial_atlas": publish_spatial_review,
-    "solvation.residence_survival": publish_survival_review,
-    "solvation.count_traces": publish_solvation_traces,
-    **{identifier: partial(publish_hbond_review, figure_id=identifier)
-       for identifier in ("hydrogen_bonds.connectivity", "hydrogen_bonds.participation")},
-    "solvation.rdf_profiles": publish_rdf_review,
-    **{identifier: partial(publish_independent_review, figure_id=identifier)
-       for identifier in ("membrane.diffusion", "coupling_screen.associations")},
-    "bilayer_normal.angle_effects": partial(publish_reference, figure_id="bilayer_normal.angle_effects"),
-    "density_1d.profiles": publish_density_review,
-    "dssp.state_profiles": partial(publish_reference, figure_id="dssp.state_profiles"),
-    "dssp.diversity_regions": publish_diversity_review,
-    "dssp.replica_distributions": publish_dssp_replicas,
-    "lipid_contacts.enrichment_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.enrichment_atlas"),
-    "lipid_contacts.neighbor_count_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.neighbor_count_atlas"),
-    **{identifier: partial(publish_scalar_review, figure_id=identifier) for identifier in (
-        "lipid_contacts.scalar_effects", "molecular_distributions.scalar_effects",
-        "rmsd.distribution_effects", "radius_of_gyration.distribution_effects", "membrane.geometry",
-        "bilayer_normal.diagnostics", "helix_geometry.orientation", "protein_interface.geometry_effects",
-        "glycan_conformation.shape_association", "motif_environment.fingerprint", "local_membrane.local_bulk",
-        "local_environment.composition_fingerprint", "lipid_enrichment.shell_atlas",
-        "solvation.coordination", "solvation.bridges", "hydration.compartment_site_profiles",
-    )},
-    **{identifier: partial(publish_sequence_review, figure_id=identifier) for identifier in (
-        "rmsf.residue_profile", "sasa.residue_accessibility", "sasa.burial", "membrane_order.tail_profiles",
-        "residue_membrane_distance.sequence_profile", "residue_environment.occlusion_hydration",
-        "protein_interface.contact_atlas",
-    )},
-    **{identifier: partial(publish_interaction_review, figure_id=identifier) for identifier in (
-        "salt_bridges.interaction_atlas", "lipid_hydrogen_bonds.interaction_atlas",
-        "hydrogen_bonds.atomic_effects", "ligand_contacts.residue_atlas", "ligand_contacts.atom_atlas",
-    )},
+    identifier: partial(getattr(import_module(module), function), **arguments)
+    for identifier, (module, function, arguments) in COMPOSITION_BINDINGS.items()
 }
 
 
-def assemble_pdf_reports(staging, figure_ids, table_results=None):
+def assemble_pdf_reports(staging, figure_ids, table_results=None, *, selected_reports=None):
     """Build selected scientific/QC PDF books from the completed vector page files.
 
     A source page retains the exact composition identity and byte digest. These
@@ -118,8 +46,7 @@ def assemble_pdf_reports(staging, figure_ids, table_results=None):
         ])
         if not pages:
             raise ValueError(f"Selected composition has no source vector PDF: {identifier}")
-        report_type = ("quality_control" if owner == "quality_control"
-                       or identifier in {"shared_states.sampling", "bilayer_normal.diagnostics"}
+        report_type = ("quality_control" if composition_descriptor(identifier)["collection"] == "quality_control"
                        else "scientific")
         for page in pages:
             groups.setdefault(report_type, []).append({
@@ -146,6 +73,8 @@ def assemble_pdf_reports(staging, figure_ids, table_results=None):
 
     reports = {}
     for name, pages in groups.items():
+        if selected_reports is not None and name not in selected_reports:
+            continue
         directory = staging / "reports"
         directory.mkdir(exist_ok=True)
         output = directory / f"{name}.pdf"
@@ -172,8 +101,11 @@ def _publication_request(cfg, systems, synthetic):
     """Conservative presentation fingerprint: changing config invalidates reuse."""
     from importlib.metadata import version
 
+    settings_cfg = dict(cfg)
+    settings_cfg["plots"] = {key: value for key, value in cfg.get("plots", {}).items()
+                             if key not in {"include", "subjects", "tables", "reports", "enabled"}}
     settings = json.dumps(
-        {"config": cfg, "systems": list(systems), "synthetic": synthetic},
+        {"config": settings_cfg, "systems": list(systems), "synthetic": synthetic},
         sort_keys=True, separators=(",", ":"), default=str,
     )
     source = hashlib.sha256()
@@ -185,7 +117,8 @@ def _publication_request(cfg, systems, synthetic):
     for library in ("matplotlib", "pandas", "numpy", "pypdf"):
         source.update(f"{library}:{version(library)}".encode())
     return {"configuration_sha256": hashlib.sha256(settings.encode()).hexdigest(),
-            "renderer_sha256": source.hexdigest()}
+            "renderer_sha256": source.hexdigest(),
+            "selected_reports": cfg.get("plots", {}).get("reports")}
 
 
 def _source_current(statistics, relative, expected):
@@ -315,18 +248,39 @@ def _catalog_current(destination, statistics, previous, request, figure_ids,
 
 @contextmanager
 def _catalog_lock(destination):
-    """Single-writer lock prevents two catalog publishers clobbering each other."""
+    """Process-scoped lock releases automatically after crashes or interruption.
+
+    The stable lock inode is retained. Unlinking it would permit another process
+    to lock a different inode while an existing publisher still holds this one.
+    """
     lock = destination.parent / f".{destination.name}.catalog.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError as exc:
-        raise RuntimeError(f"Catalog publication already active: {lock}") from exc
-    os.close(handle)
-    try:
-        yield
-    finally:
-        lock.unlink(missing_ok=True)
+    with lock.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            if not handle.read(1):
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise RuntimeError(f"Catalog publication already active: {lock}") from exc
+        else:
+            import fcntl
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError(f"Catalog publication already active: {lock}") from exc
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
@@ -376,7 +330,8 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
         staging = Path(temporary) / "figures"
         staging.mkdir()
         with saved_read_session() as reads:
-            reusable = previous.get("request") == request
+            reusable = all(previous.get("request", {}).get(key) == request[key]
+                           for key in ("configuration_sha256", "renderer_sha256"))
             reused_ids = []
             for identifier in figure_ids:
                 owner, _ = identifier.split(".", 1)
@@ -385,8 +340,11 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
                 if reusable and _reusable_composition(origin, statistics, target, reads):
                     reused_ids.append(identifier)
                 else:
-                    COMPOSITIONS[identifier](cfg, statistics, target,
-                                             systems, synthetic=synthetic)
+                    try:
+                        COMPOSITIONS[identifier](cfg, statistics, target,
+                                                 systems, synthetic=synthetic)
+                    except (OSError, ValueError) as exc:
+                        raise ValueError(f"Composition {identifier} unavailable: {exc}") from exc
             table_results = {}
             if table_analyses:
                 from ..statistics.evidence import file_digest
@@ -428,7 +386,8 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
                         read_saved=products.read, synthetic=synthetic)
                 register_catalog_sources(products)
             verify_catalog_sources(reads)
-            reports = assemble_pdf_reports(staging, figure_ids, table_results)
+            reports = assemble_pdf_reports(staging, figure_ids, table_results,
+                                           selected_reports=cfg.get("plots", {}).get("reports"))
             atomic_json(staging / "catalog.json", {
                 "figure_ids": figure_ids, "table_analyses": table_analyses,
                 "table_results": table_results, "request": request,
@@ -436,6 +395,8 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
                 "saved_table_reads": reads["reads"],
                 "saved_table_cache_hits": reads["hits"], "cache_limit_bytes": reads["max_bytes"],
                 "tracked_saved_sources": len(reads["sources"]),
+                "sources": {Path(os.path.relpath(path, statistics)).as_posix(): digest
+                            for path, digest in reads["sources"].items()},
                 "reports": reports,
             })
         with publish_directory(staging, destination, destination.parent / ".archives", destination.name):

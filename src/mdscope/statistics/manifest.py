@@ -77,3 +77,30 @@ def read_statistics_manifest(path: str | Path) -> StatisticsManifest:
         path, "complete" if payload["status"] == "complete" else "incomplete",
         payload=payload,
     )
+
+
+def statistics_status(cfg, root, family):
+    """Explain eligibility with explicit legacy and publication policies."""
+    stats = cfg.get('statistics', {})
+    option = stats.get('families', {}).get(family, True)
+    if (not stats.get('enabled', True) or option is False or
+            (isinstance(option, dict) and not option.get('enabled', True))):
+        return 'disabled'
+    facts = read_statistics_manifest(Path(root)/'project_summary/statistics/manifest.json')
+    if facts.state == 'missing':
+        return 'legacy_unverified'
+    if facts.state == 'invalid':
+        return 'invalid_manifest'
+    if facts.state == 'incomplete':
+        return 'incomplete'
+    if facts.family_disabled(family):
+        return 'unavailable'
+    if facts.state == 'legacy' or not facts.methods_present:
+        return 'legacy_unverified'
+    return 'valid'
+
+
+def current_statistics(cfg, root, family):
+    """Do not ingest disabled, incomplete, or malformed statistical products."""
+    return statistics_status(cfg, root, family) in {'valid', 'legacy_unverified'}
+

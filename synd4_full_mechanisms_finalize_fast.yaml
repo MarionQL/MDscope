@@ -84,7 +84,8 @@ selections:
     - POPS
     - PSM
     - DOPC
-    lipid_contact_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)
+    lipid_contact_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID
+      GM1a BGAL CER160)
     water_oxygen_selection: resname TIP3 and name OH2
     ion_selections:
       K: resname POT
@@ -98,9 +99,11 @@ selections:
     require_gxxxg: true
     lipid_moiety_selections:
       glycan: chainID GM1a BGAL and not resname CER160 and not name H*
-      ceramide_head: chainID GM1a BGAL CER160 and resname CER160 and name C1S C2S C3S NF O3 O1 C1F OF
-      ceramide_tail: chainID GM1a BGAL CER160 and resname CER160 and name C4S C5S C6S C7S C8S C9S C10S C11S C12S
-        C13S C14S C15S C16S C17S C18S C2F C3F C4F C5F C6F C7F C8F C9F C10F C11F C12F C13F C14F C15F C16F
+      ceramide_head: chainID GM1a BGAL CER160 and resname CER160 and name C1S C2S
+        C3S NF O3 O1 C1F OF
+      ceramide_tail: chainID GM1a BGAL CER160 and resname CER160 and name C4S C5S
+        C6S C7S C8S C9S C10S C11S C12S C13S C14S C15S C16S C17S C18S C2F C3F C4F C5F
+        C6F C7F C8F C9F C10F C11F C12F C13F C14F C15F C16F
     contact_cutoff_A: 5.0
     hydration_cutoff_A: 3.5
     ion_cutoff_A: 4.0
@@ -131,7 +134,9 @@ selections:
     cohort_moieties:
     - ceramide_head
     - ceramide_tail
-    proline_positions: [3, 6]
+    proline_positions:
+    - 3
+    - 6
     motif_roles:
       proline_geometry: proline_hydrophobic
       acidic_sasa: acidic_patch
@@ -159,7 +164,8 @@ analyses:
     bin_width_A: 1.0
     runs:
       membrane_relative:
-        membrane_center_selection: resname POPC DPPC POPE POPI POPS PSM DOPC and name P
+        membrane_center_selection: resname POPC DPPC POPE POPI POPS PSM DOPC and name
+          P
         half_width_A: 100.0
     selections:
       water_oxygen:
@@ -173,8 +179,9 @@ analyses:
         groups: true
       acyl_tails:
         label: Hydrophobic lipid carbons
-        selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not name C2 C3 C21 C31) or (resname
-          PSM CER160 and name C*S C*F and not name C1F C1S C2S C3S) or (resname CHL1 and name C* and not name C3)
+        selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not
+          name C2 C3 C21 C31) or (resname PSM CER160 and name C*S C*F and not name
+          C1F C1S C2S C3S) or (resname CHL1 and name C* and not name C3)
         mode: number
       lipid_headgroups:
         label: Lipid headgroups
@@ -191,8 +198,8 @@ analyses:
   membrane:
     enabled: true
     axis: z
-    headgroup_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC and name P) or (chainID CER160 BGAL GM1a and
-      name NF)
+    headgroup_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC and name P) or
+      (chainID CER160 BGAL GM1a and name NF)
     area_per_lipid:
       enabled: true
     thickness:
@@ -236,7 +243,8 @@ analyses:
     enabled: true
     axis: z
     allow_absent_species: true
-    footprint_selection: protein and ((chainID PROA and resid 146:174) or (chainID PROB and resid 416:444))
+    footprint_selection: protein and ((chainID PROA and resid 146:174) or (chainID
+      PROB and resid 416:444))
     shell_edges_A:
     - 0
     - 5
@@ -270,12 +278,14 @@ analyses:
       - BGAL
       ceramide:
       - CER160
-    selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)
+    selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL
+      CER160)
     species_selections: *id001
   local_environment:
     enabled: true
     protein_selection: protein
-    lipid_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)
+    lipid_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID
+      GM1a BGAL CER160)
     glycan_selection: resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB
     ion_selection: resname POT CLA
     motifs:
@@ -300,7 +310,8 @@ analyses:
     block_frames: 5
   lipid_hydrogen_bonds:
     enabled: true
-    lipid_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID GM1a BGAL CER160)
+    lipid_selection: (resname POPC DPPC POPE POPI POPS PSM DOPC CHL1) or (chainID
+      GM1a BGAL CER160)
     d_h_cutoff_A: 1.2
     d_a_cutoff_A: 3.0
     angle_cutoff_deg: 150.0
@@ -320,16 +331,20 @@ analyses:
           atom_selection: name OD1 OD2 OE1 OE2
       hs_anionic:
         oxygen:
-          selection: chainID PROA PROB and ((resname AIDOA BGLCA and name O61 O62) or (resname AGLCNA and name OS32
-            OS33 OS34 OS62 OS63 OS64) or (resname AIDOA and name OS22 OS23 OS24))
+          selection: chainID PROA PROB and ((resname AIDOA BGLCA and name O61 O62)
+            or (resname AGLCNA and name OS32 OS33 OS34 OS62 OS63 OS64) or (resname
+            AIDOA and name OS22 OS23 OS24))
           group_by: hs_chain
       protein:
         other_acidic_sidechain:
-          selection: protein and ((resname ASP and name OD1 OD2) or (resname GLU and name OE1 OE2)) and not ((chainID
-            PROA and resid 44:71) or (chainID PROB and resid 314:341))
-        basic_sidechain: protein and ((resname LYS and name NZ) or (resname ARG and name NE NH1 NH2))
+          selection: protein and ((resname ASP and name OD1 OD2) or (resname GLU and
+            name OE1 OE2)) and not ((chainID PROA and resid 44:71) or (chainID PROB
+            and resid 314:341))
+        basic_sidechain: protein and ((resname LYS and name NZ) or (resname ARG and
+          name NE NH1 NH2))
       lipid:
-        phospholipid_phosphate: resname POPC POPE POPI POPS DPPC DOPC PSM and name O11 O12 O13 O14
+        phospholipid_phosphate: resname POPC POPE POPI POPS DPPC DOPC PSM and name
+          O11 O12 O13 O14
     water_selection: resname TIP3 and name OH2
     ion_selections:
       K: resname POT
@@ -399,7 +414,8 @@ analyses:
     - sdc4_ectodomain_B_tilt_deg
   residue_membrane_distance:
     enabled: true
-    selection: protein and name CA and ((chainID PROA and resid 1:149) or (chainID PROB and resid 270:419))
+    selection: protein and name CA and ((chainID PROA and resid 1:149) or (chainID
+      PROB and resid 270:419))
     exclude_hydrogens: true
     expand_residue_atoms: true
     initial_search_cutoff_A: 6.0
@@ -411,7 +427,8 @@ analyses:
     runs:
       full_membrane:
         label: Full membrane
-        membrane_selection: resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 CER1 or chainID BGAL GM1a CER160
+        membrane_selection: resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 CER1 or
+          chainID BGAL GM1a CER160
       cer160_only:
         label: All ceramide-based lipids
         membrane_selection: chainID BGAL GM1a CER160
@@ -432,8 +449,9 @@ analyses:
         atom_sasa_expected_matches: 2
       environment:
         target_selection: protein
-        occluder_selection: protein or resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 or chainID GM1a BGAL CER160
-          or (resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB)
+        occluder_selection: protein or resname POPC DPPC POPE POPI POPS PSM DOPC CHL1
+          or chainID GM1a BGAL CER160 or (resname AGLCNA AIDOA BGLCA BGAL BXYL and
+          chainID PROA PROB)
         periodic: false
         reference_run: isolated
   salt_bridges:
@@ -507,3 +525,5 @@ cache:
   keep: true
 plots:
   enabled: false
+  include: []
+  tables: []

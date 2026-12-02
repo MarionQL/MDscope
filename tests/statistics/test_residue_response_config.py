@@ -107,21 +107,6 @@ def test_maintained_sdc4_configurations_retain_semantics(name):
     assert original == explicit
 
 
-def test_plot_inventory_rejects_disabled_or_changed_discovery_settings(tmp_path):
-    from mdscope.reporting.figure_inventory import figure_status
-    # No PNG decoding is necessary for disabled/stale inputs.
-    path = tmp_path / "project_summary/figures/profiles/residue_response/a__heatmap.png"
-    path.parent.mkdir(parents=True)
-    path.write_bytes(b"old figure")
-    folder = tmp_path / "project_summary/statistics/profiles"
-    folder.mkdir(parents=True)
-    settings = {"enabled": True, "profiles": None, "chains": None,
-                "min_length": 3, "minimum_cosine": 0.7}
-    (folder / "residue_response_manifest.json").write_text(json.dumps({"status": "complete", "settings": settings}))
-    cfg = {"statistics": {"residue_response": {"enabled": False}}, "plots": {"enabled": True}}
-    assert figure_status(path, cfg, tmp_path, {}) == "disabled"
-    cfg["statistics"]["residue_response"] = {"min_length": 5}
-    assert figure_status(path, cfg, tmp_path, {}) == "stale_configuration"
 
 
 def test_profile_entry_point_honors_discovery_without_changing_primary_statistics(tmp_path, monkeypatch):

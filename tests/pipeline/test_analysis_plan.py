@@ -113,30 +113,6 @@ def test_named_run_registered_products_reuse_actual_registry(tmp_path, project):
     assert not root.exists()
 
 
-def test_family_controls_and_partial_catalog_are_explicit(tmp_path, project):
-    path, _ = project("plan_switches")
-    cfg = yaml.safe_load(path.read_text())
-    cfg["plots"] = {"enabled": True, "families": {
-        "profiles": False, "solvation": False,
-    }}
-    cfg["statistics"] = {"enabled": True, "bootstrap_draws": 100,
-                         "families": {"profiles": False}}
-    path.write_text(yaml.safe_dump(cfg))
-    plan = build_plan(load_config(path), path)
-    families = {x["family"]: x for x in plan["statistics_families"]}
-    figures = {x["family"]: x for x in plan["figure_families"]}
-    assert families["profiles"]["status"] == "disabled"
-    assert families["time_series"]["status"] == "enabled_conditional"
-    assert figures["profiles"]["status"] == "disabled"
-    assert figures["solvation"]["status"] == "disabled"
-    assert figures["time_series"]["status"] == "enabled_conditional"
-    assert plan["coverage"]["all_generated_files_cataloged"] is False
-    assert plan["coverage"]["individual_figure_ids_cataloged"] is False
-    assert "project_summary/statistics/profiles/system_profiles.parquet" in (
-        families["profiles"]["files"])
-    assert "project_summary/statistics/time_series/replicate_statistics.parquet" in (
-        families["time_series"]["files"])
-    assert families["time_series"]["files_status"].startswith("conditional_")
 
 
 def test_plan_lists_extra_passes_and_does_not_mutate_config(tmp_path, project):
@@ -204,7 +180,7 @@ def test_selected_hydration_uses_complete_analysis_descriptor(tmp_path, project)
     assert hydration["purpose"]
     assert hydration["required_topology"]
     assert hydration["statistics_eligibility"]
-    assert hydration["plot_family_eligibility"]
+    assert hydration["descriptive_figures"]
     assert set(hydration) - {"glycan_definitions"} == set(next(
         item for item in plan["analyses"] if item["analysis"] == "rmsd"))
 
@@ -237,12 +213,10 @@ def test_cli_validate_and_text_plan_display_resolved_output(tmp_path, project):
 
 
 def test_analysis_metadata_names_only_owned_families():
-    from mdscope.contracts.plot_validation import FIGURE_FAMILIES
     from mdscope.contracts.statistics import STATISTICS_FAMILIES
     from mdscope.planning import ANALYSIS_METADATA
-    for name, (_, statistics, figures) in ANALYSIS_METADATA.items():
+    for name, (_, statistics) in ANALYSIS_METADATA.items():
         assert set(statistics) <= set(STATISTICS_FAMILIES), name
-        assert set(figures) <= set(FIGURE_FAMILIES), name
 
 
 @pytest.mark.parametrize("enabled", [False, True])

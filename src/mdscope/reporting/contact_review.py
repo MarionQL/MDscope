@@ -23,13 +23,18 @@ def contact_pages(rows, systems, labels, colors):
         selected = groups[offset:offset + 4]
         fig, axes = plt.subplots(len(selected), len(fields), figsize=(12, 2 * len(selected) + 1.3),
                                  layout="constrained", squeeze=False)
-        fig.get_layout_engine().set(rect=(0, .07, 1, .93))
+        fig.get_layout_engine().set(rect=(0, .07, 1, .90))
         for panel, (identity, group) in zip(axes, selected):
             curve = group.sort_values("time_ps")
             for ax, field in zip(panel, fields):
                 ax.plot(curve.time_ps / 1000, curve[field], color=colors[systems.index(identity[0])], lw=1)
                 ax.set_title(" · ".join(map(str, identity[1:])), fontsize=10, loc="left")
-                ax.set(xlabel="Time (ns)", ylabel=field.replace("_", " "))
+                ax.set_xlabel("Time (ns)")
+                label = {"contact_fraction": "Contact fraction",
+                         "local_composition_enrichment": "Local composition\nenrichment",
+                         "matched_local_contact_fraction": "Matched local\ncontact fraction",
+                         "matched_local_composition_enrichment": "Matched composition\nenrichment"}[field]
+                ax.set_ylabel(label, fontsize=9)
                 if "enrichment" in field:
                     ax.axhline(1, color=draw.GREY, ls="--", lw=.8)
         fig.suptitle("Molecular contacts · Replica region fingerprints", fontweight="bold")

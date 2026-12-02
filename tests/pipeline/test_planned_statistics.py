@@ -43,7 +43,7 @@ def test_schema_only_metric_contract_includes_sources_and_inferential_figures(tm
     cfg["statistics"]["metric_selection"] = {
         "time_series": [{"group": "PROA", "metric": "rmsd_A", "inference": False}]
     }
-    cfg["plots"]["include"] = ["time_series:rmsd_A:comparison_table"]
+    cfg["plots"]["include"] = ["rmsd.distribution_effects"]
     path.write_text(yaml.safe_dump(cfg))
     plan = build_plan(load_config(path, check_paths=False), path)
     by_family = {row["family"]: row for row in plan["statistics_families"]}
@@ -51,9 +51,8 @@ def test_schema_only_metric_contract_includes_sources_and_inferential_figures(tm
     assert chosen["metric_contract"]["inferential_selection"] == (
         "per_entry_inference_boolean_default_true"
     )
-    assert chosen["metric_contract"]["configured_statistical_figure_ids"] == [
-        "time_series:rmsd_A:comparison_table"
-    ]
+    assert plan["reporting"]["figure_ids"] == []  # publication remains opt-in
+    assert cfg["plots"]["include"] == ["rmsd.distribution_effects"]
     assert any(item["analysis"] == "rmsd" and item["run_id"] == "default"
                for item in chosen["candidate_source_runs"])
     assert "replicate_independence" in chosen["metric_contract"]["eligibility_requirements"]

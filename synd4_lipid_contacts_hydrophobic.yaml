@@ -75,8 +75,9 @@ analyses:
       ceramide:
       - CER160
     cutoff_A: 5.0
-    selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not name C2 C3 C21 C31) or (resname PSM
-      CER160 and name C*S C*F and not name C1F C1S C2S C3S) or (resname CHL1 and name C* and not name C3)
+    selection: (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not name
+      C2 C3 C21 C31) or (resname PSM CER160 and name C*S C*F and not name C1F C1S
+      C2S C3S) or (resname CHL1 and name C* and not name C3)
     species_selections:
       POPC: resname POPC and name P
       DPPC: resname DPPC and name P
@@ -110,4 +111,10 @@ cache:
   keep: true
 plots:
   enabled: true
-  dpi: 200
+  include:
+  - lipid_contacts.enrichment_atlas
+  - lipid_contacts.neighbor_count_atlas
+  - quality_control.autocorrelation
+  - lipid_contacts.temporal
+  tables:
+  - lipid_contacts

@@ -318,7 +318,7 @@ def test_reference_catalog_selects_each_composition(saved, tmp_path):
 
 def test_dssp_replica_basic(saved, tmp_path):
     from mdscope.reporting.catalog import publish_catalog
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     cfg = {"systems": dict.fromkeys(SYSTEMS, {})}
     identifier = "dssp.replica_distributions"

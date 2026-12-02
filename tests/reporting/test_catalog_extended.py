@@ -213,7 +213,8 @@ def test_mechanistic_scalar_owners_use_native_units(extended, tmp_path):
 def test_catalog_owner_coverage_and_cache(extended, tmp_path):
     import json
 
-    from mdscope.reporting.catalog_audit import analysis_coverage, legacy_dispositions
+    from mdscope.reporting.catalog_audit import analysis_coverage
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     root, cfg, systems = extended
     coverage = analysis_coverage(cfg)
@@ -307,7 +308,7 @@ def test_replica_qc_uses_named_identity_not_input_row_order():
 
 
 def test_legacy_density_profiles_are_reconciled_without_false_retention():
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     cfg = {"systems": {"film": {}, "solution": {}}}
     names = [
@@ -352,7 +353,7 @@ def test_catalog_rejects_source_change_between_compositions(extended, tmp_path, 
 
 
 def test_legacy_exact_saved_source_replacement_boundaries():
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     cfg = {"systems": {"film": {}, "solution": {}}}
     expected = {
@@ -398,7 +399,7 @@ def test_density_snapshot_uses_configured_condition_palette(extended):
 
 def test_single_origin_diffusion_is_not_common_lag_inference(extended, tmp_path):
     root, cfg, systems = extended
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     record, = legacy_dispositions(cfg, ["diffusion:diffusion_coefficients"])
     assert record["disposition"] == "consolidated"
@@ -412,7 +413,7 @@ def test_single_origin_diffusion_is_not_common_lag_inference(extended, tmp_path)
 
 
 def test_saved_autocorrelation_preserves_lag_and_identity(extended, tmp_path):
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     root, cfg, systems = extended
     old = ["time_series:rmsd_A:autocorrelation",
@@ -441,7 +442,7 @@ def test_saved_autocorrelation_rejects_duplicate_lag(extended, tmp_path):
 
 
 def test_profile_replica_distribution_has_exact_legacy_mapping():
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     cfg = {"systems": {"film": {}, "solution": {}}}
     identities = {
@@ -462,7 +463,7 @@ def test_profile_replica_distribution_has_exact_legacy_mapping():
 
 
 def test_density_distribution_legacy_has_saved_replica_composition():
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     cfg = {"systems": {"film": {}, "solution": {}}}
     records = legacy_dispositions(cfg, [
@@ -472,7 +473,7 @@ def test_density_distribution_legacy_has_saved_replica_composition():
 
 
 def test_distance_matrix_basic(extended, tmp_path):
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     root, cfg, systems = extended
     cfg["analyses"]["residue_membrane_distance"] = {"enabled": True}
@@ -538,7 +539,7 @@ def test_region_summary_basic(extended, tmp_path):
     assert descriptive.loc[descriptive.n_finite_contact_fraction.gt(0), "contact_fraction"].notna().all()
     raw = pd.read_csv(folder / "region_raw_values.csv")
     assert set(raw.system) == set(systems)
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
     for variant in ("lipid_region_mean_contact_fraction", "lipid_region_mean_local_enrichment",
                     "lipid_region_mean_matched_local_contact_fraction",
                     "lipid_region_mean_matched_local_enrichment",
@@ -548,7 +549,7 @@ def test_region_summary_basic(extended, tmp_path):
 
 
 def test_solvation_trace_basic(extended, tmp_path):
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
 
     root, cfg, systems = extended
     for system in systems:
@@ -574,7 +575,7 @@ def test_solvation_trace_basic(extended, tmp_path):
 
 
 def test_overview_source_basic(extended, tmp_path):
-    from mdscope.reporting.catalog_audit import legacy_dispositions
+    from tests.oracles.legacy_reporting import legacy_dispositions
     from mdscope.reporting.prototype_data import D, LOW, HIGH
 
     root, cfg, systems = extended

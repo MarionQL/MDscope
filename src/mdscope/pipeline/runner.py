@@ -522,6 +522,16 @@ def finalize_project(config_path: str | Path, cfg=None, root=None, state=None, p
     if phase not in {"statistics", "plotting"}:
         raise ValueError(f"Unknown finalization phase: {phase}")
     cfg = cfg or load_config(config_path, check_paths=phase != "plotting")
+    if phase == "plotting":
+        from ..reporting.production import publish_project
+        if results_dir is not None and root is not None:
+            raise ValueError("Specify either root or results_dir, not both")
+        publication_root = Path(results_dir).expanduser().resolve() if results_dir is not None else (
+            Path(root) if root is not None else project_root(cfg, config_path))
+        if results_dir is not None and not publication_root.is_dir():
+            raise FileNotFoundError(f"Existing results directory not found: {publication_root}")
+        publish_project(cfg, publication_root)
+        return publication_root
     verbose = cfg.get("progress", {}).get("enabled", True)
     if results_dir is not None:
         if root is not None:
@@ -578,53 +588,6 @@ def finalize_project(config_path: str | Path, cfg=None, root=None, state=None, p
     replicates = list(iter_replicates(cfg, config_path))
     if phase == "statistics":
         with stage_progress("Statistics replica validation", enabled=verbose):
-            _validate_replica_products(cfg, root, replicates)
-    else:
-        if not cfg.get("plots", {}).get("enabled", False):
-            raise ValueError("Set plots.enabled: true to generate diagnostic plots")
-        from ..planning import resolve_figure_presets
-        cfg, preset_omissions = resolve_figure_presets(cfg, root, config_path)
-        selected_figures = cfg.get("plots", {}).get("include")
-        if selected_figures is not None:
-            # With an exact allowlist, raw-data plots can be regenerated before
-            # statistics. Check their actual source contracts, not plot names.
-            from ..config import figure_enabled
-            from ..contracts.plot_validation import describe_plot
-            from ..reporting.plot_ids import requires_finalization
-            requires_statistics = any(
-                describe_plot(identifier)["requires_statistics"]
-                for identifier in selected_figures if figure_enabled(cfg, identifier)
-            )
-        else:
-            # Legacy family-wide plotting can dispatch statistical figures.
-            requires_statistics = True
-        needs_finalization = selected_figures is None or any(
-            requires_finalization(identifier)
-            for identifier in selected_figures if figure_enabled(cfg, identifier))
-        if needs_finalization:
-            from ..statistics.manifest import read_statistics_manifest
-            manifest = root / "project_summary/statistics/manifest.json"
-            facts = read_statistics_manifest(manifest)
-            if requires_statistics and facts.state == "missing":
-                raise RuntimeError(
-                    f"Plotting requires completed statistics for selected statistical figures: "
-                    f"missing {manifest}. Run 'mdscope statistics' first; existing plots were preserved."
-                )
-            if facts.state == "invalid":
-                raise RuntimeError(
-                    f"Plotting requires completed statistics for selected statistical figures: "
-                    f"invalid {manifest} ({facts.error}). Inspect the saved statistics manifest "
-                    "before retrying; existing plots were preserved."
-                )
-            if (requires_statistics and not facts.complete) or facts.state == "incomplete":
-                raise RuntimeError(
-                    f"Plotting requires completed statistics for selected statistical figures: "
-                    f"{manifest}: {facts.error or ('status ' + repr(facts.status))}. Finish statistics first; "
-                    "existing plots were preserved."
-                )
-        if not requires_statistics:
-            # Even descriptive figures must not read incomplete, stale or
-            # corrupted per-replica products.
             _validate_replica_products(cfg, root, replicates)
     system_repouts = {
         system: [
@@ -710,30 +673,6 @@ def finalize_project(config_path: str | Path, cfg=None, root=None, state=None, p
                 print(f"FINDINGS: {root / 'project_summary/statistics/findings.md'}", flush=True)
             return root
 
-        from ..reporting.figure_inventory import (
-            figure_generation,
-        )
-        from ..reporting.membrane_figures import (
-            plot_lipid_contacts,
-            plot_lipid_enrichment_matrix,
-            plot_project_diffusion,
-        )
-        from ..reporting.plotting import plot_all
-        from ..reporting.sdc4_figures import plot_sdc4_mechanisms
-        from ..reporting.solvation_figures import plot_solvation
-
-        with figure_generation(cfg, root, system_repouts) as figure_root:
-            if cfg.get('plots', {}).get('presets') is not None:
-                atomic_json(figure_root / 'project_summary/figures/preset_selection.json', {
-                    'presets': cfg['plots']['presets'], 'selected_ids': selected_figures,
-                    'omitted': preset_omissions})
-            timed("standard_plots", plot_all, cfg, figure_root, system_repouts)
-            timed("lipid_enrichment_plots", plot_lipid_enrichment_matrix, cfg, figure_root)
-            timed("sdc4_plots", plot_sdc4_mechanisms, cfg, figure_root, system_repouts)
-            timed("lipid_contact_plots", plot_lipid_contacts, cfg, figure_root, system_repouts)
-            timed("diffusion_plot", plot_project_diffusion, cfg, figure_root)
-            timed("solvation_plots", plot_solvation, cfg, figure_root, system_repouts)
-        return root
 
 
 def run_one(config_path: str | Path, index: int):

@@ -1,15 +1,20 @@
 """Preserve the completed-statistics boundary when inputs change."""
 import pandas as pd
 import pytest
-from tests.reporting.test_presentation_controls import _fixture
 
-from mdscope.reporting.figure_inventory import statistics_status
+
+from mdscope.statistics.manifest import statistics_status
 from mdscope.statistics.dispatch import analyze_project
 
 
 def test_inputs_changed_during_statistics_leave_an_incomplete_manifest(tmp_path, monkeypatch):
     import mdscope.statistics.profiles as statistics
-    cfg, paths, _ = _fixture(tmp_path)
+    rep = tmp_path / 'condition/rep1'
+    (rep / 'summary').mkdir(parents=True)
+    pd.DataFrame({'time_ps': [0., 10., 20.], 'rmsd_A': [1., 2., 3.]}).to_parquet(rep / 'summary/timeseries.parquet')
+    cfg = {'project': {'name': 'qa'}, 'systems': {'condition': {'replicates': [{'label': 'rep1'}]}},
+           'statistics': {'enabled': True}}
+    paths = {'condition': [rep]}
     cfg['statistics']['bootstrap_draws']=20
     source=paths['condition'][0]/'summary/timeseries.parquet'
     def change_input(*args):

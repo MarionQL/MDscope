@@ -17,13 +17,13 @@ def test_condition_mutations_preserve_shared_choices_and_are_failure_atomic():
     with pytest.raises(ValueError, match="at least one"):
         delete_system(doc, "condition1")
     add_system(doc, "second")
-    removed = "profiles:residue_membrane_distance__default:second:distance_heatmap"
-    keep = "time_series:rmsd_A:timeseries"
+    removed = "residue_membrane_distance.temporal_matrix"
+    keep = "rmsd.temporal"
     choices = {"residue_membrane_distance": [removed], "rmsd": [keep]}
     doc["plots"] = {"enabled": True, "include": [removed, keep]}
     delete_system(doc, "second", choices=choices)
-    assert choices == {"residue_membrane_distance": [], "rmsd": [keep]}
-    assert doc["plots"]["include"] == [keep]
+    assert choices == {"residue_membrane_distance": [removed], "rmsd": [keep]}
+    assert doc["plots"]["include"] == [removed, keep]
 
 
 @pytest.mark.slow
@@ -80,7 +80,7 @@ def test_group_replica_condition_rejections_are_atomic_across_selectors():
     doc["statistics"]["metric_selection"]["time_series"] = [
         {"metric": "rmsd_A", "group": "patch", "ci": True}
     ]
-    figure = "time_series:rmsd_A:timeseries"
+    figure = "rmsd.temporal"
     doc["plots"] = {"enabled": True, "include": [figure]}
     choices = {"rmsd": [figure]}
     baseline = deepcopy(doc)

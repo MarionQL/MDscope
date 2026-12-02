@@ -188,7 +188,7 @@ def structural_scalar_contracts(cfg: dict, *, include_figures=True) -> list[dict
     when a groups list is supplied; lists filter grouped rows only.
     """
     from .config import analysis_groups
-    from .contracts.plot_validation import describe_plot, safe_plot_stem
+    from .contracts.reporting import composition_descriptor, COMPOSITION_BINDINGS
 
     groups = analysis_groups(cfg)
     result = []
@@ -199,7 +199,6 @@ def structural_scalar_contracts(cfg: dict, *, include_figures=True) -> list[dict
         selected = spec.get("groups")
         ids = [None] + [key for key in groups if selected is None or key in selected]
         for group in ids:
-            stem = safe_plot_stem(metric + (f"__group_{group}" if group else ""))
             measurement = (cfg["selections"]["features"] if analysis == "rmsd"
                            else spec.get("selection") or cfg["selections"]["protein"])
             fit = (groups[group].get("alignment_selection") if group else None)
@@ -221,9 +220,8 @@ def structural_scalar_contracts(cfg: dict, *, include_figures=True) -> list[dict
                 "alignment_selection": fit,
                 "coordinate_source": "fitted" if fitted else "source",
                 "statistics_selector": {"metric": metric, "group": group},
-                "figures": [describe_plot(f"time_series:{stem}:{variant}", table_reports_pdf=cfg.get("plots", {}).get("table_reports_pdf", False), analysis=analysis)
-                            for variant in ("timeseries", "distribution", "autocorrelation",
-                                            "bootstrap_table", "comparison_table")] if include_figures else [],
+                "figures": [composition_descriptor(identifier) for identifier in COMPOSITION_BINDINGS
+                            if identifier.startswith(analysis + ".")] if include_figures else [],
             })
     return result
 
@@ -251,7 +249,7 @@ def structural_profile_contracts(cfg):
 
 def scalar_contracts(cfg, *, include_figures=True):
     """Deterministic pre-run scalar identities, including membrane and DSSP."""
-    from .contracts.plot_validation import describe_plot
+    from .contracts.reporting import composition_descriptor, COMPOSITION_BINDINGS
     result = structural_scalar_contracts(cfg, include_figures=include_figures)
     specs = []
     membrane = cfg["analyses"]["membrane"]
@@ -285,8 +283,8 @@ def scalar_contracts(cfg, *, include_figures=True):
             "group_selection": None, "selection_semantics": "producer-defined population; see scientific contracts",
             "alignment_selection": None, "coordinate_source": "source",
             "statistics_selector": {"metric": metric, "group": None},
-            "figures": [describe_plot(f"time_series:{metric}:{variant}", table_reports_pdf=cfg.get("plots", {}).get("table_reports_pdf", False), analysis=analysis)
-                        for variant in ("timeseries", "distribution", "autocorrelation", "bootstrap_table", "comparison_table")] if include_figures else [],
+            "figures": [composition_descriptor(identifier) for identifier in COMPOSITION_BINDINGS
+                        if identifier.startswith(analysis + ".")] if include_figures else [],
         })
     return result
 
@@ -470,59 +468,6 @@ def statistical_variable_owner(cfg, family, identity):
         if family == owner_family and variable.startswith(prefix):
             return analysis, saved_metric_unit(variable, unit)
     return 'unmapped', 'unspecified'
-
-
-def figure_descriptor(cfg, identifier):
-    """Join plot presentation with exact producer-owned variable identities."""
-    from .config.defaults import DEFAULTS, merge
-    from .contracts.plot_validation import describe_plot, safe_plot_stem
-    config = merge(DEFAULTS, cfg)
-    from .config import normalize_analysis_booleans
-    normalize_analysis_booleans(config)
-    parts = identifier.split(":")
-    # Ownership does not change when the user disables a producer. Eligibility
-    # is checked separately by planning and execution.
-    ownership_config = config
-    for spec in ownership_config['analyses'].values():
-        if isinstance(spec, dict):
-            spec['enabled'] = True
-    owner = None
-    if parts[0] in {"time_series", "profiles"} and len(parts) == 3:
-        profiles = parts[0] == "profiles"
-        descriptors = (configured_profile_variables(ownership_config, include_optional=True)
-                       if profiles else scalar_contracts(ownership_config, include_figures=False))
-        matches = []
-        for item in descriptors:
-            variable = item["profile" if profiles else "metric"]
-            group = item.get("group")
-            stem = safe_plot_stem(variable + (f"__group_{group}" if group else ""))
-            if stem == parts[1]:
-                matches.append(item["analysis"])
-        if len(matches) > 1:
-            raise ValueError(f"Ambiguous plot ownership for {identifier}")
-        if matches:
-            owner = matches[0]
-        else:
-            # The existing statistics owner handles explicitly contracted dynamic
-            # prefixes; unknown identities stay visible as unmapped.
-            owner, _ = statistical_variable_owner(ownership_config, parts[0], {
-                "profile" if profiles else "metric": parts[1]})
-    descriptor = describe_plot(identifier, analysis=owner,
-                               table_reports_pdf=config["plots"].get("table_reports_pdf", False))
-    if parts[0] == 'overview' and parts[-1] == 'distributions':
-        sources = sorted({"{system}/{replicate}/" + item['path_within_replica']
-                          for item in scalar_contracts(config, include_figures=False)
-                          if item['analysis'] == parts[1]})
-        if parts[1] in FUSED_OUTPUTS:
-            sources.append('{system}/{replicate}/' + FUSED_OUTPUTS[parts[1]])
-        descriptor['source_candidates'] = descriptor['prerequisites'] = sorted(set(sources))
-        descriptor['units_note'] = 'Metric-specific raw units; one frame distribution and mean per replica'
-    if parts[0] == 'overview' and parts[-1] == 'effects':
-        sources = scalar_contrast_sources(config, parts[1])
-        descriptor['source_candidates'] = descriptor['prerequisites'] = [item['path'] for item in sources]
-        descriptor['statistics_families'] = [item['family'] for item in sources]
-        descriptor['units_note'] = 'Saved signed contrast; separate units, estimands, methods and confidence levels'
-    return descriptor
 
 
 def scalar_contrast_sources(cfg, analysis=None):

@@ -7,40 +7,8 @@ from mdscope.studio.model import new_document, review
 from tests.interfaces.studio_support import rmsd_document
 
 
-def test_statistical_figure_kind_classifies_exact_plot_variants():
-    from mdscope.studio.app import figure_stat_type
-    assert figure_stat_type("time_series:rmsd_A:autocorrelation") == "Autocorrelation"
-    assert figure_stat_type("time_series:rmsd_A:bootstrap_table") == "Bootstrap & replicate statistics"
-    assert figure_stat_type("profiles:rmsf:comparison_table") == "Hypothesis tests & condition comparisons"
-    assert figure_stat_type("time_series:rmsd_A:timeseries") == "Other figures"
 
 
-def test_bulk_statistical_figure_selection_preserves_other_types(tmp_path, monkeypatch):
-    pytest.importorskip("streamlit")
-    from streamlit.testing.v1 import AppTest
-
-    from mdscope.studio import app
-    monkeypatch.chdir(tmp_path)
-    doc = rmsd_document()
-    doc["statistics"]["enabled"] = True
-    doc["statistics"]["metric_selection"] = None
-    at = AppTest.from_file(app.__file__)
-    at.session_state["document"] = deepcopy(doc)
-    at.run()
-    assert not at.exception
-    auto = "figure:tree:time_series:rmsd_A:autocorrelation"
-    boot = "figure:tree:time_series:rmsd_A:bootstrap_table"
-    method = "figure:tree:method:Autocorrelation"
-    assert any(item.key == auto for item in at.checkbox)
-    assert any(item.key == boot for item in at.checkbox)
-    at.checkbox(key=boot).check().run()
-    at.checkbox(key=method).check().run()
-    assert at.checkbox(key=auto).value
-    assert at.checkbox(key=boot).value
-    at.checkbox(key=method).uncheck().run()
-    assert not at.checkbox(key=auto).value
-    assert at.checkbox(key=boot).value
-    assert not at.exception
 
 
 def test_guided_family_fields_reuse_backend_estimator_capabilities():
@@ -72,28 +40,8 @@ def test_interaction_card_schema_matches_empty_producer():
     assert schema["columns"] == list(expected.columns)
 
 
-def test_descriptive_interaction_figures_follow_lifetime_control():
-    from mdscope.planning import analysis_figure_candidates
-    cfg = resolve_config(new_document())
-    assert [item["id"] for item in analysis_figure_candidates(cfg, "hydrogen_bonds")] == [
-        "interactions:hydrogen_bonds:occupancy_heatmap"]
-    cfg["analyses"]["lifetimes"]["enabled"] = True
-    candidates = analysis_figure_candidates(cfg, "hydrogen_bonds")
-    assert candidates[-1]["id"] == "interactions:hydrogen_bonds:lifetime_distribution"
-    assert not any(item["requires_statistics"] for item in candidates)
 
 
-def test_nonstructural_statistical_figures_survive_export(tmp_path):
-    from mdscope.planning import statistical_figure_candidates
-    doc = new_document()
-    doc["statistics"]["enabled"] = True
-    doc["statistics"]["metric_selection"]["profiles"] = [{"profile": "sasa_mean"}]
-    doc["statistics"]["metric_selection"]["interactions"] = [{"kind": "hydrogen_bonds", "metric": "occupancy"}]
-    figures = statistical_figure_candidates(resolve_config(doc))
-    assert all(item["requires_statistics"] for item in figures)
-    chosen = "interactions:hydrogen_bonds:occupancy:comparison_table"
-    raw = yaml.safe_load(review(doc, tmp_path, {"statistics": [chosen]})[0])
-    assert raw["plots"]["include"] == [chosen]
 
 
 def test_rmsf_profile_contracts_are_not_frame_series(tmp_path):
@@ -110,24 +58,6 @@ def test_rmsf_profile_contracts_are_not_frame_series(tmp_path):
     assert all("cache" in item["statistics_requirement"] for item in contracts)
 
 
-def test_membrane_and_dssp_scalar_controls_share_exact_contracts(tmp_path):
-    doc = new_document()
-    doc["analyses"]["membrane"].update(enabled=True, headgroup_selection="name P")
-    doc["analyses"]["dssp"]["enabled"] = True
-    doc["statistics"]["enabled"] = True
-    doc["statistics"]["metric_selection"]["time_series"] = [
-        {"metric": "membrane_thickness_A", "group": None}]
-    choices = {"membrane": ["time_series:area_per_lipid_A2:timeseries"],
-               "statistics": ["time_series:membrane_thickness_A:comparison_table"]}
-    text, plan = review(doc, tmp_path, choices)
-    metrics = {item["metric"]: item for item in plan["observable_contracts"]}
-    assert len(metrics) == 7
-    assert metrics["area_per_lipid_A2"]["units"]["area_per_lipid_A2"] == "angstrom^2"
-    assert metrics["helix_fraction"]["units"]["helix_fraction"] == "fraction"
-    assert yaml.safe_load(text)["plots"]["include"] == [*choices["membrane"], *choices["statistics"]]
-    doc["analyses"]["membrane"]["thickness"] = {"enabled": False}
-    _, plan = review(doc, tmp_path)
-    assert "membrane_thickness_A" not in {item["metric"] for item in plan["observable_contracts"]}
 
 
 def test_named_sasa_and_dssp_profile_identity_catalog():
@@ -172,24 +102,6 @@ def test_density_contract_parity_with_real_accumulator(tmp_path):
     assert set(actual) == {item["profile"] for item in configured_profile_variables(cfg)}
 
 
-def test_distance_run_plan_and_heatmap_lifecycle(tmp_path):
-    from mdscope.studio.model import delete_named_run
-    doc = new_document()
-    doc["analyses"]["residue_membrane_distance"] = {"enabled": True, "runs": {
-        "heads": {"membrane_selection": "name P", "contact_cutoff_A": None},
-        "all_lipids": {"membrane_selection": "resname POPC"}}}
-    _, plan = review(doc, tmp_path)
-    profiles = {item["profile"] for item in plan["profile_variables"]}
-    assert "residue_membrane_distance__heads__mean_min_distance_A" in profiles
-    assert "residue_membrane_distance__heads__fraction_frames_within_cutoff" not in profiles
-    identifier = "profiles:residue_membrane_distance__heads:condition1:distance_heatmap"
-    raw = yaml.safe_load(review(doc, tmp_path, {"residue_membrane_distance": [identifier]})[0])
-    assert raw["plots"]["include"] == [identifier]
-    doc["plots"] = {"enabled": True, "include": [identifier]}
-    delete_named_run(doc, "residue_membrane_distance", "heads")
-    assert doc["plots"]["include"] == []
-    raw = yaml.safe_load(review(doc, tmp_path, {"residue_membrane_distance": [identifier]})[0])
-    assert raw["plots"]["include"] == []
 
 
 def test_distance_group_control_is_backend_boolean(tmp_path, monkeypatch):
@@ -207,14 +119,6 @@ def test_distance_group_control_is_backend_boolean(tmp_path, monkeypatch):
     assert raw["analyses"]["residue_membrane_distance"]["groups"] is True
 
 
-def test_shared_catalog_supplies_all_guided_profile_figures():
-    from mdscope.planning import authoring_catalog, statistical_figure_candidates
-    doc = new_document()
-    doc["analyses"]["rmsf"]["enabled"] = True
-    doc["statistics"]["metric_selection"]["profiles"] = [{"profile": "rmsf"}]
-    cfg = resolve_config(doc)
-    assert {item["id"] for item in authoring_catalog(cfg)["figures"]["statistics"]} == {
-        item["id"] for item in statistical_figure_candidates(cfg)}
 
 
 def test_inactive_catalog_normalizes_boolean_imports_without_mutation():
@@ -310,14 +214,14 @@ def test_planning_snapshot_resolves_one_consistent_draft(tmp_path, monkeypatch):
     plan, figures = model.planning_snapshot(doc, tmp_path)
     assert len(calls) == 1
     assert any(item["analysis"] == "rmsd" for item in plan["analyses"])
-    assert any(item["id"] == "time_series:rmsd_A:timeseries"
+    assert any(item["id"] == "rmsd.temporal"
                for item in figures["rmsd"])
 
     doc["analyses"]["rmsd"]["enabled"] = False
     plan, figures = model.planning_snapshot(doc, tmp_path)
     assert len(calls) == 2
     assert not any(item["analysis"] == "rmsd" for item in plan["analyses"])
-    assert not figures["rmsd"]
+    assert not figures.get("rmsd")
 
 
 def test_model_figure_hierarchy_commit_is_atomic_and_catalog_owned(tmp_path):
@@ -325,17 +229,16 @@ def test_model_figure_hierarchy_commit_is_atomic_and_catalog_owned(tmp_path):
     from mdscope.studio.model import set_figure_selection
 
     doc = rmsd_document()
-    doc["plots"] = {"enabled": True, "include": None, "time_series": False}
+    doc["plots"] = {"enabled": True, "include": None}
     catalog = authoring_catalog(resolve_config(doc), include_inactive=True)["figures"]
     before = deepcopy(doc)
     with pytest.raises(ValueError, match="Unknown figure IDs"):
         set_figure_selection(doc, catalog, ["time_series:unowned:timeseries"])
     assert doc == before
 
-    chosen = "time_series:rmsd_A:timeseries"
+    chosen = "rmsd.temporal"
     choices = set_figure_selection(doc, catalog, [chosen, chosen])
     assert doc["plots"]["include"] == [chosen]
-    assert doc["plots"]["time_series"] is False
     assert choices["rmsd"] == [chosen]
     exported, _ = review(doc, tmp_path, choices)
     from mdscope.config import figure_enabled

@@ -82,7 +82,7 @@ def test_invalid_statistics_controls_fail_before_processing(tmp_path, bad):
 
 def test_every_statistics_and_figure_family_is_configurable(tmp_path):
     """lipid_contacts statistics were dispatched but rejected by validation."""
-    from mdscope.contracts.plot_validation import FIGURE_FAMILIES
+    from tests.oracles.legacy_plot_contract import FIGURE_FAMILIES
     from mdscope.contracts.statistics import STATISTICS_FAMILIES
     cfg = deepcopy(DEFAULTS)
     top = tmp_path/'a.pdb'; top.touch()

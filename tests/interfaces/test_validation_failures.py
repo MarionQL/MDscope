@@ -158,7 +158,7 @@ def test_overlapping_analysis_groups_are_valid_distinct_outputs(tmp_path, projec
     (("statistics", "families", "profiles", "bootstrp"), "bootstrap"),
     (("statistics", "families", "time_series", "adaptive_hierarchy", "min_daws"), "min_draws"),
     (("selections", "groups", "A", "alignment_selecton"), "alignment_selection"),
-    (("plots", "font_sizes", "bsae"), "base"),
+    (("plots", "enabeld"), "enabled"),
 ])
 def test_unknown_yaml_keys_fail_without_modifying_outputs(tmp_path, project, keys, expected):
     path, root = project("unknown_key")
@@ -213,7 +213,7 @@ def test_dynamic_yaml_identifiers_remain_supported():
                 "min_draws": 100, "max_draws": 500,
                 "batch_size": 100, "stable_checks": 2,
                 "relative_tolerance": 0.05}}}},
-        "plots": {"families": {"profiles": True}},
+        "plots": {"subjects": ["rmsf"]},
     }
     validate_known_keys(spec, DEFAULTS)
 
