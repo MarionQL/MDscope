@@ -62,8 +62,11 @@ def main():
     if args.output is not None:
         from mdscope.config.defaults import DEFAULTS
         from mdscope.config_schema import option_schema
+        from mdscope.config.editor import editor_schema
 
         args.output.mkdir(parents=True, exist_ok=True)
+        (args.output / "mdscope.schema.json").write_text(
+            json.dumps(editor_schema(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
         for name, plan in plans.items():
             (args.output / Path(name).with_suffix(".plan.json")).write_text(
                 json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")

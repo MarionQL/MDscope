@@ -48,6 +48,11 @@ jobs:
       - name: Validate current YAML, resolved hashes and CLI/API plan contracts
         if: matrix.python-version == '3.11'
         run: python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference
+      - name: Verify YAML language-server diagnostics and completions
+        if: matrix.python-version == '3.11'
+        run: |
+          npm install --prefix /tmp/mdscope-yaml-lsp yaml-language-server@2.0.0 vscode-languageserver-textdocument@1.0.12
+          node scripts/check_yaml_language_server.mjs /tmp/mdscope-config-reference/mdscope.schema.json /tmp/mdscope-yaml-lsp/node_modules
       - name: Publish generated configuration reference
         if: matrix.python-version == '3.11'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
