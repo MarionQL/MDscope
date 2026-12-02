@@ -461,3 +461,5 @@ composition exports its original scientific identities. The catalog receipt
 records physical reads and cache hits. `catalog_audit` generates owner coverage
 and explicit legacy retention/consolidation records from existing planning and
 registry contracts.
+
+The staged figure-and-table publisher uses a single exclusive lock per output directory, acquired before reading any inputs or reusing previously published products. Concurrent publishers fail without touching a committed generation. A normal exception releases the lock and preserves the last committed catalog; recovery from an OS kill can leave a stale lock requiring explicit inspection, and an interrupted multi-rename swap still requires an external recovery policy rather than an automatic deletion of archives.

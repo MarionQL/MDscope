@@ -1,10 +1,12 @@
 """Canonical selection and rendering bindings for the replacement catalog."""
 
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib
 import json
+import os
 import shutil
 
 from ..core.persistence import atomic_json, publish_directory
@@ -305,6 +307,22 @@ def _catalog_current(destination, statistics, previous, request, figure_ids,
         return False
 
 
+@contextmanager
+def _catalog_lock(destination):
+    """Single-writer lock prevents two catalog publishers clobbering each other."""
+    lock = destination.parent / f".{destination.name}.catalog.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as exc:
+        raise RuntimeError(f"Catalog publication already active: {lock}") from exc
+    os.close(handle)
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
 def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
                     synthetic=False, table_analyses=()):
     """Resolve exact IDs and publish the selected compositions as one review."""
@@ -322,6 +340,13 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
     if (destination == statistics or destination in statistics.parents
             or statistics in destination.parents):
         raise ValueError("Review destination must be outside the saved statistics generation")
+    with _catalog_lock(destination):
+        return _publish_catalog_locked(cfg, statistics, destination, systems,
+                                      figure_ids, table_analyses, synthetic)
+
+
+def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
+                            table_analyses, synthetic):
     if not synthetic:
         from ..statistics.manifest import read_statistics_manifest
         from ..statistics.evidence import validate_evidence

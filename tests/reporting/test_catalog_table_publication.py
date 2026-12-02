@@ -192,3 +192,18 @@ def test_additional_registered_family_tables_remain_exact(tmp_path):
             "lipid_contacts": "ratio"}[family],)
         assert len(PdfReader(out / "tables" / owner / "statistics.pdf").pages) >= 1
     assert not list((tmp_path / "extra-tables").rglob("*.png"))
+
+
+def test_catalog_publication_single_writer_and_lock_cleanup(tmp_path):
+    from mdscope.reporting.catalog import _catalog_lock
+    cfg, source = small_fixture(tmp_path)
+    target = tmp_path / "locked"
+    with _catalog_lock(target):
+        with pytest.raises(RuntimeError, match="already active"):
+            publish_catalog(cfg, source.parent, target, ("A", "B"), [],
+                            synthetic=True, table_analyses=["rmsd"])
+        assert (tmp_path / ".locked.catalog.lock").is_file()
+    assert not (tmp_path / ".locked.catalog.lock").exists()
+    result = publish_catalog(cfg, source.parent, target, ("A", "B"), [],
+                             synthetic=True, table_analyses=["rmsd"])
+    assert (result / "tables/rmsd/statistics.pdf").is_file()
