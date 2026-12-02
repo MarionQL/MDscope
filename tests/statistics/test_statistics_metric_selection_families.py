@@ -193,9 +193,9 @@ def test_unknown_diffusion_metric_fails_before_products(tmp_path):
     assert not (tmp_path / "project_summary/statistics/diffusion").exists()
 
 
-def test_studio_new_config_explicitly_disables_all_inference_families():
-    from mdscope.statistics.selection import studio_metric_selection_defaults
-    selection = studio_metric_selection_defaults()
+def test_explicit_empty_selectors_disable_every_inference_family():
+    from mdscope.contracts.statistics import STATISTICS_FAMILIES
+    selection = {family: [] for family in STATISTICS_FAMILIES}
     assert set(selection) == {
         "time_series", "profiles", "interactions",
         "solvation_rdfs", "diffusion", "coupling", "lipid_contacts",
@@ -207,11 +207,6 @@ def test_studio_new_config_explicitly_disables_all_inference_families():
     assert statistics_family_config(deepcopy(DEFAULTS), "time_series") is not None
 
 
-def test_studio_metric_selection_defaults_are_not_shared_mutable_lists():
-    from mdscope.statistics.selection import studio_metric_selection_defaults
-    selection = studio_metric_selection_defaults()
-    selection["profiles"].append({"profile": "test"})
-    assert studio_metric_selection_defaults()["profiles"] == []
 
 
 def test_selected_diffusion_requires_multi_origin_enabled(tmp_path):

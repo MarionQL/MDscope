@@ -9,9 +9,7 @@ on:
       - 'src/mdscope/planning.py'
       - 'src/mdscope/registry.py'
       - 'src/mdscope/config/**'
-      - 'src/mdscope/studio/**'
       - 'scripts/production_reporting_review.py'
-      - 'scripts/studio_visual_review.py'
       - 'tests/reporting/**'
       - '.github/workflows/figure-review.yml'
   workflow_dispatch:
@@ -32,8 +30,7 @@ jobs:
       - name: Install MDscope rendering dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e '.[test,studio]' Pillow playwright==1.62.0
-          python -m playwright install --with-deps chromium
+          python -m pip install -e '.[test]' Pillow
       - name: Render saved-data replacement review fixture
         env:
           MDSCOPE_REVIEW_ARTIFACT: ${{ runner.temp }}/mdscope-plot-review/replacement-321
@@ -113,9 +110,7 @@ jobs:
         run: |
           python scripts/production_reporting_review.py "$RUNNER_TEMP/mdscope-plot-review/production-324"
           python -m pytest -q tests/reporting/test_production_cutover.py tests/pipeline/test_planned_figures.py
-      - name: Capture actual Studio desktop and narrow layouts
-        run: python scripts/studio_visual_review.py "$RUNNER_TEMP/mdscope-plot-review/studio-324"
-      - name: Upload scientific and Studio review artifacts
+      - name: Upload scientific review artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

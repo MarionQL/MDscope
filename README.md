@@ -11,7 +11,9 @@ python -m pip install -e .
 # Optional FreeSASA support:
 python -m pip install -e '.[sasa]'
 
-mdscope init --output analysis.yaml
+mdscope init --no-input --output analysis.yaml
+# Edit TODO paths and explicit selections; enable the measurements you need.
+mdscope schema --output mdscope.schema.json
 mdscope validate analysis.yaml
 mdscope run analysis.yaml
 ```
@@ -25,7 +27,7 @@ mdscope run analysis.yaml
 
 | Task | Guide |
 |---|---|
-| Configure, run, restart, Studio or Slurm | [Usage](docs/USAGE.md) |
+| Configure, run, restart, YAML or Slurm | [Usage](docs/USAGE.md) |
 | Understand observables and units | [Measurements](docs/MEASUREMENTS.md) |
 | Compare conditions and interpret uncertainty | [Statistics](docs/STATISTICS.md) |
 | Extend or debug implementation | [Architecture](docs/ARCHITECTURE.md) |
@@ -43,7 +45,7 @@ mdscope run analysis.yaml
 
 [Scientific analyses](docs/MEASUREMENTS.md) · [Validation limits](docs/VALIDATION.md#scientific-audit) · [MIT license](LICENSE)
 
-Optional local configuration wizard: [MDscope Studio](docs/USAGE.md#mdscope-studio).
+Editor completion and CLI discovery: [YAML authoring](docs/USAGE.md#author-and-inspect-yaml).
 
 ## Releases and citation
 

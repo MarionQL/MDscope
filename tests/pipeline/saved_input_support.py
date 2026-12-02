@@ -5,11 +5,12 @@ import yaml
 from mdscope.config import iter_replicates, resolve_config
 from mdscope.pipeline.runner import _replicate_state_prefix
 from mdscope.registry import analysis_output_plan
-from mdscope.studio.model import inspect_results_directory, new_document
+from mdscope.pipeline.persisted_inputs import inspect_results_directory
+from tests.config_support import disabled_document
 
 
 def saved_project(tmp_path):
-    doc = new_document()
+    doc = disabled_document()
     doc["analyses"]["sasa"] = {"enabled": True}
     cfg = resolve_config(doc, base=tmp_path)
     root = tmp_path / "saved"

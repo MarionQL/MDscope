@@ -1,14 +1,13 @@
-"""Tests for studio saved results."""
+"""Shared backend contracts retained after YAML authoring replacement."""
 from copy import deepcopy
 import pytest
 import yaml
 from mdscope.config import resolve_config
-from mdscope.studio.model import new_document, review
-from tests.interfaces.studio_support import rmsd_document
+from tests.config_support import rmsd_document, document_plan
 
 
 def test_results_inventory_requires_registered_companions_and_is_read_only(tmp_path):
-    from mdscope.studio.model import inspect_results_directory
+    from mdscope.pipeline.persisted_inputs import inspect_results_directory
     doc = rmsd_document()
     doc["analyses"]["sasa"] = {"enabled": True}
     root = tmp_path / "results"
@@ -29,74 +28,43 @@ def test_results_inventory_requires_registered_companions_and_is_read_only(tmp_p
 
 
 def test_results_inventory_rejects_missing_directory(tmp_path):
-    from mdscope.studio.model import inspect_results_directory
+    from mdscope.pipeline.persisted_inputs import inspect_results_directory
     with pytest.raises(ValueError, match="does not exist"):
         inspect_results_directory(rmsd_document(), tmp_path, tmp_path / "missing")
 
 
 def test_statistics_source_status_requires_scheduled_producer(tmp_path):
-    from mdscope.studio.model import statistics_source_status
+    from mdscope.authoring import statistics_source_status
     doc = rmsd_document()
     doc["statistics"]["enabled"] = True
-    _, plan = review(doc, tmp_path)
+    _, plan = document_plan(doc, tmp_path)
     status = statistics_source_status(plan)
     assert status["time_series"]["status"] == "scheduled"
     assert "rmsd:default" in status["time_series"]["scheduled_sources"]
     assert status["interactions"]["status"] == "unavailable"
     assert status["coupling"]["status"] == "unavailable"
     doc["analyses"]["rmsd"]["enabled"] = False
-    _, plan = review(doc, tmp_path)
+    _, plan = document_plan(doc, tmp_path)
     assert statistics_source_status(plan)["time_series"]["status"] == "unavailable"
 
 
 def test_exact_statistics_without_producer_blocks_export_but_unrestricted_does_not(tmp_path):
-    from mdscope.studio.model import unavailable_exact_statistics
+    from mdscope.authoring import unavailable_exact_statistics
     doc = rmsd_document()
     doc["statistics"]["enabled"] = True
     doc["statistics"]["metric_selection"] = None
-    _, plan = review(doc, tmp_path)
+    _, plan = document_plan(doc, tmp_path)
     assert unavailable_exact_statistics(doc, plan) == []
     doc["statistics"]["metric_selection"] = {
         "interactions": [{"kind": "hydrogen_bonds"}]}
     assert unavailable_exact_statistics(doc, plan) == ["interactions"]
     doc["analyses"]["hydrogen_bonds"]["enabled"] = True
-    _, plan = review(doc, tmp_path)
+    _, plan = document_plan(doc, tmp_path)
     assert unavailable_exact_statistics(doc, plan) == []
 
 
-def test_app_exports_exact_saved_only_statistics_until_inventory_is_stale(tmp_path, monkeypatch):
-    pytest.importorskip("streamlit")
-    from streamlit.testing.v1 import AppTest
-
-    from mdscope.studio import app
-    monkeypatch.chdir(tmp_path)
-    doc = new_document()
-    doc["statistics"]["enabled"] = True
-    doc["statistics"]["metric_selection"] = {"profiles": [{"profile": "sasa_mean"}]}
-    results_dir = str(tmp_path / doc["project"]["output"])
-    at = AppTest.from_file(app.__file__)
-    at.session_state["document"] = deepcopy(doc)
-    at.run()
-    at.session_state["studio:results_inventory"] = [{
-        "analysis": "sasa", "run_id": "default", "condition": "condition1",
-        "replica": "rep1", "status": "verified_existing", "expected_replicates": ["rep1"],
-        "source_spec": {"enabled": True},
-    }]
-    at.session_state["studio:results_inventory_path"] = results_dir
-    at.session_state["studio:results_inventory_config"] = yaml.safe_dump(
-        at.session_state["document"], sort_keys=True)
-    at.run()
-    assert not at.exception
-    assert not at.get("download_button")[0].proto.disabled
-    exported = yaml.safe_load(next(item.value for item in at.code if "analyses:" in item.value))
-    assert not exported["analyses"]["sasa"]["enabled"]
-    at.text_input(key="studio:results_dir").set_value(str(tmp_path / "different")).run()
-    assert not at.exception
-    assert at.get("download_button")[0].proto.disabled
-
-
 def test_results_coverage_does_not_collapse_named_runs_or_replicas():
-    from mdscope.studio.model import results_coverage
+    from mdscope.pipeline.persisted_inputs import results_coverage
     rows = [
         {"analysis": "sasa", "run_id": "A", "condition": "control",
          "replica": "rep1", "status": "verified_existing"},
@@ -124,7 +92,7 @@ def test_results_inventory_requires_marker_matching_config_and_valid_schema(tmp_
     from mdscope.config import iter_replicates, resolve_config
     from mdscope.pipeline.runner import _replicate_state_prefix
     from mdscope.registry import analysis_output_plan
-    from mdscope.studio.model import inspect_results_directory
+    from mdscope.pipeline.persisted_inputs import inspect_results_directory
 
     doc = rmsd_document()
     doc["analyses"]["sasa"] = {"enabled": True}
@@ -168,9 +136,9 @@ def test_results_inventory_requires_marker_matching_config_and_valid_schema(tmp_
 
 
 def test_statistics_source_status_reports_verified_coverage_without_inventing_inputs(tmp_path):
-    from mdscope.studio.model import statistics_source_status
+    from mdscope.authoring import statistics_source_status
     doc = rmsd_document()
-    _, plan = review(doc, tmp_path)
+    _, plan = document_plan(doc, tmp_path)
     rows = [
         {"analysis": "sasa", "run_id": "A", "condition": "control",
          "replica": "rep1", "status": "verified_existing"},
@@ -256,17 +224,3 @@ def test_offline_finalization_fails_closed_when_inventory_omits_required_run(tmp
     with pytest.raises(RuntimeError, match="sasa/default/condition1/rep1/missing"):
         runner.finalize_project(config_path, cfg=cfg, phase="statistics", results_dir=root)
     assert not (root / "project_summary").exists()
-
-
-def test_statistics_eligibility_only_scheduled_or_verified():
-    from mdscope.studio.app import eligible_statistics_families
-
-    families = ("time_series", "profiles", "interactions", "solvation_rdfs")
-    status = {
-        "time_series": {"scheduled_sources": ["rmsd"], "status": "scheduled"},
-        "profiles": {"scheduled_sources": [], "status": "verified_existing"},
-        "interactions": {"scheduled_sources": [], "status": "partial_existing"},
-        "solvation_rdfs": {"scheduled_sources": [], "status": "unavailable"},
-    }
-    assert eligible_statistics_families(status, families) == ("time_series", "profiles")
-    assert eligible_statistics_families({}, families) == ()

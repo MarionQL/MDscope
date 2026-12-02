@@ -7,7 +7,8 @@ import yaml
 from mdscope.config import iter_replicates, resolve_config
 from mdscope.pipeline.runner import _replicate_state_prefix, finalize_project
 from mdscope.registry import analysis_output_plan
-from mdscope.studio.model import inspect_results_directory, new_document
+from mdscope.pipeline.persisted_inputs import inspect_results_directory
+from tests.config_support import disabled_document
 from tests.pipeline.saved_input_support import _row, saved_project
 
 
@@ -71,16 +72,18 @@ def test_verified_sibling_run_survives_unrelated_run_settings_change(tmp_path):
 
 
 def test_saved_catalog_and_exact_export_keep_source_disabled(tmp_path):
-    from mdscope.studio.model import review, saved_source_catalog
+    from tests.config_support import document_plan
+    from mdscope.authoring import saved_source_catalog
     doc, cfg, root, rep, summary = saved_project(tmp_path)
     doc["analyses"]["sasa"]["enabled"] = False
     doc["statistics"]["enabled"] = True
     doc["statistics"]["metric_selection"] = {"profiles": [{"profile": "sasa_mean"}]}
     rows = inspect_results_directory(doc, tmp_path, root)
-    catalog = saved_source_catalog(doc, tmp_path, rows)
+    catalog = saved_source_catalog(resolve_config(doc, base=tmp_path), rows)
     ids = {f["id"] for f in catalog["figures"]["sasa"]}
     assert "sasa.residue_accessibility" in ids
-    text, _ = review(doc, tmp_path, {"sasa": ["sasa.residue_accessibility"]}, inventory=rows)
+    doc["plots"] = {"enabled": True, "include": ["sasa.residue_accessibility"]}
+    text, _ = document_plan(doc, tmp_path)
     exported = yaml.safe_load(text)
     assert exported["plots"]["include"] == ["sasa.residue_accessibility"]
     assert exported["analyses"]["sasa"]["enabled"] is False
@@ -135,12 +138,9 @@ def test_saved_only_sibling_retains_its_effective_settings_regardless_of_order(t
 
 def test_saved_rmsf_static_readiness_is_separate_from_temporal_statistics(tmp_path, monkeypatch):
     from mdscope.pipeline.persisted_inputs import unavailable_saved_statistics
-    from mdscope.studio.model import (
-        review,
-        saved_source_catalog,
-        unavailable_exact_statistics,
-    )
-    doc = new_document()
+    from tests.config_support import document_plan
+    from mdscope.authoring import saved_source_catalog, unavailable_exact_statistics
+    doc = disabled_document()
     doc["analyses"]["rmsf"]["enabled"] = True
     cfg = resolve_config(doc, base=tmp_path)
     rep = next(iter(iter_replicates(cfg, tmp_path / "analysis.yaml")))
@@ -163,9 +163,9 @@ def test_saved_rmsf_static_readiness_is_separate_from_temporal_statistics(tmp_pa
     assert row["status"] == "verified_existing"
     assert not row["statistics_ready"]
     assert "cache" in row["statistics_reason"]
-    _, plan = review(doc, tmp_path)
+    _, plan = document_plan(doc, tmp_path)
     assert unavailable_exact_statistics(doc, plan, rows) == ["profiles"]
-    assert "rmsf" not in {p["profile"] for p in saved_source_catalog(doc, tmp_path, rows)["profiles"]}
+    assert "rmsf" not in {p["profile"] for p in saved_source_catalog(resolve_config(doc, base=tmp_path), rows)["profiles"]}
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     with pytest.raises(RuntimeError, match="temporal RMSF"):
         finalize_project(tmp_path / "analysis.yaml", cfg=resolve_config(doc), results_dir=root)
@@ -193,7 +193,7 @@ def test_saved_rmsf_static_readiness_is_separate_from_temporal_statistics(tmp_pa
         ready = inspect_results_directory(doc, tmp_path, root)
     assert next(r for r in ready if r["analysis"] == "rmsf")["statistics_ready"]
     assert unavailable_exact_statistics(doc, plan, ready) == []
-    assert "rmsf" in {p["profile"] for p in saved_source_catalog(doc, tmp_path, ready)["profiles"]}
+    assert "rmsf" in {p["profile"] for p in saved_source_catalog(resolve_config(doc, base=tmp_path), ready)["profiles"]}
     np.savez(cache / "aligned-part-00000.npz", time_ps=[0., 1., 9.], xyz=np.zeros((3, 1, 3)))
     stale = inspect_results_directory(doc, tmp_path, root)
     assert next(r for r in stale if r["analysis"] == "rmsf")["status"] == "verified_existing"

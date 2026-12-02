@@ -35,7 +35,6 @@ dependencies = [
 
 [project.optional-dependencies]
 sasa = ["freesasa"]
-studio = ["streamlit>=1.40,<2"]
 test = ["pytest", "jsonschema>=4.18"]
 dev = ["pytest", "build", "twine"]
 
@@ -46,14 +45,10 @@ Documentation = "https://github.com/MarionQL/MDscope/tree/main/docs"
 
 [project.scripts]
 mdscope = "mdscope.cli:main"
-mdscope-studio = "mdscope.studio.launch:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
 include-package-data = false
-
-[tool.setuptools.package-data]
-"mdscope.studio" = ["assets/*.png"]
 
 [tool.setuptools.dynamic]
 version = { attr = "mdscope.__version__" }

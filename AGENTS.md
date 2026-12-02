@@ -6,7 +6,7 @@ Read only relevant sections, then inspect implementation and tests. Expand readi
 |---|---|
 | Add/refactor a measurement | [Adding an analysis](docs/ARCHITECTURE.md#adding-an-analysis), [estimators](docs/MEASUREMENTS.md#choose-an-observable) |
 | Fix execution/restart | [Replica execution and recovery](docs/ARCHITECTURE.md#replica-execution-and-recovery) |
-| Change figures/Studio | [Reporting and Studio](docs/ARCHITECTURE.md#reporting-and-studio) |
+| Change figures/authoring | [Reporting and authoring](docs/ARCHITECTURE.md#reporting-and-authoring) |
 | Change YAML/CLI/HPC | [Configuration](docs/USAGE.md#configuration), [workflows](docs/USAGE.md#workflows-and-saved-results) |
 | Change inference/evidence | [Statistics](docs/STATISTICS.md#replicate-statistics-and-identity) |
 | Validate/migrate results | [Validation](docs/VALIDATION.md#check-policy), [migration](docs/VALIDATION.md#migration-and-numerical-reuse) |
