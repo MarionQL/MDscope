@@ -114,9 +114,45 @@ CI publishes the same `mdscope-config-reference` artifact. Plans include registe
 | Inference | [Statistics](STATISTICS.md#plot-and-statistics-controls) |
 | Bonded glycan definitions | `selections.glycans`; see [glycans](#shared-glycan-definitions) |
 
+### Author and inspect YAML
+
+```bash
+mdscope init --no-input --output analysis.yaml
+mdscope schema --output mdscope.schema.json
+mdscope describe                         # list supported analyses
+mdscope describe --format json > config-reference.json  # exhaustive generated reference
+mdscope describe sasa                    # options, defaults, units and prerequisites
+# Edit TODO paths, explicit selections and enabled analyses in analysis.yaml.
+mdscope inspect analysis.yaml --format json
+mdscope plan analysis.yaml --format json
+mdscope plan analysis.yaml --check-topology  # topology/selection checks; no XTC
+mdscope validate analysis.yaml              # input paths + topology preflight
+mdscope run analysis.yaml
+```
+
+`init` never overwrites an existing YAML. It disables measurements, inference,
+figures and the fitted-coordinate cache until explicitly selected. Missing
+input paths are written as `TODO/...`; these pass metadata-only inspection but
+fail input validation until replaced. No chemistry or optional-backend availability
+is inferred. Supply `--topology PATH --trajectory PATH` (repeat for replicas),
+`--name NAME` and optionally `--selection EXPR` for noninteractive explicit inputs;
+without flags, the existing terminal prompts remain available.
+
+Edit systems/replicas, reusable groups, named runs, statistics selectors and exact
+figure IDs directly in YAML using the examples below. `inspect` exposes effective
+inherited named-run and mechanism settings, raw resolved selections, resolved
+paths and the existing configuration hash without rewriting any file. Its catalog
+lists configured scalar/profile identities, state features and exact figure choices;
+`plan` lists registered output paths and prerequisites. To inspect verified saved
+sources, use `mdscope inspect CONFIG --results-dir RESULTS`; then use the documented
+saved-results statistics/plotting/report commands. Saved-data inspection checks
+provenance and companions and never schedules measurements. `inspect --check-topology`
+adds topology identifiers, counts and production selection checks without an XTC.
+
 ### YAML editor support
 
-Generate `mdscope.schema.json` with the configuration-reference command above.
+Generate `mdscope.schema.json` using `mdscope schema --output mdscope.schema.json`.
+The same schema is included in the generated configuration-reference artifact.
 Associate it with a YAML using a first-line comment (relative to the YAML):
 
 ```yaml
