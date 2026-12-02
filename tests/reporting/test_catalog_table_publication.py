@@ -332,6 +332,16 @@ def test_exact_legacy_table_ids(tmp_path):
         for run in (spec.get("runs") or {}).values():
             if isinstance(run, dict):
                 run["enabled"] = True
+    # The inactive authoring catalog also expands optional grouped density
+    # targets. Match the synthetic producer configuration to those exact rows.
+    density = cfg["analyses"]["density_1d"]
+    for spec in (density, *(density.get("runs") or {}).values()):
+        if isinstance(spec, dict):
+            for key, target in (spec.get("selections") or {}).items():
+                spec["selections"][key] = {
+                    **({"selection": target} if isinstance(target, str) else target),
+                    "groups": True,
+                }
     out = publish_catalog(cfg, statistics, tmp_path / "exact-legacy-tables",
                           systems, [], synthetic=True,
                           table_analyses=sorted(set(expected.values())))
