@@ -229,14 +229,20 @@ def _reusable_composition(source, statistics, target, session):
 
 def _table_inventory(statistics):
     """Detect additions/removals, not only changes to previously read products."""
-    from ..contracts.statistics import STATISTICS_CANDIDATES
+    from ..contracts.statistics import CONTRAST_SOURCES, STATISTICS_CANDIDATES
     from ..statistics.evidence import file_digest
 
+    # Watch the complete canonical family inventory: newly added products in
+    # RDF, diffusion, coupling or lipid families can add rows to an already
+    # published analysis table without changing any previously consumed file.
+    paths = {family: family for family in STATISTICS_CANDIDATES}
+    paths.update({family: folder for family, folder, *_ in CONTRAST_SOURCES
+                  if family in paths})
     return {
-        f"{family}/{name}": file_digest(statistics / family / name)
-        for family in ("time_series", "profiles", "interactions")
+        f"{folder}/{name}": file_digest(statistics / folder / name)
+        for family, folder in sorted(paths.items())
         for name in STATISTICS_CANDIDATES[family]
-        if (statistics / family / name).is_file()
+        if (statistics / folder / name).is_file()
     }
 
 
