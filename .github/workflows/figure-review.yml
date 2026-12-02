@@ -215,6 +215,8 @@ jobs:
               ("test_region_summary_basic*", "region-summary", "region-summary"),
               ("test_table_only_selection_*", "table-only", "analysis-tables"),
               ("test_lipid_order_table_native*", "lipid", "lipid-tables"),
+              ("test_family_tables_basic*", "extra-tables", "family-tables"),
+              ("test_evidence_basic*", "evidence-publication", "evidence-tables"),
               ("test_solvation_trace_basic*", "solvation-traces", "solvation-traces"),
               ("test_overview_source_basic*", "overview", "scalar-overviews"),
               ("test_mechanistic_scalar_owners*", "mechanisms", "mechanisms"),
@@ -222,7 +224,8 @@ jobs:
           ):
               sources = {path.resolve() for path in (temp / "catalog-fixtures").glob(f"{test}/{artifact}")}
               source, = sources
-              rendered = ("*.pdf" if name in {"analysis-tables", "lipid-tables"}
+              rendered = ("*.pdf" if name in {"analysis-tables", "lipid-tables",
+                                               "family-tables", "evidence-tables"}
                           else "*.png")
               if not any(source.rglob(rendered)) or not any(source.rglob("*.csv")):
                   raise RuntimeError(f"Incomplete catalog review: {source}")

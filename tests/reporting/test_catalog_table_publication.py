@@ -125,7 +125,7 @@ def test_lipid_order_table_native_tail_leaflet_and_two_contrasts(tmp_path):
     assert "n_acyl" in text and "sphingosine" in text
 
 
-def test_additional_registered_family_tables_remain_exact(tmp_path):
+def test_family_tables_basic(tmp_path):
     from mdscope.core.persistence import atomic_json, atomic_parquet
 
     folder = tmp_path / "project_summary/statistics"
@@ -210,7 +210,7 @@ def test_catalog_publication_single_writer_and_lock_cleanup(tmp_path):
     assert (result / "tables/rmsd/statistics.pdf").is_file()
 
 
-def test_complete_saved_evidence_and_coverage_are_not_ranked_or_recomputed(tmp_path):
+def test_evidence_basic(tmp_path):
     from mdscope.core.persistence import atomic_json, atomic_parquet
 
     statistics = tmp_path / "project_summary/statistics"
