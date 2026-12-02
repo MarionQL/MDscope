@@ -5,6 +5,7 @@ source column; PDFs paginate rows and columns without ranking or truncation.
 """
 from __future__ import annotations
 
+import json
 import textwrap
 from pathlib import Path
 
@@ -174,7 +175,121 @@ def collect_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=N
                 q = 'mean_q_value_below_alpha' if family == 'time_series' else 'q_value_below_alpha'
                 data['q_below_alpha'] = data.get(q, False)
             frames.append(data)
+    if catalog_mode:
+        frames.extend(_additional_family_tables(cfg, root, analysis_filter, read_saved))
     return pd.concat(frames, ignore_index=True, sort=False) if frames else pd.DataFrame()
+
+
+def _additional_family_tables(cfg, root, selected, read_saved):
+    """Reuse registered statistical source identities beyond the three legacy families.
+
+    These are *saved measurements*, not alternative scalar computations. One
+    known family maps to one owner, and unknown units remain explicitly so.
+    Full row columns, replica support and multiple system pairs are retained.
+    """
+    from ..contracts.statistics import (CONTRAST_SOURCES, GROUP_VARIABLE_UNITS,
+                                        STATISTICS_CANDIDATES)
+
+    owners = {"diffusion": "membrane", "coupling": "coupling_screen",
+              "solvation_rdfs": "solvation", "lipid_contacts": "lipid_contacts"}
+    units = {"diffusion": "nm²/ns", "coupling": "Pearson r",
+             "solvation_rdfs": "dimensionless RDF ratio"}
+    root = Path(root)
+    frames = []
+    for family, folder, replica_file, comparisons_file, key_columns, _ in CONTRAST_SOURCES:
+        if family not in owners or owners[family] not in selected:
+            continue
+        status = statistics_status(cfg, root, family)
+        if status not in {"valid", "legacy_unverified"}:
+            if status not in {"disabled", "unavailable"}:
+                raise ValueError(f"Cannot publish {family} from {status} saved statistics")
+            continue
+        destination = root / "project_summary/statistics" / folder
+        condition_filename = "system_statistics.parquet"
+        relevant = {replica_file + ".parquet", comparisons_file + ".parquet",
+                    condition_filename}
+        for filename in STATISTICS_CANDIDATES[family]:
+            if filename not in relevant:
+                continue
+            source = destination / filename
+            if not source.is_file():
+                continue
+            rows = (read_saved(f"{folder}/{filename}") if read_saved is not None
+                    else pd.read_parquet(source))
+            if rows.empty:
+                continue
+            comparison = filename == comparisons_file + ".parquet"
+            scope = ("comparison" if comparison else
+                     "replica" if filename == replica_file + ".parquet" else "condition")
+            required = set(key_columns)
+            required.update({"system_1", "system_2"} if comparison else
+                            {"system", "replicate"} if scope == "replica" else {"system"})
+            if not required <= set(rows):
+                raise ValueError(
+                    f"Malformed {family} saved {scope} identities: "
+                    f"{sorted(required - set(rows))}")
+            rows = rows.copy()
+            identity = list(key_columns) + (
+                ["system_1", "system_2"] if comparison else
+                ["system", "replicate"] if scope == "replica" else ["system"])
+            if rows.duplicated(identity).any() or rows[identity].isna().any().any():
+                raise ValueError(f"Duplicate or missing exact {family} {scope} identity")
+            if comparison:
+                condition_path = destination / condition_filename
+                if condition_path.is_file():
+                    source_condition = (read_saved(f"{folder}/{condition_filename}")
+                                        if read_saved is not None else pd.read_parquet(condition_path))
+                    if not source_condition.empty:
+                        if source_condition.duplicated([*key_columns, "system"]).any():
+                            raise ValueError(f"Ambiguous {family} condition statistics")
+                        for side in (1, 2):
+                            renamed = source_condition.rename(columns={
+                                name: f"condition_{side}_{name}"
+                                for name in source_condition if name not in key_columns
+                            })
+                            rows = rows.merge(
+                                renamed, left_on=[*key_columns, f"system_{side}"],
+                                right_on=[*key_columns, f"condition_{side}_system"],
+                                how="left", validate="many_to_one", sort=False)
+                        rows["condition_source_table"] = (
+                            condition_path.relative_to(root).as_posix())
+            owner = owners[family]
+            rows["analysis"] = owner
+            rows["units"] = (
+                [GROUP_VARIABLE_UNITS.get(metric, "unspecified")
+                 for metric in rows.metric]
+                if family == "lipid_contacts" else units[family])
+            rows["family"], rows["section"] = family, scope
+            rows["source_table"] = source.relative_to(root).as_posix()
+            rows["source_id"] = [
+                family + ":" + json.dumps(
+                    {key: (None if pd.isna(raw[key]) else raw[key])
+                     for key in identity}, sort_keys=True, separators=(",", ":"),
+                    default=str) + ":" + scope
+                for raw in rows[identity].to_dict("records")
+            ]
+            if comparison:
+                low, high = "difference_ci_low", "difference_ci_high"
+                if not {low, high} <= set(rows):
+                    raise ValueError(f"Missing {family} saved contrast interval")
+                valid = (np.isfinite(pd.to_numeric(rows[low], errors="coerce"))
+                         & np.isfinite(pd.to_numeric(rows[high], errors="coerce")))
+                valid &= pd.to_numeric(rows[low], errors="coerce").le(rows[high])
+                if "ci_level" in rows:
+                    valid &= rows.ci_level.between(0, 1, inclusive="neither")
+                if "ci_status" in rows:
+                    valid &= rows.ci_status.isna()
+                rows["ci_excludes_zero"] = valid & (
+                    pd.to_numeric(rows[low], errors="coerce").gt(0)
+                    | pd.to_numeric(rows[high], errors="coerce").lt(0))
+                alpha = cfg.get("statistics", {}).get("hypothesis_tests", {}).get("alpha", .05)
+                if "q_value" in rows:
+                    rows["q_below_alpha"] = rows.q_value.notna() & rows.q_value.le(alpha)
+                else:
+                    rows["q_below_alpha"] = False
+            frames.append(rows)
+    return frames
+
 
 
 def _display(value):

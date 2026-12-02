@@ -122,3 +122,73 @@ def test_lipid_order_table_native_tail_leaflet_and_two_contrasts(tmp_path):
     text = "\\n".join(page.extract_text() for page in pdf.pages)
     assert "Lower sn1" in text and "Upper sn2" in text
     assert "n_acyl" in text and "sphingosine" in text
+
+
+def test_additional_registered_family_tables_remain_exact(tmp_path):
+    from mdscope.core.persistence import atomic_json, atomic_parquet
+
+    folder = tmp_path / "project_summary/statistics"
+    atomic_json(folder / "manifest.json", {
+        "status": "complete", "methods": {},
+        "families": {family: "enabled" for family in
+                     ("diffusion", "coupling", "solvation_rdfs", "lipid_contacts")},
+    })
+    families = (
+        ("diffusion", "diffusion", "metric", "D_xy", "replicate_common_lag_slopes",
+         "common_lag_comparisons"),
+        ("coupling", "coupling", "mechanism", "helix_contact", "replicate_correlations",
+         "system_comparisons"),
+        ("solvation_rdfs", "solvation", "solvent", "water", "replicate_rdf_shells",
+         "rdf_shell_comparisons"),
+        ("lipid_contacts", "lipid_contacts", "metric", "enrichment",
+         "replicate_statistics", "system_comparisons"),
+    )
+    keys = {
+        "diffusion": dict(metric="D_xy"),
+        "coupling": dict(mechanism="helix_contact", x="height", y="contacts"),
+        "solvation_rdfs": dict(solvent="water", target_class="protein",
+                               site_class="polar", normalization="full_cell",
+                               shell_cutoff_A=4.5),
+        "lipid_contacts": dict(level="species", leaflet="upper",
+                               species_a="GM1a", species_b="POPC", metric="enrichment"),
+    }
+    for family, directory, _, _, replica_name, compare_name in families:
+        identity = keys[family]
+        source = folder / directory
+        rep = pd.DataFrame([dict(**identity, system=s, replicate=r, value=1.,
+                                 **({"pearson_block_r": .45} if family == "coupling" else {}))
+                            for s in ("A", "B", "C") for r in ("r1", "r2")])
+        atomic_parquet(source / f"{replica_name}.parquet", rep)
+        atomic_parquet(source / "system_statistics.parquet",
+                       pd.DataFrame([dict(**identity, system=s, mean=2., n_replicates=2)
+                                     for s in ("A", "B", "C")]))
+        atomic_parquet(source / f"{compare_name}.parquet",
+                       pd.DataFrame([
+                           dict(**identity, system_1="A", system_2=s,
+                                difference_system2_minus_system1=.05,
+                                difference_ci_low=0. if s == "B" else .001,
+                                difference_ci_high=.2, q_value=.04,
+                                ci_level=.95)
+                           for s in ("B", "C")]))
+    cfg = {"plots": {"enabled": True},
+           "statistics": {"enabled": True, "hypothesis_tests": {"alpha": .05}},
+           "analyses": {}}
+    owners = ["membrane", "coupling_screen", "solvation", "lipid_contacts"]
+    out = publish_catalog(cfg, folder, tmp_path / "extra-tables", ("A", "B", "C"), [],
+                          synthetic=True, table_analyses=owners)
+    receipts = json.loads((out / "catalog.json").read_text())
+    assert set(receipts["table_results"]) == set(owners)
+    assert set(receipts["reports"]) == {"scientific"}
+    for family, owner in zip((x[0] for x in families), owners):
+        table = pd.read_csv(out / "tables" / owner / "statistics.csv")
+        assert set(table.section) == {"replica", "condition", "comparison"}
+        assert len(table.loc[table.section.eq("comparison")]) == 2
+        assert set(table.loc[table.section.eq("comparison"), "system_2"]) == {"B", "C"}
+        assert table.loc[table.system_2.eq("B"), "ci_excludes_zero"].fillna(False).eq(False).all()
+        assert table.loc[table.system_2.eq("C"), "ci_excludes_zero"].fillna(False).all()
+        assert set(table.units) == ({
+            "diffusion": "nm²/ns", "coupling": "Pearson r",
+            "solvation_rdfs": "dimensionless RDF ratio",
+            "lipid_contacts": "ratio"}[family],)
+        assert len(PdfReader(out / "tables" / owner / "statistics.pdf").pages) >= 1
+    assert not list((tmp_path / "extra-tables").rglob("*.png"))
