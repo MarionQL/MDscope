@@ -455,7 +455,7 @@ def _render_analysis_pages(cfg, rows, analysis, path, *, save_page=None):
 
 
 def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=None,
-                               destination=None):
+                               destination=None, synthetic=False):
     """Render analysis-owned full-precision tables without duplicate estimators.
 
     Existing PDF/CSV publication is unchanged when destination is omitted.
@@ -499,6 +499,9 @@ def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=No
                     'Creator': 'MDscope', 'CreationDate': None, 'ModDate': None}) as writer:
                 def write_page(fig, source_ids):
                     nonlocal page_count
+                    if synthetic:
+                        fig.text(.99, .955, "SYNTHETIC FIXTURE · NOT MD RESULTS",
+                                 fontsize=8, ha="right", va="top", color="0.45")
                     writer.savefig(fig, bbox_inches=None)
                     page_count += 1
                 _render_analysis_pages(cfg, rows, analysis, pdf, save_page=write_page)
@@ -527,6 +530,7 @@ def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=No
         else:
             rows.to_csv(folder / 'statistics.csv', index=False, na_rep='N/A')
             metadata.update(status='complete', page_count=page_count,
+                            synthetic=synthetic,
                             pdf='statistics.pdf', csv='statistics.csv',
                             pdf_sha256=pdf_digest(pdf),
                             csv_sha256=file_digest(folder / 'statistics.csv'))
@@ -534,7 +538,8 @@ def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=No
             results[analysis] = metadata
     if destination is not None:
         if "evidence" in analysis_filter:
-            evidence = _render_saved_evidence(cfg, root, destination, read_saved)
+            evidence = _render_saved_evidence(cfg, root, destination, read_saved,
+                                              synthetic)
             if evidence is not None:
                 results["evidence"] = evidence
         for analysis in sorted(analysis_filter):
@@ -545,7 +550,7 @@ def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=No
         return results
 
 
-def _render_saved_evidence(cfg, root, destination, read_saved):
+def _render_saved_evidence(cfg, root, destination, read_saved, synthetic):
     """Publish full unfiltered deterministic findings and missingness coverage.
 
     Reuses the same table paginator as statistics, without reranking evidence
@@ -607,6 +612,9 @@ def _render_saved_evidence(cfg, root, destination, read_saved):
             "Creator": "MDscope", "CreationDate": None, "ModDate": None}) as writer:
         def save_page(fig, source_ids):
             nonlocal page_count
+            if synthetic:
+                fig.text(.99, .955, "SYNTHETIC FIXTURE · NOT MD RESULTS",
+                         fontsize=8, ha="right", va="top", color="0.45")
             writer.savefig(fig, bbox_inches=None)
             page_count += 1
         for name, values in tables:
@@ -630,7 +638,8 @@ def _render_saved_evidence(cfg, root, destination, read_saved):
     if not page_count:
         raise ValueError("No rendered evidence table pages")
     receipt = {
-        "analysis": "evidence", "source_ids": [f"evidence:{name}" for name, _ in tables],
+        "analysis": "evidence", "synthetic": synthetic,
+        "source_ids": [f"evidence:{name}" for name, _ in tables],
         "selection": {"analyses": ["evidence"]}, "status": "complete",
         "sources": inputs, "alpha": alpha, "row_count": len(frame),
         "page_count": page_count, "csv": csv.name, "pdf": pdf.name,

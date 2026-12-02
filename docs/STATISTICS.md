@@ -561,3 +561,6 @@ In the staged replacement only, short table sections use proportional physical P
 
 
 An optional `table_analyses=["evidence"]` writes the **complete, unfiltered** saved deterministic evidence and contrast-coverage ledger as one analysis-like publication. The full `evidence/findings.parquet` and `coverage/contrast_coverage.parquet` rows, including the original missingness/status/p/q/evidence categories, are exported unchanged in CSV; the paginated PDF uses the same existing report table layout and shows the relevant observable, support, interval, and adjusted-evidence columns. This is neither a recomputation nor a ranking/truncation of findings. Its source SHA-256s are checked in the same catalog generation transaction as figures and other tables; absence of both products is explicitly unavailable.
+
+
+Synthetic-fixture statistical and evidence table PDF pages now carry a visible **SYNTHETIC FIXTURE · NOT MD RESULTS** label, and their manifests record `synthetic=true`; production exports explicitly record `synthetic=false`. This prevents example numerical tables from being misread as new MD findings even when pages are separated from the report book.

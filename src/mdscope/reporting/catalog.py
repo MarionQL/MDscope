@@ -425,7 +425,7 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
                     table_results = render_statistical_reports(
                         cfg, statistics.parent.parent,
                         destination=staging / "tables", analysis_filter=table_analyses,
-                        read_saved=products.read)
+                        read_saved=products.read, synthetic=synthetic)
                 register_catalog_sources(products)
             verify_catalog_sources(reads)
             reports = assemble_pdf_reports(staging, figure_ids, table_results)
