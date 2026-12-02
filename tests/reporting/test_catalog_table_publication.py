@@ -20,7 +20,8 @@ def test_table_only_selection_preserves_exact_rows_and_pdf(tmp_path):
     receipt = json.loads((result / "catalog.json").read_text())
     assert receipt["figure_ids"] == []
     assert receipt["table_analyses"] == ["rmsd"]
-    assert receipt["reports"] == {}
+    assert set(receipt["reports"]) == {"scientific"}
+    assert receipt["reports"]["scientific"]["source_pages"][0]["table_analysis"] == "rmsd"
     assert receipt["table_results"]["rmsd"]["status"] == "complete"
     folder = result / "tables/rmsd"
     export = pd.read_csv(folder / "statistics.csv")
@@ -32,6 +33,8 @@ def test_table_only_selection_preserves_exact_rows_and_pdf(tmp_path):
         "bootstrap_table", "comparison_table"}
     pdf = folder / "statistics.pdf"
     assert len(PdfReader(pdf).pages) >= 2
+    book = PdfReader(result / "reports/scientific.pdf")
+    assert len(book.pages) == len(PdfReader(pdf).pages)
     manifest = json.loads((folder / "manifest.json").read_text())
     assert manifest["row_count"] == len(export)
     assert manifest["pdf_sha256"] == receipt["table_results"]["rmsd"]["pdf_sha256"]

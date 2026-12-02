@@ -91,7 +91,7 @@ COMPOSITIONS = {
 }
 
 
-def assemble_pdf_reports(staging, figure_ids):
+def assemble_pdf_reports(staging, figure_ids, table_results=None):
     """Build selected scientific/QC PDF books from the completed vector page files.
 
     A source page retains the exact composition identity and byte digest. These
@@ -100,7 +100,7 @@ def assemble_pdf_reports(staging, figure_ids):
     """
     import re
 
-    from pypdf import PdfWriter
+    from pypdf import PdfReader, PdfWriter
 
     from .table_reports import file_digest, pdf_digest
 
@@ -120,8 +120,24 @@ def assemble_pdf_reports(staging, figure_ids):
             groups.setdefault(report_type, []).append({
                 "figure_id": identifier,
                 "source": page.relative_to(staging).as_posix(),
-                "sha256": pdf_digest(page),
+                "sha256": pdf_digest(page), "page_count": 1,
             })
+
+    # Full-precision analysis tables are already published PDFs. Append their
+    # pages as native vectors, retaining the source IDs and distinct table
+    # identity in the report receipt, never rerendering exported CSVs.
+    for analysis, record in sorted((table_results or {}).items()):
+        if record["status"] != "complete":
+            continue
+        source = staging / "tables" / analysis / record["pdf"]
+        count = len(PdfReader(source, strict=True).pages)
+        if count != record["page_count"]:
+            raise ValueError(f"Saved table PDF page count changed: {analysis}")
+        groups.setdefault("scientific", []).append({
+            "table_analysis": analysis, "source_ids": record["source_ids"],
+            "source": source.relative_to(staging).as_posix(),
+            "sha256": pdf_digest(source), "page_count": count,
+        })
 
     reports = {}
     for name, pages in groups.items():
@@ -142,8 +158,8 @@ def assemble_pdf_reports(staging, figure_ids):
         finally:
             writer.close()
         reports[name] = {"path": output.relative_to(staging).as_posix(),
-                         "page_count": len(pages), "sha256": pdf_digest(output),
-                         "source_pages": pages}
+                         "page_count": sum(page["page_count"] for page in pages),
+                         "sha256": pdf_digest(output), "source_pages": pages}
     return reports
 
 
@@ -198,7 +214,7 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
                     read_saved=products.read)
                 register_catalog_sources(products)
             verify_catalog_sources(reads)
-            reports = assemble_pdf_reports(staging, figure_ids)
+            reports = assemble_pdf_reports(staging, figure_ids, table_results)
             atomic_json(staging / "catalog.json", {
                 "figure_ids": figure_ids, "table_analyses": table_analyses,
                 "table_results": table_results, "saved_table_reads": reads["reads"],
