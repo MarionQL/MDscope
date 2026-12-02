@@ -220,7 +220,7 @@ class FusedMechanisms(MechanismMeasurements):
             atomic_parquet(out / "ceramide_scaffold_pooled.parquet", pool_molecular_cohorts(data, cohorts=self.spec.get("cohorts"), moieties=self.spec.get("cohort_moieties")))
         atomic_parquet_parts(out / "lipid_residue_contacts.parquet", sorted(folder.glob("residue-contacts-*.parquet")))
 
-def build_mechanism_observers(universe, cfg, repout, *, names=None, cache_dir=None):
+def build_mechanism_observers(universe, cfg, repout, *, names=None, cache_dir=None, topology_only=False):
     """Share preparation and intermediate queries only for identical effective settings."""
     names = mechanism_names(cfg) if names is None else tuple(names)
     groups = {}
@@ -233,8 +233,11 @@ def build_mechanism_observers(universe, cfg, repout, *, names=None, cache_dir=No
         effective = dict(cfg)
         effective["selections"] = {**cfg.get("selections", {}), "mechanisms": json.loads(key)}
         # One group receives only its requested work, never disabled siblings.
-        observer = FusedMechanisms(universe, effective, repout,
-                                   names=members, cache_dir=(Path(cache_dir) / str(index) if cache_dir is not None else None))
+        factory = MechanismMeasurements if topology_only else FusedMechanisms
+        options = {"topology_only": True} if topology_only else {}
+        observer = factory(universe, effective, repout, names=members,
+                           cache_dir=(Path(cache_dir) / str(index) if cache_dir is not None else None),
+                           **options)
         observers.append(observer)
     return observers
 
