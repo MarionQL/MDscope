@@ -39,7 +39,7 @@ systems/sdc4/   SDC4-specific potassium-bridge audit; selections and sequences a
 statistics/     replica-aware inference from saved products
 reporting/      findings, tables and figures from saved results
 pipeline/       when and how analyses run: streaming, replay, tasks, restart, finalization
-cli.py, studio/ user entry points; planning.py, registry.py, config_schema.py are read-only views
+cli.py, studio/ user entry points; authoring.py read-only configuration inspection; planning.py, registry.py, config_schema.py are read-only views
 ```
 
 Allowed direction: `contracts` ← `config`/`core` ← `observables`/`interactions` ← `mechanisms` ← `systems` ← `statistics`/`reporting` ← `pipeline` ← `cli`/`studio`. `contracts/` imports nothing from `mdscope`, which keeps planning, validation and Studio import-light; `config/` may import only `core` and `contracts`. Generic sampled contact episodes live in `core/residence.py`, below both solvation and motif residence.
@@ -49,6 +49,7 @@ The diagram below is generated from the source, so it cannot drift: an arrow mea
 <!-- BEGIN GENERATED package dependencies; regenerate with: python scripts/architecture_map.py --write-docs -->
 ```mermaid
 flowchart TD
+    authoring["authoring.py"]
     cli["cli.py"]
     config_config_schema["config/ + config_schema.py"]
     contracts["contracts/"]
@@ -64,8 +65,9 @@ flowchart TD
     statistics["statistics/"]
     studio["studio/"]
     systems["systems/"]
-    cli -.-> pipeline
-    cli -.-> planning
+    authoring -.-> pipeline
+    authoring -.-> planning
+    cli -.-> authoring
     config_config_schema --> core
     config_config_schema --> errors
     core --> contracts
@@ -104,10 +106,11 @@ The architecture map derives test imports, declarations and fixture requests fro
 | Whether an analysis or family is enabled | `config/runs.py` | registry, pipeline, `systems/sdc4` |
 | Validation order and messages | `config/validation.py` dispatching to `config/validators/` | `mdscope validate`, Studio |
 | Supported option names | `config_schema.py` (defaults plus optional/dynamic keys) | unknown-key validation, editor view |
-| Editor primitive constraints | `config/editor.py` (derived typed view; unsupported scientific structures explicitly backend-validated) | generated Draft 7 schema, dependency-free raw value checks |
+| Editor primitive constraints | `config/options.py` (primitive metadata consumed by validators), `config/editor.py` (derived typed view) | generated Draft 7 schema; existing backend validators own runtime admission |
 | Persisted paths, companions, column/array schemas, producer constants | `contracts/outputs.py` | producers, registry, persisted-input checks |
 | Configuration-dependent outputs and required companions | `registry.py` (`analysis_output_plan`, `fused_output_plan`, `saved_output_plan`, `required_artifacts`) | runner, planning, Studio |
 | Statistics families → output folders; figure families | `contracts/statistics.STATISTICS_FAMILIES`, `contracts/reporting.COMPOSITION_BINDINGS` | YAML validation, `statistics/dispatch.py`, planning |
+| CLI authoring workflow | `authoring.py` (drafts/discovery/inspection), `core/topology_inspection.py` (explicit topology metadata) | `init`, `describe`, `inspect` |
 | Saved statistics catalog and analysis display metadata | `contracts/statistics.py` (statistics metadata), `planning.py` (`ANALYSIS_METADATA`, `authoring_catalog`) | `mdscope plan`, Studio |
 | Figure IDs and renderer destinations | `contracts/reporting.py` (exact compositions, ownership and selection), `reporting/catalog.py` (derived renderer bindings) | plotting, inventory, planning |
 | Validity of existing outputs (schema, time grid, provenance) | `pipeline/persisted_inputs.py` | runner, Studio, finalization |

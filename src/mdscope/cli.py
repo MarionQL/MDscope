@@ -24,44 +24,33 @@ def interactive_init(output="analysis.yaml"):
         x.strip() for x in input("Trajectory paths, comma-separated: ").split(",") if x.strip()
     ]
     ligand = input("Ligand MDAnalysis selection (blank for none): ").strip() or None
-    reps = [{"trajectory": path, "label": f"rep{i}"} for i, path in enumerate(trajectories, 1)]
-    from .observables.sasa import FREESASA_INSTALL_HINT, import_freesasa
-    try:
-        import_freesasa()
-        sasa_available = True
-    except RuntimeError:
-        sasa_available = False
-        print("WARNING: FreeSASA is not installed, so analyses.sasa is disabled. "
-              f"To enable it, run `{FREESASA_INSTALL_HINT}` and set "
-              "analyses.sasa.enabled: true.")
-    cfg = {
-        "project": {"name": name, "output": "results"},
-        "trajectory": {"stride": 10, "chunk_frames": 1000},
-        "selections":{
-            "protein": "protein",
-            "alignment": "protein and name CA",
-            "features": "protein and name CA",
-            "ligand": ligand
-        },
-        "systems": {"system1": {"topology": topology, "replicates": reps}},
-        "analyses":{
-            "rmsd": True,
-            "rmsf": True,
-            "radius_of_gyration": True,
-            "dssp": True,
-            "salt_bridges": True,
-            "sasa": {"enabled": sasa_available}
-        },
-    }
-    if ligand:
-        cfg["analyses"]["ligand_contacts"] = {"enabled": True, "cutoff_A": 4.0}
-    Path(output).write_text(yaml.safe_dump(cfg, sort_keys=False))
+    from .authoring import initial_document
+    cfg = initial_document(name=name, topology=topology, trajectories=trajectories)
+    cfg['selections']['ligand'] = ligand
+    _write_initial(output, cfg)
     return Path(output)
+
+
+def _write_initial(output, cfg):
+    from .config import resolve_config
+    resolve_config(cfg)
+    try:
+        with Path(output).open('x', encoding='utf-8') as handle:
+            handle.write('# Replace TODO paths and set explicit selections before enabling analyses.\n')
+            handle.write(yaml.safe_dump(cfg, sort_keys=False))
+    except OSError as exc:
+        raise UserInputError(f'Cannot create {output}: {exc}') from exc
 
 
 def cmd_init(args):
     try:
-        print(interactive_init(args.output))
+        if args.no_input or args.topology or args.trajectory or args.name or args.selection:
+            from .authoring import initial_document
+            _write_initial(args.output, initial_document(name=args.name, topology=args.topology,
+                trajectories=args.trajectory, selection=args.selection))
+            print(args.output)
+        else:
+            print(interactive_init(args.output))
     except EOFError as exc:
         raise UserInputError(
             "init reads one answer per prompt from stdin, which ended early; "
@@ -172,6 +161,48 @@ def cmd_scan_residue_regions(args):
     print(scan_saved_residue_regions(args.statistics_dir, cfg=cfg))
 
 
+
+def _print_authoring(value, output_format='json', output=None):
+    import json
+    text = (yaml.safe_dump(value, sort_keys=False, allow_unicode=True) if output_format == 'yaml'
+            else json.dumps(value, indent=2, sort_keys=True) + '\n')
+    if output is None:
+        print(text, end='')
+    else:
+        try:
+            Path(output).write_text(text, encoding='utf-8')
+        except OSError as exc:
+            raise UserInputError(f'Cannot write {output}: {exc}') from exc
+
+
+def cmd_schema(args):
+    from .config.editor import editor_schema
+    _print_authoring(editor_schema(), output=args.output)
+
+
+def cmd_describe(args):
+    from .authoring import describe_analysis
+    description = describe_analysis(args.analysis)
+    if args.format != 'text':
+        _print_authoring(description, args.format)
+    elif args.analysis is None:
+        for name, info in description['analyses'].items():
+            print(f"{name}: {info['description']}")
+        print('Use describe ANALYSIS for options; --format json for the exhaustive reference.')
+    else:
+        print(f"{args.analysis}: {description['description']}")
+        options = description['options']['anyOf'][0]['properties']
+        for name, spec in options.items():
+            default = repr(spec['default']) if 'default' in spec else 'inherited/backend'
+            print(f"  {name} (default: {default}): {spec.get('description', 'Nested options; use --format json')}")
+
+
+def cmd_inspect(args):
+    from .authoring import inspect_configuration
+    _print_authoring(inspect_configuration(args.config, check_topology=args.check_topology,
+        results_directory=args.results_dir), args.format)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="mdscope")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -180,7 +211,25 @@ def main():
     sub = parser.add_subparsers(required=True)
     p = sub.add_parser("init")
     p.add_argument("--output", default="analysis.yaml")
+    p.add_argument('--no-input', action='store_true', help='Write a draft with explicit TODO paths; no prompts')
+    p.add_argument('--topology', help='Explicit topology path; enables noninteractive initialization')
+    p.add_argument('--trajectory', action='append', help='Repeat for each replica; paths are preserved verbatim')
+    p.add_argument('--name')
+    p.add_argument('--selection', help='Explicit target selection; does not enable analyses')
     p.set_defaults(func=cmd_init)
+    p = sub.add_parser('schema', help='Export the generated editor JSON Schema')
+    p.add_argument('--output', type=Path, help='Default: stdout')
+    p.set_defaults(func=cmd_schema)
+    p = sub.add_parser('describe', help='Discover analyses and generated options/defaults/units')
+    p.add_argument('analysis', nargs='?')
+    p.add_argument('--format', choices=('text', 'json', 'yaml'), default='text')
+    p.set_defaults(func=cmd_describe)
+    p = sub.add_parser('inspect', help='Inspect resolved settings, identities and authoring catalogs')
+    p.add_argument('config', type=Path)
+    p.add_argument('--format', choices=('json', 'yaml'), default='yaml')
+    p.add_argument('--check-topology', action='store_true', help='Inspect topology only, without trajectory frames')
+    p.add_argument('--results-dir', type=Path, help='Explicitly inspect existing saved products without changing them')
+    p.set_defaults(func=cmd_inspect)
     p = sub.add_parser("validate")
     p.add_argument("config")
     p.set_defaults(func=cmd_validate)

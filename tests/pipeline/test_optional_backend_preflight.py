@@ -79,10 +79,11 @@ def test_missing_backend_fails_before_topology_or_outputs(tmp_path, project, mon
 
 
 @pytest.mark.parametrize("available", [True, False])
-def test_init_enables_sasa_only_with_its_backend(tmp_path, monkeypatch, available):
+def test_init_keeps_sasa_opt_in_independent_of_backend(tmp_path, monkeypatch, available):
     freesasa_backend(monkeypatch, tmp_path, available=available)
     output = tmp_path / "initialized.yaml"
     result = invoke_cli(tmp_path, "init", "--output", output,
                         stdin="example\ntiny.pdb\ntiny.dcd\n\n")
-    assert yaml.safe_load(output.read_text())["analyses"]["sasa"] == {"enabled": available}
-    assert (HINT in result.stdout) is (not available)
+    cfg = load_config(output, check_paths=False)
+    assert cfg["analyses"]["sasa"]["enabled"] is False
+    assert HINT not in result.stdout

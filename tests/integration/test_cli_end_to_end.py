@@ -33,8 +33,12 @@ def test_init_and_validate_cli(tmp_path, project):
     )
     generated = yaml.safe_load(initialized.read_text())
     assert generated["project"]["name"] == "example"
-    assert generated["systems"]["system1"]["replicates"][0]["trajectory"] == "tiny.dcd"
+    assert generated["systems"]["condition1"]["replicates"][0]["trajectory"] == "tiny.dcd"
+    from mdscope.config import analysis_runs, load_config
+    resolved = load_config(initialized, check_paths=False)
+    assert not any(analysis_runs(resolved, name) for name in resolved["analyses"])
     cfg, _ = project("validation")
+    assert "Valid config" in invoke(tmp_path, "validate", initialized).stdout
     result = invoke(tmp_path, "validate", cfg)
     assert "Valid config" in result.stdout
     assert "protein=4" in result.stdout
