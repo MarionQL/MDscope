@@ -187,10 +187,10 @@ def test_family_tables_basic(tmp_path):
         assert set(table.loc[table.section.eq("comparison"), "system_2"]) == {"B", "C"}
         assert table.loc[table.system_2.eq("B"), "ci_excludes_zero"].fillna(False).eq(False).all()
         assert table.loc[table.system_2.eq("C"), "ci_excludes_zero"].fillna(False).all()
-        assert set(table.units) == ({
+        assert set(table.units) == {{
             "diffusion": "nm²/ns", "coupling": "Pearson r",
             "solvation_rdfs": "dimensionless RDF ratio",
-            "lipid_contacts": "ratio"}[family],)
+            "lipid_contacts": "ratio"}[family]}
         assert len(PdfReader(out / "tables" / owner / "statistics.pdf").pages) >= 1
     assert not list((tmp_path / "extra-tables").rglob("*.png"))
 
