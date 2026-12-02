@@ -348,8 +348,13 @@ def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=No
         raise ValueError('Catalog table publication needs exact selected analysis owners')
     data = collect_statistical_reports(cfg, root, analysis_filter=analysis_filter,
                                        read_saved=read_saved)
-    if data.empty and destination is None:
-        return
+    if data.empty:
+        if destination is None:
+            return
+        return {analysis: {
+            'analysis': analysis, 'status': 'unavailable_no_selected_saved_rows',
+            'row_count': 0, 'page_count': 0,
+        } for analysis in sorted(analysis_filter)}
     root = Path(root)
     alpha = cfg.get('statistics', {}).get('hypothesis_tests', {}).get('alpha', .05)
     results = {}

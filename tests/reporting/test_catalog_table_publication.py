@@ -106,7 +106,7 @@ def test_lipid_order_table_native_tail_leaflet_and_two_contrasts(tmp_path):
         synthetic=True, table_analyses=["membrane_order"])
     folder = out / "tables/membrane_order"
     rows = pd.read_csv(folder / "statistics.csv")
-    assert set(rows.tail) == {"sn1", "sn2", "n_acyl", "sphingosine"}
+    assert set(rows['tail']) == {"sn1", "sn2", "n_acyl", "sphingosine"}
     assert set(rows.leaflet) == {"upper", "lower", "combined"}
     assert set(rows.loc[rows.section.eq("comparison"), "system_2"]) == {"B", "C"}
     assert set(rows.loc[rows.section.eq("comparison"), "condition_2_n_replicates"]) == {2, 3}
