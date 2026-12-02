@@ -61,6 +61,11 @@ def test_table_source_change_or_bad_pdf_writer_rolls_back(tmp_path, monkeypatch)
                     table_analyses=["rmsd"])
     saved = {p.relative_to(destination): p.read_bytes()
              for p in destination.rglob("*") if p.is_file()}
+    # Force a new valid generation; identical input is correctly reused.
+    rows = pd.read_parquet(source / "system_statistics.parquet")
+    rows.loc[0, "mean"] += 1
+    from mdscope.core.persistence import atomic_parquet
+    atomic_parquet(source / "system_statistics.parquet", rows)
 
     def broken(*args, **kwargs):
         raise RuntimeError("Injected PDF table failure")

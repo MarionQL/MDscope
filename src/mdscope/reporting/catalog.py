@@ -3,6 +3,9 @@
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import hashlib
+import json
+import shutil
 
 from ..core.persistence import atomic_json, publish_directory
 from .density_review import publish_density_review
@@ -163,6 +166,137 @@ def assemble_pdf_reports(staging, figure_ids, table_results=None):
     return reports
 
 
+def _publication_request(cfg, systems, synthetic):
+    """Conservative presentation fingerprint: changing config invalidates reuse."""
+    from importlib.metadata import version
+
+    settings = json.dumps(
+        {"config": cfg, "systems": list(systems), "synthetic": synthetic},
+        sort_keys=True, separators=(",", ":"), default=str,
+    )
+    source = hashlib.sha256()
+    package = Path(__file__).parents[1]
+    for path in sorted(package.rglob("*.py")):
+        source.update(path.relative_to(package).as_posix().encode())
+        source.update(path.read_bytes())
+    # The same source may rasterize/paginate differently across library versions.
+    for library in ("matplotlib", "pandas", "numpy", "pypdf"):
+        source.update(f"{library}:{version(library)}".encode())
+    return {"configuration_sha256": hashlib.sha256(settings.encode()).hexdigest(),
+            "renderer_sha256": source.hexdigest()}
+
+
+def _source_current(statistics, relative, expected):
+    """Verify a recorded saved input, including recorded missingness."""
+    from ..statistics.evidence import file_digest
+
+    source = (statistics / relative).resolve()
+    if not source.is_relative_to(statistics.parent.parent.resolve()):
+        return False
+    current = file_digest(source) if source.is_file() else None
+    return current == expected
+
+
+def _reusable_composition(source, statistics, target, session):
+    """Reuse the existing dependency/output receipt; do not invent a cache."""
+    from ..statistics.dependencies import output_receipt, reuse_family
+
+    if not source.is_dir() or source.is_symlink():
+        return False
+    receipt = source / "dependencies.json"
+    if not receipt.is_file():
+        return False
+    try:
+        record = json.loads(receipt.read_text())
+        inputs = record["dependencies"]["inputs"]
+        if not isinstance(inputs, dict) or not all(
+                _source_current(statistics, relative, digest)
+                for relative, digest in inputs.items()):
+            return False
+        if any(path.is_symlink() for path in source.rglob("*")):
+            return False
+        # Canonical reuse_family also checks the complete saved output digest
+        # set and refuses altered/missing numerical exports and figure pages.
+        if not reuse_family(source, target, record["dependencies"]):
+            return False
+        products = SavedProducts(statistics, synthetic=True)
+        products.digests.update(inputs)
+        register_catalog_sources(products)
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _table_inventory(statistics):
+    """Detect additions/removals, not only changes to previously read products."""
+    from ..contracts.statistics import STATISTICS_CANDIDATES
+    from ..statistics.evidence import file_digest
+
+    return {
+        f"{family}/{name}": file_digest(statistics / family / name)
+        for family in ("time_series", "profiles", "interactions")
+        for name in STATISTICS_CANDIDATES[family]
+        if (statistics / family / name).is_file()
+    }
+
+
+def _reusable_table(source, statistics, record):
+    """Admit an earlier analysis table only with valid PDF/CSV and saved sources."""
+    from .table_reports import file_digest, pdf_digest
+
+    if (not source.is_dir() or source.is_symlink()
+            or record.get("status") != "complete"
+            or any(path.is_symlink() for path in source.rglob("*"))):
+        return False
+    try:
+        receipt = json.loads((source / "manifest.json").read_text())
+        if receipt != record:
+            return False
+        if (pdf_digest(source / record["pdf"]) != record["pdf_sha256"]
+                or file_digest(source / record["csv"]) != record["csv_sha256"]):
+            return False
+        return all(_source_current(statistics,
+                                   str(Path("..") / ".." / item["path"]),
+                                   item["sha256"])
+                   for item in record["sources"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _catalog_current(destination, statistics, previous, request, figure_ids,
+                     table_analyses, *, table_inventory):
+    """Do not replace/archival-publish a byte-identical, source-current catalog."""
+    from .table_reports import file_digest, pdf_digest
+
+    if (previous.get("request") != request
+            or previous.get("figure_ids") != list(figure_ids)
+            or previous.get("table_analyses") != list(table_analyses)
+            or previous.get("table_inventory") != table_inventory):
+        return False
+    if any(not _reusable_composition(
+            destination / identifier.split(".", 1)[0] / identifier,
+            statistics, destination / identifier.split(".", 1)[0] / identifier, None)
+           for identifier in figure_ids):
+        return False
+    if any(not _reusable_table(destination / "tables" / owner, statistics, record)
+           for owner, record in previous.get("table_results", {}).items()
+           if record.get("status") == "complete"):
+        return False
+    if any(record.get("status") != "complete" for record in previous.get("table_results", {}).values()):
+        return False
+    try:
+        for record in previous.get("reports", {}).values():
+            pdf = destination / record["path"]
+            if pdf_digest(pdf) != record["sha256"]:
+                return False
+            if any(file_digest(destination / page["source"]) != page["sha256"]
+                   for page in record["source_pages"]):
+                return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
                     synthetic=False, table_analyses=()):
     """Resolve exact IDs and publish the selected compositions as one review."""
@@ -180,15 +314,33 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
     if (destination == statistics or destination in statistics.parents
             or statistics in destination.parents):
         raise ValueError("Review destination must be outside the saved statistics generation")
+    request = _publication_request(cfg, systems, synthetic)
+    inventory = _table_inventory(statistics) if table_analyses else {}
+    previous = {}
+    if (destination / "catalog.json").is_file():
+        try:
+            previous = json.loads((destination / "catalog.json").read_text())
+        except (OSError, ValueError):
+            previous = {}
+    if _catalog_current(destination, statistics, previous, request, figure_ids,
+                        table_analyses, table_inventory=inventory):
+        return destination
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".catalog-review-", dir=destination.parent) as temporary:
         staging = Path(temporary) / "figures"
         staging.mkdir()
         with saved_read_session() as reads:
+            reusable = previous.get("request") == request
+            reused_ids = []
             for identifier in figure_ids:
                 owner, _ = identifier.split(".", 1)
-                COMPOSITIONS[identifier](cfg, statistics, staging / owner / identifier,
-                                         systems, synthetic=synthetic)
+                target = staging / owner / identifier
+                origin = destination / owner / identifier
+                if reusable and _reusable_composition(origin, statistics, target, reads):
+                    reused_ids.append(identifier)
+                else:
+                    COMPOSITIONS[identifier](cfg, statistics, target,
+                                             systems, synthetic=synthetic)
             table_results = {}
             if table_analyses:
                 from ..statistics.evidence import file_digest
@@ -208,16 +360,35 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
                 manifest_path = statistics / "manifest.json"
                 products.digests["manifest.json"] = (
                     file_digest(manifest_path) if manifest_path.is_file() else None)
-                table_results = render_statistical_reports(
-                    cfg, statistics.parent.parent,
-                    destination=staging / "tables", analysis_filter=table_analyses,
-                    read_saved=products.read)
+                # Reuse completed per-owner tables only when the complete
+                # candidate-file inventory is unchanged. Newly produced table
+                # products cannot hide behind an older no-rows receipt.
+                from .statistical_tables import render_statistical_reports
+                old = previous.get("table_results", {})
+                if (reusable and previous.get("table_inventory") == inventory
+                        and all(_reusable_table(destination / "tables" / name,
+                                                statistics, old.get(name, {}))
+                                for name in table_analyses)):
+                    for name in table_analyses:
+                        shutil.copytree(destination / "tables" / name,
+                                        staging / "tables" / name)
+                        table_results[name] = old[name]
+                        for source in old[name]["sources"]:
+                            key = str(Path("..") / ".." / source["path"])
+                            products.digests[key] = source["sha256"]
+                else:
+                    table_results = render_statistical_reports(
+                        cfg, statistics.parent.parent,
+                        destination=staging / "tables", analysis_filter=table_analyses,
+                        read_saved=products.read)
                 register_catalog_sources(products)
             verify_catalog_sources(reads)
             reports = assemble_pdf_reports(staging, figure_ids, table_results)
             atomic_json(staging / "catalog.json", {
                 "figure_ids": figure_ids, "table_analyses": table_analyses,
-                "table_results": table_results, "saved_table_reads": reads["reads"],
+                "table_results": table_results, "request": request,
+                "table_inventory": inventory, "reused_figure_ids": reused_ids,
+                "saved_table_reads": reads["reads"],
                 "saved_table_cache_hits": reads["hits"], "cache_limit_bytes": reads["max_bytes"],
                 "tracked_saved_sources": len(reads["sources"]),
                 "reports": reports,
