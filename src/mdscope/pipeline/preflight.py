@@ -110,24 +110,22 @@ def validate_selections(cfg, base=Path("."), *, systems=None, emit=None):
 
 def _validate_mechanism_topology(universe, cfg, system, emit, counts):
     """Audit exactly the independently requested topology selections."""
-    from tempfile import TemporaryDirectory
     from ..mechanisms.fused import build_mechanism_observers
-    with TemporaryDirectory(prefix="mdscope-topology-") as scratch:
-        for observer in build_mechanism_observers(universe, cfg, scratch, cache_dir=scratch):
-            for name in observer.names:
-                counts[name] = observer.audit
-                emit(f"    {name}: topology selections validated")
-            local = observer.spec.get("local_order") or {}
-            if "local_membrane" in observer.names and local.get("enabled"):
-                from ..observables.membrane_order import order_preflight
-                from ..mechanisms.geometry import local_order_options
-                audit = order_preflight(
-                    universe, local_order_options(local, cfg["analyses"]["membrane_order"]),
-                    leaflets=False, anchor_residues=set(observer.resindices))
-                counts["local_membrane"]["local_order"] = audit
-                _emit_order_audit(emit, "local_membrane local_order", audit)
-                if audit["lipids_without_anchor"] == audit["lipids"]:
-                    raise ValueError(f"{system}: no local_order lipid has a molecular anchor")
+    for observer in build_mechanism_observers(universe, cfg, Path("."), topology_only=True):
+        for name in observer.names:
+            counts[name] = observer.audit
+            emit(f"    {name}: topology selections validated; coordinate checks deferred to trajectory")
+        local = observer.spec.get("local_order") or {}
+        if "local_membrane" in observer.names and local.get("enabled"):
+            from ..observables.membrane_order import order_preflight
+            from ..mechanisms.geometry import local_order_options
+            audit = order_preflight(
+                universe, local_order_options(local, cfg["analyses"]["membrane_order"]),
+                leaflets=False, anchor_residues=set(observer.resindices))
+            counts["local_membrane"]["local_order"] = audit
+            _emit_order_audit(emit, "local_membrane local_order", audit)
+            if audit["lipids_without_anchor"] == audit["lipids"]:
+                raise ValueError(f"{system}: no local_order lipid has a molecular anchor")
 
 
 def _validate_selections(cfg, base, *, systems, emit):

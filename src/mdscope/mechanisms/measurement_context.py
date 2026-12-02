@@ -8,7 +8,7 @@ import numpy as np
 
 from ..core.glycans import discover_covalent_glycans
 from ..core.lipid_geometry import (
-    anchor_groups,
+    anchor_groups, anchor_topology,
 )
 from ..core.persistence import (
     ensure_dir,
@@ -35,7 +35,7 @@ class MechanismMeasurements:
     Frame traversal belongs to the fused runner; this context prepares
     selections, shared state and cache locations, not independent trajectories.
     """
-    def __init__(self, universe, cfg, repout, *, names, cache_dir=None):
+    def __init__(self, universe, cfg, repout, *, names, cache_dir=None, topology_only=False):
         self.u, self.cfg, self.repout = universe, cfg, Path(repout)
         self.spec = mechanism_settings(cfg)
         self.names = set(names)
@@ -55,9 +55,11 @@ class MechanismMeasurements:
         self.axis = {"x": 0, "y": 1, "z": 2}[str(s.get("axis", "z")).lower()]
         if membrane and self.axis != 2:
             raise ValueError("Mechanism membrane references currently support a z-normal membrane only")
-        self.box = _box(universe) if membrane else np.asarray(universe.dimensions, float)
-        self.cache = ensure_dir(Path(cache_dir) if cache_dir is not None
-                                else self.repout / "cache" / "mechanisms")
+        self.box = None if topology_only else (
+            _box(universe) if membrane else np.asarray(universe.dimensions, float))
+        self.cache = Path(cache_dir) if cache_dir is not None else self.repout / "cache" / "mechanisms"
+        if not topology_only:
+            ensure_dir(self.cache)
         self.rows = defaultdict(list)
         self.frame_count = 0
         self.timings = defaultdict(float)
@@ -97,9 +99,12 @@ class MechanismMeasurements:
         self.surface_species, self.surface_mask = (), np.array([], bool)
         self.tracker, self.initial_leaf = None, np.array([], bool)
         if membrane:
-            self.species, self.resindices, self.tracker, self.initial_leaf = anchor_groups(
-                universe, self.lipid_spec
-            )
+            if topology_only:
+                self.species, self.resindices, self.tracker = anchor_topology(universe, self.lipid_spec)
+            else:
+                self.species, self.resindices, self.tracker, self.initial_leaf = anchor_groups(
+                    universe, self.lipid_spec
+                )
             # Thickness and curvature must use chemically comparable surface
             # anchors. Mixing phospholipid P, cholesterol O3 and ceramide NF
             # creates apparent height changes when species composition shifts.
@@ -107,10 +112,12 @@ class MechanismMeasurements:
                 "POPC", "POPE", "POPI", "POPS", "DOPC", "DPPC", "PSM"
             ))
             self.surface_mask = np.isin(self.species, self.surface_species)
-            if self.needs_surface and (np.count_nonzero(self.surface_mask & self.initial_leaf) < 4 or (
-                np.count_nonzero(self.surface_mask & ~self.initial_leaf) < 4
-            )):
-                raise ValueError("Need at least four comparable surface anchors per leaflet; check surface_anchor_species")
+            if self.needs_surface:
+                if np.count_nonzero(self.surface_mask) < 8:
+                    raise ValueError("Need at least eight comparable surface anchors; check surface_anchor_species")
+                if not topology_only and (np.count_nonzero(self.surface_mask & self.initial_leaf) < 4 or
+                                          np.count_nonzero(self.surface_mask & ~self.initial_leaf) < 4):
+                    raise ValueError("Need at least four comparable surface anchors per leaflet; check surface_anchor_species")
         self.lipid_contact = heavy(selected(
             universe, s.get("lipid_contact_selection") if self.names - {"protein_interface", "molecular_distributions"} else None, required=bool(self.names & {"molecular_contacts", "glycan_conformation"})
         ))
@@ -283,6 +290,8 @@ class MechanismMeasurements:
             residues = list(ag.residues)
             if len(residues) < 2:
                 raise ValueError(f"HS {key} must contain at least two glycan residues")
+            if topology_only:
+                continue
             first = heavy(residues[0].atoms)
             last = heavy(residues[-1].atoms)
             dfirst = nearest(first, self.attach[key], self.box)
@@ -326,4 +335,6 @@ class MechanismMeasurements:
                 "meaning": "projected accessible-area approximation; not exact lipid free area",
             },
         }
+        if topology_only:
+            self.audit["coordinate_validation"] = "deferred_to_trajectory"
 

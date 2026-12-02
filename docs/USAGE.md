@@ -387,6 +387,9 @@ mdscope plan analysis.yaml --check-topology   # real topology selections/counts
 mdscope plan analysis.yaml --check-inputs     # require TPR and trajectory paths
 ```
 
+Topology-only validation audits mechanism selections, molecular ownership and anchor identities without requiring coordinates or a periodic box. Leaflet assignments, per-leaflet surface support and coordinate-based glycan distal endpoints are checked during production initialization on the selected trajectory frame. Missing or invalid runtime periodic geometry remains an error.
+
+
 - Plans list registered artifacts, named runs, extra passes, statistics and figure families. Paths are replica-relative; nothing runs or is created.
 - Schema-only planning validates options/constraints without checking files, selections, chemistry, PBC or optional backends.
 - Topology mode inspects topology and required backends, never XTC frames.
