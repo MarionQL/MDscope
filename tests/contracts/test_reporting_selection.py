@@ -71,3 +71,22 @@ def test_explicit_composition_metadata_describes_saved_views():
     assert composition_descriptor("quality_control.autocorrelation")["collection"] == "quality_control"
     assert composition_descriptor("membrane.single_origin_diffusion")["views"] == ["replica"]
     assert composition_descriptor("membrane.single_origin_diffusion")["collection"] == "details"
+
+
+def test_full_mechanisms_requests_all_applicable_saved_compositions():
+    from pathlib import Path
+
+    from mdscope.config import load_config
+    from mdscope.config.reporting import publication_plan
+
+    cfg = load_config(Path(__file__).resolve().parents[2] /
+                      "synd4_full_mechanisms.yaml", check_paths=False)
+    plan = publication_plan(cfg)
+    excluded = {"density_1d.snapshot", "ligand_contacts.residue_atlas",
+                "ligand_contacts.atom_atlas"}
+    assert set(plan["figure_ids"]) == set(COMPOSITION_BINDINGS) - excluded
+    assert len(plan["figure_ids"]) == 66
+    assert len(plan["table_analyses"]) == 27
+    assert "evidence" in plan["table_analyses"]
+    assert {"sasa", "rmsf", "membrane_order", "solvation"} <= set(plan["table_analyses"])
+    assert plan["reports"] == ["scientific", "quality_control"]
