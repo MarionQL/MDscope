@@ -20,7 +20,7 @@ from .prototype_data import (SavedProducts, register_catalog_sources, saved_read
 # Consumers that only author or validate selections use COMPOSITION_BINDINGS.
 COMPOSITIONS = {
     identifier: partial(getattr(import_module(module), function), **arguments)
-    for identifier, (module, function, arguments) in COMPOSITION_BINDINGS.items()
+    for identifier, (module, function, arguments, *_metadata) in COMPOSITION_BINDINGS.items()
 }
 
 
