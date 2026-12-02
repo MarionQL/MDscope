@@ -118,3 +118,19 @@ def test_expressible_optional_errors_have_editor_diagnostics(section, value):
     assert list(Draft7Validator(editor_schema()).iter_errors(raw))
     with pytest.raises(ValueError):
         resolve_config(raw)
+
+
+@pytest.mark.parametrize('section,value', [
+    ('analyses', {'shared_states': {'n_states': 0}}),
+    ('analyses', {'shared_states': {'training_frames_per_replicate': 1}}),
+    ('statistics', {'block': {'tau_multiplier': 0}}),
+    ('statistics', {'hypothesis_tests': {'permutation_draws': 0}}),
+    ('statistics', {'residue_response': {'min_length': 1}}),
+    ('statistics', {'residue_response': {'minimum_cosine': 2}}),
+    ('statistics', {'residue_correlations': {'min_frames': 2}}),
+])
+def test_adjacent_scalar_boundaries_agree(section, value):
+    raw = {**document(), section: value}
+    assert list(Draft7Validator(editor_schema()).iter_errors(raw))
+    with pytest.raises(ValueError):
+        resolve_config(raw)

@@ -16,6 +16,9 @@ from .config.defaults import GROUP_ANALYSES, MULTI_RUN_ANALYSES
 def option_help(analysis, key):
     """Authoring help for supported backend fields, independent of the GUI."""
     definitions = {
+        "n_points": "Shrake-Rupley sampling points; positive integer override. Omitted uses the installed FreeSASA library default.",
+        "n_slices": "Lee-Richards slices; positive integer override. Omitted uses the installed FreeSASA library default.",
+        "n_threads": "FreeSASA execution threads; positive integer override. Omitted uses the installed library default.",
         "selection": "MDAnalysis atom expression for this measurement; topology-dependent and preserved verbatim.",
         "target_selection": "Atoms whose measurement is saved; independent of surrounding occluders or fitting atoms.",
         "alignment_selection": "Independent fitting atoms; only supported structural measurements use fitted coordinates.",

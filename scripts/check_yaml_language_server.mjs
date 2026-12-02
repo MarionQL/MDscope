@@ -13,7 +13,7 @@ const service=getLanguageService({schemaRequestService:async()=>JSON.stringify(s
 service.configure({validate:true,completion:true,hover:true,schemas:[{uri:'file:///tmp/mdscope334.schema.json',fileMatch:['*.yaml'],schema}]});
 let version=0;
 const header='systems:\n  sample:\n    topology: top.pdb\n    replicates: [run.xtc]\n';
-for(const text of [header+'trajectory:\n  stride: 0\n',header+'analyses:\n  density_1d:\n    runs:\n      test:\n        axiz: q\n']) {
+for(const text of [header+'analyses: {shared_states: {n_states: 0}}\n', header+'statistics: {block: {tau_multiplier: 0}}\n', header+'statistics: {hypothesis_tests: {permutation_draws: 0}}\n', header+'statistics: {residue_response: {min_length: 1}}\n', header+'trajectory:\n  stride: 0\n',header+'analyses:\n  density_1d:\n    runs:\n      test:\n        axiz: q\n', header+'analyses:\n  sasa: {enabled: true, n_points: 0}\n', header+'statistics:\n  metric_selection:\n    profiles: [{profile: rmsf, inference: yes-string}]\n', header+'analyses:\n  density_1d:\n    selections:\n      x: {selection: all, mode: bogus}\n']) {
  const doc=TextDocument.create('file:///tmp/authoring.yaml','yaml',++version,text);
  const diagnostics = await service.doValidation(doc,false);
  console.log('DIAGNOSTICS', diagnostics.map(d=>d.message));
@@ -25,3 +25,10 @@ for(const [tail,expected] of [['analyses:\n  density_1d:\n    ', 'axis'], ['anal
  console.log('COMPLETE',expected,result.items.slice(0,7).map(i=>i.label),result.items.length);
  if (!result.items.some(i=>i.label.replaceAll('"','').includes(expected))) throw Error('Missing completion '+expected);
 }
+
+for(const tail of ['statistics: {metric_selection: null, block: null, bootstrap_draws: 100.0}\n', 'selections: {groups: null}\n', 'analyses: {sasa: {enabled: true, algorithm: sR}, lipid_enrichment: {shell_edges_A: [0, 2.5, 5]}}\n']) {
+ const doc=TextDocument.create('file:///tmp/authoring.yaml','yaml',++version,header+tail);
+ const diagnostics=await service.doValidation(doc,false);
+ if(diagnostics.length) throw Error('Supported backend form rejected: '+JSON.stringify(diagnostics));
+}
+console.log('Supported null, numeric and normalized backend forms PASS');

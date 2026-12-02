@@ -113,12 +113,19 @@ def editor_schema():
     rep['required'] = ['trajectory']
     rep['properties']['trajectory'] = {'type': 'string', 'minLength': 1}
     from ..contracts.state_feature_spec import STATE_OPTION_RULES
-    p['analyses']['properties']['shared_states']['anyOf'][0]['properties'].update(deepcopy(STATE_OPTION_RULES))
+    for key, rules in STATE_OPTION_RULES.items():
+        p['analyses']['properties']['shared_states']['anyOf'][0]['properties'][key].update(deepcopy(rules))
     stats = p['statistics']['properties']
     family = stats['families']['additionalProperties']
     stats['families'] = {'type': 'object', 'properties': {
         name: {'anyOf': [deepcopy(family), {'type': 'boolean'}]} for name in STATISTICS_FAMILIES}, 'additionalProperties': False}
+    from ..core.motifs import motif_schema
+    from ..core.glycans import glycan_schema
+    from ..contracts.sequence_annotations import annotation_schema
+    p['selections']['properties']['motifs']['additionalProperties'] = motif_schema()
+    p['selections']['properties']['glycans']['additionalProperties'] = glycan_schema()
     plots = p['plots']['properties']
+    plots['annotations']['properties']['sequence'] = {'type': 'array', 'items': annotation_schema(), 'default': []}
     plots['include'] = {**_nullable(_strings(COMPOSITION_BINDINGS)), 'description': 'Exact catalog IDs. Omitted/null selects defaults; [] selects no figures.'}
     plots['subjects'] = _nullable(_strings(sorted({i.split('.')[0] for i in COMPOSITION_BINDINGS})))
     plots['tables'] = _strings([*p['analyses']['properties'], 'evidence', 'integrative'])

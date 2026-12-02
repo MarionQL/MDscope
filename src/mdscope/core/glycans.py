@@ -18,6 +18,16 @@ GLYCAN_DEFAULTS = {"glycan_selection": None, "attachment_selection": None,
 RESERVED_GLYCAN_NAMES = ("protein", "membrane")
 
 
+
+def glycan_schema():
+    """Syntax and generic defaults; covalent membership requires topology bonds."""
+    return {'type': 'object', 'properties': {
+        key: {**({'type': 'string', 'minLength': 1} if key.endswith('_selection') else
+                  {'type': ['integer', 'null'] if value is None else 'integer', 'minimum': 1}),
+              'default': value}
+        for key, value in GLYCAN_DEFAULTS.items()},
+        'required': ['glycan_selection', 'attachment_selection'], 'additionalProperties': False}
+
 def _positive_int(value, minimum):
     return type(value) is int and value >= minimum
 
