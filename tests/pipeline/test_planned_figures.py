@@ -6,7 +6,8 @@ import yaml
 import pytest
 
 from mdscope.config import load_config, resolve_config
-from mdscope.contracts.reporting import COMPOSITION_BINDINGS, publication_plan
+from mdscope.contracts.reporting import COMPOSITION_BINDINGS
+from mdscope.config.reporting import publication_plan
 from mdscope.planning import build_plan, authoring_catalog
 from mdscope.studio.model import review
 

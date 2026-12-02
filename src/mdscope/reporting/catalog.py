@@ -12,7 +12,7 @@ import shutil
 
 from ..core.persistence import atomic_json, publish_directory
 
-from ..contracts.reporting import COMPOSITION_BINDINGS
+from ..contracts.reporting import COMPOSITION_BINDINGS, composition_descriptor
 from .prototype_data import (SavedProducts, register_catalog_sources, saved_read_session,
                              verify_catalog_sources)
 
@@ -46,8 +46,7 @@ def assemble_pdf_reports(staging, figure_ids, table_results=None, *, selected_re
         ])
         if not pages:
             raise ValueError(f"Selected composition has no source vector PDF: {identifier}")
-        report_type = ("quality_control" if owner == "quality_control"
-                       or identifier in {"shared_states.sampling", "bilayer_normal.diagnostics"}
+        report_type = ("quality_control" if composition_descriptor(identifier)["collection"] == "quality_control"
                        else "scientific")
         for page in pages:
             groups.setdefault(report_type, []).append({
@@ -102,8 +101,11 @@ def _publication_request(cfg, systems, synthetic):
     """Conservative presentation fingerprint: changing config invalidates reuse."""
     from importlib.metadata import version
 
+    settings_cfg = dict(cfg)
+    settings_cfg["plots"] = {key: value for key, value in cfg.get("plots", {}).items()
+                             if key not in {"include", "subjects", "tables", "reports", "enabled"}}
     settings = json.dumps(
-        {"config": cfg, "systems": list(systems), "synthetic": synthetic},
+        {"config": settings_cfg, "systems": list(systems), "synthetic": synthetic},
         sort_keys=True, separators=(",", ":"), default=str,
     )
     source = hashlib.sha256()
@@ -115,7 +117,8 @@ def _publication_request(cfg, systems, synthetic):
     for library in ("matplotlib", "pandas", "numpy", "pypdf"):
         source.update(f"{library}:{version(library)}".encode())
     return {"configuration_sha256": hashlib.sha256(settings.encode()).hexdigest(),
-            "renderer_sha256": source.hexdigest()}
+            "renderer_sha256": source.hexdigest(),
+            "selected_reports": cfg.get("plots", {}).get("reports")}
 
 
 def _source_current(statistics, relative, expected):
@@ -245,18 +248,39 @@ def _catalog_current(destination, statistics, previous, request, figure_ids,
 
 @contextmanager
 def _catalog_lock(destination):
-    """Single-writer lock prevents two catalog publishers clobbering each other."""
+    """Process-scoped lock releases automatically after crashes or interruption.
+
+    The stable lock inode is retained. Unlinking it would permit another process
+    to lock a different inode while an existing publisher still holds this one.
+    """
     lock = destination.parent / f".{destination.name}.catalog.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError as exc:
-        raise RuntimeError(f"Catalog publication already active: {lock}") from exc
-    os.close(handle)
-    try:
-        yield
-    finally:
-        lock.unlink(missing_ok=True)
+    with lock.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            if not handle.read(1):
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise RuntimeError(f"Catalog publication already active: {lock}") from exc
+        else:
+            import fcntl
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError(f"Catalog publication already active: {lock}") from exc
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
@@ -306,7 +330,8 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
         staging = Path(temporary) / "figures"
         staging.mkdir()
         with saved_read_session() as reads:
-            reusable = previous.get("request") == request
+            reusable = all(previous.get("request", {}).get(key) == request[key]
+                           for key in ("configuration_sha256", "renderer_sha256"))
             reused_ids = []
             for identifier in figure_ids:
                 owner, _ = identifier.split(".", 1)
@@ -315,8 +340,11 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
                 if reusable and _reusable_composition(origin, statistics, target, reads):
                     reused_ids.append(identifier)
                 else:
-                    COMPOSITIONS[identifier](cfg, statistics, target,
-                                             systems, synthetic=synthetic)
+                    try:
+                        COMPOSITIONS[identifier](cfg, statistics, target,
+                                                 systems, synthetic=synthetic)
+                    except (OSError, ValueError) as exc:
+                        raise ValueError(f"Composition {identifier} unavailable: {exc}") from exc
             table_results = {}
             if table_analyses:
                 from ..statistics.evidence import file_digest
@@ -367,6 +395,8 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
                 "saved_table_reads": reads["reads"],
                 "saved_table_cache_hits": reads["hits"], "cache_limit_bytes": reads["max_bytes"],
                 "tracked_saved_sources": len(reads["sources"]),
+                "sources": {os.path.relpath(path, statistics): digest
+                            for path, digest in reads["sources"].items()},
                 "reports": reports,
             })
         with publish_directory(staging, destination, destination.parent / ".archives", destination.name):

@@ -6,7 +6,7 @@ import shutil
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
-from ..contracts.reporting import publication_plan
+from ..config.reporting import publication_plan
 from ..core.persistence import atomic_json, publish_directory
 from ..statistics.manifest import read_statistics_manifest
 
@@ -18,6 +18,8 @@ def publish_project(cfg, root):
     the previous complete project generation if any selected comparison fails.
     """
     from .catalog import _catalog_lock, publish_catalog
+    from .prototype_data import verify_catalog_sources
+    from ..statistics.evidence import file_digest
 
     root = Path(root).resolve()
     selection = publication_plan(cfg)
@@ -39,8 +41,8 @@ def publish_project(cfg, root):
         if not facts.complete:
             raise ValueError(f"Reporting requires completed saved statistics: {manifest} "
                              f"({facts.state}: {facts.error or facts.status}); run mdscope statistics first")
-        if not selection["comparisons"]:
-            raise ValueError("The scientific catalog requires two configured conditions for publication")
+        if selection["figure_ids"] and not selection["comparisons"]:
+            raise ValueError("The scientific catalog requires two configured conditions for figure publication")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with _catalog_lock(destination):
         with TemporaryDirectory(prefix=".production-reporting-", dir=destination.parent) as scratch:
@@ -48,23 +50,35 @@ def publish_project(cfg, root):
             if destination.is_symlink():
                 raise ValueError("Existing publication contains symbolic links")
             staging.mkdir()
-            selected_pairs = []
-            for first, second in ([] if empty else selection["comparisons"]):
-                name = quote(first, safe="").replace("_", "%5F") + "__" + quote(second, safe="").replace("_", "%5F")
-                selected_pairs.append(name)
+            sources = {} if empty else {statistics / "manifest.json": file_digest(statistics / "manifest.json")}
+            requests = []
+            if selection["figure_ids"]:
+                for first, second in selection["comparisons"]:
+                    name = "__".join(quote(value, safe="").replace("_", "%5F") for value in (first, second))
+                    tables = selection["table_analyses"] if len(selection["comparisons"]) == 1 else []
+                    requests.append((name, (first, second), selection["figure_ids"], tables))
+            if selection["table_analyses"] and (not selection["figure_ids"] or len(selection["comparisons"]) != 1):
+                requests.append(("statistics", tuple(cfg.get("systems", {})), [], selection["table_analyses"]))
+            for name, systems, figures, tables in requests:
                 previous = destination / name
                 if previous.exists():
                     if previous.is_symlink() or any(path.is_symlink() for path in previous.rglob("*")):
                         raise ValueError("Existing publication contains symbolic links")
                     shutil.copytree(previous, staging / name)
                 try:
-                    publish_catalog(cfg, statistics, staging / name, (first, second),
-                                    selection["figure_ids"], table_analyses=selection["table_analyses"])
+                    publish_catalog(cfg, statistics, staging / name, systems, figures, table_analyses=tables)
                 except (FileNotFoundError, ValueError) as exc:
-                    raise ValueError(f"Publication unavailable for {second} minus {first}: {exc}") from exc
-            for child in staging.iterdir():
-                if child.is_dir() and child.name not in selected_pairs:
-                    shutil.rmtree(child)
+                    raise ValueError(f"Publication unavailable for {name}: {exc}") from exc
+                receipt = json.loads((staging / name / "catalog.json").read_text())
+                for relative, digest in receipt.get("sources", {}).items():
+                    source = (statistics / relative).resolve()
+                    if source in sources and sources[source] != digest:
+                        raise ValueError(f"Saved source changed between condition comparisons: {source}")
+                    sources[source] = digest
+            verify_catalog_sources({"sources": sources})
+            shutil.rmtree(staging / ".archives", ignore_errors=True)
+            for lock in staging.glob(".*.catalog.lock"):
+                lock.unlink()
             atomic_json(staging / "publication.json", selection)
             with publish_directory(staging, destination, destination.parent / ".archives/figures", "previous"):
                 pass

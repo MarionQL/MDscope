@@ -319,8 +319,6 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                 "identity_fields": STATISTICS_METRIC_CONTRACTS[family][0],
                 "row_grain": STATISTICS_METRIC_CONTRACTS[family][1],
                 "supported_estimators": STATISTICS_METRIC_CONTRACTS[family][2],
-                "figure_id_patterns": STATISTICS_METRIC_CONTRACTS[family][3],
-                "figure_ids_status": "conditional; exact dynamic IDs require saved data",
                 "output_columns_status": "identity fields only; complete writer schema not catalogued",
                 "raw_analysis_independent": True,
                 "figure_selection_independent": True,
@@ -340,12 +338,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                     ),
                     "dynamic_ids": "requires_saved_data; schema_only_candidates",
                 },
-                "configured_statistical_figure_ids": [
-                    identifier for identifier in (cfg.get("plots", {}).get("include") or [])
-                    if identifier.split(":", 1)[0] == (
-                        "solvation" if family == "solvation_rdfs" else family
-                    )
-                ],
+
             },
             "metric_selection": (
                 cfg.get("statistics", {}).get("metric_selection", {}).get(family)
@@ -381,7 +374,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
             "independent_condition_units": "simulation_replicates",
         })
 
-    from .reporting.production import publication_plan
+    from .config.reporting import publication_plan
     reporting = publication_plan(cfg)
     reporting["catalog"] = [
         dict(item, selected=item["id"] in reporting["figure_ids"])
@@ -600,7 +593,7 @@ def analysis_figure_candidates(cfg, name):
 def authoring_catalog(cfg, *, include_inactive=False):
     """Share numerical ownership and the canonical catalog with configuration UI."""
     from copy import deepcopy
-    from .config import normalize_analysis_booleans
+    from .config import normalize_analysis_booleans, analysis_enabled
     from .contracts.reporting import COMPOSITION_BINDINGS
     configured = deepcopy(cfg)
     normalize_analysis_booleans(configured)
@@ -626,7 +619,7 @@ def authoring_catalog(cfg, *, include_inactive=False):
     owners = dict.fromkeys(identifier.split(".", 1)[0] for identifier in COMPOSITION_BINDINGS)
     figures = {owner: analysis_figure_candidates(configured, owner) for owner in owners
                if include_inactive or owner in {"quality_control", "integrative"}
-               or configured["analyses"].get(owner, {}).get("enabled", False)}
+               or analysis_enabled(configured, owner)}
     return {"scalars": scalar_contracts(configured),
             "profiles": configured_profile_variables(configured, include_optional=include_inactive),
             "motifs": configured["selections"].get("motifs", {}),

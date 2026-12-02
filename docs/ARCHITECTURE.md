@@ -75,7 +75,7 @@ flowchart TD
     observables --> config_config_schema
     pipeline -.-> reporting
     pipeline --> systems
-    planning -.-> reporting
+    planning -.-> statistics
     registry --> config_config_schema
     reporting --> statistics
     statistics --> mechanisms
@@ -106,7 +106,7 @@ The architecture map derives test imports, declarations and fixture requests fro
 | Editor option schema | `config_schema.py` | Studio, unknown-key validation |
 | Persisted paths, companions, column/array schemas, producer constants | `contracts/outputs.py` | producers, registry, persisted-input checks |
 | Configuration-dependent outputs and required companions | `registry.py` (`analysis_output_plan`, `fused_output_plan`, `saved_output_plan`, `required_artifacts`) | runner, planning, Studio |
-| Statistics families → output folders; figure families | `contracts/statistics.STATISTICS_FAMILIES`, `contracts/plot_validation.FIGURE_FAMILIES` | YAML validation, `statistics/dispatch.py`, planning |
+| Statistics families → output folders; figure families | `contracts/statistics.STATISTICS_FAMILIES`, `contracts/reporting.COMPOSITION_BINDINGS` | YAML validation, `statistics/dispatch.py`, planning |
 | Saved statistics catalog and analysis display metadata | `contracts/statistics.py` (statistics metadata), `planning.py` (`ANALYSIS_METADATA`, `authoring_catalog`) | `mdscope plan`, Studio |
 | Figure IDs and renderer destinations | `contracts/reporting.py` (exact compositions, ownership and selection), `reporting/catalog.py` (derived renderer bindings) | plotting, inventory, planning |
 | Validity of existing outputs (schema, time grid, provenance) | `pipeline/persisted_inputs.py` | runner, Studio, finalization |
@@ -210,14 +210,13 @@ from that contract.
 The cutover publisher resolves one exact request and stages all configured
 condition comparisons under a project publication lock.
 
-The staged #323 replacement catalog publishes selected exact-ID figure pages and
+The production catalog publishes selected exact-ID figure pages and
 analysis-owned statistical tables in one source-validated transaction. The
 table renderer is the existing `statistical_tables` collector and paginated
-layout, with a second publication destination, not another table registry.
+layout inside the canonical publication transaction.
 Single-page vector PDFs form scientific/QC books without rasterizing figures;
 table-only selections are allowed and empty owners are recorded as unavailable
-without creating directories. Current production figure selectors and legacy
-table reports remain authoritative only until the cohesive #324 cutover.
+without creating directories.
 
 Offline statistics owns the [figure input products](STATISTICS.md#numerical-inputs-for-scientific-figures).
 Its DSSP and protein H-bond reducers publish through statistics staging, with
@@ -395,7 +394,7 @@ Migrate callers and remove superseded paths unless public compatibility or a tra
 
 - Same observable and units: shared y limits after drawing series and uncertainty bands. Missing text-only panels inherit limits without determining them.
 - Center signed contrast/autocorrelation axes symmetrically where applicable. Different observables/units keep separate scales.
-- Same-quantity heatmaps share color limits and a colorbar. Use `reporting.shared_scales.synchronize_y_axes` for comparable panels.
+- Same-quantity heatmaps share color limits and a colorbar. Reuse the catalog preparation and `prototype_draw` interval/evidence primitives for comparable panels.
 - Dense categorical figures: aggregate each replica independently, keep region order, use one external legend, short display names and full source-table identities.
 - Put repeated categorical labels on the final row and use a shared y title.
 - Keep zeros in numerical outputs. Record omitted zero-only series; if all region series are zero, omit the figure and archive stale PNGs.

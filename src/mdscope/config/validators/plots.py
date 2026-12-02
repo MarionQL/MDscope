@@ -2,7 +2,7 @@
 
 
 def validate_plots(cfg):
-    from ...contracts.reporting import publication_plan
+    from ..reporting import publication_plan
     from ...contracts.sequence_annotations import sequence_annotations
 
     plots = cfg.get("plots", {})

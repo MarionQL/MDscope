@@ -257,7 +257,7 @@ def test_yaml_motif_measurement_to_saved_state_finalize_and_figures(tmp_path):
     state["features"] = ["water"]
     state["feature_sources"].pop("size")
     doc["analyses"]["shared_states"] = state
-    doc["plots"] = {"enabled": True, "include": ["shared_states:state_populations", "shared_states:state_sampling_diagnostics"]}
+    doc["plots"] = {"enabled": True, "include": ["shared_states.populations", "shared_states.sampling"]}
     path = tmp_path / "analysis.yaml"
     path.write_text(yaml.safe_dump(doc))
     root = run_all(path)
@@ -267,9 +267,9 @@ def test_yaml_motif_measurement_to_saved_state_finalize_and_figures(tmp_path):
     assert assigned.state.tolist() == [0]*10 + [1]*10
     metadata = json.loads((root / "protein/rep1/extensions/solvation/metadata.json").read_text())
     assert metadata["motifs"]["patch"]["patch_A_1"]["resindices"] == [0, 1]
-    finalize_project(path, phase="plotting")
-    assert (root / "project_summary/figures/shared_states/primary/shared_states@state_populations.png").is_file()
-    assert (root / "project_summary/figures/shared_states/tertiary/shared_states@state_sampling_diagnostics.png").is_file()
+    with pytest.raises(ValueError, match="two configured conditions"):
+        finalize_project(path, phase="plotting")
+    assert not (root / "project_summary/figures").exists()
 
 
 def test_replica_balanced_scaling_ignores_excess_length(tmp_path):

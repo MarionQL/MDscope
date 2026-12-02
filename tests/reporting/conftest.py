@@ -32,6 +32,13 @@ def capture_production_fixtures(monkeypatch):
                 (folder / "request.json").write_text(json.dumps(
                     {"config": cfg, "systems": list(systems), "figure_id": identifier},
                     indent=2, default=str))
+            source = Path(statistics).resolve()
+            if source.parent.name == "project_summary":
+                for companion in source.parent.iterdir():
+                    if companion.is_dir() and companion.name not in {"statistics", "figures", ".archives"}:
+                        target = folder / "project/project_summary" / companion.name
+                        if not target.exists():
+                            shutil.copytree(companion, target)
             return result
         return render
 

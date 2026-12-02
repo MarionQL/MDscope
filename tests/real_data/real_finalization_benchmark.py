@@ -57,7 +57,7 @@ def build_config() -> Path:
     cfg["statistics"]["enabled"] = True
     cfg["statistics"]["bootstrap_draws"] = 5000
     cfg["plots"]["enabled"] = True
-    cfg["plots"]["table_reports_pdf"] = True  # replaces the retired report section
+    cfg["plots"].update(include=None, tables=sorted(ENABLED), reports=["scientific", "quality_control"])
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / "benchmark.yaml"
     path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")

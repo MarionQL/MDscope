@@ -28,13 +28,38 @@ def prepare_fixture(folder):
     cfg["systems"] = {system: {"topology": str(root / system / "SYNTHETIC-NO-TOPOLOGY.pdb"),
                                "replicates": [{"label": "r1", "trajectory": "SYNTHETIC-NO-TRAJECTORY.xtc"}]}
                       for system in request["systems"]}
-    cfg["plots"] = {"enabled": True, "include": [request["figure_id"]], "tables": [],
+    cfg["plots"] = {"enabled": True, "include": request.get("figure_ids", [request.get("figure_id")]),
+                    "tables": request.get("table_analyses", []),
                     "reports": ["scientific", "quality_control"]}
+    # Internal rendering fixtures can leave unrelated execution switches enabled.
+    # Limit this executable fixture YAML to selected scientific owners. Placeholder
+    # atom selections satisfy schema validation only; reporting never evaluates them.
+    owners = set(cfg["plots"]["tables"]) | {identifier.split(".", 1)[0]
+              for identifier in cfg["plots"]["include"]}
+    for name, spec in cfg["analyses"].items():
+        spec["enabled"] = name in owners and (bool(cfg["plots"]["tables"]) or name in {
+            "rmsd", "rmsf", "radius_of_gyration", "membrane", "bilayer_normal", "lipid_contacts", "sasa", "dssp"
+        })
+        if name == "density_1d":
+            spec["enabled"] = name in owners and any(
+                identifier == "density_1d.profiles" for identifier in cfg["plots"]["include"]) or name in cfg["plots"]["tables"]
+    if cfg["analyses"]["membrane"]["enabled"]:
+        cfg["analyses"]["membrane"]["headgroup_selection"] = (
+            cfg["analyses"]["membrane"].get("headgroup_selection") or "all")
+    for name in ("bilayer_normal", "lipid_contacts"):
+        cfg["analyses"].setdefault(name, {"enabled": name in owners})
+        if cfg["analyses"][name]["enabled"]:
+            cfg["analyses"][name]["species_selections"] = (
+                cfg["analyses"][name].get("species_selections") or {"fixture": "all"})
+            if name == "lipid_contacts":
+                cfg["analyses"][name]["selection"] = cfg["analyses"][name].get("selection") or "all"
     # These are deterministic fixture products, with no trajectory inputs.
     manifest = statistics / "manifest.json"
     facts = json.loads(manifest.read_text()) if manifest.is_file() else {}
     facts.update(status="complete", synthetic=True)
     facts.setdefault("methods", {})
+    facts.setdefault("derived", {})["figure_inputs"] = {
+        family.name: "complete" for family in (statistics / "figure_inputs").glob("*") if family.is_dir()}
     atomic_json(manifest, facts)
     for family in (statistics / "figure_inputs").glob("*"):
         if family.is_dir():

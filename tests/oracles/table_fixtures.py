@@ -26,7 +26,7 @@ def fixture(root):
                                                mean_ci_high=.3, n_replicates=n))
     pd.DataFrame(rows).to_parquet(folder / 'system_comparisons.parquet')
     pd.DataFrame(conditions).to_parquet(folder / 'system_profiles.parquet')
-    cfg = {'plots': {'enabled': True, 'table_reports_pdf': True, 'bootstrap_tables': False},
+    cfg = {'plots': {'enabled': True, 'include': [], 'tables': ['membrane_order']},
            'statistics': {'enabled': True}, 'analyses': {}}
     return cfg, folder
 
@@ -46,6 +46,5 @@ def small_fixture(root):
                        mean_ci_high=v+.1, n_replicates=n)
                   for g, v in [('chain_A', 1.), ('chain_B', 2.)]
                   for s, n in [('A', 3), ('B', 2)]]).to_parquet(folder / 'system_statistics.parquet')
-    cfg = {'plots': {'enabled': True, 'bootstrap_tables': False, 'table_reports_pdf': True}}
+    cfg = {'plots': {'enabled': True, 'include': [], 'tables': ['rmsd']}}
     return cfg, folder
-

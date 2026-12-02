@@ -812,12 +812,15 @@ def main():
         st.caption("Scientific compositions use saved numerical products. Topology files are optional for authoring.")
         from mdscope.config import merge
         from mdscope.planning import authoring_catalog
-        from mdscope.reporting.production import publication_plan
+        from mdscope.config.reporting import publication_plan
         merged = merge(DEFAULTS, doc)
         catalog = authoring_catalog(merged, include_inactive=True)["figures"]
         active_catalog = authoring_catalog(merged)["figures"]
         plots = doc.setdefault("plots", {})
-        initial = publication_plan(merged)["figure_ids"]
+        initial = (list(plots["include"]) if plots.get("include") is not None else
+                   publication_plan({**merged, "plots": {**merged["plots"], "enabled": True}})["figure_ids"])
+        def mark_figure_edit():
+            state["figure:catalog:edited"] = True
         selected_ids = []
         for subject, figures in catalog.items():
             with st.expander(subject.replace("_", " ").title()):
@@ -826,19 +829,26 @@ def main():
                     identifier = fig["id"]
                     checked = st.checkbox(fig["label"], value=identifier in initial,
                                           key=f"figure:catalog:{identifier}",
-                                          help=identifier)
+                                          help=identifier, on_change=mark_figure_edit)
                     st.caption(f'{fig["kind"]} · views: {", ".join(fig["views"])}')
                     if not active:
                         st.caption("Analysis disabled in this draft. Saved compatible products are required for publication.")
                     if checked:
                         selected_ids.append(identifier)
         table_owners = sorted(set(merged["analyses"]) - {"alignment", "lifetimes"} | {"evidence", "integrative"})
+        if state.pop("figure:catalog:edited", False):
+            plots["include"] = selected_ids
+        def save_reporting_widget(field, key):
+            state.document.setdefault("plots", {})[field] = state[key]
         tables = st.multiselect("Statistical tables", table_owners, default=plots.get("tables", []),
-                                help="Full precision saved statistics by analysis owner")
-        reports = st.multiselect("PDF reports", ["scientific", "quality_control"],
-                                 default=plots.get("reports", ["scientific", "quality_control"]))
-        enabled = st.checkbox("Enable saved-data publication", value=plots.get("enabled", False))
-        plots.update(enabled=enabled, include=selected_ids, tables=tables, reports=reports)
+                                help="Full precision saved statistics by analysis owner", key="reporting:tables",
+                                on_change=save_reporting_widget, args=("tables", "reporting:tables"))
+        st.multiselect("PDF reports", ["scientific", "quality_control"],
+                                 default=plots.get("reports", ["scientific", "quality_control"]), key="reporting:reports",
+                                 on_change=save_reporting_widget, args=("reports", "reporting:reports"))
+        st.checkbox("Enable saved-data publication", value=plots.get("enabled", False),
+                    key="reporting:enabled", on_change=save_reporting_widget,
+                    args=("enabled", "reporting:enabled"))
         state.choices = {owner: [fig["id"] for fig in figures if fig["id"] in selected_ids]
                          for owner, figures in catalog.items()}
         st.caption(f"Selected {len(selected_ids)} compositions and {len(tables)} statistical tables. "

@@ -205,7 +205,9 @@ def test_catalog_publication_single_writer_and_lock_cleanup(tmp_path):
             publish_catalog(cfg, source.parent, target, ("A", "B"), [],
                             synthetic=True, table_analyses=["rmsd"])
         assert (tmp_path / ".locked.catalog.lock").is_file()
-    assert not (tmp_path / ".locked.catalog.lock").exists()
+    assert (tmp_path / ".locked.catalog.lock").is_file()
+    with _catalog_lock(target):
+        pass  # released OS lock can be reacquired despite its stable inode
     result = publish_catalog(cfg, source.parent, target, ("A", "B"), [],
                              synthetic=True, table_analyses=["rmsd"])
     assert (result / "tables/rmsd/statistics.pdf").is_file()
@@ -369,6 +371,27 @@ def test_exact_legacy_table_ids(tmp_path):
             assert rows.condition_1_mean.iloc[0] == pytest.approx(value)
             assert rows.condition_2_mean.iloc[0] == pytest.approx(value + .25)
             assert bool(rows.ci_excludes_zero.iloc[0])
+    # Execute the same exhaustive numerical identity oracle through the actual
+    # production report command with normal receipt validation and no inputs.
+    import shutil
+    import subprocess
+    import sys
+    from scripts.production_reporting_review import prepare_fixture
+    strict = tmp_path / "production-exact"
+    shutil.copytree(statistics, strict / "project/project_summary/statistics")
+    (strict / "request.json").write_text(json.dumps({
+        "config": cfg, "systems": systems, "figure_ids": [],
+        "table_analyses": sorted(set(expected.values()))}))
+    config, production_root = prepare_fixture(strict)
+    completed = subprocess.run([sys.executable, "-m", "mdscope.cli", "report", str(config),
+                                "--results-dir", str(production_root)], capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    production = production_root / "project_summary/figures/statistics"
+    native = pd.concat([pd.read_csv(path) for path in (production / "tables").glob("*/statistics.csv")], ignore_index=True)
+    assert set(native.source_id) == set(expected)
+    assert len(native) == len(data) == 237
+    for owner in expected.values():
+        assert (production / "tables" / owner / "statistics.pdf").is_file()
     # Explicit missingness: removing the selected owner's only saved source
     # must not create a fabricated table or an empty output directory.
     missing = tmp_path / "missing/project_summary/statistics"
