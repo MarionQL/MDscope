@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from functools import partial
+from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib
@@ -10,89 +11,16 @@ import os
 import shutil
 
 from ..core.persistence import atomic_json, publish_directory
-from .density_review import publish_density_review
-from .dssp_diversity_review import publish_diversity_review, publish_dssp_replicas
-from .prototype_review import publish_lipid_review, publish_reference
-from .scalar_review import publish_scalar_review
-from .sequence_review import publish_sequence_review
-from .interaction_review import publish_interaction_review
-from .saved_curves import publish_rdf_review
-from .temporal_review import publish_temporal_review
-from .spatial_review import publish_spatial_review
-from .survival_review import publish_survival_review, publish_solvation_traces
-from .hbond_review import publish_hbond_review
-from .independent_review import publish_independent_review
-from .single_origin_review import publish_single_origin_review
-from .integrative_review import publish_qc_review, publish_response_review
-from .state_review import publish_state_review
-from .potassium_review import publish_potassium_review
-from .contact_review import publish_contact_review, publish_contact_summary
-from .snapshot_review import publish_snapshot_review
-from .autocorrelation_review import publish_autocorrelation_review
-from .distance_matrix_review import publish_distance_matrix_review
-from .interaction_episode_review import publish_episode_review
-from .motif_joint_review import publish_ramachandran_review, publish_height_occlusion_review
+
+from ..contracts.reporting import COMPOSITION_BINDINGS
 from .prototype_data import (SavedProducts, register_catalog_sources, saved_read_session,
                              verify_catalog_sources)
 
-# The owner is part of the stable ID. Keep the legacy production registry live
-# until cutover; the replacement dispatcher and its clients use this catalog.
+# Render bindings are derived from the sole lightweight catalog contract.
+# Consumers that only author or validate selections use COMPOSITION_BINDINGS.
 COMPOSITIONS = {
-    "density_1d.snapshot": publish_snapshot_review,
-    "quality_control.autocorrelation": publish_autocorrelation_review,
-    "residue_membrane_distance.temporal_matrix": publish_distance_matrix_review,
-    "motif_environment.ramachandran": publish_ramachandran_review,
-    "motif_environment.height_occlusion_joint": publish_height_occlusion_review,
-    **{name: partial(publish_episode_review, figure_id=name)
-       for name in ("salt_bridges.occupancy_heatmap", "salt_bridges.lifetime_distribution",
-                    "hydrogen_bonds.occupancy_heatmap", "hydrogen_bonds.lifetime_distribution",
-                    "lipid_hydrogen_bonds.occupancy_heatmap",
-                    "lipid_hydrogen_bonds.lifetime_distribution")},
-    "membrane.single_origin_diffusion": publish_single_origin_review,
-    **{name: partial(publish_temporal_review, figure_id=name)
-       for name in ("rmsd.temporal", "radius_of_gyration.temporal",
-                    "membrane.temporal", "bilayer_normal.temporal",
-                    "dssp.temporal", "lipid_contacts.temporal",
-                    "molecular_distributions.temporal")},
-    "molecular_contacts.region_cohort_atlas": publish_contact_review,
-    "molecular_contacts.region_summary": publish_contact_summary,
-    "potassium_bridge_audit.coordination_rdf": publish_potassium_review,
-    "integrative.residue_response": publish_response_review,
-    "quality_control.replica_sampling": publish_qc_review,
-    "shared_states.populations": publish_state_review,
-    "shared_states.sampling": partial(publish_state_review, figure_id="shared_states.sampling"),
-    "molecular_distributions.spatial_atlas": publish_spatial_review,
-    "solvation.residence_survival": publish_survival_review,
-    "solvation.count_traces": publish_solvation_traces,
-    **{identifier: partial(publish_hbond_review, figure_id=identifier)
-       for identifier in ("hydrogen_bonds.connectivity", "hydrogen_bonds.participation")},
-    "solvation.rdf_profiles": publish_rdf_review,
-    **{identifier: partial(publish_independent_review, figure_id=identifier)
-       for identifier in ("membrane.diffusion", "coupling_screen.associations")},
-    "bilayer_normal.angle_effects": partial(publish_reference, figure_id="bilayer_normal.angle_effects"),
-    "density_1d.profiles": publish_density_review,
-    "dssp.state_profiles": partial(publish_reference, figure_id="dssp.state_profiles"),
-    "dssp.diversity_regions": publish_diversity_review,
-    "dssp.replica_distributions": publish_dssp_replicas,
-    "lipid_contacts.enrichment_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.enrichment_atlas"),
-    "lipid_contacts.neighbor_count_atlas": partial(publish_lipid_review, figure_id="lipid_contacts.neighbor_count_atlas"),
-    **{identifier: partial(publish_scalar_review, figure_id=identifier) for identifier in (
-        "lipid_contacts.scalar_effects", "molecular_distributions.scalar_effects",
-        "rmsd.distribution_effects", "radius_of_gyration.distribution_effects", "membrane.geometry",
-        "bilayer_normal.diagnostics", "helix_geometry.orientation", "protein_interface.geometry_effects",
-        "glycan_conformation.shape_association", "motif_environment.fingerprint", "local_membrane.local_bulk",
-        "local_environment.composition_fingerprint", "lipid_enrichment.shell_atlas",
-        "solvation.coordination", "solvation.bridges", "hydration.compartment_site_profiles",
-    )},
-    **{identifier: partial(publish_sequence_review, figure_id=identifier) for identifier in (
-        "rmsf.residue_profile", "sasa.residue_accessibility", "sasa.burial", "membrane_order.tail_profiles",
-        "residue_membrane_distance.sequence_profile", "residue_environment.occlusion_hydration",
-        "protein_interface.contact_atlas",
-    )},
-    **{identifier: partial(publish_interaction_review, figure_id=identifier) for identifier in (
-        "salt_bridges.interaction_atlas", "lipid_hydrogen_bonds.interaction_atlas",
-        "hydrogen_bonds.atomic_effects", "ligand_contacts.residue_atlas", "ligand_contacts.atom_atlas",
-    )},
+    identifier: partial(getattr(import_module(module), function), **arguments)
+    for identifier, (module, function, arguments) in COMPOSITION_BINDINGS.items()
 }
 
 
