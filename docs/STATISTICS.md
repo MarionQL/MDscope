@@ -538,3 +538,8 @@ Optional `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` `occupancy_
 
 
 Legacy overview scalar contrasts with independently saved time-series estimates use `lipid_contacts.scalar_effects` and `molecular_distributions.scalar_effects`; their raw condition-replica time distributions remain in the corresponding temporal compositions. The old molecular-contact and residue-environment overview *candidates* lack a registered separate scalar estimand and are explicitly retired; native saved regional-contact and per-residue scientific products remain covered, not reinterpreted as scalar CIs.
+
+
+## Replacement publication (#323; in progress)
+
+The saved-data catalog now produces fixed-canvas **PNG, SVG, and source-vector PDF** for each selected figure page. `reports/scientific.pdf` and `reports/quality_control.pdf` are constructed by concatenating the already completed vector pages, never by scraping image previews or recomputing measurements. `catalog.json` records ordered exact figure IDs, individual source PDF SHA-256 digests and merged report digests. Reports are staged inside the single catalog transaction so a failed PDF writer leaves the last published generation unchanged. Quality-control books include `quality_control.*`, `shared_states.sampling` and `bilayer_normal.diagnostics`; all other selected compositions belong to the scientific book. Report construction and source-PDF validation do not reread trajectories, infer statistics, or modify saved products. Consolidated analysis-family statistical tables and selective publication reuse remain the next #323 scope; CLI/Studio/YAML exposure remains #324.

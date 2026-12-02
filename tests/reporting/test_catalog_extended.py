@@ -622,3 +622,50 @@ def test_overview_source_basic(extended, tmp_path):
         record, = legacy_dispositions(cfg, [retired])
         assert record["disposition"] == "retired"
         assert record["replacement_candidates"]
+
+
+def test_catalog_vector_pdf_books_are_selected_and_receipted(extended, tmp_path):
+    from pypdf import PdfReader
+    from mdscope.reporting.catalog import publish_catalog
+
+    root, cfg, systems = extended
+    ids = ["quality_control.autocorrelation", "solvation.rdf_profiles"]
+    out = publish_catalog(cfg, root, tmp_path / "pdf-books", systems, ids, synthetic=True)
+    catalog = json.loads((out / "catalog.json").read_text())
+    reports = catalog["reports"]
+    assert set(reports) == {"quality_control", "scientific"}
+    assert reports["quality_control"]["source_pages"][0]["figure_id"] == ids[0]
+    assert reports["scientific"]["source_pages"][0]["figure_id"] == ids[1]
+    for name, record in reports.items():
+        destination = out / record["path"]
+        pages = PdfReader(destination).pages
+        assert len(pages) == record["page_count"]
+        assert all(float(page.mediabox.width) > 400 for page in pages)
+        assert all(float(page.mediabox.height) > 250 for page in pages)
+        for item in record["source_pages"]:
+            source = out / item["source"]
+            assert source.is_file()
+            assert item["sha256"] == __import__("hashlib").sha256(source.read_bytes()).hexdigest()
+        assert destination.read_bytes().startswith(b"%PDF-")
+
+
+def test_catalog_pdf_assembly_failure_preserves_prior_generation(extended, tmp_path, monkeypatch):
+    import mdscope.reporting.catalog as catalog
+
+    root, cfg, systems = extended
+    target = tmp_path / "published"
+    previous = catalog.publish_catalog(
+        cfg, root, target, systems, ["solvation.rdf_profiles"], synthetic=True)
+    initial = {p.relative_to(previous): p.read_bytes()
+               for p in previous.rglob("*") if p.is_file()}
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("synthetic PDF merge failed")
+
+    monkeypatch.setattr(catalog, "assemble_pdf_reports", fail)
+    with pytest.raises(RuntimeError, match="synthetic PDF merge failed"):
+        catalog.publish_catalog(cfg, root, target, systems,
+                                ["quality_control.autocorrelation"], synthetic=True)
+    assert {p.relative_to(previous): p.read_bytes()
+            for p in previous.rglob("*") if p.is_file()} == initial
+    assert not list(tmp_path.glob(".catalog-review-*"))

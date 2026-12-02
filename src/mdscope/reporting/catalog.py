@@ -90,6 +90,62 @@ COMPOSITIONS = {
 }
 
 
+def assemble_pdf_reports(staging, figure_ids):
+    """Build selected scientific/QC PDF books from the completed vector page files.
+
+    A source page retains the exact composition identity and byte digest. These
+    are assembled inside the outer catalog staging directory, so any failure
+    leaves the previously published generation intact.
+    """
+    import re
+
+    from pypdf import PdfWriter
+
+    from .table_reports import file_digest, pdf_digest
+
+    groups = {}
+    for identifier in figure_ids:
+        owner = identifier.split(".", 1)[0]
+        folder = staging / owner / identifier
+        pages = sorted(folder.glob("*.pdf"), key=lambda path: [
+            int(part) if part.isdigit() else part for part in re.split(r"(\\d+)", path.name)
+        ])
+        if not pages:
+            raise ValueError(f"Selected composition has no source vector PDF: {identifier}")
+        report_type = ("quality_control" if owner == "quality_control"
+                       or identifier in {"shared_states.sampling", "bilayer_normal.diagnostics"}
+                       else "scientific")
+        for page in pages:
+            groups.setdefault(report_type, []).append({
+                "figure_id": identifier,
+                "source": page.relative_to(staging).as_posix(),
+                "sha256": pdf_digest(page),
+            })
+
+    reports = {}
+    for name, pages in groups.items():
+        directory = staging / "reports"
+        directory.mkdir(exist_ok=True)
+        output = directory / f"{name}.pdf"
+        writer = PdfWriter()
+        try:
+            for page in pages:
+                path = staging / page["source"]
+                if file_digest(path) != page["sha256"]:
+                    raise ValueError(f"Source PDF changed during assembly: {path}")
+                writer.append(str(path))
+            writer.add_metadata({"\/Title": f"MDscope {name.replace('_', ' ')} figures",
+                                 "\/Creator": "MDscope"})
+            with output.open("wb") as stream:
+                writer.write(stream)
+        finally:
+            writer.close()
+        reports[name] = {"path": output.relative_to(staging).as_posix(),
+                         "page_count": len(pages), "sha256": pdf_digest(output),
+                         "source_pages": pages}
+    return reports
+
+
 def publish_catalog(cfg, statistics, destination, systems, figure_ids, *, synthetic=False):
     """Resolve exact IDs and publish the selected compositions as one review."""
     figure_ids = tuple(figure_ids)
@@ -113,10 +169,12 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *, synthe
                 COMPOSITIONS[identifier](cfg, statistics, staging / owner / identifier,
                                          systems, synthetic=synthetic)
             verify_catalog_sources(reads)
+            reports = assemble_pdf_reports(staging, figure_ids)
             atomic_json(staging / "catalog.json", {
                 "figure_ids": figure_ids, "saved_table_reads": reads["reads"],
                 "saved_table_cache_hits": reads["hits"], "cache_limit_bytes": reads["max_bytes"],
                 "tracked_saved_sources": len(reads["sources"]),
+                "reports": reports,
             })
         with publish_directory(staging, destination, destination.parent / ".archives", destination.name):
             pass

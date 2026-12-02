@@ -150,6 +150,12 @@ def publish_pages(destination, products, tables, pages, presentation, statistics
                         finally:
                             fig.set_size_inches(original_size)
                         fig.savefig(staging / f"{name}.svg", metadata={"Date": None})
+                        # The source vector PDF is the publication page. Report
+                        # books concatenate these pages without image scraping or
+                        # lossy raster recomposition.
+                        fig.savefig(staging / f"{name}.pdf", metadata={
+                            "CreationDate": None, "ModDate": None,
+                        })
                     finally:
                         plt.close(fig)
         for source, digest in products.digests.items():
