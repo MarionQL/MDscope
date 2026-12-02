@@ -13,6 +13,7 @@ import sys
 
 import yaml
 
+from mdscope.config import resolve_config
 from mdscope.config.defaults import DEFAULTS, merge
 from mdscope.contracts.reporting import COMPOSITION_BINDINGS
 from mdscope.core.persistence import atomic_json
@@ -38,7 +39,7 @@ def prepare_fixture(folder):
               for identifier in cfg["plots"]["include"]}
     for name, spec in cfg["analyses"].items():
         spec["enabled"] = name in owners and (bool(cfg["plots"]["tables"]) or name in {
-            "rmsd", "rmsf", "radius_of_gyration", "membrane", "bilayer_normal", "lipid_contacts", "sasa", "dssp"
+            "rmsd", "rmsf", "radius_of_gyration", "membrane", "bilayer_normal", "lipid_contacts", "sasa", "dssp", "residue_membrane_distance"
         })
         if name == "density_1d":
             spec["enabled"] = name in owners and any(
@@ -53,11 +54,13 @@ def prepare_fixture(folder):
                 cfg["analyses"][name].get("species_selections") or {"fixture": "all"})
             if name == "lipid_contacts":
                 cfg["analyses"][name]["selection"] = cfg["analyses"][name].get("selection") or "all"
+    cfg = resolve_config(cfg, base=folder)
     # These are deterministic fixture products, with no trajectory inputs.
     manifest = statistics / "manifest.json"
     facts = json.loads(manifest.read_text()) if manifest.is_file() else {}
     facts.update(status="complete", synthetic=True)
     facts.setdefault("methods", {})
+    facts.setdefault("input_analyses", {})["density_1d"] = cfg["analyses"]["density_1d"]
     facts.setdefault("derived", {})["figure_inputs"] = {
         family.name: "complete" for family in (statistics / "figure_inputs").glob("*") if family.is_dir()}
     atomic_json(manifest, facts)

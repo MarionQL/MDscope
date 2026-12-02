@@ -81,7 +81,6 @@ def read_statistics_manifest(path: str | Path) -> StatisticsManifest:
 
 def statistics_status(cfg, root, family):
     """Explain eligibility with explicit legacy and publication policies."""
-    from ..statistics.manifest import read_statistics_manifest
     stats = cfg.get('statistics', {})
     option = stats.get('families', {}).get(family, True)
     if (not stats.get('enabled', True) or option is False or

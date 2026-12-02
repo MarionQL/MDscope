@@ -65,8 +65,8 @@ def torsion_pages(values, systems, labels, colors):
             ax.set_title(str(identity), loc="left", fontsize=10)
             ax.grid(alpha=.12)
         fig.suptitle("Motif torsion geometry · Saved Ramachandran coordinates\n"
-                     "Each point is a correlated sampled frame; replicas remain separate in CSV",
-                     fontweight="bold")
+                     "Correlated frame samples; separate replicas in CSV",
+                     fontsize=12, fontweight="bold")
         fig.legend(handles=[Line2D([], [], color=color, marker="o", ls="none", label=label)
                             for color, label in zip(colors, labels)], loc="lower center",
                    bbox_to_anchor=(.5, .02), ncol=len(systems), frameon=False)
@@ -148,7 +148,7 @@ def height_occlusion_pages(rows, systems, labels, colors):
         batch = profiles[start:start + 3]
         fig, axes = plt.subplots(1, len(batch), figsize=(max(6.5, 4.2 * len(batch)), 5.1),
                                  layout="constrained", squeeze=False)
-        fig.get_layout_engine().set(rect=(0, .13, 1, .87))
+        fig.get_layout_engine().set(rect=(0, .13, 1, .80))
         for ax, ((chain, identity), cohort) in zip(axes.flat, batch):
             for system, color in zip(systems, colors):
                 subset = cohort.loc[cohort.system.eq(system)]
@@ -159,9 +159,9 @@ def height_occlusion_pages(rows, systems, labels, colors):
             ax.set(xlabel="Saved ectodomain height (Å)", ylabel="Steric occlusion fraction",
                    ylim=(-.03, 1.03))
             ax.grid(alpha=.15)
-        fig.suptitle("Motif occlusion × ectodomain height · matched saved frames\n"
-                     "Descriptive association within independent replicas; no correlation inference",
-                     fontweight="bold")
+        fig.suptitle("Motif occlusion × ectodomain height\n"
+                     "Matched frames; independent replicas\nDescriptive association; no correlation inference",
+                     fontsize=12, fontweight="bold")
         fig.legend(handles=[Line2D([], [], marker="o", color=color, ls="none", label=label)
                             for color, label in zip(colors, labels)], frameon=False,
                    ncol=len(systems), loc="lower center", bbox_to_anchor=(.5, .02))

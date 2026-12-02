@@ -108,7 +108,7 @@ def normalize_analysis_booleans(cfg):
 
 def figure_enabled(cfg, plot_id):
     """Resolve an exact composition using the production selection contract."""
-    from ..config.reporting import publication_plan
+    from .reporting import publication_plan
     return plot_id in publication_plan(cfg)["figure_ids"]
 
 
