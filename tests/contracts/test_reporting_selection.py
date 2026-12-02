@@ -38,3 +38,19 @@ def test_renderer_bindings_derive_from_one_contract():
         module, function, arguments = COMPOSITION_BINDINGS[identifier]
         assert (callback.func.__module__, callback.func.__name__, callback.keywords) == (
             module, function, arguments)
+
+
+def test_subject_selection_and_overview_default_preserve_empty():
+    from mdscope.contracts.reporting import composition_descriptor, resolve_reporting_selection
+
+    assert resolve_reporting_selection({"enabled": True, "include": [], "subjects": ["rmsd"]}) == []
+    assert resolve_reporting_selection({"enabled": False, "include": ["rmsd.temporal"]}) == []
+    assert resolve_reporting_selection({"enabled": True, "subjects": []}) == []
+    ids = resolve_reporting_selection({"enabled": True, "subjects": ["rmsd"]})
+    assert ids == ["rmsd.distribution_effects"]
+    assert resolve_reporting_selection({"enabled": True, "include": ["rmsd.temporal"],
+                                        "subjects": []}) == ["rmsd.temporal"]
+    assert all(composition_descriptor(identifier)["collection"] == "overview"
+               for identifier in resolve_reporting_selection({"enabled": True}))
+    with pytest.raises(ValueError, match="subjects"):
+        resolve_reporting_selection({"enabled": True, "subjects": ["time_series"]})

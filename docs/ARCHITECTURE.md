@@ -205,6 +205,8 @@ The accepted composition identities and renderer bindings are owned by
 `contracts.reporting.COMPOSITION_BINDINGS`. The contract is independent of
 plotting and topology imports. `reporting.catalog` derives its callable bindings
 from that contract.
+The cutover publisher resolves one exact request and stages all configured
+condition comparisons under a project publication lock.
 
 The staged #323 replacement catalog publishes selected exact-ID figure pages and
 analysis-owned statistical tables in one source-validated transaction. The

@@ -205,3 +205,47 @@ def validate_composition_ids(identifiers):
     unknown = set(identifiers) - COMPOSITION_BINDINGS.keys()
     if unknown:
         raise ValueError(f"Unknown or obsolete composition IDs: {sorted(unknown)}; use mdscope plan to inspect current IDs")
+
+
+def composition_descriptor(identifier):
+    """Describe an accepted scientific composition without loading renderers."""
+    subject = composition_subject(identifier)
+    name = identifier.split(".", 1)[1]
+    if "temporal" in name or name.endswith("traces"):
+        kind, views = "temporal", ["replica", "temporal"]
+    elif "snapshot" in name or "spatial" in name:
+        kind, views = "spatial", ["replica", "absolute"]
+    elif "atlas" in name or "heatmap" in name or "response" in name:
+        kind, views = "matrix", ["absolute", "contrast", "evidence"]
+    elif "profile" in name or "diversity" in name or "survival" in name:
+        kind, views = "profile", ["absolute", "contrast", "replica"]
+    elif "joint" in name or "ramachandran" in name or "distribution" in name:
+        kind, views = "distribution", ["replica", "contrast"]
+    else:
+        kind, views = "interval", ["absolute", "contrast", "replica"]
+    diagnostic = subject == "quality_control" or name in {"sampling", "diagnostics"}
+    optional = diagnostic or kind in {"spatial", "temporal"} or name in {
+        "ramachandran", "height_occlusion_joint", "lifetime_distribution",
+        "occupancy_heatmap", "single_origin_diffusion", "replica_distributions",
+    }
+    return {"id": identifier, "subject": subject, "kind": kind, "views": views,
+            "collection": "quality_control" if diagnostic else "details" if optional else "overview",
+            "label": identifier.replace("_", " ").replace(".", " · ")}
+
+
+def resolve_reporting_selection(plots):
+    """Expand subjects and overview defaults while honoring exact empty choices."""
+    include = plots.get("include")
+    validate_composition_ids(include)
+    subjects = plots.get("subjects")
+    known = {identifier.split(".", 1)[0] for identifier in COMPOSITION_BINDINGS}
+    if subjects is not None and (not isinstance(subjects, list)
+            or any(subject not in known for subject in subjects) or len(set(subjects)) != len(subjects)):
+        raise ValueError("plots.subjects must be null or a unique list of scientific catalog subjects")
+    if not plots.get("enabled", False):
+        return []
+    if include is not None:
+        return list(include)
+    return [identifier for identifier in COMPOSITION_BINDINGS
+            if composition_descriptor(identifier)["collection"] == "overview"
+            and (subjects is None or identifier.split(".", 1)[0] in subjects)]
