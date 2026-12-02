@@ -201,6 +201,15 @@ and provenance. See [Evidence synthesis](STATISTICS.md#deterministic-saved-data-
 
 ### Reporting and Studio
 
+The staged #323 replacement catalog publishes selected exact-ID figure pages and
+analysis-owned statistical tables in one source-validated transaction. The
+table renderer is the existing `statistical_tables` collector and paginated
+layout, with a second publication destination, not another table registry.
+Single-page vector PDFs form scientific/QC books without rasterizing figures;
+table-only selections are allowed and empty owners are recorded as unavailable
+without creating directories. Current production figure selectors and legacy
+table reports remain authoritative only until the cohesive #324 cutover.
+
 Offline statistics owns the [figure input products](STATISTICS.md#numerical-inputs-for-scientific-figures).
 Its DSSP and protein H-bond reducers publish through statistics staging, with
 their own source and output receipts. The H-bond producer owns its protein axis
@@ -452,3 +461,5 @@ composition exports its original scientific identities. The catalog receipt
 records physical reads and cache hits. `catalog_audit` generates owner coverage
 and explicit legacy retention/consolidation records from existing planning and
 registry contracts.
+
+The staged figure-and-table publisher uses a single exclusive lock per output directory, acquired before reading any inputs or reusing previously published products. Concurrent publishers fail without touching a committed generation. A normal exception releases the lock and preserves the last committed catalog; recovery from an OS kill can leave a stale lock requiring explicit inspection, and an interrupted multi-rename swap still requires an external recovery policy rather than an automatic deletion of archives.

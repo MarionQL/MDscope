@@ -187,6 +187,7 @@ jobs:
             tests/reporting/test_interaction_episode_catalog.py \
             tests/reporting/test_motif_joint_catalog.py \
             tests/reporting/test_catalog_extended.py \
+            tests/reporting/test_catalog_table_publication.py \
             tests/reporting/test_temporal_catalog.py \
             tests/reporting/test_reporting_replacement.py
           python - <<'PY'
@@ -212,6 +213,11 @@ jobs:
               ("test_motif_joint_basic*", "motifs", "ramachandran"),
               ("test_motif_height_basic*", "height", "height-occlusion"),
               ("test_region_summary_basic*", "region-summary", "region-summary"),
+              ("test_table_only_selection_*", "table-only", "analysis-tables"),
+              ("test_lipid_order_table_native*", "lipid", "lipid-tables"),
+              ("test_family_tables_basic*", "extra-tables", "family-tables"),
+              ("test_evidence_basic*", "evidence-publication", "evidence-tables"),
+              ("test_exact_legacy_table_ids*", "exact-legacy-tables", "exact-legacy-tables"),
               ("test_solvation_trace_basic*", "solvation-traces", "solvation-traces"),
               ("test_overview_source_basic*", "overview", "scalar-overviews"),
               ("test_mechanistic_scalar_owners*", "mechanisms", "mechanisms"),
@@ -219,7 +225,10 @@ jobs:
           ):
               sources = {path.resolve() for path in (temp / "catalog-fixtures").glob(f"{test}/{artifact}")}
               source, = sources
-              if not any(source.rglob("*.png")) or not any(source.rglob("*.csv")):
+              rendered = ("*.pdf" if name in {"analysis-tables", "lipid-tables",
+                                               "family-tables", "evidence-tables", "exact-legacy-tables"}
+                          else "*.png")
+              if not any(source.rglob(rendered)) or not any(source.rglob("*.csv")):
                   raise RuntimeError(f"Incomplete catalog review: {source}")
               shutil.copytree(source, out / name)
           PY

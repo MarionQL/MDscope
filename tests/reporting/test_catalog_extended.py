@@ -622,3 +622,116 @@ def test_overview_source_basic(extended, tmp_path):
         record, = legacy_dispositions(cfg, [retired])
         assert record["disposition"] == "retired"
         assert record["replacement_candidates"]
+
+
+def test_catalog_vector_pdf_books_are_selected_and_receipted(extended, tmp_path):
+    from pypdf import PdfReader
+    from mdscope.reporting.catalog import publish_catalog
+
+    root, cfg, systems = extended
+    ids = ["quality_control.autocorrelation", "solvation.rdf_profiles"]
+    out = publish_catalog(cfg, root, tmp_path / "pdf-books", systems, ids, synthetic=True)
+    catalog = json.loads((out / "catalog.json").read_text())
+    reports = catalog["reports"]
+    assert set(reports) == {"quality_control", "scientific"}
+    assert reports["quality_control"]["source_pages"][0]["figure_id"] == ids[0]
+    assert reports["scientific"]["source_pages"][0]["figure_id"] == ids[1]
+    for name, record in reports.items():
+        destination = out / record["path"]
+        pages = PdfReader(destination).pages
+        assert len(pages) == record["page_count"]
+        sources = [out / item["source"] for item in record["source_pages"]]
+        source_pages = [page for source in sources for page in PdfReader(source).pages]
+        assert len(pages) == len(source_pages)
+        for assembled, original in zip(pages, source_pages):
+            assert float(assembled.mediabox.width) == pytest.approx(float(original.mediabox.width))
+            assert float(assembled.mediabox.height) == pytest.approx(float(original.mediabox.height))
+        for item in record["source_pages"]:
+            source = out / item["source"]
+            assert source.is_file()
+            assert item["sha256"] == __import__("hashlib").sha256(source.read_bytes()).hexdigest()
+        assert destination.read_bytes().startswith(b"%PDF-")
+
+
+def test_catalog_pdf_assembly_failure_preserves_prior_generation(extended, tmp_path, monkeypatch):
+    import mdscope.reporting.catalog as catalog
+
+    root, cfg, systems = extended
+    target = tmp_path / "published"
+    previous = catalog.publish_catalog(
+        cfg, root, target, systems, ["solvation.rdf_profiles"], synthetic=True)
+    initial = {p.relative_to(previous): p.read_bytes()
+               for p in previous.rglob("*") if p.is_file()}
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("synthetic PDF merge failed")
+
+    monkeypatch.setattr(catalog, "assemble_pdf_reports", fail)
+    with pytest.raises(RuntimeError, match="synthetic PDF merge failed"):
+        catalog.publish_catalog(cfg, root, target, systems,
+                                ["quality_control.autocorrelation"], synthetic=True)
+    assert {p.relative_to(previous): p.read_bytes()
+            for p in previous.rglob("*") if p.is_file()} == initial
+    assert not list(tmp_path.glob(".catalog-review-*"))
+
+
+def test_catalog_reuses_current_generation_and_invalidates_changed_source(extended, tmp_path, monkeypatch):
+    import mdscope.reporting.catalog as catalog
+    from mdscope.core.persistence import atomic_parquet
+
+    root, cfg, systems = extended
+    chosen = ("solvation.rdf_profiles", "quality_control.autocorrelation")
+    output = tmp_path / "reusable"
+    catalog.publish_catalog(cfg, root, output, systems, chosen, synthetic=True)
+    before = {p.relative_to(output): p.read_bytes()
+              for p in output.rglob("*") if p.is_file()}
+
+    def unwanted(*args, **kwargs):
+        raise RuntimeError("Unchanged figure was rerendered")
+
+    with monkeypatch.context() as patch:
+        patch.setitem(catalog.COMPOSITIONS, chosen[0], unwanted)
+        catalog.publish_catalog(cfg, root, output, systems, chosen, synthetic=True)
+    assert {p.relative_to(output): p.read_bytes()
+            for p in output.rglob("*") if p.is_file()} == before
+
+    changed = root / "solvation/system_rdf.parquet"
+    # The RDF source change affects one scientific composition but not the ACF.
+    # Reuse is checked against the exact saved input digest, not a timestamp.
+    with monkeypatch.context() as patch:
+        patch.setitem(catalog.COMPOSITIONS, chosen[0], unwanted)
+        with pytest.raises(RuntimeError, match="Unchanged figure was rerendered"):
+            table = pd.read_parquet(changed)
+            table.iloc[0, table.columns.get_loc("mean_g_bulk")] += 0.1
+            atomic_parquet(changed, table)
+            catalog.publish_catalog(cfg, root, output, systems, chosen, synthetic=True)
+    # A failed replacement leaves the previous generation and every byte intact.
+    assert {p.relative_to(output): p.read_bytes()
+            for p in output.rglob("*") if p.is_file()} == before
+
+    catalog.publish_catalog(cfg, root, output, systems, chosen, synthetic=True)
+    receipt = json.loads((output / "catalog.json").read_text())
+    assert "quality_control.autocorrelation" in receipt["reused_figure_ids"]
+    assert "solvation.rdf_profiles" not in receipt["reused_figure_ids"]
+
+
+def test_catalog_rejects_corrupt_previous_pdf_for_reuse(extended, tmp_path, monkeypatch):
+    import mdscope.reporting.catalog as catalog
+
+    root, cfg, systems = extended
+    target = tmp_path / "corrupt"
+    identifier = "solvation.rdf_profiles"
+    catalog.publish_catalog(cfg, root, target, systems, [identifier], synthetic=True)
+    receipt = json.loads((target / "catalog.json").read_text())
+    source = target / receipt["reports"]["scientific"]["source_pages"][0]["source"]
+    source.write_bytes(b"bad PDF bytes")
+    original = catalog.COMPOSITIONS[identifier]
+    calls = []
+    def checked(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setitem(catalog.COMPOSITIONS, identifier, checked)
+        catalog.publish_catalog(cfg, root, target, systems, [identifier], synthetic=True)
+    assert calls
+    assert (target / "reports/scientific.pdf").read_bytes().startswith(b"%PDF-")
