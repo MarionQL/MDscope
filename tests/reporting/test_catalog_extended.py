@@ -689,7 +689,6 @@ def test_catalog_reuses_current_generation_and_invalidates_changed_source(extend
     def unwanted(*args, **kwargs):
         raise RuntimeError("Unchanged figure was rerendered")
 
-    original = catalog.COMPOSITIONS[chosen[0]]
     with monkeypatch.context() as patch:
         patch.setitem(catalog.COMPOSITIONS, chosen[0], unwanted)
         catalog.publish_catalog(cfg, root, output, systems, chosen, synthetic=True)

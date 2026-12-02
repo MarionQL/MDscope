@@ -372,7 +372,6 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
                 # Reuse completed per-owner tables only when the complete
                 # candidate-file inventory is unchanged. Newly produced table
                 # products cannot hide behind an older no-rows receipt.
-                from .statistical_tables import render_statistical_reports
                 old = previous.get("table_results", {})
                 if (reusable and previous.get("table_inventory") == inventory
                         and all(_reusable_table(destination / "tables" / name,
