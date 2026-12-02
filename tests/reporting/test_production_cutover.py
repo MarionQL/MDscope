@@ -51,7 +51,14 @@ def test_production_pipeline_saved_only_reuse_selection_and_rollback(tmp_path, m
     first = {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()}
     with monkeypatch.context() as patch:
         patch.setitem(catalog.COMPOSITIONS, "bilayer_normal.angle_effects", forbidden)
-        runner.finalize_project(config, cfg=cfg, results_dir=root, phase="plotting")
+        from mdscope.reporting import production
+        archive = output.parent.parent / ".archives/figures"
+        before_archives = sorted(archive.rglob("*"))
+        with monkeypatch.context() as no_copy:
+            no_copy.setattr(production.shutil, "copytree", forbidden)
+            no_copy.setattr(production, "publish_directory", forbidden)
+            runner.finalize_project(config, cfg=cfg, results_dir=root, phase="plotting")
+        assert sorted(archive.rglob("*")) == before_archives
         assert {p.relative_to(output): p.read_bytes() for p in output.rglob("*") if p.is_file()} == first
         cfg["plots"]["include"].append("dssp.state_profiles")
         runner.finalize_project(config, cfg=cfg, results_dir=root, phase="plotting")
