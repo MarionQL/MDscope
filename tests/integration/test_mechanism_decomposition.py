@@ -388,3 +388,40 @@ def test_surface_identity_companion_rejects_readable_incomplete_tables(tmp_path,
     frame.to_parquet(path,index=False)
     with pytest.raises(RuntimeError, match='invalid required local_membrane artifact'):
         validate_analysis_output(entry,cfg)
+
+
+def test_mechanism_topology_preflight_without_coordinates_or_box(tmp_path):
+    from mdscope.pipeline.preflight import _validate_mechanism_topology
+
+    cfg = independent(_cfg())
+    runtime = _synthetic()
+    # Construct a topology-only Universe with exactly the same topology.
+    topology = mda.Universe(runtime._topology.copy())
+    assert not hasattr(topology, "trajectory")
+    counts = {}
+    _validate_mechanism_topology(topology, cfg, "synthetic", lambda _: None, counts)
+    assert set(counts) == set(MECHANISM_ANALYSES)
+    assert counts["helix_geometry"]["coordinate_validation"] == "deferred_to_trajectory"
+    assert counts["helix_geometry"]["lipid_counts"] == {
+        "BGAL": 5, "CHL1": 5, "GM1a": 5, "POPC": 5}
+    assert counts["glycan_conformation"]["hs_atom_counts"] == {"A1": 2, "B1": 2}
+    assert counts["glycan_conformation"]["hs_distal_resindices"] == {}
+    runtime.dimensions = None
+    with pytest.raises(ValueError, match="finite periodic box"):
+        build_mechanism_observers(runtime, cfg, tmp_path)
+    assert not list(tmp_path.iterdir())
+    runtime.dimensions = [100., 100., 100., 90., 90., 90.]
+    measured = build_mechanism_observers(runtime, cfg, tmp_path)[0]
+    assert measured.audit["hs_distal_resindices"]
+    assert "coordinate_validation" not in measured.audit
+
+
+def test_topology_preflight_still_rejects_overlapping_mechanism_anchors(tmp_path):
+    from mdscope.pipeline.preflight import _validate_mechanism_topology
+
+    cfg = independent(_cfg())
+    cfg["selections"]["mechanisms"]["lipid_anchors"]["duplicate"] = "resname POPC"
+    topology = mda.Universe(_synthetic()._topology.copy())
+    with pytest.raises(ValueError, match="overlap"):
+        _validate_mechanism_topology(topology, cfg, "synthetic", lambda _: None, {})
+    assert not list(tmp_path.iterdir())
