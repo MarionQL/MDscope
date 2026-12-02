@@ -330,16 +330,23 @@ def _pages(frame, title, path, identifiers, *, alpha=.05, columns_per_page=7,
                     break
                 lines += height
                 end += 1
-            fig, ax = plt.subplots(figsize=(16.54, 11.69))
+            heights = [max(cell.count('\n') + 1 for cell in row) for row in wrapped[start:end]]
+            total = sum(heights) + header_height
+            # Only the replacement vector report adapts its physical height.
+            # A few rows should not consume an entire blank A3 page. Legacy
+            # reports retain their historically verified fixed A3 contract.
+            page_height = (11.69 if save_page is None
+                           else max(4.6, min(11.69, 2.25 + .17 * total)))
+            table_height = (total / 54 if save_page is None
+                            else min(.97, total * .17 / (.77 * page_height)))
+            fig, ax = plt.subplots(figsize=(16.54, page_height))
             try:
-                fig.subplots_adjust(left=.035, right=.965, top=.88, bottom=.09)
+                fig.subplots_adjust(left=.035, right=.965, top=.88, bottom=.11)
                 ax.axis('off')
                 fig.text(.035, .955, title.replace('_', ' '), fontsize=15, weight='bold')
                 fig.text(.035, .922, f'Rows {start + 1}-{end} / {len(frame)} | Columns {band + 1}-{min(band + columns_per_page, len(columns))} / {len(columns)}', fontsize=10)
-                heights = [max(cell.count('\n') + 1 for cell in row) for row in wrapped[start:end]]
-                total = sum(heights) + header_height
                 table = ax.table(cellText=wrapped[start:end], colLabels=headers,
-                                 cellLoc='left', bbox=[0, 1 - total / 54, 1, total / 54],
+                                 cellLoc='left', bbox=[0, 1 - table_height, 1, table_height],
                                  colWidths=[.04] + [.96 / (len(chosen) - 1)] * (len(chosen) - 1))
                 table.auto_set_font_size(False)
                 table.set_fontsize(9)

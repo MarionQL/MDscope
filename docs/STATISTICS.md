@@ -555,3 +555,6 @@ The final scientific PDF book concatenates not only selected vector figure pages
 
 
 The catalog table adapter now covers all **seven registered statistics families** with nonempty saved bootstrap/condition/comparison products. The four additional families (diffusion, coupling, solvation RDF shell statistics and lipid-pair contacts) use their canonical `CONTRAST_SOURCES` identity keys and producer filenames, retaining condition-pair support, native units, unmatched values, replica rows, and direction-specific CIs. Unverified lipid metrics remain `unspecified` rather than receiving guessed physical units. No RDF radial bins are incorrectly treated as scalar bootstrap replicates; the original per-r/bin numerical curves remain in their scientific figure exports.
+
+
+In the staged replacement only, short table sections use proportional physical PDF page height instead of occupying nearly empty A3 sheets. The original legacy A3 fixed-page contract remains unchanged. Row and column pagination, font size, repeated headers and the companion full-precision CSV retain their existing semantics; an independent PDF rendering/geometry regression checks the new compact pages.

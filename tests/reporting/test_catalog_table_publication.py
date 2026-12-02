@@ -33,6 +33,7 @@ def test_table_only_selection_preserves_exact_rows_and_pdf(tmp_path):
         "bootstrap_table", "comparison_table"}
     pdf = folder / "statistics.pdf"
     assert len(PdfReader(pdf).pages) >= 2
+    assert float(PdfReader(pdf).pages[0].mediabox.height) < 7.5 * 72
     book = PdfReader(result / "reports/scientific.pdf")
     assert len(book.pages) == len(PdfReader(pdf).pages)
     manifest = json.loads((folder / "manifest.json").read_text())
