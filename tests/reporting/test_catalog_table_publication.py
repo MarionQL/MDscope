@@ -254,3 +254,119 @@ def test_evidence_basic(tmp_path):
     assert set(manifest["source_ids"]) == {"evidence:findings", "evidence:coverage"}
     assert len(PdfReader(folder / "statistics.pdf").pages) >= 2
     assert len(PdfReader(out / "reports/scientific.pdf").pages) == manifest["page_count"]
+
+
+def test_exact_legacy_table_ids(tmp_path):
+    """Exercise every transferred authoring ID with producer-declared identities."""
+    from pathlib import Path
+
+    from mdscope.config import load_config
+    from mdscope.contracts.plot_validation import safe_plot_stem
+    from mdscope.core.persistence import atomic_parquet
+    from mdscope.planning import authoring_catalog
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    cfg = load_config(Path(__file__).resolve().parents[2] /
+                      "synd4_full_mechanisms.yaml", check_paths=False)
+    catalog = authoring_catalog(cfg, include_inactive=True)
+    ids = {item["id"] for group in catalog["figures"].values() for item in group}
+    expected = {row["legacy_id"]: row["analysis"]
+                for row in legacy_dispositions(cfg, ids)
+                if row["disposition"] == "publication_pending"}
+    assert len(expected) == 158
+    statistics = tmp_path / "project_summary/statistics"
+    systems = tuple(cfg["systems"])[:2]
+    assert len(systems) == 2
+    expected_values = {}
+    for family, descriptors, condition_file in (
+        ("time_series", catalog["scalars"], "system_statistics"),
+        ("profiles", catalog["profiles"], "system_profiles"),
+    ):
+        conditions, contrasts = [], []
+        seen = set()
+        for item in descriptors:
+            if family == "profiles":
+                identity = dict(profile=item["profile"], position=1.,
+                                position_label="1")
+                stem = safe_plot_stem(item["profile"])
+                prefix = "difference"
+            else:
+                metric, group = item["metric"], item["group"]
+                identity = dict(metric=metric, group=group)
+                stem = safe_plot_stem(metric + (f"__group_{group}" if group else ""))
+                prefix = "mean_difference"
+            bootstrap = f"{family}:{stem}:bootstrap_table"
+            comparison = f"{family}:{stem}:comparison_table"
+            if bootstrap not in expected:
+                continue
+            assert comparison in expected
+            assert expected[bootstrap] == expected[comparison] == item["analysis"]
+            assert bootstrap not in seen
+            seen.add(bootstrap)
+            # Distinct values make cross-identity joins and accidental deduplication visible.
+            value = (len(expected_values) + 1) / 1024
+            conditions.extend(dict(**identity, system=system, mean=value + offset,
+                                   mean_ci_low=value + offset - .125,
+                                   mean_ci_high=value + offset + .125,
+                                   n_replicates=3 - i)
+                              for i, (system, offset) in enumerate(zip(systems, (0., .25))))
+            contrasts.append(dict(**identity, system_1=systems[0], system_2=systems[1],
+                                  **{f"{prefix}_system2_minus_system1": .25,
+                                     f"{prefix}_ci_low": .125,
+                                     f"{prefix}_ci_high": .375},
+                                  ci_level=.95))
+            expected_values[bootstrap] = value
+            expected_values[comparison] = value
+        assert len(seen) == {"time_series": 22, "profiles": 57}[family]
+        atomic_parquet(statistics / family / f"{condition_file}.parquet",
+                       pd.DataFrame(conditions))
+        atomic_parquet(statistics / family / "system_comparisons.parquet",
+                       pd.DataFrame(contrasts))
+    assert set(expected_values) == set(expected)
+
+    # The old authoring inventory includes supported inactive options.
+    # Enable their eligibility only in this synthetic publication.
+    cfg["statistics"] = {"enabled": True}
+    for spec in cfg["analyses"].values():
+        spec["enabled"] = True
+        for run in (spec.get("runs") or {}).values():
+            if isinstance(run, dict):
+                run["enabled"] = True
+    out = publish_catalog(cfg, statistics, tmp_path / "exact-legacy-tables",
+                          systems, [], synthetic=True,
+                          table_analyses=sorted(set(expected.values())))
+    receipts = json.loads((out / "catalog.json").read_text())["table_results"]
+    exported = []
+    for owner in sorted(set(expected.values())):
+        folder = out / "tables" / owner
+        rows = pd.read_csv(folder / "statistics.csv")
+        assert set(rows.analysis) == {owner}
+        assert set(rows.source_id) == set(receipts[owner]["source_ids"])
+        assert len(rows) == receipts[owner]["row_count"]
+        exported.append(rows)
+    data = pd.concat(exported, ignore_index=True)
+    assert set(data.source_id) == set(expected)
+    assert len(data) == 237
+    for identifier, rows in data.groupby("source_id"):
+        assert set(rows.analysis) == {expected[identifier]}
+        value = expected_values[identifier]
+        if identifier.endswith(":bootstrap_table"):
+            assert len(rows) == 2
+            assert set(rows.system) == set(systems)
+            np.testing.assert_allclose(sorted(rows["mean"]), [value, value + .25])
+        else:
+            assert len(rows) == 1
+            assert rows.system_1.iloc[0] == systems[0]
+            assert rows.system_2.iloc[0] == systems[1]
+            assert rows.condition_1_mean.iloc[0] == pytest.approx(value)
+            assert rows.condition_2_mean.iloc[0] == pytest.approx(value + .25)
+            assert bool(rows.ci_excludes_zero.iloc[0])
+    # Explicit missingness: removing the selected owner's only saved source
+    # must not create a fabricated table or an empty output directory.
+    missing = tmp_path / "missing/project_summary/statistics"
+    missing.mkdir(parents=True)
+    empty = publish_catalog(cfg, missing, tmp_path / "missing-tables",
+                            systems, [], synthetic=True, table_analyses=["rmsd"])
+    result = json.loads((empty / "catalog.json").read_text())["table_results"]["rmsd"]
+    assert result["status"] == "unavailable_no_selected_saved_rows"
+    assert not (empty / "tables/rmsd").exists()
