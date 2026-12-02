@@ -17,7 +17,7 @@ def publish_project(cfg, root):
     Reads only saved statistics and replica products. The outer publication keeps
     the previous complete project generation if any selected comparison fails.
     """
-    from .catalog import _catalog_lock, publish_catalog
+    from .catalog import _catalog_lock, current_catalog_receipt, publish_catalog
     from .prototype_data import verify_catalog_sources
     from ..statistics.evidence import file_digest
 
@@ -47,20 +47,44 @@ def publish_project(cfg, root):
                 raise ValueError(f"Composition {identifier} unavailable: {eligibility['reason']}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with _catalog_lock(destination):
+        requests = []
+        if selection["figure_ids"]:
+            for first, second in selection["comparisons"]:
+                name = "__".join(quote(value, safe="").replace("_", "%5F") for value in (first, second))
+                tables = selection["table_analyses"] if len(selection["comparisons"]) == 1 else []
+                requests.append((name, (first, second), selection["figure_ids"], tables))
+        if selection["table_analyses"] and (not selection["figure_ids"] or len(selection["comparisons"]) != 1):
+            requests.append(("statistics", tuple(cfg.get("systems", {})), [], selection["table_analyses"]))
+        if destination.is_symlink():
+            raise ValueError("Existing publication contains symbolic links")
+        manifest = destination / "publication.json"
+        if manifest.is_file():
+            try:
+                unchanged = (json.loads(manifest.read_text()) == selection
+                             and {path.name for path in destination.iterdir()}
+                             == {"publication.json", *(name for name, *_ in requests)}
+                             and not any(path.is_symlink() for path in destination.rglob("*")))
+            except (OSError, ValueError):
+                unchanged = False
+            if unchanged:
+                receipts = [current_catalog_receipt(cfg, statistics, destination / name,
+                                                    systems, figures, tables)
+                            for name, systems, figures, tables in requests]
+                if all(receipt is not None for receipt in receipts):
+                    sources = {} if empty else {
+                        statistics / "manifest.json": file_digest(statistics / "manifest.json")}
+                    for receipt in receipts:
+                        for relative, digest in receipt["sources"].items():
+                            source = (statistics / relative).resolve()
+                            if source in sources and sources[source] != digest:
+                                raise ValueError(f"Saved source changed between condition comparisons: {source}")
+                            sources[source] = digest
+                    verify_catalog_sources({"sources": sources})
+                    return destination
         with TemporaryDirectory(prefix=".production-reporting-", dir=destination.parent) as scratch:
             staging = Path(scratch) / "figures"
-            if destination.is_symlink():
-                raise ValueError("Existing publication contains symbolic links")
             staging.mkdir()
             sources = {} if empty else {statistics / "manifest.json": file_digest(statistics / "manifest.json")}
-            requests = []
-            if selection["figure_ids"]:
-                for first, second in selection["comparisons"]:
-                    name = "__".join(quote(value, safe="").replace("_", "%5F") for value in (first, second))
-                    tables = selection["table_analyses"] if len(selection["comparisons"]) == 1 else []
-                    requests.append((name, (first, second), selection["figure_ids"], tables))
-            if selection["table_analyses"] and (not selection["figure_ids"] or len(selection["comparisons"]) != 1):
-                requests.append(("statistics", tuple(cfg.get("systems", {})), [], selection["table_analyses"]))
             for name, systems, figures, tables in requests:
                 previous = destination / name
                 if previous.exists():
