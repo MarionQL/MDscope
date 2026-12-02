@@ -395,7 +395,7 @@ def _publish_catalog_locked(cfg, statistics, destination, systems, figure_ids,
                 "saved_table_reads": reads["reads"],
                 "saved_table_cache_hits": reads["hits"], "cache_limit_bytes": reads["max_bytes"],
                 "tracked_saved_sources": len(reads["sources"]),
-                "sources": {os.path.relpath(path, statistics): digest
+                "sources": {Path(os.path.relpath(path, statistics)).as_posix(): digest
                             for path, digest in reads["sources"].items()},
                 "reports": reports,
             })

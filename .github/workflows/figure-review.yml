@@ -85,6 +85,7 @@ jobs:
               ("test_family_tables_basic*", "extra-tables", "family-tables"),
               ("test_evidence_basic*", "evidence-publication", "evidence-tables"),
               ("test_exact_legacy_table_ids*", "exact-legacy-tables", "exact-legacy-tables"),
+              ("test_exact_legacy_table_ids*", "production-exact/project/project_summary/figures/statistics", "production-exact-tables"),
               ("test_solvation_trace_basic*", "solvation-traces", "solvation-traces"),
               ("test_overview_source_basic*", "overview", "scalar-overviews"),
               ("test_mechanistic_scalar_owners*", "mechanisms", "mechanisms"),
@@ -93,7 +94,7 @@ jobs:
               sources = {path.resolve() for path in (temp / "catalog-fixtures").glob(f"{test}/{artifact}")}
               source, = sources
               rendered = ("*.pdf" if name in {"analysis-tables", "lipid-tables",
-                                               "family-tables", "evidence-tables", "exact-legacy-tables"}
+                                               "family-tables", "evidence-tables", "exact-legacy-tables", "production-exact-tables"}
                           else "*.png")
               if not any(source.rglob(rendered)) or not any(source.rglob("*.csv")):
                   raise RuntimeError(f"Incomplete catalog review: {source}")
@@ -114,7 +115,7 @@ jobs:
           python -m pytest -q tests/reporting/test_production_cutover.py tests/pipeline/test_planned_figures.py
       - name: Capture actual Studio desktop and narrow layouts
         run: python scripts/studio_visual_review.py "$RUNNER_TEMP/mdscope-plot-review/studio-324"
-      - name: Upload HTML and figure comparisons
+      - name: Upload scientific and Studio review artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
