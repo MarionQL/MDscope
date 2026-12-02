@@ -233,6 +233,16 @@ def _catalog_current(destination, statistics, previous, request, figure_ids,
         return False
     if any(record.get("status") != "complete" for record in previous.get("table_results", {}).values()):
         return False
+    expected_reports = {
+        "quality_control" if composition_descriptor(identifier)["collection"] == "quality_control"
+        else "scientific" for identifier in figure_ids
+    }
+    if table_analyses:
+        expected_reports.add("scientific")
+    if request["selected_reports"] is not None:
+        expected_reports.intersection_update(request["selected_reports"])
+    if set(previous.get("reports", {})) != expected_reports:
+        return False
     try:
         for record in previous.get("reports", {}).values():
             pdf = destination / record["path"]
@@ -244,6 +254,28 @@ def _catalog_current(destination, statistics, previous, request, figure_ids,
         return True
     except (OSError, ValueError, KeyError, TypeError):
         return False
+
+
+def current_catalog_receipt(cfg, statistics, destination, systems, figure_ids, table_analyses):
+    """Return the verified live receipt without staging or copying any outputs."""
+    from ..statistics.evidence import validate_evidence
+
+    try:
+        previous = json.loads((destination / "catalog.json").read_text())
+        request = _publication_request(cfg, systems, False)
+        inventory = _table_inventory(statistics) if table_analyses else {}
+        validate_evidence(statistics)
+        if not _catalog_current(destination, statistics, previous, request,
+                                figure_ids, table_analyses, table_inventory=inventory):
+            return None
+        sources = previous["sources"]
+        if not isinstance(sources, dict) or not sources:
+            return None
+        if not all(_source_current(statistics, name, digest) for name, digest in sources.items()):
+            return None
+        return previous
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 @contextmanager
