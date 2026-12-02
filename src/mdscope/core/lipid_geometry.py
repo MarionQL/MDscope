@@ -156,8 +156,8 @@ def periodic_center(positions, dimensions):
     return mean_frac @ lattice
 
 
-def anchor_groups(u, spec):
-    """Vectorized per-residue lipid anchors and initial-frame leaflet labels."""
+def anchor_topology(u, spec):
+    """Resolve per-residue lipid anchor identities without reading coordinates."""
     selections = spec.get("species_selections") or {}
     if not selections:
         raise ValueError("Define species_selections with one anchor per lipid")
@@ -187,13 +187,19 @@ def anchor_groups(u, spec):
         owner,
         np.bincount(owner, minlength=len(names)),
     )
+    return np.asarray(names, str), np.asarray(resids, int), tracker
+
+
+def anchor_groups(u, spec):
+    """Resolve lipid anchors and classify leaflets from the initial frame."""
+    names, resids, tracker = anchor_topology(u, spec)
     coords = tracker.positions()
     if not np.all(np.isfinite(coords)):
         raise ValueError("Non-finite anchor coordinates")
     normal = {"x": 0, "y": 1, "z": 2}[str(spec.get("axis", "z")).lower()]
     box = planar_box(u.dimensions, normal)
     leaf = classify_leaflets(coords[:, normal], float(box[normal]))
-    return np.asarray(names, str), np.asarray(resids, int), tracker, leaf
+    return names, resids, tracker, leaf
 
 
 def centers(groups):
