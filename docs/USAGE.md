@@ -408,7 +408,7 @@ Preflight first confirms optional backends required by enabled analyses (FreeSAS
 
 - Expected YAML/options/path/backend/preflight/index errors and interrupted `init` prompts print `mdscope: error: ...` to stderr and exit 2. Unexpected faults retain tracebacks.
 - `mdscope --debug <command>` or `MDSCOPE_DEBUG=1` also traces expected errors.
-- `report STATISTICS_DIR` requires a complete manifest and contrast coverage.
+- `report CONFIG --results-dir RESULTS` publishes the configured saved-data figures, statistical tables and PDF reports.
 - Use `statistics.block.*`; retired aliases, `analyses.autocorrelation` and `analyses.distribution_statistics` are unsupported.
 
 [Scientific estimators](MEASUREMENTS.md#scientific-analyses) · [Workflow and restart](#workflows-and-saved-results) · [Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts)
@@ -583,7 +583,7 @@ Use one finalization/plotting writer per project. Failed publication preserves p
 | `project_summary/shared_states/` | Model, frame assignments and replica populations |
 
 ```bash
-mdscope report /path/to/project_summary/statistics
+mdscope report analysis.yaml --results-dir /path/to/results
 mdscope scan-residue-regions /path/to/project_summary/statistics
 ```
 
@@ -682,9 +682,9 @@ mdscope-studio
 
 ### Import and export
 
-- New inference/figure defaults are off; inactive scalar figures are removed.
-- Imported legacy all-variable/all-figure switches survive no-op export until the corresponding hierarchy is edited; no separate Legacy/Exact mode.
-- Explicit figures override conflicting legacy family/variant switches; unrelated switches survive.
+- New projects start with inference and publication disabled.
+- Exact selections, disabled publication and null/subject defaults survive no-op export; editing composition choices creates an exact ID list.
+- Obsolete figure IDs and family/variant switches are rejected. Unrelated analysis and numerical settings retain their meaning.
 - YAML comments/formatting do not survive export. Review before replacing an existing configuration.
 - Wide previews show guaranteed columns only; topology-dependent dimensions/metrics and variable JSON keys are not invented.
 - Exact dynamic identities are checked against saved data during backend execution.

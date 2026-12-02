@@ -42,3 +42,32 @@ def test_topology_free_catalog_and_authoritative_empty(project):
     cfg["plots"] = {"enabled": True, "include": [], "subjects": ["rmsd"], "tables": [], "reports": []}
     assert publication_plan(cfg)["figure_ids"] == []
     assert len(authoring_catalog(cfg, include_inactive=True)["figures"]["rmsd"]) == 2
+
+
+def test_shared_schema_eligibility_marks_known_condition_prerequisites(tmp_path, project):
+    from copy import deepcopy
+    from mdscope.config.reporting import composition_eligibility
+    path, _ = project("eligibility_plan")
+    cfg = load_config(path, check_paths=False)
+    identifier = "rmsd.temporal"
+    expected = composition_eligibility(cfg, identifier)
+    assert expected["availability"] == "unavailable_configuration"
+    assert "two configured conditions" in expected["reason"]
+    planned = next(item for item in build_plan(cfg, path)["reporting"]["catalog"] if item["id"] == identifier)
+    authored = next(item for item in authoring_catalog(cfg, include_inactive=True)["figures"]["rmsd"] if item["id"] == identifier)
+    assert {key: planned[key] for key in expected} == expected
+    assert {key: authored[key] for key in expected} == expected
+    cfg["systems"]["second"] = deepcopy(next(iter(cfg["systems"].values())))
+    assert composition_eligibility(cfg, identifier)["availability"] == "conditional_on_saved_data"
+
+
+def test_studio_reconciliation_uses_named_run_activation(tmp_path):
+    from mdscope.studio.model import new_document
+    doc = new_document()
+    doc["analyses"]["sasa"] = {"enabled": True, "runs": {"paused": {"enabled": False}}}
+    doc["plots"] = {"enabled": True, "include": None, "subjects": ["sasa"]}
+    text, _ = review(doc, tmp_path, {"sasa": ["sasa.residue_accessibility"]})
+    exported = yaml.safe_load(text)
+    assert exported["plots"]["include"] == []
+    assert not exported["plots"]["enabled"]
+    assert doc["plots"]["include"] is None

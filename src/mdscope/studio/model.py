@@ -192,7 +192,7 @@ def _change_group(document, old_id, new_id=None, *, duplicate=False, choices=Non
 def review(document, base, choices=None, *, inventory=None):
     """Return validated YAML + production plan, filtering inactive figure choices.
 
-    choices maps analysis names or 'statistics' to exact plot IDs. The editable
+    choices maps scientific subjects to exact composition IDs. The editable
     choices live outside this function and survive disabling their owner.
     """
     raw = deepcopy(document)
@@ -225,11 +225,8 @@ def review(document, base, choices=None, *, inventory=None):
                     for owner, figures in active["figures"].items()}
         ids = []
         for owner, selected in choices.items():
-            active = (True if owner in {"integrative", "quality_control"} else cfg["statistics"].get("enabled") if owner == "statistics"
-                      else authoring_cfg["analyses"].get(owner, {}).get("enabled"))
-            if active:
-                ids.extend(identifier for identifier in selected
-                           if owner not in eligible or identifier in eligible[owner])
+            ids.extend(identifier for identifier in selected
+                       if identifier in eligible.get(owner, set()))
         # Exact-ID export must not silently carry unowned imported figures forward.
         original = ((raw.get("plots", {}).get("include") or [])
                     if raw.get("plots", {}).get("enabled", False) else [])
@@ -313,7 +310,7 @@ def planned_statistics_sources(plan):
     from ..planning import ANALYSIS_METADATA
     sources = {family["family"]: [] for family in plan["statistics_families"]}
     for analysis in plan["analyses"]:
-        for family in ANALYSIS_METADATA.get(analysis["analysis"], ("", (), ()))[1]:
+        for family in ANALYSIS_METADATA.get(analysis["analysis"], ("", ()))[1]:
             sources.setdefault(family, []).append(
                 f"{analysis['analysis']}:{analysis['run_id']}")
     return sources
@@ -331,19 +328,19 @@ def statistics_source_status(plan, inventory=None):
             "status": "scheduled" if scheduled.get(family["family"]) else
                       "verified_existing" if (
                           any(family["family"] in ANALYSIS_METADATA.get(
-                              row["analysis"], ("", (), ()))[1] for row in coverage)
+                              row["analysis"], ("", ()))[1] for row in coverage)
                           and all(row["status"] == "verified_existing"
                                   for row in coverage if family["family"] in
-                                  ANALYSIS_METADATA.get(row["analysis"], ("", (), ()))[1])
+                                  ANALYSIS_METADATA.get(row["analysis"], ("", ()))[1])
                       ) else "partial_existing" if any(
                           family["family"] in ANALYSIS_METADATA.get(
-                              row["analysis"], ("", (), ()))[1] for row in coverage
+                              row["analysis"], ("", ()))[1] for row in coverage
                       ) else "unavailable",
             "scheduled_sources": scheduled.get(family["family"], []),
             "existing_coverage": [
                 row for row in coverage
                 if family["family"] in ANALYSIS_METADATA.get(
-                    row["analysis"], ("", (), ()))[1]
+                    row["analysis"], ("", ()))[1]
             ],
         }
         for family in plan["statistics_families"]

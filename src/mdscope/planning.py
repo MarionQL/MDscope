@@ -46,35 +46,35 @@ CONTROL_ANALYSES = frozenset({"alignment", "lifetimes"})
 # Per-analysis semantics describe *eligibility*, never promise supported CIs.
 # Output file names and companions remain owned by registry.py.
 ANALYSIS_METADATA = {
-    "alignment": ("Coordinate alignment control", (), ()),
-    "rmsd": ("Fitted-structure displacement", ("time_series",), ("time_series",)),
-    "rmsf": ("Fitted-structure atom/residue fluctuation", ("profiles",), ("profiles",)),
-    "radius_of_gyration": ("Structure radius of gyration", ("time_series",), ("time_series",)),
-    "density_1d": ("Selected-atom density along one axis", ("profiles",), ("profiles",)),
-    "membrane": ("Bilayer area, thickness and lipid MSD", ("time_series", "diffusion"), ("time_series", "diffusion")),
-    "membrane_order": ("Lipid-tail C-H orientational order", ("profiles", "time_series"), ("profiles",)),
-    "residue_membrane_distance": ("Residue-to-membrane minimum distance", ("profiles",), ("profiles",)),
-    "dssp": ("Per-residue secondary structure", ("profiles",), ("profiles",)),
-    "sasa": ("Surface accessibility with explicit occluders", ("profiles",), ("profiles",)),
-    "salt_bridges": ("Protein salt-bridge contact events", ("interactions",), ("interactions",)),
-    "hydrogen_bonds": ("Hydrogen-bond contact events", ("interactions",), ("interactions",)),
-    "ligand_contacts": ("Ligand–protein contact events", ("interactions",), ("interactions",)),
-    "lipid_hydrogen_bonds": ("Lipid-associated hydrogen-bond events", ("interactions",), ("interactions",)),
-    "lifetimes": ("Contact persistence postprocessing", ("interactions",), ("interactions",)),
-    "bilayer_normal": ("Local lipid normal orientations", ("time_series",), ("time_series",)),
-    "lipid_enrichment": ("Protein footprint / leaflet lipid enrichment", ("time_series",), ("lipid_enrichment",)),
-    "lipid_contacts": ("Per-molecule lipid neighborhood contacts", ("time_series", "lipid_contacts"), ("lipid_contacts",)),
-    "local_environment": ("Protein–lipid/glycan neighborhood observables", ("time_series",), ("time_series",)),
-    "coupling_screen": ("Saved-feature coupling diagnostics", ("coupling",), ()),
-    "potassium_bridge_audit": ("SDC4 acidic-patch–potassium–HS audit", (), ()),
-    "solvation": ("Site-resolved water and ion coordination", ("solvation_rdfs", "time_series"), ("solvation",)),
-    "hydration": ("Unique-water hydration per sugar/residue/group", ("profiles", "time_series"), ("profiles",)),
-    "shared_states": ("Replicate-balanced shared-state inference", (), ("shared_states",)),
+    "alignment": ("Coordinate alignment control", ()),
+    "rmsd": ("Fitted-structure displacement", ("time_series",)),
+    "rmsf": ("Fitted-structure atom/residue fluctuation", ("profiles",)),
+    "radius_of_gyration": ("Structure radius of gyration", ("time_series",)),
+    "density_1d": ("Selected-atom density along one axis", ("profiles",)),
+    "membrane": ("Bilayer area, thickness and lipid MSD", ("time_series", "diffusion")),
+    "membrane_order": ("Lipid-tail C-H orientational order", ("profiles", "time_series")),
+    "residue_membrane_distance": ("Residue-to-membrane minimum distance", ("profiles",)),
+    "dssp": ("Per-residue secondary structure", ("profiles",)),
+    "sasa": ("Surface accessibility with explicit occluders", ("profiles",)),
+    "salt_bridges": ("Protein salt-bridge contact events", ("interactions",)),
+    "hydrogen_bonds": ("Hydrogen-bond contact events", ("interactions",)),
+    "ligand_contacts": ("Ligand–protein contact events", ("interactions",)),
+    "lipid_hydrogen_bonds": ("Lipid-associated hydrogen-bond events", ("interactions",)),
+    "lifetimes": ("Contact persistence postprocessing", ("interactions",)),
+    "bilayer_normal": ("Local lipid normal orientations", ("time_series",)),
+    "lipid_enrichment": ("Protein footprint / leaflet lipid enrichment", ("time_series",)),
+    "lipid_contacts": ("Per-molecule lipid neighborhood contacts", ("time_series", "lipid_contacts")),
+    "local_environment": ("Protein–lipid/glycan neighborhood observables", ("time_series",)),
+    "coupling_screen": ("Saved-feature coupling diagnostics", ("coupling",)),
+    "potassium_bridge_audit": ("SDC4 acidic-patch–potassium–HS audit", ()),
+    "solvation": ("Site-resolved water and ion coordination", ("solvation_rdfs", "time_series")),
+    "hydration": ("Unique-water hydration per sugar/residue/group", ("profiles", "time_series")),
+    "shared_states": ("Replicate-balanced shared-state inference", ()),
 }
 from .contracts.outputs import MECHANISM_ANALYSES
 from .config.mechanisms import mechanism_settings
 ANALYSIS_METADATA.update({name: (name.replace("_", " ").capitalize(),
-                                  ("time_series", "profiles"), ("sdc4",))
+                                  ("time_series", "profiles"))
                           for name in MECHANISM_ANALYSES})
 REQUIRED_TOPOLOGY = {
     "rmsd": ("alignment atom set",),
@@ -215,7 +215,6 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                       else "primary_artifact_not_registered")
             meta = ANALYSIS_METADATA.get(name)
             candidate_statistics = meta[1] if meta else ()
-            candidate_figures = meta[2] if meta else ()
             selected.append({
                 "id": f"{name}:{run.run_id}",
                 "analysis": name,
@@ -255,11 +254,6 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                                 is not None else "disabled")}
                     for family in candidate_statistics
                 ],
-                "plot_family_eligibility": [
-                    {"family": family,
-                     "status": "conditional_on_saved_data"}
-                    for family in candidate_figures
-                ],
                 "artifact_catalog_status": status,
                 "descriptive_figures": analysis_figure_candidates(cfg, name),
             })
@@ -282,11 +276,6 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                  "status": ("enabled_conditional" if statistics_family_config(cfg, family)
                             is not None else "disabled")}
                 for family in meta[1]
-            ],
-            "plot_family_eligibility": [
-                {"family": family,
-                 "status": "conditional_on_saved_data"}
-                for family in meta[2]
             ],
             "artifact_catalog_status": "registered_implicit",
             "descriptive_figures": analysis_figure_candidates(cfg, "hydration"),
@@ -312,7 +301,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
                     "status": "candidate; exact metric identity requires saved data",
                 }
                 for item in selected
-                if family in (ANALYSIS_METADATA.get(item["analysis"], ("", (), ()))[1])
+                if family in (ANALYSIS_METADATA.get(item["analysis"], ("", ()))[1])
             ],
             "output_schema": statistics_output_contract(family),
             "metric_contract": {
@@ -584,9 +573,8 @@ def inspect_saved_statistics(root: str | Path, *, max_identities: int = 256) -> 
 def analysis_figure_candidates(cfg, name):
     """Describe exact compositions, independent of topology and saved files."""
     from .contracts.reporting import COMPOSITION_BINDINGS, composition_descriptor
-    return [dict(composition_descriptor(identifier),
-                 availability="conditional_on_saved_data",
-                 reason="Requires compatible saved numerical products; run mdscope plotting for validated publication")
+    from .config.reporting import composition_eligibility
+    return [dict(composition_descriptor(identifier), **composition_eligibility(cfg, identifier))
             for identifier in COMPOSITION_BINDINGS if identifier.split(".", 1)[0] == name]
 
 
@@ -617,7 +605,7 @@ def authoring_catalog(cfg, *, include_inactive=False):
                 for key, target in (spec.get("selections") or {}).items():
                     spec["selections"][key] = {**({"selection": target} if isinstance(target, str) else target), "groups": True}
     owners = dict.fromkeys(identifier.split(".", 1)[0] for identifier in COMPOSITION_BINDINGS)
-    figures = {owner: analysis_figure_candidates(configured, owner) for owner in owners
+    figures = {owner: analysis_figure_candidates(cfg, owner) for owner in owners
                if include_inactive or owner in {"quality_control", "integrative"}
                or analysis_enabled(configured, owner)}
     return {"scalars": scalar_contracts(configured),

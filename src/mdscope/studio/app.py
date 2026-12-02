@@ -815,7 +815,6 @@ def main():
         from mdscope.config.reporting import publication_plan
         merged = merge(DEFAULTS, doc)
         catalog = authoring_catalog(merged, include_inactive=True)["figures"]
-        active_catalog = authoring_catalog(merged)["figures"]
         plots = doc.setdefault("plots", {})
         initial = (list(plots["include"]) if plots.get("include") is not None else
                    publication_plan({**merged, "plots": {**merged["plots"], "enabled": True}})["figure_ids"])
@@ -824,15 +823,13 @@ def main():
         selected_ids = []
         for subject, figures in catalog.items():
             with st.expander(subject.replace("_", " ").title()):
-                active = subject in active_catalog
                 for fig in figures:
                     identifier = fig["id"]
                     checked = st.checkbox(fig["label"], value=identifier in initial,
                                           key=f"figure:catalog:{identifier}",
                                           help=identifier, on_change=mark_figure_edit)
                     st.caption(f'{fig["kind"]} · views: {", ".join(fig["views"])}')
-                    if not active:
-                        st.caption("Analysis disabled in this draft. Saved compatible products are required for publication.")
+                    st.caption(f'{fig["availability"].replace("_", " ").capitalize()}: {fig["reason"]}')
                     if checked:
                         selected_ids.append(identifier)
         table_owners = sorted(set(merged["analyses"]) - {"alignment", "lifetimes"} | {"evidence", "integrative"})

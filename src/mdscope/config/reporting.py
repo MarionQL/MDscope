@@ -1,7 +1,7 @@
 """Resolve production reporting requests using canonical analysis activation."""
 from itertools import combinations
 
-from ..contracts.reporting import resolve_reporting_selection
+from ..contracts.reporting import composition_subject, resolve_reporting_selection
 from .runs import analysis_enabled
 
 
@@ -27,3 +27,19 @@ def publication_plan(cfg):
     return {"figure_ids": ids, "table_analyses": tables,
             "reports": list(plots.get("reports", ["scientific", "quality_control"])),
             "comparisons": [list(pair) for pair in combinations(cfg.get("systems", {}), 2)]}
+
+
+def composition_eligibility(cfg, identifier):
+    """Describe known configuration prerequisites without probing saved inputs.
+
+    A conditional result leaves scientific data admission to the saved-product
+    validators; a scheduled analysis alone never proves a figure is available.
+    """
+    owner = composition_subject(identifier)
+    if len(cfg.get("systems", {})) < 2:
+        return {"availability": "unavailable_configuration",
+                "reason": "Requires two configured conditions; add a second condition or select only statistical tables."}
+    scheduled = owner in {"quality_control", "integrative"} or analysis_enabled(cfg, owner)
+    prefix = "" if scheduled else "Analysis is not scheduled; compatible saved products may still be published. "
+    return {"availability": "conditional_on_saved_data",
+            "reason": prefix + "Requires completed saved statistics, a current evidence receipt and compatible saved numerical products; validated during publication."}

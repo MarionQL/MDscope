@@ -6,7 +6,7 @@ import shutil
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
-from ..config.reporting import publication_plan
+from ..config.reporting import composition_eligibility, publication_plan
 from ..core.persistence import atomic_json, publish_directory
 from ..statistics.manifest import read_statistics_manifest
 
@@ -41,8 +41,10 @@ def publish_project(cfg, root):
         if not facts.complete:
             raise ValueError(f"Reporting requires completed saved statistics: {manifest} "
                              f"({facts.state}: {facts.error or facts.status}); run mdscope statistics first")
-        if selection["figure_ids"] and not selection["comparisons"]:
-            raise ValueError("The scientific catalog requires two configured conditions for figure publication")
+        for identifier in selection["figure_ids"]:
+            eligibility = composition_eligibility(cfg, identifier)
+            if eligibility["availability"] == "unavailable_configuration":
+                raise ValueError(f"Composition {identifier} unavailable: {eligibility['reason']}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with _catalog_lock(destination):
         with TemporaryDirectory(prefix=".production-reporting-", dir=destination.parent) as scratch:

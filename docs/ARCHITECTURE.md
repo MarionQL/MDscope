@@ -142,7 +142,7 @@ The primary stream and fused replay close their readers; MDAnalysis keeps Univer
 | `replicate` resume | Corrupt checkpoint or committed chunk inventory | Inspect the reported replica checkpoint and committed artifacts; archive the affected replica before any clean restart rather than deleting chunks to bypass validation |
 | `statistics` / `finalize` | Missing, invalid or nonmonotonic saved replica summary/required companion | Finish or inspect the named replica and file; never interpret missing data as zero or silently overwrite earlier results |
 | `plotting` | Selected statistical figure lacks completed statistics | Complete statistics first, or select a descriptive-only figure supported by the saved replicas; plotting does not infer missing CIs |
-| `report STATISTICS_DIR` | Missing/invalid manifest or contrast-coverage file | Inspect the named statistics directory; complete the statistical export before regenerating findings; preserve existing findings |
+| `report CONFIG --results-dir RESULTS` | Unavailable composition or incomplete/stale saved products | Inspect the named source and eligibility reason; complete statistics or correct the selection; preserve the published generation |
 
 Independent mechanism ownership, complete measurement inventory and numerical
 reuse boundaries: [Mechanism decomposition](MEASUREMENTS.md#independent-molecular-mechanism-measurements).

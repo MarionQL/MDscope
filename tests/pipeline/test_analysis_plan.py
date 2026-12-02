@@ -180,7 +180,7 @@ def test_selected_hydration_uses_complete_analysis_descriptor(tmp_path, project)
     assert hydration["purpose"]
     assert hydration["required_topology"]
     assert hydration["statistics_eligibility"]
-    assert hydration["plot_family_eligibility"]
+    assert hydration["descriptive_figures"]
     assert set(hydration) - {"glycan_definitions"} == set(next(
         item for item in plan["analyses"] if item["analysis"] == "rmsd"))
 
@@ -213,12 +213,10 @@ def test_cli_validate_and_text_plan_display_resolved_output(tmp_path, project):
 
 
 def test_analysis_metadata_names_only_owned_families():
-    from tests.oracles.legacy_plot_contract import FIGURE_FAMILIES
     from mdscope.contracts.statistics import STATISTICS_FAMILIES
     from mdscope.planning import ANALYSIS_METADATA
-    for name, (_, statistics, figures) in ANALYSIS_METADATA.items():
+    for name, (_, statistics) in ANALYSIS_METADATA.items():
         assert set(statistics) <= set(STATISTICS_FAMILIES), name
-        assert set(figures) <= set(FIGURE_FAMILIES), name
 
 
 @pytest.mark.parametrize("enabled", [False, True])

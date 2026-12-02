@@ -39,8 +39,11 @@ def main():
                 page.screenshot(path=str(args.output / "desktop.png"), full_page=True)
                 subject = page.get_by_text("Rmsd", exact=True)
                 subject.click()
-                page.get_by_role("checkbox", name="rmsd · temporal", exact=True).check()
+                choice = page.get_by_role("checkbox", name="rmsd · temporal", exact=True)
+                choice.press("Space")
                 page.get_by_text("Selected 1 compositions and 0 statistical tables.", exact=False).wait_for()
+                if not choice.is_checked():
+                    raise ValueError("Studio composition selection did not persist")
                 subject.scroll_into_view_if_needed()
                 page.screenshot(path=str(args.output / "desktop-compositions.png"))
                 page.get_by_text("Statistical tables", exact=True).scroll_into_view_if_needed()
