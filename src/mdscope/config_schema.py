@@ -254,5 +254,3 @@ def validate_known_keys(raw, defaults):
     if not isinstance(raw, dict):
         return
     _check_keys(raw, option_schema(defaults), "")
-    from .config.editor import validate_editor_values
-    validate_editor_values(raw)

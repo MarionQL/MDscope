@@ -1,5 +1,6 @@
 """Source-file and trajectory validation."""
 from pathlib import Path
+from ..options import OPTION_RULES
 import numpy as np
 from ...errors import InputPathError
 from ..runs import _validate_path_component
@@ -14,9 +15,9 @@ def validate_inputs(cfg, base, *, check_paths):
         value = cfg["trajectory"].get(field)
         if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
             raise ValueError(f"trajectory.{field} must be an integer")
-    if cfg["trajectory"].get("stride", 1) < 1:
+    if cfg["trajectory"].get("stride", 1) < OPTION_RULES["trajectory.stride"]["minimum"]:
         raise ValueError("trajectory.stride must be >= 1")
-    if cfg["trajectory"].get("chunk_frames", 1000) < 1:
+    if cfg["trajectory"].get("chunk_frames", 1000) < OPTION_RULES["trajectory.chunk_frames"]["minimum"]:
         raise ValueError("trajectory.chunk_frames must be >= 1")
     start, stop = cfg['trajectory'].get('start'), cfg['trajectory'].get('stop')
     # Preserve supported Python negative indexing, which needs trajectory
@@ -26,7 +27,7 @@ def validate_inputs(cfg, base, *, check_paths):
     time_spec = cfg.get("time", {}) or {}
     if time_spec.get("dt_ps") is not None:
         dt_ps = float(time_spec["dt_ps"])
-        if not np.isfinite(dt_ps) or dt_ps <= 0:
+        if not np.isfinite(dt_ps) or dt_ps <= OPTION_RULES["time.dt_ps"]["exclusiveMinimum"]:
             raise ValueError("time.dt_ps must be a finite value > 0")
     origin_ps = float(time_spec.get("origin_ps", 0.0))
     if not np.isfinite(origin_ps):

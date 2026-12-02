@@ -2,6 +2,7 @@
 
 from ..mechanisms import mechanism_settings
 import numpy as np
+from ..options import option_choices
 
 
 def validate_motif_definitions(cfg):
@@ -23,7 +24,7 @@ def validate_motif_definitions(cfg):
 def validate_solvation_targets(cfg):
     solvation = cfg["analyses"].get("solvation", {})
     if solvation.get("enabled"):
-        if solvation.get("preset", "standard") not in ("standard", "detailed", "kinetics"):
+        if solvation.get("preset", "standard") not in option_choices("analyses.solvation.preset"):
             raise ValueError("solvation.preset must be standard, detailed or kinetics")
         if not isinstance(solvation.get("targets"), dict) or not solvation["targets"]:
             raise ValueError("solvation.targets must define explicit chemical-site selections")

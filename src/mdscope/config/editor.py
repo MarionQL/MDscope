@@ -5,35 +5,13 @@ constraints absent from those owners belong here. Unspecified scientific values
 are explicitly marked for backend validation, never guessed from their names.
 """
 from copy import deepcopy
-import math
 
-from .defaults import DEFAULTS, MULTI_RUN_ANALYSES, TAIL_PRESETS
+from .defaults import DEFAULTS, MULTI_RUN_ANALYSES
+from .options import OPTION_RULES, DENSITY_MODES, case_insensitive_choices
+from ..contracts.sasa import SASA_DEFAULTS
 
 BACKEND = 'Dynamic/scientific value: validated by the backend; see docs/USAGE.md and docs/MEASUREMENTS.md.'
 
-# Rules apply to the raw YAML, before defaults and named-run inheritance. Null
-# means inheritance only where explicitly supported; defaults are annotations.
-RULES = {
-    'trajectory.start': {'type': ['integer', 'null']},
-    'trajectory.stop': {'type': ['integer', 'null']},
-    'trajectory.stride': {'type': 'integer', 'minimum': 1},
-    'trajectory.chunk_frames': {'type': 'integer', 'minimum': 1},
-    'time.dt_ps': {'type': ['number', 'null'], 'exclusiveMinimum': 0},
-    'statistics.ci': {'type': 'number', 'exclusiveMinimum': 0, 'exclusiveMaximum': 1},
-    'statistics.bootstrap_draws': {'type': 'integer', 'minimum': 100},
-    'statistics.block.length': {'anyOf': [{'enum': ['auto']}, {'type': 'integer', 'minimum': 1}]},
-    'statistics.block.method': {'enum': ['moving']},
-    'statistics.hypothesis_tests.design': {'enum': ['independent', 'paired']},
-    'statistics.hypothesis_tests.method': {'enum': ['permutation']},
-    'statistics.hypothesis_tests.multiple_testing': {'enum': ['fdr_bh', 'none']},
-    'statistics.hypothesis_tests.alpha': {'type': 'number', 'exclusiveMinimum': 0, 'exclusiveMaximum': 1},
-    'analyses.solvation.preset': {'enum': ['standard', 'detailed', 'kinetics']},
-    'analyses.shared_states.preset': {'enum': ['sdc4', None]},
-    'analyses.shared_states.alignment': {'enum': ['exact']},
-    'analyses.shared_states.scaling': {'enum': ['standardize']},
-    'analyses.sasa.algorithm': {'enum': ['shrake_rupley', 'shrake-rupley', 'sr', 'lee_richards', 'lee-richards', 'lr']},
-    'analyses.membrane_order.tail_preset': {'enum': [None, *TAIL_PRESETS]},
-}
 
 
 def _nullable(schema):
@@ -49,6 +27,8 @@ def _node(value, path, default):
     key = path.rsplit('.', 1)[-1]
     description = option_help(path.split('.')[1] if path.startswith('analyses.') else 'config', key)
     result = {'description': description}
+    if default is _MISSING and path.startswith('analyses.sasa.') and key in SASA_DEFAULTS:
+        default = SASA_DEFAULTS[key]
     if default is not _MISSING:
         result['default'] = deepcopy(default)
     if isinstance(value, dict):
@@ -59,7 +39,8 @@ def _node(value, path, default):
         result.update(type='object', properties={k: v for k, v in properties.items() if k != '*'},
                       additionalProperties=properties.get('*', False))
     elif isinstance(value, list):
-        item = _node(value[0], path + '[]', _MISSING) if value else {}
+        item = ({'type': 'number'} if value and all(type(v) in (int, float) for v in value)
+                else _node(value[0], path + '[]', _MISSING) if value else {})
         result.update(type='array', items=item)
         if not value:
             result.update({'x-mdscope-backend': True, 'description': description + ' ' + BACKEND})
@@ -70,20 +51,28 @@ def _node(value, path, default):
     # A null/optional selection is a string or null; chemistry is always backend.
     if value is None and (key.endswith('_selection') or key in {'selection', 'label', 'plot_label', 'ligand', 'reference_run'}):
         result.update(type=['string', 'null'])
+    if path in {'selections.protein', 'selections.alignment', 'selections.features'}:
+        result['type'] = ['string', 'null']
     if key == 'axis':
         # Runtime normalizes case; all six supported spellings stay valid.
         result.update(enum=['x', 'y', 'z', 'X', 'Y', 'Z'])
     canonical_path = path
     if path.startswith('statistics.families.*.'):
         canonical_path = 'statistics.' + path.removeprefix('statistics.families.*.')
-    if canonical_path in RULES:
+    if canonical_path in OPTION_RULES:
         for field in ('type', 'properties', 'items', 'additionalProperties'):
             result.pop(field, None)
-        result.update(deepcopy(RULES[canonical_path]))
+        result.update(deepcopy(OPTION_RULES[canonical_path]))
     if key in {'enabled', 'bootstrap', 'include_protein', 'include_membrane'}:
         result['type'] = 'boolean'
     if path == 'statistics.families.*.hypothesis_tests':
         result['type'] = 'boolean'
+    if path.startswith('statistics.metric_selection.') and key in {'inference', 'ci', 'hypothesis_tests'}:
+        result['type'] = 'boolean'
+    if path.endswith('.selections.*.mode') and path.startswith('analyses.density_1d'):
+        result.update(case_insensitive_choices(DENSITY_MODES))
+    if path in {'statistics.block', 'statistics.hypothesis_tests', 'statistics.metric_selection', 'selections.groups'}:
+        result = _nullable(result)
     # Alternatives accepted by production (not deducible from a default value).
     if path == 'systems.*.replicates[]' or path == 'selections.groups.*' or path.startswith('analyses.density_1d.selections.') and path.count('.') == 3 or path == 'analyses.solvation.targets.*.*':
         result = {'anyOf': [result, {'type': 'string'}], 'description': description}
@@ -91,8 +80,8 @@ def _node(value, path, default):
         if path.split('.')[1] in MULTI_RUN_ANALYSES:
             run = deepcopy(result)
             run['properties'].pop('runs', None)
-            result['properties']['runs'] = {'type': 'object', 'minProperties': 1,
-                'additionalProperties': {'anyOf': [run, {'type': 'boolean'}]}}
+            result['properties']['runs'] = _nullable({'type': 'object', 'minProperties': 1,
+                'additionalProperties': {'anyOf': [run, {'type': 'boolean'}]}})
         result = {'anyOf': [result, {'type': 'boolean'}], 'description': description,
                   **({'default': deepcopy(default)} if default is not _MISSING else {})}
     return result
@@ -123,6 +112,8 @@ def editor_schema():
     rep = reps['items']['anyOf'][0]
     rep['required'] = ['trajectory']
     rep['properties']['trajectory'] = {'type': 'string', 'minLength': 1}
+    from ..contracts.state_feature_spec import STATE_OPTION_RULES
+    p['analyses']['properties']['shared_states']['anyOf'][0]['properties'].update(deepcopy(STATE_OPTION_RULES))
     stats = p['statistics']['properties']
     family = stats['families']['additionalProperties']
     stats['families'] = {'type': 'object', 'properties': {
@@ -139,62 +130,3 @@ def editor_schema():
     return schema
 
 
-def validate_editor_values(raw):
-    """Apply the emitted structural/primitive rules without importing jsonschema.
-
-    This walks only the small keyword subset emitted above; semantic validators
-    still own enabled-analysis prerequisites, topology and saved-data admission.
-    JSON Schema itself is checked with an independent validator in tests.
-    """
-    _validate(raw, editor_schema(), '')
-
-
-def _validate(value, rule, path):
-    def fail(message):
-        raise ValueError(f'{path or "Configuration YAML"} {message}')
-    if 'anyOf' in rule:
-        failures = []
-        for alternative in rule['anyOf']:
-            try:
-                _validate(value, alternative, path)
-                break
-            except ValueError as exc:
-                failures.append(str(exc))
-        else:
-            # Preserve a useful child diagnostic for a mapping alternative.
-            fail('; '.join(failures))
-    types = rule.get('type')
-    if types:
-        types = [types] if isinstance(types, str) else types
-        actual = {dict: 'object', list: 'array', str: 'string', bool: 'boolean', int: 'integer', float: 'number', type(None): 'null'}.get(type(value))
-        if actual not in types and not (actual == 'integer' and 'number' in types):
-            fail(f'must be {" or ".join("mapping" if t == "object" else t for t in types)}')
-    if 'enum' in rule and value not in rule['enum']:
-        fail(f'must be one of {rule["enum"]}')
-    if type(value) in (int, float):
-        if rule.get('type') in ('number', 'integer') and not math.isfinite(value):
-            fail('must be finite')
-        for keyword, bad, word in [('minimum', lambda a, b: a < b, '>= '), ('maximum', lambda a, b: a > b, '<= '), ('exclusiveMinimum', lambda a, b: a <= b, '> '), ('exclusiveMaximum', lambda a, b: a >= b, '< ')]:
-            if keyword in rule and bad(value, rule[keyword]):
-                fail(f'must be {word}{rule[keyword]}')
-    if isinstance(value, str) and len(value) < rule.get('minLength', 0):
-        fail('must not be empty')
-    if isinstance(value, dict):
-        if len(value) < rule.get('minProperties', 0):
-            fail('must not be empty')
-        for key, child in value.items():
-            child_rule = rule.get('properties', {}).get(key, rule.get('additionalProperties', {}))
-            if child_rule is False:
-                fail(f'has unknown option {key}')
-            if isinstance(child_rule, dict):
-                _validate(child, child_rule, f'{path}.{key}' if path else str(key))
-        for key in rule.get('required', []):
-            if key not in value:
-                fail(f'requires {key}')
-    if isinstance(value, list):
-        if len(value) < rule.get('minItems', 0):
-            fail('must not be empty')
-        if rule.get('uniqueItems') and any(child in value[:i] for i, child in enumerate(value)):
-            fail('must contain unique values')
-        for i, child in enumerate(value):
-            _validate(child, rule.get('items', {}), f'{path}[{i}]')

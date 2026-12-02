@@ -5,6 +5,7 @@ import math
 from copy import deepcopy
 
 from ..defaults import DEFAULTS
+from ..options import OPTION_RULES, option_choices
 from ..runs import replicate_specs
 from .common import _validate_time_window
 
@@ -20,9 +21,9 @@ def validate_statistics(cfg):
     for field in ("block", "hypothesis_tests"):
         if stats.get(field) is not None and not isinstance(stats[field], dict):
             raise ValueError(f"statistics.{field} must be a mapping")
-    if int(stats.get("bootstrap_draws", 2000)) < 100:
+    if int(stats.get("bootstrap_draws", 2000)) < OPTION_RULES["statistics.bootstrap_draws"]["minimum"]:
         raise ValueError("statistics.bootstrap_draws must be >= 100")
-    if not 0 < float(stats.get("ci", 0.95)) < 1:
+    if not OPTION_RULES["statistics.ci"]["exclusiveMinimum"] < float(stats.get("ci", 0.95)) < OPTION_RULES["statistics.ci"]["exclusiveMaximum"]:
         raise ValueError("statistics.ci must be between 0 and 1")
     for key in ("interaction_include_kinds", "interaction_exclude_kinds"):
         value = stats.get(key)
@@ -61,9 +62,9 @@ def validate_statistics(cfg):
         for key in ("enabled", "bootstrap", "hypothesis_tests"):
             if key in option and not isinstance(option[key], bool):
                 raise ValueError(f"statistics.families.{name}.{key} must be boolean")
-        if "bootstrap_draws" in option and int(option["bootstrap_draws"]) < 100:
+        if "bootstrap_draws" in option and int(option["bootstrap_draws"]) < OPTION_RULES["statistics.bootstrap_draws"]["minimum"]:
             raise ValueError(f"statistics.families.{name}.bootstrap_draws must be >= 100")
-        if "ci" in option and not 0 < float(option["ci"]) < 1:
+        if "ci" in option and not OPTION_RULES["statistics.ci"]["exclusiveMinimum"] < float(option["ci"]) < OPTION_RULES["statistics.ci"]["exclusiveMaximum"]:
             raise ValueError(f"statistics.families.{name}.ci must be between 0 and 1")
         hierarchy = option.get("hierarchy", {})
         if (not isinstance(hierarchy, dict) or set(hierarchy) - {"enabled", "block_within_replicate", "resample_replicates"}
@@ -86,10 +87,10 @@ def validate_statistics(cfg):
             raise ValueError("A metric cannot belong to multiple hypothesis families")
         seen.update(metrics)
     block = stats.get("block", {}) or {}
-    if str(block.get("method", "moving")) != "moving":
+    if str(block.get("method", "moving")) not in option_choices("statistics.block.method"):
         raise ValueError("statistics.block.method currently supports only 'moving'")
     length = block.get("length", "auto")
-    if length != "auto" and int(length) < 1:
+    if length != "auto" and int(length) < OPTION_RULES["statistics.block.length"]["anyOf"][1]["minimum"]:
         raise ValueError("statistics.block.length must be 'auto' or an integer >= 1")
     if float(block.get("tau_multiplier", 2.0)) <= 0:
         raise ValueError("statistics.block.tau_multiplier must be > 0")
@@ -98,14 +99,14 @@ def validate_statistics(cfg):
         raise ValueError("statistics.block.max_acf_lag must be null or >= 1")
     tests = stats.get("hypothesis_tests", {}) or {}
     alpha = tests.get("alpha", .05)
-    if isinstance(alpha, bool) or not 0 < float(alpha) < 1:
+    if isinstance(alpha, bool) or not OPTION_RULES["statistics.hypothesis_tests.alpha"]["exclusiveMinimum"] < float(alpha) < OPTION_RULES["statistics.hypothesis_tests.alpha"]["exclusiveMaximum"]:
         raise ValueError("statistics.hypothesis_tests.alpha must be between 0 and 1")
     tests_active = tests.get("enabled", True) or any(
         isinstance(option, dict) and option.get("enabled", True) and option.get("hypothesis_tests", False)
         for option in families.values())
     if tests_active:
         design = str(tests.get("design", "independent"))
-        if design not in {"independent", "paired"}:
+        if design not in option_choices("statistics.hypothesis_tests.design"):
             raise ValueError(
                 "statistics.hypothesis_tests.design must be independent or "
                 "paired"
@@ -126,7 +127,7 @@ def validate_statistics(cfg):
                         f"labels across systems; {reference_system!r} and "
                         f"{system!r} differ"
                     )
-        if str(tests.get("method", "permutation")) != "permutation":
+        if str(tests.get("method", "permutation")) not in option_choices("statistics.hypothesis_tests.method"):
             raise ValueError(
                 "statistics.hypothesis_tests.method currently supports only permutation"
             )
@@ -138,7 +139,7 @@ def validate_statistics(cfg):
             raise ValueError(
                 "statistics.hypothesis_tests.exact_max_assignments must be >= 1"
             )
-        if str(tests.get("multiple_testing", "fdr_bh")) not in {"fdr_bh", "none"}:
+        if str(tests.get("multiple_testing", "fdr_bh")) not in option_choices("statistics.hypothesis_tests.multiple_testing"):
             raise ValueError("statistics.hypothesis_tests.multiple_testing must be fdr_bh or none")
 
 

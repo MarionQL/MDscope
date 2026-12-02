@@ -11,13 +11,20 @@ SDC4_FEATURES = [
 STATE_SOURCES = frozenset(SAVED_SCALAR_SOURCE_FILES)
 
 
+STATE_OPTION_RULES = {
+    'preset': {'enum': [None, 'sdc4']},
+    'alignment': {'enum': ['exact']},
+    'scaling': {'enum': ['standardize']},
+}
+
+
 def validate_state_features(spec):
     preset = spec.get("preset", "sdc4")
-    if preset not in (None, "sdc4"):
+    if preset not in STATE_OPTION_RULES["preset"]["enum"]:
         raise ValueError("shared_states.preset must be sdc4 or null")
-    if spec.get("alignment", "exact") != "exact":
+    if spec.get("alignment", "exact") not in STATE_OPTION_RULES["alignment"]["enum"]:
         raise ValueError("shared_states.alignment supports exact time grids only")
-    if spec.get("scaling", "standardize") != "standardize":
+    if spec.get("scaling", "standardize") not in STATE_OPTION_RULES["scaling"]["enum"]:
         raise ValueError("shared_states.scaling supports standardize only")
     if type(spec.get("seed", 2026)) is not int or spec.get("seed", 2026) < 0:
         raise ValueError("shared_states.seed must be a nonnegative integer")
