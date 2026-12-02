@@ -640,8 +640,12 @@ def test_catalog_vector_pdf_books_are_selected_and_receipted(extended, tmp_path)
         destination = out / record["path"]
         pages = PdfReader(destination).pages
         assert len(pages) == record["page_count"]
-        assert all(float(page.mediabox.width) > 400 for page in pages)
-        assert all(float(page.mediabox.height) > 250 for page in pages)
+        sources = [out / item["source"] for item in record["source_pages"]]
+        source_pages = [page for source in sources for page in PdfReader(source).pages]
+        assert len(pages) == len(source_pages)
+        for assembled, original in zip(pages, source_pages):
+            assert float(assembled.mediabox.width) == pytest.approx(float(original.mediabox.width))
+            assert float(assembled.mediabox.height) == pytest.approx(float(original.mediabox.height))
         for item in record["source_pages"]:
             source = out / item["source"]
             assert source.is_file()
