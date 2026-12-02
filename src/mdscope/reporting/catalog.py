@@ -240,12 +240,18 @@ def _table_inventory(statistics):
     paths = {family: family for family in STATISTICS_CANDIDATES}
     paths.update({family: folder for family, folder, *_ in CONTRAST_SOURCES
                   if family in paths})
-    return {
+    inventory = {
         f"{folder}/{name}": file_digest(statistics / folder / name)
         for family, folder in sorted(paths.items())
         for name in STATISTICS_CANDIDATES[family]
         if (statistics / folder / name).is_file()
     }
+    for relative in ("evidence/findings.parquet", "evidence/manifest.json",
+                     "coverage/contrast_coverage.parquet"):
+        source = statistics / relative
+        if source.is_file():
+            inventory[relative] = file_digest(source)
+    return inventory
 
 
 def _reusable_table(source, statistics, record):

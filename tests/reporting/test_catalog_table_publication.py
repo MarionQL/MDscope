@@ -208,3 +208,48 @@ def test_catalog_publication_single_writer_and_lock_cleanup(tmp_path):
     result = publish_catalog(cfg, source.parent, target, ("A", "B"), [],
                              synthetic=True, table_analyses=["rmsd"])
     assert (result / "tables/rmsd/statistics.pdf").is_file()
+
+
+def test_complete_saved_evidence_and_coverage_are_not_ranked_or_recomputed(tmp_path):
+    from mdscope.core.persistence import atomic_json, atomic_parquet
+
+    statistics = tmp_path / "project_summary/statistics"
+    atomic_json(statistics / "manifest.json", {"status": "complete", "methods": {}})
+    atomic_parquet(statistics / "evidence/findings.parquet", pd.DataFrame([
+        dict(evidence_id=f"id-{index}", analysis="rmsd", family="time_series",
+             record_type="contrast", observable=f"metric_{index}",
+             system_1="A", system_2="B", estimate=float(index) / 4,
+             ci_low=-.05 if index % 2 else .01,
+             ci_high=.10, ci_level=.95,
+             p_value=.04, q_value=np.nan if index == 2 else .03,
+             support_status="complete", pointwise_result=(
+                 "includes_reference" if index % 2 else "excludes_reference"),
+             adjusted_supported=(index != 2), evidence_category=(
+                 "descriptive" if index == 2 else "adjusted_finding"))
+        for index in range(5)
+    ]))
+    atomic_parquet(statistics / "coverage/contrast_coverage.parquet",
+                   pd.DataFrame([
+                       dict(family="time_series", observable="missing_metric",
+                            system_1="A", system_2="B",
+                            status="missing_uncertainty", ci_low=np.nan,
+                            ci_high=np.nan, p_value=np.nan, q_value=np.nan),
+                   ]))
+    cfg = {"plots": {"enabled": True}, "statistics": {"enabled": True},
+           "analyses": {}}
+    out = publish_catalog(cfg, statistics, tmp_path / "evidence-publication",
+                          ("A", "B"), [], synthetic=True, table_analyses=["evidence"])
+    folder = out / "tables/evidence"
+    data = pd.read_csv(folder / "statistics.csv")
+    assert len(data) == 6
+    assert set(data.table_kind) == {"findings", "coverage"}
+    assert set(data.loc[data.table_kind.eq("findings"), "evidence_id"]) == {
+        f"id-{i}" for i in range(5)}
+    assert (data.loc[data.table_kind.eq("coverage"), "status"]
+            == "missing_uncertainty").all()
+    assert data.loc[data.evidence_id.eq("id-2"), "q_value"].isna().all()
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert manifest["row_count"] == 6
+    assert set(manifest["source_ids"]) == {"evidence:findings", "evidence:coverage"}
+    assert len(PdfReader(folder / "statistics.pdf").pages) >= 2
+    assert len(PdfReader(out / "reports/scientific.pdf").pages) == manifest["page_count"]

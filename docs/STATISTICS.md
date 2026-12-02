@@ -558,3 +558,6 @@ The catalog table adapter now covers all **seven registered statistics families*
 
 
 In the staged replacement only, short table sections use proportional physical PDF page height instead of occupying nearly empty A3 sheets. The original legacy A3 fixed-page contract remains unchanged. Row and column pagination, font size, repeated headers and the companion full-precision CSV retain their existing semantics; an independent PDF rendering/geometry regression checks the new compact pages.
+
+
+An optional `table_analyses=["evidence"]` writes the **complete, unfiltered** saved deterministic evidence and contrast-coverage ledger as one analysis-like publication. The full `evidence/findings.parquet` and `coverage/contrast_coverage.parquet` rows, including the original missingness/status/p/q/evidence categories, are exported unchanged in CSV; the paginated PDF uses the same existing report table layout and shows the relevant observable, support, interval, and adjusted-evidence columns. This is neither a recomputation nor a ranking/truncation of findings. Its source SHA-256s are checked in the same catalog generation transaction as figures and other tables; absence of both products is explicitly unavailable.

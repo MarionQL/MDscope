@@ -470,17 +470,13 @@ def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=No
         raise ValueError('Catalog table publication needs exact selected analysis owners')
     data = collect_statistical_reports(cfg, root, analysis_filter=analysis_filter,
                                        read_saved=read_saved)
-    if data.empty:
-        if destination is None:
-            return
-        return {analysis: {
-            'analysis': analysis, 'status': 'unavailable_no_selected_saved_rows',
-            'row_count': 0, 'page_count': 0,
-        } for analysis in sorted(analysis_filter)}
+    if data.empty and destination is None:
+        return
     root = Path(root)
     alpha = cfg.get('statistics', {}).get('hypothesis_tests', {}).get('alpha', .05)
     results = {}
-    for analysis, rows in data.groupby('analysis', sort=True):
+    for analysis, rows in (data.groupby('analysis', sort=True)
+                           if not data.empty else ()):
         order = [column for column in ('section', 'family', 'units', 'profile', 'metric', 'group',
                  'interaction_type', 'interaction', 'system_1', 'system_2', 'system', 'replicate',
                  'position', 'position_label', 'source_table') if column in rows]
@@ -537,9 +533,110 @@ def render_statistical_reports(cfg, root, *, analysis_filter=None, read_saved=No
             atomic_json(folder / 'manifest.json', metadata)
             results[analysis] = metadata
     if destination is not None:
+        if "evidence" in analysis_filter:
+            evidence = _render_saved_evidence(cfg, root, destination, read_saved)
+            if evidence is not None:
+                results["evidence"] = evidence
         for analysis in sorted(analysis_filter):
             results.setdefault(analysis, {
                 'analysis': analysis, 'status': 'unavailable_no_selected_saved_rows',
                 'row_count': 0, 'page_count': 0,
             })
         return results
+
+
+def _render_saved_evidence(cfg, root, destination, read_saved):
+    """Publish full unfiltered deterministic findings and missingness coverage.
+
+    Reuses the same table paginator as statistics, without reranking evidence
+    or making any new CI, p/q or cross-analysis inference.
+    """
+    from matplotlib.backends.backend_pdf import PdfPages
+    from ..core.persistence import atomic_json
+    from .table_reports import pdf_digest
+
+    stats = Path(root) / "project_summary/statistics"
+    files = (
+        ("findings", "evidence/findings.parquet"),
+        ("coverage", "coverage/contrast_coverage.parquet"),
+    )
+    inputs, tables = [], []
+    for name, relative in files:
+        path = stats / relative
+        if not path.is_file():
+            continue
+        values = (read_saved(relative) if read_saved is not None
+                  else pd.read_parquet(path))
+        if values.empty:
+            continue
+        required = ({"evidence_id", "analysis", "record_type"}
+                    if name == "findings" else {"family", "status"})
+        if not required <= set(values):
+            raise ValueError(f"Malformed saved {name} evidence identities: "
+                             f"{sorted(required - set(values))}")
+        order = [column for column in (
+            "analysis", "family", "record_type", "evidence_id", "observable",
+            "system_1", "system_2", "system", "replicate") if column in values]
+        values = values.sort_values(order, kind="stable", na_position="last")
+        if name == "findings" and values.evidence_id.duplicated().any():
+            raise ValueError("Duplicate saved evidence identity")
+        tables.append((name, values))
+        inputs.append({"path": path.relative_to(root).as_posix(),
+                       "sha256": file_digest(path)})
+    if not tables:
+        return None
+    metadata_file = stats / "evidence/manifest.json"
+    if metadata_file.is_file():
+        inputs.append({"path": metadata_file.relative_to(root).as_posix(),
+                       "sha256": file_digest(metadata_file)})
+    statistics_manifest = stats / "manifest.json"
+    if statistics_manifest.is_file():
+        inputs.append({"path": statistics_manifest.relative_to(root).as_posix(),
+                       "sha256": file_digest(statistics_manifest)})
+    frame = pd.concat([values.assign(table_kind=name) for name, values in tables],
+                      ignore_index=True, sort=False)
+    folder = Path(destination) / "evidence"
+    folder.mkdir(parents=True, exist_ok=True)
+    csv = folder / "statistics.csv"
+    frame.to_csv(csv, index=False)
+    pdf = folder / "statistics.pdf"
+    alpha = cfg.get("statistics", {}).get("hypothesis_tests", {}).get("alpha", .05)
+    page_count = 0
+    with PdfPages(pdf, metadata={
+            "Title": "MDscope complete deterministic evidence and support coverage",
+            "Creator": "MDscope", "CreationDate": None, "ModDate": None}) as writer:
+        def save_page(fig, source_ids):
+            nonlocal page_count
+            writer.savefig(fig, bbox_inches=None)
+            page_count += 1
+        for name, values in tables:
+            cols = ([column for column in (
+                "analysis", "family", "scientific_family", "record_type",
+                "observable", "estimator", "system_1", "system_2",
+                "support_status", "n_replicates_min", "n_replicates_1",
+                "n_replicates_2", "estimate", "ci_low", "ci_high", "ci_level",
+                "pointwise_result", "adjusted_supported", "evidence_category",
+                "p_value", "q_value", "evidence_id", "source_table",
+            ) if column in values] if name == "findings" else
+                [column for column in (
+                    "family", "observable", "system_1", "system_2",
+                    "estimator", "status", "difference_system2_minus_system1",
+                    "ci_low", "ci_high", "ci_level", "p_value", "q_value",
+                    "source_table",
+                ) if column in values])
+            _pages(values[cols],
+                   f"Evidence synthesis | {name} | full saved support rows",
+                   pdf, [f"evidence:{name}"], alpha=alpha, save_page=save_page)
+    if not page_count:
+        raise ValueError("No rendered evidence table pages")
+    receipt = {
+        "analysis": "evidence", "source_ids": [f"evidence:{name}" for name, _ in tables],
+        "selection": {"analyses": ["evidence"]}, "status": "complete",
+        "sources": inputs, "alpha": alpha, "row_count": len(frame),
+        "page_count": page_count, "csv": csv.name, "pdf": pdf.name,
+        "csv_sha256": file_digest(csv), "pdf_sha256": pdf_digest(pdf),
+        "selection_policy": ("unfiltered saved evidence/coverage; no new "
+                             "inference or ranking; full source precision in CSV"),
+    }
+    atomic_json(folder / "manifest.json", receipt)
+    return receipt
