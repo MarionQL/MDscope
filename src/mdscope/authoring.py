@@ -81,8 +81,10 @@ def inspect_configuration(config_path, *, check_topology=False, results_director
         counts = validate_selections(cfg, path.parent)
         result['topology'] = inspect_topologies(cfg['systems'], path.parent)
     result['plan'] = build_plan(cfg, path, validation_mode='topology_aware' if check_topology else 'schema_only', topology_counts=counts)
+    result['statistics_sources'] = statistics_source_status(result['plan'])
+    result['unavailable_exact_statistics'] = unavailable_exact_statistics(cfg, result['plan'])
     if results_directory is not None:
-        from .pipeline.persisted_inputs import (configuration_with_saved_sources,
+        from .pipeline.persisted_inputs import (results_coverage,
             inspect_results_directory, unavailable_saved_statistics)
         try:
             inventory = inspect_results_directory(cfg, path.parent, results_directory)
@@ -90,5 +92,78 @@ def inspect_configuration(config_path, *, check_topology=False, results_director
             raise ConfigError(str(exc)) from exc
         result['saved_results'] = inventory
         result['unavailable_saved_statistics'] = unavailable_saved_statistics(cfg, inventory)
-        result['saved_catalog'] = authoring_catalog(configuration_with_saved_sources(cfg, inventory, statistics=True))
+        result['saved_catalog'] = saved_source_catalog(cfg, inventory)
+        result['saved_coverage'] = results_coverage(inventory)
+        result['statistics_sources'] = statistics_source_status(result['plan'], inventory)
+        result['unavailable_exact_statistics'] = unavailable_exact_statistics(cfg, result['plan'], inventory)
     return result
+
+
+def planned_statistics_sources(plan):
+    """Known analysis-to-family dependencies; never imply saved-data success."""
+    from .planning import ANALYSIS_METADATA
+    sources = {family["family"]: [] for family in plan["statistics_families"]}
+    for analysis in plan["analyses"]:
+        for family in ANALYSIS_METADATA.get(analysis["analysis"], ("", ()))[1]:
+            sources.setdefault(family, []).append(
+                f"{analysis['analysis']}:{analysis['run_id']}")
+    return sources
+
+
+def statistics_source_status(plan, inventory=None):
+    """Expose planned producers and verified saved coverage without conflation."""
+    from .planning import ANALYSIS_METADATA
+    scheduled = planned_statistics_sources(plan)
+    coverage = []
+    if inventory is not None:
+        from .pipeline.persisted_inputs import results_coverage
+        coverage = results_coverage([
+            {**row, "status": row["status"] if row.get("statistics_ready", True) else "incompatible"}
+            for row in inventory])
+    return {
+        family["family"]: {
+            "status": "scheduled" if scheduled.get(family["family"]) else
+                      "verified_existing" if (
+                          any(family["family"] in ANALYSIS_METADATA.get(
+                              row["analysis"], ("", ()))[1] for row in coverage)
+                          and all(row["status"] == "verified_existing"
+                                  for row in coverage if family["family"] in
+                                  ANALYSIS_METADATA.get(row["analysis"], ("", ()))[1])
+                      ) else "partial_existing" if any(
+                          family["family"] in ANALYSIS_METADATA.get(
+                              row["analysis"], ("", ()))[1] for row in coverage
+                      ) else "unavailable",
+            "scheduled_sources": scheduled.get(family["family"], []),
+            "existing_coverage": [
+                row for row in coverage
+                if family["family"] in ANALYSIS_METADATA.get(
+                    row["analysis"], ("", ()))[1]
+            ],
+        }
+        for family in plan["statistics_families"]
+    }
+
+
+def unavailable_exact_statistics(document, plan, inventory=None):
+    """Report explicit inference families without scheduled or verified sources."""
+    if not document.get('statistics', {}).get('enabled', False):
+        return []
+    selectors = document.get('statistics', {}).get('metric_selection') or {}
+    status = statistics_source_status(plan, inventory)
+    unavailable = set()
+    if inventory is not None:
+        from .pipeline.persisted_inputs import unavailable_saved_statistics
+        unavailable.update(unavailable_saved_statistics(document, inventory))
+    return sorted(unavailable | {family for family, info in status.items()
+        if info['status'] == 'unavailable' and selectors.get(family)})
+
+
+def saved_source_catalog(cfg, inventory):
+    """Separate static saved products from sources eligible for inference."""
+    from .pipeline.persisted_inputs import configuration_with_saved_sources
+    from .planning import authoring_catalog
+    catalog = authoring_catalog(configuration_with_saved_sources(cfg, inventory))
+    statistical = authoring_catalog(configuration_with_saved_sources(cfg, inventory, statistics=True))
+    for key in ('scalars', 'profiles'):
+        catalog[key] = statistical[key]
+    return catalog

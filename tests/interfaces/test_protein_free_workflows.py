@@ -8,7 +8,7 @@ from mdscope_test_support import freesasa_backend, membrane_universe
 from mdscope.config import load_config
 from mdscope.pipeline.preflight import validate_selections
 from mdscope.pipeline.runner import run_one
-from mdscope.studio.model import new_document
+from tests.config_support import disabled_document
 
 
 def lipid_project(tmp_path):
@@ -20,7 +20,7 @@ def lipid_project(tmp_path):
     with mda.Writer(str(traj), n_atoms=len(lipids)) as writer:
         for _ in u.trajectory:
             writer.write(lipids)
-    doc = new_document()
+    doc = disabled_document()
     doc["systems"] = {"bilayer": {"topology": str(top), "replicates": [{"label": "rep1", "trajectory": str(traj)}]}}
     doc["project"]["output"] = str(tmp_path / "results")
     doc["time"] = {"dt_ps": 1.0}
@@ -91,7 +91,7 @@ def test_nonprotein_solvation_pipeline_counts_waters_without_structural_defaults
     with mda.Writer(str(traj), n_atoms=len(u.atoms)) as writer:
         for _ in u.trajectory:
             writer.write(u)
-    doc = new_document()
+    doc = disabled_document()
     doc["systems"] = {"ligand": {"topology": str(top), "replicates": [{"label": "rep1", "trajectory": str(traj)}]}}
     doc["project"]["output"] = str(tmp_path / "results")
     doc["selections"].update(protein="invalid syntax", features="invalid syntax")

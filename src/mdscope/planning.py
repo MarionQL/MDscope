@@ -579,7 +579,7 @@ def analysis_figure_candidates(cfg, name):
 
 
 def authoring_catalog(cfg, *, include_inactive=False):
-    """Share numerical ownership and the canonical catalog with configuration UI."""
+    """Share numerical ownership and the canonical catalog with configuration authoring."""
     from copy import deepcopy
     from .config import normalize_analysis_booleans, analysis_enabled
     from .contracts.reporting import COMPOSITION_BINDINGS

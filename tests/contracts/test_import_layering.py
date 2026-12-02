@@ -1,7 +1,7 @@
 """Lower packages must not import higher ones (#256).
 
 Intended order: core -> observables/interactions -> mechanisms ->
-systems -> statistics/reporting -> pipeline -> cli/studio. The `config/` package may
+systems -> statistics/reporting -> pipeline -> cli. The `config/` package may
 import `core/` and `contracts/`, not execution or presentation layers.
 Function-level imports count:
 they still couple the lower package to the higher one.
@@ -10,7 +10,7 @@ import ast
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[2] / "src" / "mdscope"
-HIGHER = {"mechanisms", "statistics", "reporting", "pipeline", "studio"}
+HIGHER = {"mechanisms", "statistics", "reporting", "pipeline"}
 FORBIDDEN = {
     "core": HIGHER | {"observables", "interactions", "config"},
     "contracts": HIGHER | {"core", "observables", "interactions", "systems",
@@ -18,7 +18,7 @@ FORBIDDEN = {
     "observables": HIGHER,
     "interactions": HIGHER,
     "config": HIGHER | {"observables", "interactions", "systems"},
-    "systems": {"pipeline", "statistics", "reporting", "studio"},
+    "systems": {"pipeline", "statistics", "reporting"},
 }
 # (importing module, imported module): reason. Remove entries as they are fixed.
 ALLOWED = {}

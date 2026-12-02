@@ -1,4 +1,4 @@
-"""Production selection is shared by schema-only planning and Studio."""
+"""Production selection is shared by schema-only planning and YAML authoring."""
 import json
 import subprocess
 import sys
@@ -9,10 +9,10 @@ from mdscope.config import load_config, resolve_config
 from mdscope.contracts.reporting import COMPOSITION_BINDINGS
 from mdscope.config.reporting import publication_plan
 from mdscope.planning import build_plan, authoring_catalog
-from mdscope.studio.model import review
+from tests.config_support import document_plan
 
 
-def test_exact_selection_cli_plan_and_studio_round_trip(tmp_path, project):
+def test_exact_selection_cli_plan_and_yaml_round_trip(tmp_path, project):
     path, _ = project("canonical_plan")
     raw = yaml.safe_load(path.read_text())
     raw["plots"] = {"enabled": True, "include": ["rmsd.temporal"], "tables": ["rmsd"], "reports": []}
@@ -24,9 +24,9 @@ def test_exact_selection_cli_plan_and_studio_round_trip(tmp_path, project):
     assert len(plan["reporting"]["catalog"]) == len(COMPOSITION_BINDINGS) == 69
     cli = subprocess.run([sys.executable, "-m", "mdscope.cli", "plan", str(path), "--format", "json"], check=True, capture_output=True, text=True)
     assert json.loads(cli.stdout) == plan
-    exported, studio_plan = review(raw, tmp_path)
+    exported, roundtrip_plan = document_plan(raw, tmp_path)
     assert yaml.safe_load(exported)["plots"] == raw["plots"]
-    assert studio_plan["reporting"] == plan["reporting"]
+    assert roundtrip_plan["reporting"] == plan["reporting"]
     assert resolve_config(yaml.safe_load(exported), base=path.parent) == cfg
 
 
@@ -59,15 +59,3 @@ def test_shared_schema_eligibility_marks_known_condition_prerequisites(tmp_path,
     assert {key: authored[key] for key in expected} == expected
     cfg["systems"]["second"] = deepcopy(next(iter(cfg["systems"].values())))
     assert composition_eligibility(cfg, identifier)["availability"] == "conditional_on_saved_data"
-
-
-def test_studio_reconciliation_uses_named_run_activation(tmp_path):
-    from mdscope.studio.model import new_document
-    doc = new_document()
-    doc["analyses"]["sasa"] = {"enabled": True, "runs": {"paused": {"enabled": False}}}
-    doc["plots"] = {"enabled": True, "include": None, "subjects": ["sasa"]}
-    text, _ = review(doc, tmp_path, {"sasa": ["sasa.residue_accessibility"]})
-    exported = yaml.safe_load(text)
-    assert exported["plots"]["include"] == []
-    assert not exported["plots"]["enabled"]
-    assert doc["plots"]["include"] is None

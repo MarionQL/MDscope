@@ -22,7 +22,7 @@ flowchart TD
     J --> K["Findings and optional figures"]
 ```
 
-Trajectories are read only inside `pipeline/` and by the specialized tasks it schedules. Statistics, reporting, planning and Studio work from YAML and saved products and never open an XTC. Membrane observers consume **source coordinates before protein fitting**; never rotate or recenter the shared frames ([Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts)).
+Trajectories are read only inside `pipeline/` and by the specialized tasks it schedules. Statistics, reporting, planning and CLI authoring work from YAML and saved products and never open an XTC. Membrane observers consume **source coordinates before protein fitting**; never rotate or recenter the shared frames ([Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts)).
 
 ### Packages and dependency direction
 
@@ -39,10 +39,10 @@ systems/sdc4/   SDC4-specific potassium-bridge audit; selections and sequences a
 statistics/     replica-aware inference from saved products
 reporting/      findings, tables and figures from saved results
 pipeline/       when and how analyses run: streaming, replay, tasks, restart, finalization
-cli.py, studio/ user entry points; authoring.py read-only configuration inspection; planning.py, registry.py, config_schema.py are read-only views
+cli.py          user entry point; authoring.py read-only configuration inspection; planning.py, registry.py, config_schema.py are read-only views
 ```
 
-Allowed direction: `contracts` ← `config`/`core` ← `observables`/`interactions` ← `mechanisms` ← `systems` ← `statistics`/`reporting` ← `pipeline` ← `cli`/`studio`. `contracts/` imports nothing from `mdscope`, which keeps planning, validation and Studio import-light; `config/` may import only `core` and `contracts`. Generic sampled contact episodes live in `core/residence.py`, below both solvation and motif residence.
+Allowed direction: `contracts` ← `config`/`core` ← `observables`/`interactions` ← `mechanisms` ← `systems` ← `statistics`/`reporting` ← `pipeline` ← `cli`. `contracts/` imports nothing from `mdscope`, which keeps planning, validation and CLI authoring import-light; `config/` may import only `core` and `contracts`. Generic sampled contact episodes live in `core/residence.py`, below both solvation and motif residence.
 
 The diagram below is generated from the source, so it cannot drift: an arrow means the upper unit imports the lower one (dashed: only inside functions), and an import already implied by a longer path is not drawn. `tests/contracts/test_architecture_map.py` fails when it is stale; regenerate it with `python scripts/architecture_map.py --write-docs`.
 
@@ -63,7 +63,6 @@ flowchart TD
     registry["registry.py"]
     reporting["reporting/"]
     statistics["statistics/"]
-    studio["studio/"]
     systems["systems/"]
     authoring -.-> pipeline
     authoring -.-> planning
@@ -82,8 +81,6 @@ flowchart TD
     reporting --> statistics
     statistics --> mechanisms
     statistics --> registry
-    studio -.-> pipeline
-    studio --> planning
     systems --> observables
 ```
 
@@ -94,7 +91,7 @@ Design rationale: [ADR-0002](#architectural-decision). Keep role-based packages,
 
 ### Test architecture
 
-Test modules live under `tests/` by primary responsibility: `core`, `observables`, `interactions`, `mechanisms`, `statistics`, `pipeline`, `reporting`, `interfaces`, `contracts`, `integration`, `benchmarks` and `real_data`. Cross-cutting fixtures remain at the test root, pinned assets under `tests/data/`; responsibility-specific builders live beside their consumers in non-test support modules. Split oversized modules when their contracts differ, not by line count. Studio authoring/lifecycle/catalog/topology/UI and saved results, planning (general/figures/statistics), persisted-input validation/reuse/recovery, and scientific mechanism/order references have separate owners. Integration and independent scientific oracles may cross production layers; location is not a claim about execution cost or coverage. Retain independent references and recovery boundaries even when tests share a fixture.
+Test modules live under `tests/` by primary responsibility: `core`, `observables`, `interactions`, `mechanisms`, `statistics`, `pipeline`, `reporting`, `interfaces`, `contracts`, `integration`, `benchmarks` and `real_data`. Cross-cutting fixtures remain at the test root, pinned assets under `tests/data/`; responsibility-specific builders live beside their consumers in non-test support modules. Split oversized modules when their contracts differ, not by line count. YAML authoring, topology inspection and saved results, planning (general/figures/statistics), persisted-input validation/reuse/recovery, and scientific mechanism/order references have separate owners. Integration and independent scientific oracles may cross production layers; location is not a claim about execution cost or coverage. Retain independent references and recovery boundaries even when tests share a fixture.
 
 The architecture map derives test imports, declarations and fixture requests from source syntax, traverses production and test dependencies in reverse, and adds conservative rules at dynamic execution, configuration, persisted-schema and scientific boundaries. It is not a second analysis registry or a coverage guarantee. See [affected-test selection](VALIDATION.md#affected-test-selection) for commands and escalation policy.
 
@@ -102,20 +99,20 @@ The architecture map derives test imports, declarations and fixture requests fro
 
 | Fact | Owner | Consumers |
 |---|---|---|
-| YAML defaults, named runs, group-filter and multi-run capabilities (`GROUP_ANALYSES`, `MULTI_RUN_ANALYSES`) | `config/defaults.py` | validators, option schema, streaming, planning, Studio |
+| YAML defaults, named runs, group-filter and multi-run capabilities (`GROUP_ANALYSES`, `MULTI_RUN_ANALYSES`) | `config/defaults.py` | validators, option schema, streaming, planning, CLI authoring |
 | Whether an analysis or family is enabled | `config/runs.py` | registry, pipeline, `systems/sdc4` |
-| Validation order and messages | `config/validation.py` dispatching to `config/validators/` | `mdscope validate`, Studio |
+| Validation order and messages | `config/validation.py` dispatching to `config/validators/` | `mdscope validate`, CLI authoring |
 | Supported option names | `config_schema.py` (defaults plus optional/dynamic keys) | unknown-key validation, editor view |
 | Editor primitive constraints | `config/options.py` (primitive metadata consumed by validators), `config/editor.py` (derived typed view) | generated Draft 7 schema; existing backend validators own runtime admission |
 | Persisted paths, companions, column/array schemas, producer constants | `contracts/outputs.py` | producers, registry, persisted-input checks |
-| Configuration-dependent outputs and required companions | `registry.py` (`analysis_output_plan`, `fused_output_plan`, `saved_output_plan`, `required_artifacts`) | runner, planning, Studio |
+| Configuration-dependent outputs and required companions | `registry.py` (`analysis_output_plan`, `fused_output_plan`, `saved_output_plan`, `required_artifacts`) | runner, planning, CLI authoring |
 | Statistics families → output folders; figure families | `contracts/statistics.STATISTICS_FAMILIES`, `contracts/reporting.COMPOSITION_BINDINGS` | YAML validation, `statistics/dispatch.py`, planning |
 | CLI authoring workflow | `authoring.py` (drafts/discovery/inspection), `core/topology_inspection.py` (explicit topology metadata) | `init`, `describe`, `inspect` |
-| Saved statistics catalog and analysis display metadata | `contracts/statistics.py` (statistics metadata), `planning.py` (`ANALYSIS_METADATA`, `authoring_catalog`) | `mdscope plan`, Studio |
+| Saved statistics catalog and analysis display metadata | `contracts/statistics.py` (statistics metadata), `planning.py` (`ANALYSIS_METADATA`, `authoring_catalog`) | `mdscope plan`, CLI authoring |
 | Figure IDs and renderer destinations | `contracts/reporting.py` (exact compositions, ownership and selection), `reporting/catalog.py` (derived renderer bindings) | plotting, inventory, planning |
-| Validity of existing outputs (schema, time grid, provenance) | `pipeline/persisted_inputs.py` | runner, Studio, finalization |
+| Validity of existing outputs (schema, time grid, provenance) | `pipeline/persisted_inputs.py` | runner, CLI authoring, finalization |
 | Atomic writes, archiving, checkpoint inventory | `core/persistence.py`, `core/checkpoints.py` | all producers (kernels never write files directly) |
-| Covalent glycan chains; sequence motifs | `core/glycans.py`; `core/motifs.py` + `core/sequence.py` | Independent mechanisms, hydration, solvation, K-bridge audit, Studio |
+| Covalent glycan chains; sequence motifs | `core/glycans.py`; `core/motifs.py` + `core/sequence.py` | Independent mechanisms, hydration, solvation, K-bridge audit, CLI authoring |
 
 Tests pin the single-owner rules that have regressed before: every statistics and figure family is configurable and catalogued, the group-filter and named-run capability sets match the schema, and analysis metadata names only contract-owned families.
 
@@ -205,7 +202,7 @@ independent reuse, and cross-project integration verifies observable identities
 and provenance. See [Evidence synthesis](STATISTICS.md#deterministic-saved-data-evidence) and
 [Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts).
 
-### Reporting and Studio
+### Reporting and authoring
 
 The accepted composition identities, renderer bindings, scientific kinds, views and collections are owned by
 `contracts.reporting.COMPOSITION_BINDINGS`. The contract is independent of
@@ -228,9 +225,9 @@ their own source and output receipts. The H-bond producer owns its protein axis
 and static role metadata; the reducer does not depend on DSSP. The optional density snapshot extractor
 has a separate entry point and opens only the explicitly requested source frame.
 
-- `contracts.reporting` owns exact composition IDs, bindings, subjects and the selection plan. Configuration, planning, CLI and Studio consume that contract without importing plotting libraries.
+- `contracts.reporting` owns exact composition IDs, bindings, subjects and the selection plan. Configuration, planning, CLI and CLI authoring consume that contract without importing plotting libraries.
 - `reporting.production` publishes configured comparisons as a project transaction. `reporting.catalog` derives renderer bindings and owns per-comparison publication, selective reuse, source verification and vector report assembly. `statistical_tables` retains the scientific collector and paginator; `table_reports` contains PDF/digest integrity helpers only.
-- Studio edits YAML without running trajectories, inference or rendering. `planning.authoring_catalog` supplies the same composition metadata as execution. Numerical ownership and row schemas remain in the existing analysis/statistics contracts.
+- Plain YAML and CLI discovery replace the retired GUI. `authoring.py` inspects settings and catalogs without running trajectories, inference or rendering. `planning.authoring_catalog` supplies the same composition metadata as execution. Numerical ownership and row schemas remain in the existing analysis/statistics contracts.
 - Legacy renderers, tier registries, authoring options and independent publication sessions were deleted. Frozen historical identity/disposition oracles live under `tests/oracles/`; production never imports them. Real-data acceptance and matched performance remain deferred to #325.
 
 ## Change map

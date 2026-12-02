@@ -6,7 +6,7 @@ import pytest
 import yaml
 from mdscope.config import iter_replicates, resolve_config
 from mdscope.pipeline.runner import finalize_project
-from mdscope.studio.model import inspect_results_directory
+from mdscope.pipeline.persisted_inputs import inspect_results_directory
 from tests.pipeline.saved_input_support import _row, saved_project
 
 
@@ -53,7 +53,7 @@ def test_complete_products_without_saved_configuration_have_unknown_provenance(t
 
 
 def test_coverage_includes_absent_expected_replica_rows():
-    from mdscope.studio.model import results_coverage
+    from mdscope.pipeline.persisted_inputs import results_coverage
     coverage = results_coverage([{
         "analysis": "sasa", "run_id": "A", "condition": "control",
         "replica": "rep1", "status": "verified_existing",

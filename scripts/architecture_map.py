@@ -632,8 +632,8 @@ def affected_tests(repo: Path, paths: list[str], graph: dict | None = None) -> d
             elif unit == "reporting":
                 group({"reporting", "integration"}, f"dynamic rendering/publication consumers: {p}")
                 checks.add("figure review")
-            elif unit in {"cli", "studio"}:
-                group({"interfaces", "integration"}, f"CLI/Studio entry points: {p}")
+            elif unit in {"cli", "authoring"}:
+                group({"interfaces", "integration"}, f"CLI authoring entry points: {p}")
                 checks.add("configuration validation")
             else:
                 full(f"unclassified production boundary: {p}")

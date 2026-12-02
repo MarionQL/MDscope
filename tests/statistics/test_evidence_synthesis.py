@@ -164,14 +164,14 @@ def test_missing_species_is_retained(tmp_path):
 
 
 def test_analysis_family_tables_include_absolute_sides(tmp_path):
-    from mdscope.studio.model import saved_evidence_summary
     dest=saved(tmp_path);write_evidence(dest)
     frame=pd.read_parquet(dest/'evidence/families/dssp.parquet')
     contrast=frame.loc[frame.record_type.eq('contrast')].iloc[0]
     assert contrast.condition_1_estimate==.4
     assert contrast.condition_2_ci_high==.5
-    summary=saved_evidence_summary(dest)
-    assert summary['status']=='complete' and summary['patterns']==10
+    metadata=json.loads((dest/'evidence/manifest.json').read_text())
+    assert metadata['status']=='complete'
+    assert len(pd.read_parquet(dest/'evidence/patterns.parquet'))==10
 
 
 def test_correlated_metrics_cannot_manufacture_hotspots(tmp_path):

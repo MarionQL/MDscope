@@ -73,7 +73,7 @@ def test_every_third_party_import_is_a_declared_dependency():
     """Transitive availability (e.g. SciPy via MDAnalysis) is not a declaration."""
     import ast
     _, required, extras = _declared_requirements()
-    optional = {"freesasa": "sasa", "streamlit": "studio", "tqdm": None}  # tqdm: guarded fallback
+    optional = {"freesasa": "sasa", "tqdm": None}  # tqdm: guarded fallback
     distributions = metadata.packages_distributions()
     src = Path(__file__).resolve().parents[2] / "src" / "mdscope"
     undeclared = {}

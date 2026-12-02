@@ -1,6 +1,6 @@
 """Dependency-free persisted artifact descriptors (issue #260).
 
-Producer implementations, execution planning and Studio consume these stable
+Producer implementations, execution planning and YAML authoring consume these stable
 paths and schemas. Config-dependent optional outputs are resolved by registry.
 No mdscope package imports belong in this layer.
 """

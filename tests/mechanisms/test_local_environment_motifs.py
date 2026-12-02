@@ -53,8 +53,8 @@ def test_default_motifs_apply_when_unset():
 
 
 def _document(motifs):
-    from mdscope.studio.model import new_document
-    doc = new_document()
+    from tests.config_support import disabled_document
+    doc = disabled_document()
     doc["selections"]["motifs"] = {"patch": {"sequence": "NHIP"}}
     doc["analyses"]["local_environment"] = {"enabled": False, "motifs": motifs}
     return doc

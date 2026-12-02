@@ -69,13 +69,13 @@ def test_shared_motif_references_resolve_chain_scoped_whole_residues():
 def test_shared_config_is_validated_and_roundtrips():
     import yaml
 
-    from mdscope.studio.model import import_document, new_document
-    doc = new_document()
+    from tests.config_support import load_document, disabled_document
+    doc = disabled_document()
     doc["selections"]["motifs"] = {"acidic": {"sequence": "DE"}}
     doc["analyses"]["shared_states"] = _spec()
     resolved = resolve_config(doc, check_paths=False)
     assert resolved["analyses"]["shared_states"]["preset"] is None
-    restored = import_document(yaml.safe_dump(doc))
+    restored = load_document(yaml.safe_dump(doc))
     assert restored["selections"]["motifs"] == doc["selections"]["motifs"]
     bad = deepcopy(doc)
     bad["analyses"]["shared_states"]["features"] = []
@@ -90,8 +90,8 @@ def test_shared_config_is_validated_and_roundtrips():
     {"block_frames": 0}, {"n_states": True},
 ])
 def test_invalid_state_choices_fail_at_yaml_boundary(change):
-    from mdscope.studio.model import new_document
-    doc = new_document()
+    from tests.config_support import disabled_document
+    doc = disabled_document()
     doc["analyses"]["shared_states"] = {**_spec(), **change}
     with pytest.raises(ValueError, match="shared_states"):
         resolve_config(doc, check_paths=False)
@@ -192,13 +192,13 @@ def test_invalid_motif_definitions_are_rejected(definition):
 
 def test_motifs_preview_through_production_topology_preflight(tmp_path):
     from mdscope.planning import authoring_catalog, build_plan
-    from mdscope.studio.model import new_document, topology_preflight
+    from tests.config_support import disabled_document, topology_preflight
     u = _protein()
     # PDB uses one-character chain labels; the topology indices remain authoritative.
     u.atoms.chainIDs = ["A"]*4 + ["B"]*4
     topology = tmp_path / "protein.pdb"
     u.atoms.write(topology)
-    doc = new_document()
+    doc = disabled_document()
     doc["systems"]["condition1"]["topology"] = str(topology)
     doc["selections"]["motifs"] = {"patch": {"sequence": "DE"}}
     doc["analyses"]["shared_states"] = _spec()
@@ -217,11 +217,11 @@ def test_maintained_sdc4_configs_roundtrip_without_migration():
 
     import yaml
 
-    from mdscope.studio.model import import_document
+    from tests.config_support import load_document
     for name in ("synd4_baseline.yaml", "synd4_full_mechanisms.yaml", "synd4_full_mechanisms_finalize_fast.yaml"):
         text = (Path(__file__).resolve().parents[2] / name).read_text()
         original = yaml.safe_load(text)
-        restored = import_document(yaml.safe_dump(import_document(text)))
+        restored = load_document(yaml.safe_dump(load_document(text)))
         assert resolve_config(restored, check_paths=False) == resolve_config(original, check_paths=False)
 
 
@@ -230,7 +230,7 @@ def test_yaml_motif_measurement_to_saved_state_finalize_and_figures(tmp_path):
     import yaml
 
     from mdscope.pipeline.runner import finalize_project, run_all
-    from mdscope.studio.model import new_document
+    from tests.config_support import disabled_document
     u = mda.Universe.empty(6, n_residues=4, atom_resindex=[0, 0, 1, 1, 2, 3], trajectory=True)
     u.add_TopologyAttr("names", ["CA", "CB", "CA", "CB", "OW", "OW"])
     u.add_TopologyAttr("resnames", ["ASP", "GLU", "SOL", "SOL"])
@@ -246,7 +246,7 @@ def test_yaml_motif_measurement_to_saved_state_finalize_and_figures(tmp_path):
             u.trajectory.ts.frame = frame
             u.trajectory.ts.time = frame*10
             writer.write(u)
-    doc = new_document()
+    doc = disabled_document()
     doc["project"]["output"] = str(tmp_path / "results")
     doc["systems"] = {"protein": {"topology": str(top), "replicates": [{"label": "rep1", "trajectory": str(traj)}]}}
     doc["trajectory"] = {"stride": 1, "chunk_frames": 7}
@@ -361,30 +361,17 @@ def test_chain_scope_uses_nonblank_segment_fallback():
     assert all(item["chain"] == "PROA" for item in result.values())
 
 
-def test_studio_group_rename_migrates_state_inputs_and_delete_is_atomic():
-    from mdscope.studio.model import change_group, new_document
-    doc = new_document()
-    doc["selections"]["groups"] = {"old": {"selection": "protein"}}
-    spec = _spec()
-    spec["feature_sources"]["size"]["group"] = "old"
-    doc["analyses"]["shared_states"] = spec
-    change_group(doc, "old", "new")
-    assert doc["analyses"]["shared_states"]["feature_sources"]["size"]["group"] == "new"
-    before = deepcopy(doc)
-    with pytest.raises(ValueError, match="shared_states features"):
-        change_group(doc, "new")
-    assert doc == before
 
 
 def test_production_finalize_failure_preserves_model_and_saved_configuration(tmp_path):
     from mdscope.pipeline.runner import finalize_project
-    from mdscope.studio.model import new_document
+    from tests.config_support import disabled_document
     _saved(tmp_path, mismatch=True)
     old = tmp_path / "project_summary/shared_states"
     old.mkdir(parents=True)
     (old / "model.json").write_text("previous valid model")
     (tmp_path / "resolved_config.yaml").write_text("previous valid configuration")
-    doc = new_document()
+    doc = disabled_document()
     doc["systems"] = {"sample": {"topology": "not_opened.pdb", "replicates": [{"label": "rep1", "trajectory": "not_opened.xtc"}]}}
     doc["project"]["output"] = str(tmp_path)
     doc["analyses"]["shared_states"] = _spec()
@@ -399,8 +386,8 @@ def test_production_finalize_failure_preserves_model_and_saved_configuration(tmp
 def test_state_feature_catalog_exposes_sources_identities_and_prerequisites():
     from mdscope.contracts.outputs import SAVED_SCALAR_SOURCE_FILES
     from mdscope.planning import authoring_catalog, build_plan
-    from mdscope.studio.model import new_document
-    doc = new_document()
+    from tests.config_support import disabled_document
+    doc = disabled_document()
     doc["selections"]["motifs"] = {"patch": {"sequence": "DE"}}
     doc["analyses"]["solvation"].update(enabled=True, water_selection="resname SOL",
         ion_selections={"potassium": "resname POT"},
