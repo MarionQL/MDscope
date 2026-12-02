@@ -27,7 +27,8 @@ from .autocorrelation_review import publish_autocorrelation_review
 from .distance_matrix_review import publish_distance_matrix_review
 from .interaction_episode_review import publish_episode_review
 from .motif_joint_review import publish_ramachandran_review, publish_height_occlusion_review
-from .prototype_data import saved_read_session, verify_catalog_sources
+from .prototype_data import (SavedProducts, register_catalog_sources, saved_read_session,
+                             verify_catalog_sources)
 
 # The owner is part of the stable ID. Keep the legacy production registry live
 # until cutover; the replacement dispatcher and its clients use this catalog.
@@ -146,9 +147,13 @@ def assemble_pdf_reports(staging, figure_ids):
     return reports
 
 
-def publish_catalog(cfg, statistics, destination, systems, figure_ids, *, synthetic=False):
+def publish_catalog(cfg, statistics, destination, systems, figure_ids, *,
+                    synthetic=False, table_analyses=()):
     """Resolve exact IDs and publish the selected compositions as one review."""
     figure_ids = tuple(figure_ids)
+    table_analyses = tuple(table_analyses)
+    if len(set(table_analyses)) != len(table_analyses):
+        raise ValueError("Duplicate selected statistical table analysis")
     if len(set(figure_ids)) != len(figure_ids):
         raise ValueError("Duplicate composition ID")
     unknown = set(figure_ids) - COMPOSITIONS.keys()
@@ -168,10 +173,35 @@ def publish_catalog(cfg, statistics, destination, systems, figure_ids, *, synthe
                 owner, _ = identifier.split(".", 1)
                 COMPOSITIONS[identifier](cfg, statistics, staging / owner / identifier,
                                          systems, synthetic=synthetic)
+            table_results = {}
+            if table_analyses:
+                from ..statistics.evidence import file_digest
+                from ..statistics.manifest import read_statistics_manifest
+                from .statistical_tables import render_statistical_reports
+
+                # Tables consume canonical saved products through the same
+                # single-generation reader used by scientific figure pages.
+                if statistics.parent.name != "project_summary":
+                    raise ValueError("Analysis tables need project_summary/statistics")
+                facts = read_statistics_manifest(statistics / "manifest.json")
+                if not synthetic and facts.state != "complete":
+                    raise ValueError("Analysis tables require completed saved statistics")
+                products = SavedProducts(statistics, synthetic=synthetic)
+                if not synthetic:
+                    products.validate_evidence()
+                manifest_path = statistics / "manifest.json"
+                products.digests["manifest.json"] = (
+                    file_digest(manifest_path) if manifest_path.is_file() else None)
+                table_results = render_statistical_reports(
+                    cfg, statistics.parent.parent,
+                    destination=staging / "tables", analysis_filter=table_analyses,
+                    read_saved=products.read)
+                register_catalog_sources(products)
             verify_catalog_sources(reads)
             reports = assemble_pdf_reports(staging, figure_ids)
             atomic_json(staging / "catalog.json", {
-                "figure_ids": figure_ids, "saved_table_reads": reads["reads"],
+                "figure_ids": figure_ids, "table_analyses": table_analyses,
+                "table_results": table_results, "saved_table_reads": reads["reads"],
                 "saved_table_cache_hits": reads["hits"], "cache_limit_bytes": reads["max_bytes"],
                 "tracked_saved_sources": len(reads["sources"]),
                 "reports": reports,

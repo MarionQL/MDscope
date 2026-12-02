@@ -187,6 +187,7 @@ jobs:
             tests/reporting/test_interaction_episode_catalog.py \
             tests/reporting/test_motif_joint_catalog.py \
             tests/reporting/test_catalog_extended.py \
+            tests/reporting/test_catalog_table_publication.py \
             tests/reporting/test_temporal_catalog.py \
             tests/reporting/test_reporting_replacement.py
           python - <<'PY'
