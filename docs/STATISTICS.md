@@ -461,3 +461,80 @@ A diamond identifies saved adjusted evidence. If the saved evidence product is
 absent, pointwise intervals remain available and adjusted markers are omitted.
 No inference or trajectory recalculation is needed for review rendering. Real
 Aim 1 acceptance remains in #325.
+
+The catalog review uses saved physical bin centers for density and reports
+number and mass density separately. Density condition means with incomplete
+replica coverage remain visible and marked. Its contrast bands carry the saved
+pointwise definition. DSSP descriptive diversity and region displays preserve
+the condition population, sequence order and saved region endpoints. Lipid
+neighbors per molecule are directed from the row's reference to the column's
+neighbor. Only validated symmetric enrichment and unique molecular counts
+can use triangular display.
+
+Catalog extensions preserve descriptive H-bond occupancy and multiplicity without
+adding confidence intervals. Saved atomic interaction intervals use their original
+interaction kind, identity and metric. RDF bands denote replica SD and exclude
+incomplete replica support from the band. Spatial density and enrichment remain
+separate replica maps in the saved coordinate basis. Diffusion intervals retain
+the saved common-lag fit identity, and coupling intervals retain exact x/y pairs.
+Shared-state populations retain the common fitted centroid table and sampling
+diagnostics. The residue-response atlas exports raw effects and plots the saved
+standardized effect without clipping. Pointwise support stays distinct from
+adjusted evidence and exploratory region selection.
+
+Replica maps share color limits only when the saved axis edges, rotation,
+reference direction and density units agree. Missing expected replica products
+are recorded as null dependencies, exported in coverage, and disclosed on the
+page. Rendering a selected pair excludes other configured systems.
+Potassium output includes a saved chemical-site bridge fingerprint and exports
+same-ion frame counts, topology/site metadata and peak candidates. Supported
+residue findings use saved pointwise and adjusted evidence with exploratory
+region outlines; none imply region-level inference.
+
+
+The replacement saved-data figure reader verifies derived DSSP/H-bond output receipts **and every declared upstream saved Parquet input** before admitting non-synthetic derived figures. Missing and modified upstream sources invalidate publication; no trajectory is read or reanalyzed. The receipt tracks those input identities and hashes for publication invalidation.
+
+
+Optional `rmsd.temporal` and `radius_of_gyration.temporal` catalog compositions draw saved per-replica traces from `summary/timeseries.parquet` and `summary/group_timeseries.parquet`. They preserve irregular physical frame times, configured exact metric and group identities and missing frames, label the curves as descriptive rather than treating frames as independent replicas, and publish the underlying values. Missing expected replica products are explicitly recorded; the renderer never reads trajectories or performs inference.
+
+
+The same saved-data temporal review also supports `membrane.temporal`, `bilayer_normal.temporal`, `dssp.temporal`, and `lipid_contacts.temporal`, reading only producer-owned numeric columns from existing summary or named extension time-series files. These optional views replace the old per-metric time-series pages without inventing time-based confidence intervals.
+
+
+`membrane.single_origin_diffusion` retains the independently saved single-origin diffusion coefficients as **descriptive replica estimates** (no invented condition CI). It is distinct from the common-lag/multi-origin slope contrasts in `membrane.diffusion`; the two estimates must not be pooled or labeled as equivalent.
+
+
+`quality_control.autocorrelation` renders precomputed saved ACFs from `statistics/time_series/autocorrelation.parquet`; lag grids, independent replica traces, metric/group labels and any negative ACF values are retained exactly. This is a *descriptive sampling diagnostic*, not an estimate of statistical significance or a recalculated correlation.
+
+
+Each temporal composition includes saved independent-replica time traces alongside a within-replica violin summary of the same correlated frame values. The violins are descriptive and are **never** treated as independent observations or substituted for replica-aware inference; the full source time series remains in CSV exports.
+
+
+Registered sequence-profile compositions combine saved condition means, signed contrasts and within-replica violin distributions of profile values across positions, retaining the original native units and every underlying source row. Positions are correlated; these descriptive distributions are not new independent-replica confidence intervals.
+
+
+When canonical density replica profiles are available, `density_1d.profiles` also includes descriptive per-replica physical-bin distributions and a full raw replica CSV export. It does not bootstrap over spatial bins or conflate bins with independent replicas; missing replica products remain explicit.
+
+
+`residue_membrane_distance.temporal_matrix` renders the original saved `distance_matrix_A.npy` by run and replica, with exact `time_ps.npy` and topology-indexed `residues.parquet` axes, shared condition-compatible distance scales and bounded frame/residue page slices. It exports all axis/source identities and SHA receipts without duplicating multi-million-row matrices in CSV; the authoritative numerical data remain the original NPY files. It never reads trajectories or infers uncertainty.
+
+
+Optional `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` `occupancy_heatmap` and `lifetime_distribution` compositions read saved replica `interactions/<kind>/occupancy.parquet` and `lifetimes.parquet` directly. Sparse missing interactions are marked unavailable—not imputed zero. Only episodes marked `completed` enter violin summaries; left/right censored episodes are preserved and counted in exported exact event tables. No event segmentation or inference is recomputed.
+
+
+`motif_environment.ramachandran` retains saved paired φ/ψ trajectories from decomposed `extensions/motif_environment/timeseries.parquet` with exact named group, replica, condition and frame identity, rather than projecting them onto independent scalar distributions. The points are descriptive, not independent frame-based inference, and original angles/times are exported exactly.
+
+
+`dssp.replica_distributions` consolidates saved H/E/C per-replica occupancy distributions across residues, admitting only saved positions with complete frame support when a current derived DSSP coverage product is available. Missing coverage is never reinterpreted as measured zero, and positions are not treated as independent inference samples.
+
+
+`molecular_contacts.region_summary` preserves the five prior SDC4 regional-contact descriptive estimands as one saved-data composition: raw contact fraction, legacy unmatched local enrichment, matched local contact fraction, matched local enrichment, and moiety-resolved contact fraction. Displays group-wise independent replica frame means without new significance calculations; numerical exports include full source rows and finite-frame counts, including measured zeros.
+
+
+`motif_environment.height_occlusion_joint` pairs already-saved helix-geometry ectodomain heights and motif steric-occlusion fractions only at identical replica/time keys, with chain identity parsed from saved metric names rather than fixed chain numbering. It preserves raw joint points and rejects duplicate or nonmonotonic frame identity without recomputing correlations.
+
+
+`solvation.count_traces` replaces the previous `solvation:water_and_ions` trace with saved exact replica/time/solvent/site-count rows. It is distinct from shell RDF, hydration coordination and contact survival estimands; missing values are gaps and measured zeros are retained.
+
+
+Legacy overview scalar contrasts with independently saved time-series estimates use `lipid_contacts.scalar_effects` and `molecular_distributions.scalar_effects`; their raw condition-replica time distributions remain in the corresponding temporal compositions. The old molecular-contact and residue-environment overview *candidates* lack a registered separate scalar estimand and are explicitly retired; native saved regional-contact and per-residue scientific products remain covered, not reinterpreted as scalar CIs.

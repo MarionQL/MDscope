@@ -815,13 +815,15 @@ production figure selection.
 
 ```bash
 python scripts/render_reporting_review.py project.yaml results/project_summary/statistics \
-  reporting-review condition_a condition_b
+  reporting-review condition_a condition_b --figure density_1d.profiles
 ```
 
 To reproduce the visual review, extract the approved v3 ZIP and run
 `python scripts/prepare_reporting_review_fixture.py extracted-v3 fixture`.
 Pass `fixture/review.yaml`, `fixture/statistics`, and `--synthetic` to the
 renderer with the system keys `With glycolipids` and `Without glycolipids`.
+Repeat `--figure` for `bilayer_normal.angle_effects`, `dssp.state_profiles`,
+and `lipid_contacts.enrichment_atlas` to select the three reference compositions.
 The fixture uses invented values and intervals.
 
 Topology overlays are optional. Supply the exact saved chain and the one-based
@@ -842,3 +844,35 @@ plots:
 An omitted sequence list draws no topology overlays. The renderer rejects
 unknown chains and positions in topology gaps. Editing an overlay changes the
 rendering receipt and pages while reusing the same numerical inputs and CSVs.
+
+The replacement catalog selects exact composition IDs with repeatable
+`--figure` arguments. For example, select `density_1d.profiles`,
+`dssp.diversity_regions`, or `lipid_contacts.neighbor_count_atlas`.
+Each selected composition publishes its PNG, SVG, numerical exports and
+source receipt in its own owner and composition directory.
+
+The extended catalog uses the same exact-ID selector for saved scalar effects,
+interaction intervals, H-bond connectivity and participation, RDFs, survival,
+diffusion, coupling, shared states, integrative residue response and sampling QC.
+Run `python scripts/audit_reporting_catalog.py CONFIG.yaml audit` to generate
+analysis coverage and exact configured legacy dispositions. Add `--runtime-ids`
+with a JSON list of saved-data IDs to include dynamically discovered figures.
+
+Saved replica products are resolved from the statistics manifest's replica
+population and output paths. Density snapshot inputs must first be explicitly
+extracted into `project_summary/density_snapshots/<snapshot-name>`. Their
+extractor receipts are checked before rendering. Spatial and survival figures
+retain individual replicas.
+
+After the synthetic review tests, run
+`python scripts/catalog_acceptance.py PYTEST_BASETEMP acceptance.json`.
+The command fails if any implemented exact composition has no executed page.
+
+Optional detailed temporal matrices, raw contact episodes and joint-distribution
+specialist figures remain available through the existing production IDs.
+The replacement catalog uses their saved scalar, profile, interaction or region
+composition when available. Sparse raw residue-contact events do not acquire a
+new occupancy estimate during plotting. Named hydrophobic moieties, reference
+populations, continuous/intermittent residence definitions and matched-window
+state estimates retain their existing specialist views and full numerical
+products pending cutover review.

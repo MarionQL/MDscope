@@ -305,3 +305,31 @@ def test_mixed_interval_definitions_are_explicit(saved):
         assert all("[" in tick.get_text() for tick in fig.axes[0].get_yticklabels())
     finally:
         plt.close(fig)
+
+
+def test_reference_catalog_selects_each_composition(saved, tmp_path):
+    from mdscope.reporting.catalog import publish_catalog
+
+    cfg = {"systems": dict.fromkeys(SYSTEMS, {})}
+    ids = ["bilayer_normal.angle_effects", "dssp.state_profiles", "lipid_contacts.enrichment_atlas"]
+    out = publish_catalog(cfg, saved, tmp_path / "selected", SYSTEMS, ids, synthetic=True)
+    assert len(list(out.rglob("*.png"))) == 3
+
+
+def test_dssp_replica_basic(saved, tmp_path):
+    from mdscope.reporting.catalog import publish_catalog
+    from mdscope.reporting.catalog_audit import legacy_dispositions
+
+    cfg = {"systems": dict.fromkeys(SYSTEMS, {})}
+    identifier = "dssp.replica_distributions"
+    output = publish_catalog(cfg, saved, tmp_path / "dssp-replicas", SYSTEMS,
+                             [identifier], synthetic=True)
+    folder = output / "dssp" / identifier
+    assert len(list(folder.glob("*.png"))) == 1
+    data_values = pd.read_csv(folder / "dssp_replica_values.csv")
+    assert set(data_values.profile) == {
+        "dssp_helix_occupancy", "dssp_sheet_occupancy", "dssp_coil_occupancy"}
+    assert (data_values.display_value.notna().sum()
+            < data_values.value.notna().sum())
+    source, = legacy_dispositions(cfg, ["profiles:dssp_helix_occupancy:distribution"])
+    assert source["replacement_candidates"] == [identifier]

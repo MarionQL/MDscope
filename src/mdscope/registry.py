@@ -446,8 +446,9 @@ def statistical_variable_owner(cfg, family, identity):
             'solvation_rdfs': 'dimensionless RDF ratio'}[family]
     if family == 'interactions':
         kind = identity.get('interaction_type')
-        return (kind, {'occupancy': 'fraction', 'event_rate_per_ns': '1/ns'}.get(
-            variable, 'ps' if variable.endswith('_ps') else 'unspecified')) if kind in config['analyses'] and variable in INTERACTION_METRICS else ('unmapped', 'unspecified')
+        owner = "ligand_contacts" if kind in {"ligand_residue", "ligand_atom_residue", "ligand_atom_atom"} else kind
+        return (owner, {'occupancy': 'fraction', 'event_rate_per_ns': '1/ns'}.get(
+            variable, 'ps' if variable.endswith('_ps') else 'unspecified')) if owner in config['analyses'] and variable in INTERACTION_METRICS else ('unmapped', 'unspecified')
     from .contracts.outputs import MECHANISM_METRIC_OWNERS
     for owner_family, prefix, owner, unit in MECHANISM_METRIC_OWNERS:
         if family == owner_family and variable.startswith(prefix):

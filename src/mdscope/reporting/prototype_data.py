@@ -1,9 +1,52 @@
 """Prepare the #321 review compositions from saved statistics and topology."""
 
 import json
+from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_READ_SESSION = ContextVar("figure_read_session", default=None)
+
+
+@contextmanager
+def saved_read_session(max_bytes=64 * 1024 * 1024):
+    """Bound repeated table reads within one selected catalog generation."""
+    session = {"cache": OrderedDict(), "bytes": 0, "reads": 0, "hits": 0,
+               "max_bytes": max_bytes, "sources": {}}
+    token = _READ_SESSION.set(session)
+    try:
+        yield session
+    finally:
+        _READ_SESSION.reset(token)
+
 
 import numpy as np
 import pandas as pd
+
+def register_catalog_sources(products):
+    """Enforce a single generation across separately rendered catalog compositions."""
+    session = _READ_SESSION.get()
+    if session is None:
+        return
+    sources = session["sources"]
+    for relative, expected in products.digests.items():
+        path = (products.folder / relative).resolve()
+        if path in sources and sources[path] != expected:
+            raise ValueError(f"Saved catalog input changed between compositions: {path}")
+        sources[path] = expected
+
+
+def verify_catalog_sources(session):
+    """Refuse publication if any source changed after its last composition."""
+    from pathlib import Path
+    from ..statistics.evidence import file_digest
+
+    for path, expected in session["sources"].items():
+        source = Path(path)
+        current = file_digest(source) if source.is_file() else None
+        if current != expected:
+            raise ValueError(f"Saved catalog input changed during rendering: {source}")
+
 
 from ..contracts.evidence import interval_result
 from ..contracts.sequence_annotations import sequence_annotations
@@ -25,6 +68,7 @@ class SavedProducts:
         self.digests = {}
         self.synthetic = synthetic
         self._evidence_manifest = None
+        self._figure_input_receipts = set()
 
     def validate_evidence(self):
         """Admit current evidence once and retain the receipt's exact dependencies."""
@@ -52,10 +96,73 @@ class SavedProducts:
         self.digests.update(dependencies)
         self._evidence_manifest = manifest
 
+    def validate_figure_inputs(self, family):
+        """Verify the saved derived generation without opening trajectories or source replicas."""
+        from ..statistics.dependencies import output_receipt
+        from ..statistics.evidence import file_digest
+
+        if family in self._figure_input_receipts:
+            return
+        relative = f"figure_inputs/{family}/dependencies.json"
+        receipt = self.folder / relative
+        if not receipt.is_file():
+            if not self.synthetic:
+                raise ValueError(f"Missing figure-input receipt: {family}")
+            self.digests[relative] = None
+            self._figure_input_receipts.add(family)
+            return
+        digest = file_digest(receipt)
+        record = json.loads(receipt.read_text())
+        outputs = record.get("outputs")
+        if (not isinstance(record.get("dependencies"), dict)
+                or not isinstance(outputs, dict)
+                or outputs != output_receipt(receipt.parent)):
+            raise ValueError(f"Invalid figure-input receipt: {family}")
+        if file_digest(receipt) != digest:
+            raise ValueError(f"Figure-input receipt changed: {family}")
+        recorded = record["dependencies"]
+        sources = recorded.get("inputs")
+        if not self.synthetic and (
+                recorded.get("schema_version") != 2 or not isinstance(sources, list)):
+            raise ValueError(f"Missing source provenance in figure-input receipt: {family}")
+        dependencies = {relative: digest, **{
+            f"figure_inputs/{family}/{name}": value for name, value in outputs.items()
+        }}
+        if sources is not None:
+            if not isinstance(sources, list):
+                raise ValueError(f"Invalid source provenance in figure-input receipt: {family}")
+            import os
+            project_root = self.folder.parent.parent.resolve()
+            for source in sources:
+                if (not isinstance(source, (list, tuple)) or len(source) != 4
+                        or not all(isinstance(item, str) for item in source[:3])
+                        or (source[3] is not None and not isinstance(source[3], str))):
+                    raise ValueError(f"Invalid source provenance in figure-input receipt: {family}")
+                system, replicate, relative_source, expected_sha = source
+                path = (project_root / relative_source).resolve()
+                if (not path.is_relative_to(project_root)
+                        or system not in path.relative_to(project_root).parts
+                        or replicate not in path.relative_to(project_root).parts):
+                    raise ValueError(f"Invalid figure-input source identity: {relative_source}")
+                current_sha = file_digest(path) if path.is_file() else None
+                if current_sha != expected_sha:
+                    raise ValueError(f"Stale figure-input source: {relative_source}")
+                name = os.path.relpath(path, self.folder)
+                if name in dependencies and dependencies[name] != expected_sha:
+                    raise ValueError(f"Conflicting figure-input source: {relative_source}")
+                dependencies[name] = expected_sha
+        for name, value in dependencies.items():
+            if name in self.digests and self.digests[name] != value:
+                raise ValueError(f"Saved figure input changed: {name}")
+        self.digests.update(dependencies)
+        self._figure_input_receipts.add(family)
+
     def read(self, path, *, optional=False):
         from ..statistics.evidence import file_digest
 
         source = self.folder / path
+        if path.startswith("figure_inputs/"):
+            self.validate_figure_inputs(path.split("/")[1])
         if path.startswith("evidence/") and self._evidence_manifest is None:
             self.validate_evidence()
         if path.startswith("evidence/") and self._evidence_manifest is not None:
@@ -73,11 +180,45 @@ class SavedProducts:
         digest = file_digest(source)
         if path in self.digests and self.digests[path] != digest:
             raise ValueError(f"Saved product changed during read: {path}")
-        table = pd.read_parquet(source)
+        session = _READ_SESSION.get()
+        key = (str(source.resolve()), digest)
+        if session is not None and key in session["cache"]:
+            table = session["cache"].pop(key)
+            session["cache"][key] = table
+            session["hits"] += 1
+        else:
+            table = pd.read_parquet(source)
+            if session is not None:
+                session["reads"] += 1
+                size = int(table.memory_usage(deep=True).sum())
+                if size <= session["max_bytes"]:
+                    while session["bytes"] + size > session["max_bytes"] and session["cache"]:
+                        _, removed = session["cache"].popitem(last=False)
+                        session["bytes"] -= int(removed.memory_usage(deep=True).sum())
+                    session["cache"][key] = table
+                    session["bytes"] += size
         if file_digest(source) != digest:
             raise ValueError(f"Saved product changed during read: {path}")
         self.digests[path] = digest
         return table.assign(source_path=path, source_row=np.arange(len(table)))
+
+
+def absolute_profile_intervals(rows):
+    """Prepare display bounds for supported condition estimates without altering source values."""
+    table = rows.copy()
+    table["low"] = table["mean_ci_low"]
+    table["high"] = table["mean_ci_high"]
+    valid = (np.isfinite(table["mean"]) & np.isfinite(table.low) & np.isfinite(table.high)
+             & table.ci_level.between(0, 1, inclusive="neither"))
+    if table.low.gt(table.high).any():
+        raise ValueError("Reversed saved absolute CI bounds")
+    if "incomplete_replica_support" in table:
+        valid &= ~table.incomplete_replica_support.eq(True)
+    if "ci_status" in table:
+        valid &= table.ci_status.isna()
+    table[["low", "high"]] = table[["low", "high"]].where(valid, axis=0)
+    table["evidence_status"] = np.where(valid, "includes_zero", "no_ci")
+    return table
 
 
 def contrast(rows, systems, keys, prefix=""):
@@ -166,9 +307,8 @@ def bilayer(products, systems, species_order=()):
                              ascending=[False, True, True, True]).drop(columns="_order")
 
 
-def dssp(products, systems, plots):
-    diversity = products.read("figure_inputs/dssp/condition_diversity.parquet")
-    diversity = diversity.loc[diversity.system.isin(systems)]
+def dssp_axis(diversity, plots):
+    """Validate a shared residue order and opt-in topology overlays."""
     axis = diversity[[*AXIS, "source_path", "source_row"]].rename(
         columns={"source_path": "axis_source_path", "source_row": "axis_source_row"})
     if axis.empty or axis.duplicated(["system", "residue"]).any():
@@ -185,6 +325,14 @@ def dssp(products, systems, plots):
         right = item.get("position", item.get("end"))
         if not set(range(left, right + 1)).issubset(set(scope)):
             raise ValueError(f"Sequence annotation outside saved DSSP topology: {item['label']}")
+    return axis, shared
+
+
+def dssp(products, systems, plots):
+    diversity = products.read("figure_inputs/dssp/condition_diversity.parquet")
+    diversity = diversity.loc[diversity.system.isin(systems)]
+    axis, shared = dssp_axis(diversity, plots)
+
     def profiles(path):
         table = products.read(path)
         return table.loc[table.profile.isin([f"dssp_{state}_occupancy" for state in STATES])]
@@ -244,18 +392,28 @@ def dssp_regions(patterns, axis, comparisons, systems):
     return pd.DataFrame(records, columns=columns)
 
 
-def lipid(products, systems, level="species"):
-    def enrichment(path):
-        rows = products.read("lipid_contacts/" + path)
-        return rows.loc[rows.metric.eq("enrichment") & rows.level.eq(level)].copy()
+def lipid(products, systems, level="species", *, metric="enrichment"):
+    return lipid_rows(
+        products.read("lipid_contacts/system_statistics.parquet"),
+        products.read("lipid_contacts/system_comparisons.parquet"),
+        products.read("evidence/families/lipid_contacts.parquet", optional=True),
+        systems, level, metric,
+    )
 
-    means = enrichment("system_statistics.parquet")
-    means = means.loc[means.system.isin(systems)]
+
+def lipid_rows(absolute, differences, evidence, systems, level, metric):
+    """Keep directed neighbor counts distinct from symmetric counts and enrichment."""
+    means = absolute.loc[absolute.metric.eq(metric) & absolute.level.eq(level) & absolute.system.isin(systems)].copy()
     if means["mean"].lt(0).any():
-        raise ValueError("Negative absolute enrichment")
-    comparisons = contrast(enrichment("system_comparisons.parquet"), systems, ["leaflet", *PAIR])
-    evidence = products.read("evidence/families/lipid_contacts.parquet", optional=True)
-    comparisons = attach_adjusted(comparisons, evidence, ["level", "leaflet", *PAIR, "metric"], "saved")
+        raise ValueError("Negative absolute lipid-contact value")
+    keys = ["leaflet", *PAIR]
+    if means.duplicated(["system", *keys]).any():
+        raise ValueError("Duplicate saved lipid-contact cell")
+    selected = differences.loc[differences.metric.eq(metric) & differences.level.eq(level)]
+    comparisons = contrast(selected, systems, keys)
+    comparisons = attach_adjusted(comparisons, evidence, ["level", *keys, "metric"], "saved")
+    if metric == "neighbors_per_molecule":
+        return means, comparisons
     for table, identities, values in [
         (means, ["system", "leaflet"], ["mean", "mean_ci_low", "mean_ci_high", "ci_level"]),
         (comparisons, ["leaflet"], ["effect", "low", "high", "ci_level", "adjusted"]),
@@ -266,14 +424,16 @@ def lipid(products, systems, level="species"):
 
 def validate_symmetric(table, identities, values):
     names = identities + PAIR
-    original = table.set_index(names)[values].sort_index()
+    definitions = [column for column in ("ci_method", "ci_status") if column in table]
+    original = table.set_index(names)[values + definitions].sort_index()
     if not original.index.is_unique:
         raise ValueError("Duplicate saved lipid enrichment cell")
-    mirrored = table.rename(columns=dict(zip(PAIR, reversed(PAIR)))).set_index(names)[values].sort_index()
+    mirrored = table.rename(columns=dict(zip(PAIR, reversed(PAIR)))).set_index(names)[values + definitions].sort_index()
     # The canonical producer saves both orientations. Compare exact identities,
     # including missing cells, and allow only floating point roundoff in CIs.
     if (not original.index.equals(mirrored.index)
-            or not np.allclose(original.to_numpy(float), mirrored.to_numpy(float),
+            or not original[definitions].equals(mirrored[definitions])
+            or not np.allclose(original[values].to_numpy(float), mirrored[values].to_numpy(float),
                                atol=1e-12, rtol=1e-12, equal_nan=True)):
         raise ValueError("Asymmetric saved lipid enrichment matrix")
 

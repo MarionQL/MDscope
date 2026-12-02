@@ -173,6 +173,78 @@ jobs:
           MDSCOPE_REVIEW_ARTIFACT: ${{ runner.temp }}/mdscope-plot-review/replacement-321
           MPLBACKEND: Agg
         run: python -m pytest -q tests/reporting/test_reporting_replacement.py::test_publication_exports_and_annotations
+      - name: Render catalog review fixtures and retain numerical exports
+        env:
+          MPLBACKEND: Agg
+        run: |
+          python -m pytest -q --basetemp "$RUNNER_TEMP/catalog-fixtures" \
+            tests/reporting/test_density_review.py \
+            tests/reporting/test_dssp_diversity_review.py \
+            tests/reporting/test_scalar_catalog_review.py \
+            tests/reporting/test_sequence_catalog_review.py \
+            tests/reporting/test_lipid_catalog_review.py \
+            tests/reporting/test_interaction_catalog.py \
+            tests/reporting/test_interaction_episode_catalog.py \
+            tests/reporting/test_motif_joint_catalog.py \
+            tests/reporting/test_catalog_extended.py \
+            tests/reporting/test_temporal_catalog.py \
+            tests/reporting/test_reporting_replacement.py
+          python - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          out = temp / "mdscope-plot-review/replacement-322"
+          for test, artifact, name in (
+              ("test_catalog_resolves_exact_*", "catalog", "density"),
+              ("test_dssp_review_preserves_un*", "review", "dssp"),
+              ("test_dssp_replica_basic*", "dssp-replicas", "dssp-replica"),
+              ("test_render_all_lipid_metric*", "review", "lipid"),
+              ("test_scalar_catalog_renders_*", "scalar-review", "scalar"),
+              ("test_sequence_catalog_keeps_*", "sequence-review", "sequence"),
+              ("test_interaction_catalog_pres*", "review", "interactions"),
+              ("test_extended_saved_catalog_r*", "catalog", "extended"),
+              ("test_temporal_basic*", "temporal", "temporal"),
+              ("test_temporal_owners*", "general-temporal", "temporal-general"),
+              ("test_distance_matrix_basic*", "distance", "distance-matrix"),
+              ("test_episode_basic*", "episodes", "interaction-episodes"),
+              ("test_motif_joint_basic*", "motifs", "ramachandran"),
+              ("test_motif_height_basic*", "height", "height-occlusion"),
+              ("test_region_summary_basic*", "region-summary", "region-summary"),
+              ("test_solvation_trace_basic*", "solvation-traces", "solvation-traces"),
+              ("test_overview_source_basic*", "overview", "scalar-overviews"),
+              ("test_mechanistic_scalar_owners*", "mechanisms", "mechanisms"),
+              ("test_reference_catalog_selects*", "selected", "reference"),
+          ):
+              sources = {path.resolve() for path in (temp / "catalog-fixtures").glob(f"{test}/{artifact}")}
+              source, = sources
+              if not any(source.rglob("*.png")) or not any(source.rglob("*.csv")):
+                  raise RuntimeError(f"Incomplete catalog review: {source}")
+              shutil.copytree(source, out / name)
+          PY
+          # Check the real catalog output generated above, not just the
+          # existence of some PNG in each test directory.
+          python scripts/catalog_acceptance.py \
+            "$RUNNER_TEMP/mdscope-plot-review/replacement-322" \
+            "$RUNNER_TEMP/mdscope-plot-review/replacement-322/acceptance.json"
+          python scripts/audit_reporting_catalog.py synd4_full_mechanisms.yaml \
+            "$RUNNER_TEMP/mdscope-plot-review/replacement-322/catalog-audit"
+          python - <<'PY'
+          import collections
+          import json
+          import os
+          from pathlib import Path
+
+          base = Path(os.environ["RUNNER_TEMP"]) / "mdscope-plot-review/replacement-322"
+          coverage = json.loads((base / "acceptance.json").read_text())
+          dispositions = json.loads((base / "catalog-audit/legacy_dispositions.json").read_text())
+          print("Replacement exact-ID coverage:", len(coverage["executed_ids"]),
+                "of", len(coverage["implemented_ids"]))
+          print("Rendered synthetic pages:", coverage["totals"]["png_pages"])
+          print("Exact legacy ID dispositions:", len(dispositions),
+                dict(sorted(collections.Counter(row["disposition"] for row in dispositions).items())))
+          PY
       - name: Upload HTML and figure comparisons
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

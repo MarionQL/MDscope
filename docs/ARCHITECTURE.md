@@ -213,6 +213,13 @@ has a separate entry point and opens only the explicitly requested source frame.
 
 The isolated #321 review lets `reporting.prototype_data` prepare exact saved identities and `reporting.prototype_draw` render fixed-canvas pages. `reporting.prototype_review` reuses `core.persistence.publish_directory` for the page, value and receipt transaction. The explicit review script is independent of the production figure catalog, CLI and Studio.
 
+The density, DSSP diversity, and lipid atlas review modes share the same
+saved-input reader and page transaction. Density identities come from
+`configured_profile_variables`; the lipid metrics come from the existing
+statistics producer. The replacement catalog in `reporting.catalog` binds exact composition IDs to
+these renderers. Its review entry point remains outside legacy production figure
+selection until cutover.
+
 ### Change map
 
 | Editing | Check together | Target tests |
@@ -438,3 +445,10 @@ Visual review does not certify scientific validity.
 - Missing/corrupt required companions must produce safe failure or reconstruction **without destroying valid outputs**.
 - Checkpoint fingerprints use metadata, not a cryptographic content guarantee. Parquet footer integrity is not proof every data page or chemical selection is correct.
 - Streaming contact-episode extraction is bounded; **other** finalization stages may still materialize tables. Do not infer production memory from toy tests.
+
+The replacement catalog shares receipt-checked readers, profile interval/evidence
+primitives and a bounded 64 MiB table cache scoped to one catalog render. Each
+composition exports its original scientific identities. The catalog receipt
+records physical reads and cache hits. `catalog_audit` generates owner coverage
+and explicit legacy retention/consolidation records from existing planning and
+registry contracts.

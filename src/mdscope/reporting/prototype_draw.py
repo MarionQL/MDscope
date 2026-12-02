@@ -57,6 +57,51 @@ def _ci_key(codes):
         f"{code} = {level * 100:g}% · {method}" for (level, method), code in codes.items())
 
 
+def draw_profile_intervals(ax, x, rows, *, codes, color=GREY, alpha=.27):
+    """Show saved pointwise bounds; never label every bin or bridge CI methods.
+
+    Incompatible interval levels/methods are separately hatched on contiguous
+    spans. A single isolated bin uses a vertical interval instead of a
+    zero-area fill polygon. Definitions remain explicit in the panel key.
+    """
+    x = np.asarray(x)
+    if len(codes) <= 1:
+        ax.fill_between(x, rows.low.to_numpy(float), rows.high.to_numpy(float),
+                        color=color, alpha=alpha)
+        return
+    methods = (rows["ci_method"].fillna("method not saved") if "ci_method" in rows
+               else np.full(len(rows), "method not saved", dtype=object))
+    for (level, method), code in codes.items():
+        mask = (rows.ci_level.eq(level).to_numpy(bool)
+                & np.asarray(methods == method, dtype=bool)
+                & np.isfinite(rows.low.to_numpy(float))
+                & np.isfinite(rows.high.to_numpy(float)))
+        low = rows.low.where(mask).to_numpy(float)
+        high = rows.high.where(mask).to_numpy(float)
+        ax.fill_between(x, low, high, color=color, alpha=alpha,
+                        edgecolor=GREY, lw=.25, hatch="/" * min(int(code), 3))
+        isolated = mask.copy()
+        isolated[1:] &= ~mask[:-1]
+        isolated[:-1] &= ~mask[1:]
+        if isolated.any():
+            ax.vlines(x[isolated], low[isolated], high[isolated],
+                      color=color, linewidth=1)
+
+
+def draw_profile_evidence(ax, x, rows, colors, *, directional=True):
+    """Distinguish saved pointwise support, absent uncertainty and adjusted tests."""
+    statuses = [("no_ci", "white", "o")]
+    if directional:
+        statuses += [("negative", colors[0], "v"), ("positive", colors[1], "^")]
+    for status, color, mark in statuses:
+        hit = rows.evidence_status.eq(status)
+        ax.scatter(x[hit], rows.effect[hit], s=17, color=color, marker=mark,
+                   edgecolors="black" if status == "no_ci" else color, lw=.6, zorder=3)
+    hit = rows.adjusted.eq(True) & rows.effect.notna()
+    ax.scatter(x[hit], rows.effect[hit], s=42, marker="D", facecolors="none",
+               edgecolors="black", lw=.8, zorder=4)
+
+
 def _marker(label, color="black", marker="o", open_marker=False):
     return Line2D([], [], marker=marker, color=color, ls="none", label=label,
                   markerfacecolor="white" if open_marker else color)
@@ -170,25 +215,9 @@ def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annot
                     left.plot(grid, curve.display_mean.reindex(grid), color=color, lw=2.2)
                 left.set(ylim=(-.03, 1.03), ylabel="Occupancy")
                 right.axhline(0, color=GREY, lw=.8, ls="--")
-                if len(codes) <= 1:
-                    right.fill_between(grid, q.low, q.high, color=GREY, alpha=.27)
-                else:
-                    # Identify individual bounds rather than interpolating a band
-                    # across incompatible uncertainty definitions.
-                    for row in q.loc[q.low.notna()].itertuples():
-                        code = _ci_code(row, codes)
-                        right.vlines(row.Index, row.low, row.high, color=GREY, lw=.8)
-                        right.annotate(code, (row.Index, row.high), fontsize=8,
-                                       xytext=(0, 2), textcoords="offset points", ha="center")
+                draw_profile_intervals(right, grid, q, codes=codes)
                 right.plot(grid, q.effect, color="#657982", lw=.8)
-                for status, color, mark in [("negative", colors[0], "v"), ("positive", colors[1], "^"),
-                                            ("no_ci", "white", "o")]:
-                    hit = q.evidence_status.eq(status)
-                    right.scatter(grid[hit], q.effect[hit], s=17, color=color, marker=mark,
-                                  edgecolors="black" if status == "no_ci" else color, lw=.6, zorder=3)
-                hit = q.adjusted.eq(True) & q.effect.notna()
-                right.scatter(grid[hit], q.effect[hit], s=42, marker="D", facecolors="none",
-                              edgecolors="black", lw=.8, zorder=4)
+                draw_profile_evidence(right, grid, q, colors)
                 for row in regions.loc[regions.chain.eq(chain) & regions.profile.eq(profile)
                                        & regions.start.le(end) & regions.end.ge(start)].itertuples():
                     right.axvspan(max(start, row.start) - .5, min(end, row.end) + .5,
@@ -215,13 +244,13 @@ def dssp_pages(means, comparisons, axis, regions, systems, labels, colors, annot
             yield chain_index, page, fig
 
 
-def _matrix(ax, rows, species_rows, species_cols, field, cmap, norm, order, show_labels, codes=None):
+def _matrix(ax, rows, species_rows, species_cols, field, cmap, norm, order, show_labels, codes=None, symmetric=True):
     indexed = rows.set_index(["species_a", "species_b"])
     values = indexed[field].unstack().reindex(index=species_rows, columns=species_cols).to_numpy(float)
     ax.imshow(np.ma.masked_invalid(values), cmap=cmap, norm=norm)
     for i, j in np.ndindex(values.shape):
         a, b = species_rows[i], species_cols[j]
-        if order[a] < order[b]:
+        if symmetric and order[a] < order[b]:
             ax.add_patch(Rectangle((j - .5, i - .5), 1, 1, facecolor="white", edgecolor="none"))
         elif not np.isfinite(values[i, j]):
             ax.add_patch(Rectangle((j - .5, i - .5), 1, 1, facecolor=MISSING,
@@ -245,24 +274,31 @@ def _matrix(ax, rows, species_rows, species_cols, field, cmap, norm, order, show
     ax.spines[:].set_visible(False)
 
 
-def _tiles(species, species_order):
+def _tiles(species, species_order, *, symmetric=True):
     order = list(dict.fromkeys([s for s in species_order if s in species] + sorted(species)))
     blocks = [order[start:start + 10] for start in range(0, len(order), 10)]
-    return [(rows, cols) for r, rows in enumerate(blocks) for cols in blocks[:r + 1]], {
+    return [(rows, cols) for r, rows in enumerate(blocks) for cols in (blocks[:r + 1] if symmetric else blocks)], {
         species: index for index, species in enumerate(order)
     }
 
 
-def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, absolute_norm=None):
-    species = set(means.species_a) | set(comparisons.species_a)
+def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, absolute_norm=None,
+                metric="enrichment", level="species"):
+    metric_labels = {"enrichment": "Enrichment", "neighbors_per_molecule": "Neighbors per molecule",
+                     "pair_count_undirected": "Unique molecular pairs"}
+    quantity = metric_labels[metric]
+    symmetric = metric != "neighbors_per_molecule"
+    species = set(means.species_a) | set(means.species_b) | set(comparisons.species_a) | set(comparisons.species_b)
     if not species:
         raise ValueError("No saved lipid-contact enrichment matrix for selected conditions")
-    tiles, order = _tiles(species, species_order)
+    tiles, order = _tiles(species, species_order, symmetric=symmetric)
     leaflets = sorted(set(means.leaflet) | set(comparisons.leaflet), key=lambda leaf: (leaf != "upper", leaf))
     cmaps = [LinearSegmentedColormap.from_list("condition", ["white", color]) for color in colors]
     cmaps.append(LinearSegmentedColormap.from_list("contrast", [colors[0], "#faf9f7", colors[1]]))
     cmaps = [cmap.with_extremes(bad=MISSING) for cmap in cmaps]
-    absolute = absolute_norm if absolute_norm is not None else enrichment_norm(means)
+    maximum = means["mean"].replace([np.inf, -np.inf], np.nan).max()
+    absolute = absolute_norm if absolute_norm is not None else (
+        enrichment_norm(means) if metric == "enrichment" else Normalize(0, maximum if maximum > 0 else 1))
     bound = _bound(comparisons, ["effect"], .01) / 1.08
     norms = [absolute, absolute, Normalize(-bound, bound)]
     codes = _ci_codes(comparisons)
@@ -285,29 +321,38 @@ def lipid_pages(means, comparisons, systems, labels, colors, species_order, *, a
                         data = comparisons.loc[comparisons.leaflet.eq(leaf)]
                         field = "effect"
                     _matrix(ax, data, rows, cols, field, cmaps[j], norms[j],
-                            order, j == 0, codes=codes if j == 2 else None)
+                            order, j == 0, codes=codes if j == 2 else None, symmetric=symmetric)
+                    if not symmetric:
+                        ax.set_xlabel("Neighbor")
                     if i == 0:
                         title = f"Condition means ·\n{labels[j]}" if j < 2 else "Condition contrast"
                         ax.set_title(title, fontweight="bold", pad=10)
                     if j == 0:
-                        ax.set_ylabel(f"{leaf.title()} leaflet", fontweight="bold")
-            _heading(fig, "Lipid-contact enrichment atlas",
+                        ax.set_ylabel(f"{leaf.title()} leaflet" + ("" if symmetric else " · Reference"), fontweight="bold")
+            _heading(fig, "Lipid-contact enrichment atlas" if metric == "enrichment" and level == "species"
+                     else f"Lipid contacts · {quantity} ({level})",
                      f"Condition means and condition contrast · {_direction(labels)}", .92)
             fig.subplots_adjust(top=.83, bottom=.24, left=.10, right=.98, hspace=.40, wspace=.10)
             for j, left in enumerate((.12, .415, .71)):
                 cax = fig.add_axes([left, .125, .23, .018])
-                label = "Enrichment (random mixing = 1)" if j < 2 else "Enrichment contrast"
+                label = (quantity + (" (random mixing = 1)" if metric == "enrichment" else "")
+                         if j < 2 else f"{quantity} contrast")
                 cb = fig.colorbar(plt.cm.ScalarMappable(norm=norms[j], cmap=cmaps[j]),
                                   cax=cax, orientation="horizontal", label=label)
-                if j < 2:
+                if j < 2 and metric == "enrichment":
                     cb.ax.axvline(1, color="black", ls="--", lw=1.1)
-            handles = [Patch(facecolor=MISSING, edgecolor="#b4c0c5", hatch="///", label="Unavailable"),
-                       _marker(_ci_label(comparisons) + " excludes 0"),
-                       _marker("CI unavailable", open_marker=True), *_adjusted_legend(comparisons)]
+            handles = [Patch(facecolor=MISSING, edgecolor="#b4c0c5", hatch="///", label="Unavailable")]
+            if comparisons.evidence_status.isin(["positive", "negative"]).any():
+                handles.append(_marker(_ci_label(comparisons) + " excludes 0"))
+            if comparisons.evidence_status.eq("no_ci").any():
+                handles.append(_marker("CI unavailable", open_marker=True))
+            handles.extend(_adjusted_legend(comparisons))
             fig.legend(handles=handles, ncol=3, loc="lower center", bbox_to_anchor=(.5, .028), frameon=False)
             if len(codes) > 1:
                 fig.text(.5, .075, _ci_key(codes), ha="center", fontsize=10, wrap=True)
-            yield f"lipid_enrichment_atlas_{page:02d}", fig
+            stem = ("lipid_enrichment_atlas" if metric == "enrichment" and level == "species"
+                    else f"lipid_contacts.{'enrichment_atlas' if metric == 'enrichment' else 'neighbor_count_atlas'}__{level}__{metric}")
+            yield f"{stem}_{page:02d}", fig
 
 
 def replica_angle_pages(table, systems, labels, colors):
