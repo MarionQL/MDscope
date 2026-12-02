@@ -10,15 +10,15 @@ from tests.statistics.test_residue_response import _inputs
 
 from mdscope.config import load_config, resolve_config
 from mdscope.statistics.residue_regions import scan_saved_residue_regions
-from mdscope.studio.model import new_document, review
+from tests.config_support import disabled_document, document_plan
 
 
-def test_discovery_yaml_survives_studio_round_trip_and_plan(tmp_path):
-    doc = new_document()
+def test_discovery_yaml_survives_yaml_round_trip_and_plan(tmp_path):
+    doc = disabled_document()
     settings = {"enabled": True, "profiles": ["sasa_mean__isolated"],
                 "chains": ["PROA"], "min_length": 4, "minimum_cosine": 0.8}
     doc["statistics"]["residue_response"] = settings
-    text, plan = review(doc, tmp_path)
+    text, plan = document_plan(doc, tmp_path)
     assert yaml.safe_load(text) == doc
     assert plan["residue_response"]["settings"] == settings
     assert plan["residue_response"]["status"] == "disabled_statistics"
@@ -32,7 +32,7 @@ def test_discovery_yaml_survives_studio_round_trip_and_plan(tmp_path):
     {"minimum_cosine": 1.1}, {"unknown_option": True},
 ])
 def test_invalid_discovery_yaml_rejected(settings):
-    doc = new_document()
+    doc = disabled_document()
     doc["statistics"]["residue_response"] = settings
     with pytest.raises(ValueError, match="residue_response"):
         resolve_config(doc)

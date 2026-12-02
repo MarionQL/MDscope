@@ -1,4 +1,4 @@
-"""Read-only persisted-input inspection shared by Studio and finalization.
+"""Read-only persisted-input inspection shared by YAML authoring and finalization.
 
 Registry owns artifact paths/schemas. This module owns readiness facts; browsing
 requires saved provenance/markers while compatible direct finalization retains
@@ -512,3 +512,27 @@ def configuration_with_saved_sources(cfg, inventory, *, statistics=False):
                     # Saved run specs already include their original base values.
                     current["runs"][name] = deepcopy(spec)
     return result
+
+
+def results_coverage(inventory):
+    """Group exact analysis/run/condition/replica identities without collapsing runs."""
+    grouped = {}
+    expected = {}
+    for entry in inventory:
+        key = (entry["analysis"], entry["run_id"], entry["condition"])
+        grouped.setdefault(key, {})[entry["replica"]] = entry["status"]
+        expected.setdefault(key, set()).update(entry.get("expected_replicates", []))
+    for key, labels in expected.items():
+        for label in labels:
+            grouped[key].setdefault(label, "missing")
+    return [
+        {"analysis": analysis, "run_id": run_id, "condition": condition,
+         "replicas": dict(sorted(replicas.items())),
+         "verified": sum(v == "verified_existing" for v in replicas.values()),
+         "total": len(replicas),
+         "status": ("verified_existing" if all(
+             v == "verified_existing" for v in replicas.values()) else
+             "partial" if any(v == "verified_existing" for v in replicas.values())
+             else "unavailable")}
+        for (analysis, run_id, condition), replicas in sorted(grouped.items())
+    ]

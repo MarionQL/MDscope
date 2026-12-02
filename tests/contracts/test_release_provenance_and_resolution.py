@@ -119,15 +119,6 @@ def test_reported_floor_equals_production_permutation_minimum(design, n_1, n_2, 
         pytest.approx(expected), "exact")
 
 
-def test_packaged_logo_gracefully_handles_missing_or_unreadable_assets(tmp_path):
-    from mdscope.studio.app import _studio_logo_markup
-    logo = tmp_path / "logo.png"
-    assert _studio_logo_markup(logo) == ""
-    logo.mkdir()
-    assert _studio_logo_markup(logo) == ""
-    logo.rmdir()
-    logo.write_bytes(b"test-image-bytes")
-    assert 'data:image/png;base64,' in _studio_logo_markup(logo)
 
 
 def test_source_identity_dirty_checkout_and_foreign_cwd(monkeypatch, tmp_path):

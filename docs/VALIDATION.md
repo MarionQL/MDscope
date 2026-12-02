@@ -7,7 +7,7 @@ Run checks for changed behavior after a coherent milestone; do not repeat heavy 
 | Change | Local evidence | Before merge |
 |---|---|---|
 | Docs/comments | Links/examples; compile changed executable snippets | Automatic Python checks; no heavy dispatch |
-| Studio/planning/schema metadata | Studio/planner/config tests; check against actual producer | Python matrix; real data only if execution/preflight changes |
+| YAML/planning/schema metadata | Authoring/planner/config tests; check against actual producer | Python matrix; real data only if execution/preflight changes |
 | Kernels/selections/coordinates/streaming/recovery | Independent references and entry-point/restart tests | Python matrix + relevant local real-data check |
 | Statistics | Reference/family/dispatcher tests; missingness/replica checks | Python matrix; real data where the affected path requires it |
 | Figures/routing/layout/labels | Inspect production-renderer synthetic previews | Python matrix + dispatched figure review |
@@ -387,7 +387,7 @@ topology-based pair reductions, conditional companions and identity/time-grid
 validation resolve those cases. These are executable independent references in
 `tests/integration/test_mechanism_decomposition.py`, alongside offline completion of motif
 SASA after specialized SASA, explicit non-SDC4 cohorts/species and corrected
-per-owner Studio provenance.
+per-owner saved-product provenance.
 
 ## Reference tests
 

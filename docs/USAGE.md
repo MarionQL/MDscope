@@ -142,7 +142,10 @@ Edit systems/replicas, reusable groups, named runs, statistics selectors and exa
 figure IDs directly in YAML using the examples below. `inspect` exposes effective
 inherited named-run and mechanism settings, raw resolved selections, resolved
 paths and the existing configuration hash without rewriting any file. Its catalog
-lists configured scalar/profile identities, state features and exact figure choices;
+lists configured scalar/profile identities, state features and exact figure choices.
+Statistics source status distinguishes scheduled producers, verified saved inputs
+and explicit requests lacking either source; these are inspection facts, not an
+automatic edit or execution gate;
 `plan` lists registered output paths and prerequisites. To inspect verified saved
 sources, use `mdscope inspect CONFIG --results-dir RESULTS`; then use the documented
 saved-results statistics/plotting/report commands. Saved-data inspection checks
@@ -173,10 +176,10 @@ validation before execution. Regenerate the schema when updating MDscope.
 
 ### YAML contract for generalization
 
-- New user-selectable science uses shared YAML/CLI/Studio validation: declare defaults, units, ranges and semantic constraints; distinguish omitted from empty selections and reject unsupported keys.
+- New user-selectable science uses shared YAML/CLI validation: declare defaults, units, ranges and semantic constraints; distinguish omitted from empty selections and reject unsupported keys.
 - Resolve presets once; expose effective selections, prerequisites and provenance. Definitions must not enable unrelated work. Preserve scientific estimands and reference models.
 - Use implemented analysis-specific controls, not universal keys. The retired `analyses.sdc4_mechanisms` key fails validation.
-- Verify generic and SDC4 references, maintained YAML round trips and Studio export; document migrations. Schema validation cannot certify chemistry or numerical parity.
+- Verify generic and SDC4 references, maintained YAML round trips and YAML authoring; document migrations. Schema validation cannot certify chemistry or numerical parity.
 
 #### Groups vs named runs
 
@@ -305,7 +308,7 @@ analyses:
 ```
 
 - Merge the fragment with project/systems settings; disable unrelated analyses. Match water names and sequences to the topology.
-- Preview with `mdscope validate` or Studio preflight. `mdscope plan` exposes motif definitions, state inputs and source prerequisites.
+- Preview with `mdscope validate` or `mdscope plan --check-topology`. `mdscope plan` exposes motif definitions, state inputs and source prerequisites.
 - Hydration/bridge/lipid identities remain templates until saved readers verify them. Preflight reports ordered residue indices/numbers/names, segments and chain labels.
 
 #### Motif identity and consumers
@@ -407,7 +410,7 @@ Default geometric radii (Å): H 1.20; C 1.70; N 1.55; O 1.52; P/S 1.80; F 1.47; 
 
 ### Select individual figures
 
-`plots` uses the canonical scientific composition IDs shown by `mdscope plan CONFIG --format json` and Studio. Publication reads saved numerical products exclusively.
+`plots` uses the canonical scientific composition IDs shown by `mdscope plan CONFIG --format json`. Publication reads saved numerical products exclusively.
 
 ```yaml
 plots:
@@ -475,7 +478,7 @@ Preflight first confirms optional backends required by enabled analyses (FreeSAS
 
 ### Existing results and readiness
 
-- Studio and offline finalization share registered-product, time-grid, checkpoint identity/frame-count and prerequisite checks.
+- CLI saved-results inspection and offline finalization share registered-product, time-grid, checkpoint identity/frame-count and prerequisite checks.
 - Reuse requires compatible scientific settings and completed stages. Reporting labels/options or source revision alone do not invalidate data; changed sampling, source identity, selections or run settings do.
 - Saved-only sources enter downstream catalogs only after **every configured replica** is verified. Reuse neither schedules trajectory work nor edits YAML; statistics records effective inputs.
 - Existence cannot verify unregistered/unavailable products. Inspection can be expensive and does not certify chemistry, convergence or source content hashes.
@@ -697,67 +700,7 @@ Independent saved projects can be combined with `mdscope evidence --project A
 --project B --output combined`. Unknown or incompatible provenance is rejected;
 see [saved-data evidence](STATISTICS.md#deterministic-saved-data-evidence).
 
-## MDscope Studio
-
-Optional local YAML authoring; free, no account or results required.
-
-```bash
-pip install -e '.[studio]'
-mdscope-studio
-```
-
-- Open Streamlit's localhost URL; VS Code port forwarding also works.
-- Save exported YAML in the configuration directory chosen in Studio. Relative input/output paths resolve there.
-- Studio reads topology and explicitly requested saved results; it runs no trajectories, inference or production rendering.
-- Previews are **ILLUSTRATIVE — NO MD RESULTS**. Figure entries show production IDs/destinations, not computed example plots.
-
-### Author a configuration
-
-1. **Project & systems:** project, conditions, replicas, paths, sampling and reusable groups.
-2. **Selections & analyses:** global/analysis settings and named runs. Group fitting belongs under RMSD. Group RMSD intersects `selections.features`; group Rg intersects its own selection. Group filters retain the global scalar.
-3. **Statistics:** choose inference and exact metric identities.
-4. **Figures:** browse scientific subjects, composition types and available views. Select exact compositions, analysis-owned statistical tables and PDF report settings. Schema-only authoring needs no topology files; execution validates saved-product eligibility. New projects stay opt-in.
-5. **Review & export:** run explicit production preflight when topology-verified export is enabled. Background metadata does not replace it.
-
-#### Topology inspection
-
-- Nonblocking background parsing shows atom/residue counts, SegIDs, chain IDs, residue names, previews and group matches.
-- Group edits reuse cached topology; changed topology path/file revision invalidates it. No XTC is loaded.
-- Protein/features/alignment defaults are checked only when consumed by enabled analyses. Supported lipid-only and explicit nonprotein solvation configurations require no protein.
-- Structural analyses restore their selection requirements. Successful preflight does not establish trajectory atom order, every observer's chemistry or convergence.
-
-### Editor coverage
-
-| Capability | Interface |
-|---|---|
-| Project settings, groups, RMSD/Rg, selection provenance | Guided; groups support add/duplicate/rename/delete |
-| Supported analysis options | Backend controls plus Advanced YAML |
-| Named SASA/density/residue-distance runs | Add/delete, inherited option panels |
-| RMSD/Rg inference | Guided variables; other families use exact selectors |
-| Figures | Shared catalog, exact IDs, descriptive/statistical prerequisites |
-| Artifact schemas | Registered columns, row grain and axes; unknown shapes remain unknown |
-| Statistics previews | Writer-verified base schemas for six families |
-| Option help | Backend semantics, references and units |
-| Post-run figure editor | Deferred |
-
-### Import and export
-
-- New projects start with inference and publication disabled.
-- Exact selections, disabled publication and null/subject defaults survive no-op export; editing composition choices creates an exact ID list.
-- Obsolete figure IDs and family/variant switches are rejected. Unrelated analysis and numerical settings retain their meaning.
-- YAML comments/formatting do not survive export. Review before replacing an existing configuration.
-- Wide previews show guaranteed columns only; topology-dependent dimensions/metrics and variable JSON keys are not invented.
-- Exact dynamic identities are checked against saved data during backend execution.
-
-### Inspect existing results
-
-- Inspection is explicit and read-only, using execution's persisted-input validator.
-- Statistics/Figures show replica coverage and validation reasons. Scheduled work is distinct from verified products; incomplete data, scientific-setting mismatches and unknown provenance cannot authorize reuse.
-- Draft/results-path changes invalidate inspection; refresh it. Saved-only inputs do not enable trajectory analyses in exported YAML.
-- Verified raw RMSF supports static figures. Temporal RMSF inference additionally needs matching feature-atom metadata and the complete aligned-coordinate cache; finalization rechecks it before replacing results.
-
-Settings and reuse rules: [Configuration](#existing-results-and-readiness).
-
+## Saved-data figures
 
 ### Saved scientific figure inputs
 
@@ -792,7 +735,7 @@ It subtracts the first system from the second and writes fixed-canvas PNG/SVG
 pages, CSV values, and source and presentation receipts.
 Add `--replicas` to include saved replica angle distributions, DSSP profile
 traces, and enrichment matrices. These use the corresponding replica tables.
-Use a dedicated output directory. The review script does not run finalization or invoke CLI, Studio, or
+Use a dedicated output directory. The review script does not run finalization or invoke CLI or
 production figure selection.
 
 ```bash

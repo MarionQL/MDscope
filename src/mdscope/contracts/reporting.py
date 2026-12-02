@@ -1,6 +1,6 @@
 """Canonical scientific composition identities and renderer bindings.
 
-This module stays independent of plotting imports so config and Studio can
+This module stays independent of plotting imports so config and YAML authoring can
 describe the accepted catalog without reading numerical or topology files.
 """
 

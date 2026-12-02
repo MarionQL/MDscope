@@ -471,7 +471,7 @@ def statistical_variable_owner(cfg, family, identity):
 
 
 def scalar_contrast_sources(cfg, analysis=None):
-    """Product prerequisites shared by planning, Studio, inventory and rendering."""
+    """Product prerequisites shared by planning, YAML authoring, inventory and rendering."""
     from .contracts.statistics import SCALAR_CONTRAST_PRODUCTS, CONTRAST_SOURCES
     from .config import DEFAULTS, merge
     cfg = merge(DEFAULTS, cfg)

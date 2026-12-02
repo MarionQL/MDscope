@@ -211,8 +211,8 @@ def test_overlapping_definitions_are_rejected(tmp_path):
 
 
 def _document(**hydration):
-    from mdscope.studio.model import new_document
-    doc = new_document()
+    from tests.config_support import disabled_document
+    doc = disabled_document()
     doc["selections"]["glycans"] = {"o_glycan": dict(O_GLYCAN)}
     doc["analyses"]["hydration"] = {"enabled": True, "water_oxygen_selection": "name OH2",
                                     **hydration}
@@ -221,11 +221,11 @@ def _document(**hydration):
 
 def test_glycan_yaml_roundtrip_plan_and_omitted_vs_empty(tmp_path):
     from mdscope.planning import build_plan
-    from mdscope.studio.model import import_document
+    from tests.config_support import load_document
     doc = _document(glycans=["o_glycan"])
     resolved = resolve_config(doc, check_paths=False)
     assert resolved["selections"]["glycans"] == {"o_glycan": O_GLYCAN}
-    assert import_document(yaml.safe_dump(doc))["selections"]["glycans"] == doc["selections"]["glycans"]
+    assert load_document(yaml.safe_dump(doc))["selections"]["glycans"] == doc["selections"]["glycans"]
     plan = build_plan(resolved, tmp_path / "analysis.yaml")
     hydration = next(item for item in plan["analyses"] if item["analysis"] == "hydration")
     # Effective settings show the generic defaults: no inherited chain count.

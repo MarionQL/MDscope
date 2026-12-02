@@ -44,7 +44,7 @@ jobs:
       - name: Install dependencies for synthetic tests
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[test,studio]" build twine
+          python -m pip install -e ".[test]" build twine
       - name: Validate current YAML, resolved hashes and CLI/API plan contracts
         if: matrix.python-version == '3.11'
         run: python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference
@@ -110,9 +110,9 @@ jobs:
           wheel = next(Path("dist").glob("*.whl"))
           sdist = next(Path("dist").glob("*.tar.gz"))
           with ZipFile(wheel) as archive:
-              assert any(n.endswith("mdscope/studio/assets/MM+Lab+Logo.png") for n in archive.namelist())
+              assert not any("mdscope/studio/" in n for n in archive.namelist())
           with tarfile.open(sdist) as archive:
-              assert any(n.endswith("mdscope/studio/assets/MM+Lab+Logo.png") for n in archive.getnames())
+              assert not any("mdscope/studio/" in n for n in archive.getnames())
           PY
           {
             echo "### Built distributions"
@@ -128,11 +128,12 @@ jobs:
         if: matrix.python-version == '3.11'
         run: |
           python -m venv /tmp/mdscope-wheel
-          /tmp/mdscope-wheel/bin/pip install "dist/$(basename "$(ls dist/*.whl)")"[studio]
+          /tmp/mdscope-wheel/bin/pip install "dist/$(basename "$(ls dist/*.whl)")"
           (cd /tmp && /tmp/mdscope-wheel/bin/python -c "import mdscope, mdscope.statistics, mdscope.interactions, mdscope.mechanisms, mdscope.pipeline; print(mdscope.__version__)")
           (cd /tmp && /tmp/mdscope-wheel/bin/mdscope --help)
-          (cd /tmp && /tmp/mdscope-wheel/bin/python -c "from importlib.resources import files; assert (files('mdscope.studio') / 'assets' / 'MM+Lab+Logo.png').is_file()")
-          (cd /tmp && /tmp/mdscope-wheel/bin/python -c "from streamlit.testing.v1 import AppTest; from importlib.resources import files; test = AppTest.from_file(str(files('mdscope.studio') / 'app.py')).run(timeout=30); assert not test.exception, test.exception")
+          (cd /tmp && /tmp/mdscope-wheel/bin/mdscope init --no-input --output wheel-authoring.yaml)
+          (cd /tmp && /tmp/mdscope-wheel/bin/mdscope schema --output wheel-schema.json)
+          (cd /tmp && /tmp/mdscope-wheel/bin/mdscope inspect wheel-authoring.yaml --format json > wheel-inspect.json)
           # Wheel metadata, package __version__, CLI and CITATION.cff must agree.
           expected=$(/tmp/mdscope-wheel/bin/python -c "import mdscope; print(mdscope.__version__)")
           test "$(cd /tmp && /tmp/mdscope-wheel/bin/mdscope --version)" = "mdscope ${expected}"
@@ -199,7 +200,7 @@ jobs:
           # lowest-direct pins MDscope's own requirements to their floors;
           # test tooling is installed afterwards at current versions.
           uv pip install --system --resolution lowest-direct -e .
-          uv pip install --system pytest "streamlit>=1.40,<2"
+          uv pip install --system pytest "jsonschema>=4.18"
           mkdir -p /tmp/mdscope-env
           python -m pip freeze --exclude-editable | tee /tmp/mdscope-env/pip-freeze-py3.11-minimum.txt
       - name: Publish tested minimum environment

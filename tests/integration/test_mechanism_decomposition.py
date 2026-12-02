@@ -315,7 +315,7 @@ def test_proline_geometry_requires_explicit_valid_motif_positions(positions):
     assert resolve_config(raw, check_paths=False)["selections"]["mechanisms"]["proline_positions"] == [0, 2]
 
 
-def test_corrected_owner_audit_remains_authoritative_for_studio_inventory(tmp_path):
+def test_corrected_owner_audit_remains_authoritative_for_saved_inventory(tmp_path):
     from validation_fixture import make_project
     from mdscope.pipeline.persisted_inputs import inspect_results_directory
     rep, cfg = make_project(tmp_path, 2)

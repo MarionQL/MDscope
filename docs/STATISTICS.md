@@ -42,7 +42,7 @@ Heatmaps are saved under `project_summary/figures/profiles/residue_response/` (f
 ## Deterministic saved-data evidence
 
 `statistics/evidence.py` owns normalization, evidence categories and ranking;
-`statistics/patterns.py` owns exploratory pattern detection. Reports and Studio
+`statistics/patterns.py` owns exploratory pattern detection. Reports and CLI inspection
 consume these saved products. Neither synthesis nor rendering performs inference,
 opens a trajectory, or uses a language model.
 
@@ -371,8 +371,8 @@ statistics:
   source table names/row counts and completion status. Running/stale/disabled
   response products are not advertised as current heatmaps. Legacy outputs
   without this new manifest remain explicitly unverified.
-- Planning exposes effective settings and prerequisites; Studio's Advanced
-  statistics YAML edits the same fields and preserves import/export semantics.
+- Planning and `mdscope inspect` expose effective settings and prerequisites;
+  edit the same statistics fields directly in YAML.
   Your configured SDC4 motifs and predefined regions remain independent.
 
 Regenerate from saved statistics using the saved manifest's settings, or an
@@ -542,10 +542,10 @@ Legacy overview scalar contrasts with independently saved time-series estimates 
 
 ## Replacement publication (#323; in progress)
 
-The saved-data catalog now produces fixed-canvas **PNG, SVG, and source-vector PDF** for each selected figure page. `reports/scientific.pdf` and `reports/quality_control.pdf` are constructed by concatenating the already completed vector pages, never by scraping image previews or recomputing measurements. `catalog.json` records ordered exact figure IDs, individual source PDF SHA-256 digests and merged report digests. Reports are staged inside the single catalog transaction so a failed PDF writer leaves the last published generation unchanged. Quality-control books include `quality_control.*`, `shared_states.sampling` and `bilayer_normal.diagnostics`; all other selected compositions belong to the scientific book. Report construction and source-PDF validation do not reread trajectories, infer statistics, or modify saved products. Consolidated analysis-family statistical tables are now supported by the staged catalog; selective publication reuse and remaining non-core family coverage require #323 acceptance. CLI/Studio/YAML exposure remains #324.
+The saved-data catalog now produces fixed-canvas **PNG, SVG, and source-vector PDF** for each selected figure page. `reports/scientific.pdf` and `reports/quality_control.pdf` are constructed by concatenating the already completed vector pages, never by scraping image previews or recomputing measurements. `catalog.json` records ordered exact figure IDs, individual source PDF SHA-256 digests and merged report digests. Reports are staged inside the single catalog transaction so a failed PDF writer leaves the last published generation unchanged. Quality-control books include `quality_control.*`, `shared_states.sampling` and `bilayer_normal.diagnostics`; all other selected compositions belong to the scientific book. Report construction and source-PDF validation do not reread trajectories, infer statistics, or modify saved products. Consolidated analysis-family statistical tables are now supported by the staged catalog; selective publication reuse and remaining non-core family coverage require #323 acceptance. CLI/YAML publication uses the same accepted contract (#324).
 
 
-The #323 staged publisher additionally accepts an explicit `table_analyses` selection independent of scientific figure IDs. It invokes the existing `statistical_tables.py` collector, exact-key condition joins, native lipid-tail/leaflet matrix and readable paginated PDF renderer rather than implementing another statistical table system. Full-precision Parquet-derived rows are retained in each selected `tables/<analysis>/statistics.csv`, a per-analysis vector `statistics.pdf` includes all available rows and column continuations, and `manifest.json` records source IDs, all input SHA-256 hashes, PDF/CSV SHA-256, units, status, and page/row counts. Empty selections produce no table folders; unsupported selected owners appear as explicit `unavailable_no_selected_saved_rows` in `catalog.json`. The outer catalog transaction validates all table sources with the same generation as selected figures and commits only complete outputs. Final CLI/Studio selection wiring remains #324.
+The #323 staged publisher additionally accepts an explicit `table_analyses` selection independent of scientific figure IDs. It invokes the existing `statistical_tables.py` collector, exact-key condition joins, native lipid-tail/leaflet matrix and readable paginated PDF renderer rather than implementing another statistical table system. Full-precision Parquet-derived rows are retained in each selected `tables/<analysis>/statistics.csv`, a per-analysis vector `statistics.pdf` includes all available rows and column continuations, and `manifest.json` records source IDs, all input SHA-256 hashes, PDF/CSV SHA-256, units, status, and page/row counts. Empty selections produce no table folders; unsupported selected owners appear as explicit `unavailable_no_selected_saved_rows` in `catalog.json`. The outer catalog transaction validates all table sources with the same generation as selected figures and commits only complete outputs. CLI/YAML publication uses the same accepted selection contract (#324).
 
 
 The final scientific PDF book concatenates not only selected vector figure pages but also the completed analysis-owned full-row table PDFs. Its receipt distinguishes each `figure_id` from each `table_analysis`, lists all legacy statistical source IDs, records each source PDF digest and physical page count, and checks that the assembled book has the summed page count. This composition never interprets table images or reformats rounded values.
