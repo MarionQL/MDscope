@@ -203,7 +203,7 @@ and provenance. See [Evidence synthesis](STATISTICS.md#deterministic-saved-data-
 
 ### Reporting and Studio
 
-The accepted composition identities and renderer bindings are owned by
+The accepted composition identities, renderer bindings, scientific kinds, views and collections are owned by
 `contracts.reporting.COMPOSITION_BINDINGS`. The contract is independent of
 plotting and topology imports. `reporting.catalog` derives its callable bindings
 from that contract.

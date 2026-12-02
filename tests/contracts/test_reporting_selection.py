@@ -35,7 +35,7 @@ def test_renderer_bindings_derive_from_one_contract():
 
     assert set(COMPOSITIONS) == set(COMPOSITION_BINDINGS)
     for identifier, callback in COMPOSITIONS.items():
-        module, function, arguments = COMPOSITION_BINDINGS[identifier]
+        module, function, arguments, *_metadata = COMPOSITION_BINDINGS[identifier]
         assert (callback.func.__module__, callback.func.__name__, callback.keywords) == (
             module, function, arguments)
 
@@ -54,3 +54,39 @@ def test_subject_selection_and_overview_default_preserve_empty():
                for identifier in resolve_reporting_selection({"enabled": True}))
     with pytest.raises(ValueError, match="subjects"):
         resolve_reporting_selection({"enabled": True, "subjects": ["time_series"]})
+
+
+def test_explicit_composition_metadata_describes_saved_views():
+    from mdscope.contracts.reporting import composition_descriptor
+
+    for identifier in COMPOSITION_BINDINGS:
+        descriptor = composition_descriptor(identifier)
+        assert descriptor["kind"] in {"temporal", "spatial", "matrix", "profile",
+                                      "distribution", "interval", "joint", "diagnostic"}
+        assert descriptor["views"]
+        assert descriptor["collection"] in {"overview", "details", "quality_control"}
+    assert composition_descriptor("protein_interface.contact_atlas")["kind"] == "profile"
+    assert composition_descriptor("residue_membrane_distance.temporal_matrix")["kind"] == "matrix"
+    assert composition_descriptor("potassium_bridge_audit.coordination_rdf")["kind"] == "profile"
+    assert composition_descriptor("quality_control.autocorrelation")["collection"] == "quality_control"
+    assert composition_descriptor("membrane.single_origin_diffusion")["views"] == ["replica"]
+    assert composition_descriptor("membrane.single_origin_diffusion")["collection"] == "details"
+
+
+def test_full_mechanisms_requests_all_applicable_saved_compositions():
+    from pathlib import Path
+
+    from mdscope.config import load_config
+    from mdscope.config.reporting import publication_plan
+
+    cfg = load_config(Path(__file__).resolve().parents[2] /
+                      "synd4_full_mechanisms.yaml", check_paths=False)
+    plan = publication_plan(cfg)
+    excluded = {"density_1d.snapshot", "ligand_contacts.residue_atlas",
+                "ligand_contacts.atom_atlas"}
+    assert set(plan["figure_ids"]) == set(COMPOSITION_BINDINGS) - excluded
+    assert len(plan["figure_ids"]) == 66
+    assert len(plan["table_analyses"]) == 27
+    assert "evidence" in plan["table_analyses"]
+    assert {"sasa", "rmsf", "membrane_order", "solvation"} <= set(plan["table_analyses"])
+    assert plan["reports"] == ["scientific", "quality_control"]

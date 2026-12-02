@@ -542,36 +542,102 @@ cache:
   keep: true
 plots:
   enabled: true
+  # Comprehensive saved-data collection. Snapshot extraction is a separate opt-in step.
   include:
-  - membrane.single_origin_diffusion
-  - hydrogen_bonds.lifetime_distribution
-  - hydrogen_bonds.occupancy_heatmap
-  - lipid_hydrogen_bonds.lifetime_distribution
-  - lipid_hydrogen_bonds.occupancy_heatmap
-  - salt_bridges.lifetime_distribution
-  - salt_bridges.occupancy_heatmap
-  - lipid_contacts.enrichment_atlas
-  - lipid_contacts.neighbor_count_atlas
-  - residue_membrane_distance.temporal_matrix
-  - molecular_distributions.spatial_atlas
-  - molecular_contacts.region_summary
-  - motif_environment.height_occlusion_joint
-  - motif_environment.ramachandran
-  - shared_states.populations
-  - shared_states.sampling
-  - solvation.residence_survival
-  - solvation.count_traces
   - quality_control.autocorrelation
+  - residue_membrane_distance.temporal_matrix
+  - motif_environment.ramachandran
+  - motif_environment.height_occlusion_joint
+  - salt_bridges.occupancy_heatmap
+  - salt_bridges.lifetime_distribution
+  - hydrogen_bonds.occupancy_heatmap
+  - hydrogen_bonds.lifetime_distribution
+  - lipid_hydrogen_bonds.occupancy_heatmap
+  - lipid_hydrogen_bonds.lifetime_distribution
+  - membrane.single_origin_diffusion
+  - rmsd.temporal
+  - radius_of_gyration.temporal
   - membrane.temporal
   - bilayer_normal.temporal
   - dssp.temporal
   - lipid_contacts.temporal
-  - radius_of_gyration.temporal
-  - rmsd.temporal
+  - molecular_distributions.temporal
+  - molecular_contacts.region_cohort_atlas
+  - molecular_contacts.region_summary
+  - potassium_bridge_audit.coordination_rdf
+  - integrative.residue_response
+  - quality_control.replica_sampling
+  - shared_states.populations
+  - shared_states.sampling
+  - molecular_distributions.spatial_atlas
+  - solvation.residence_survival
+  - solvation.count_traces
+  - hydrogen_bonds.connectivity
+  - hydrogen_bonds.participation
+  - solvation.rdf_profiles
+  - membrane.diffusion
+  - coupling_screen.associations
+  - bilayer_normal.angle_effects
+  - density_1d.profiles
+  - dssp.state_profiles
+  - dssp.diversity_regions
+  - dssp.replica_distributions
+  - lipid_contacts.enrichment_atlas
+  - lipid_contacts.neighbor_count_atlas
+  - lipid_contacts.scalar_effects
+  - molecular_distributions.scalar_effects
+  - rmsd.distribution_effects
+  - radius_of_gyration.distribution_effects
+  - membrane.geometry
+  - bilayer_normal.diagnostics
+  - helix_geometry.orientation
+  - protein_interface.geometry_effects
+  - glycan_conformation.shape_association
+  - motif_environment.fingerprint
+  - local_membrane.local_bulk
+  - local_environment.composition_fingerprint
+  - lipid_enrichment.shell_atlas
+  - solvation.coordination
+  - solvation.bridges
+  - hydration.compartment_site_profiles
+  - rmsf.residue_profile
+  - sasa.residue_accessibility
+  - sasa.burial
+  - membrane_order.tail_profiles
+  - residue_membrane_distance.sequence_profile
+  - residue_environment.occlusion_hydration
+  - protein_interface.contact_atlas
+  - salt_bridges.interaction_atlas
+  - lipid_hydrogen_bonds.interaction_atlas
+  - hydrogen_bonds.atomic_effects
   tables:
-  - membrane
   - bilayer_normal
+  - coupling_screen
+  - density_1d
   - dssp
+  - glycan_conformation
+  - helix_geometry
+  - hydration
+  - hydrogen_bonds
   - lipid_contacts
+  - lipid_enrichment
+  - lipid_hydrogen_bonds
+  - local_environment
+  - local_membrane
+  - membrane
+  - membrane_order
+  - molecular_distributions
+  - motif_environment
+  - protein_interface
   - radius_of_gyration
+  - residue_environment
+  - residue_membrane_distance
   - rmsd
+  - rmsf
+  - salt_bridges
+  - sasa
+  - solvation
+  - evidence
+  reports:
+  - scientific
+  - quality_control
