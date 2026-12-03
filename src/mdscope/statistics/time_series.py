@@ -7,13 +7,14 @@ from __future__ import annotations
 
 from itertools import combinations
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
 
 from ..config import statistics_family_config
 from ..contracts.outputs import SAVED_SCALAR_SOURCE_FILES
-from ..core.persistence import atomic_parquet, ensure_dir
+from ..core.persistence import atomic_parquet, atomic_parquet_parts, ensure_dir
 from ..interactions.interaction_tables import event_lifetimes
 from .common import (
     _adaptive_intervals,
@@ -234,6 +235,20 @@ def collect_time_series(repout: Path, *, sources: set[str] | None = None,
     return out
 
 
+# Bound Python/Arrow staging independently of the number of replicas/metrics.
+_ACF_BATCH_ROWS = 65536
+
+
+def _flush_acf(frames, parts, directory):
+    """Spool columnar ACF rows in order; publication reuses atomic batch joining."""
+    if not frames:
+        return
+    path = Path(directory) / f"part-{len(parts):06d}.parquet"
+    atomic_parquet(path, pd.concat(frames, ignore_index=True))
+    parts.append(path)
+    frames.clear()
+
+
 def analyze_time_series(
     cfg: dict, root: Path, system_repouts: dict[str, list[Path]], *, output_name="time_series"
 ) -> None:
@@ -276,131 +291,143 @@ def analyze_time_series(
         "bootstrap_mc_first_stage_draws": draws,
     } if adaptive else {})
     outdir = ensure_dir(root / "project_summary" / "statistics" / output_name)
-    rep_rows, acf_rows, cache, hs_episodes = [], [], {}, []
+    rep_rows, cache, hs_episodes = [], {}, []
+    acf_parts = []
     verbose = cfg.get("progress", {}).get("enabled", True)
-    for system, reps in system_repouts.items():
-        for repout in reps:
-            local_rows, local_acf = [], []
-            if verbose:
-                print(f"Statistics {output_name}: loading {system}/{repout.name}", flush=True)
-            series = (selected_series[(system, repout)] if selected_series is not None
-                      else collect_time_series(repout, sources=sources))
-            if verbose:
-                print(f"Statistics {output_name}: processing {len(series)} observables "
-                      f"for {system}/{repout.name}", flush=True)
-            for (group, metric), table in series.items():
-                infer = metric_estimator_enabled(cfg, "time_series", (group, metric), "ci")
-                local_draws = draws if infer else 0
-                metric_rng = (rng if selected is None else
-                              selected_rng(seed, "time_series", "replicate", system,
-                                           repout.name, group, metric))
-                window_covered = True
-                if scalar_window is not None:
-                    lower, upper = scalar_window
-                    window_covered = table.time_ps.min() <= lower and table.time_ps.max() >= upper
-                    table = table.loc[table.time_ps.between(lower, upper)]
-                values = pd.to_numeric(table["value"], errors="coerce").to_numpy(float)
-                times = pd.to_numeric(table["time_ps"], errors="coerce").to_numpy(float)
-                valid = np.isfinite(values) & np.isfinite(times)
-                if (group is None and metric.startswith("sdc4_motif_") and "_hs_" in metric
-                        and metric.endswith("_contact_state") and window_covered
-                        and valid.all() and _regular_times(times) and np.isin(values, [0, 1]).all()):
-                    occupied = pd.DataFrame({"time_ps": times[values == 1], "observable": metric})
-                    gap_factor = cfg.get("analyses", {}).get("lifetimes", {}).get("gap_factor", 1.5)
-                    episodes = event_lifetimes(occupied, ["observable"], times, gap_factor)
-                    if not episodes.empty:
-                        hs_episodes.append(episodes.assign(system=system, replicate=repout.name))
-                temporal_valid = bool(window_covered and valid.all() and _regular_times(times))
-                conditional = window_covered and group is None and _has_conditional_support(metric) and not temporal_valid
-                if conditional:
-                    conditional_boot = _conditional_geometry_bootstrap(
-                        np.where(np.isfinite(values), values, np.nan), times, cfg, local_draws, metric_rng
-                    )
-                values = values[valid]
-                times = times[valid]
-                if not len(values):
-                    continue
-                meta = _temporal(values, times, cfg)
-                mean_boot = _block_bootstrap(
-                    values,
-                    meta["block_length_frames"],
-                    local_draws,
-                    metric_rng,
-                    "mean"
-                ) if temporal_valid and local_draws else np.full(local_draws, np.nan)
-                med_boot = _block_bootstrap(
-                    values,
-                    meta["block_length_frames"],
-                    local_draws,
-                    metric_rng,
-                    "median"
-                ) if temporal_valid and local_draws else np.full(local_draws, np.nan)
-                sampling_status = "regular_complete" if temporal_valid else "unavailable_gapped_or_irregular"
-                if not window_covered:
-                    sampling_status = "unavailable_window_coverage"
-                if not temporal_valid:
-                    meta.update(acf=np.array([]), tau_int_frames=np.nan,
-                                tau_int_ps=np.nan, effective_n=np.nan)
-                if conditional:
-                    mean_boot, med_boot, block, temporal_valid = conditional_boot
-                    if block is not None:
-                        meta.update(block_length_frames=block,
-                                    blocks_per_pseudostudy=int(np.ceil(len(valid) / block)))
-                    sampling_status = (
-                        "regular_conditional_on_availability" if temporal_valid
-                        else "unavailable_conditional_block_support"
-                    )
-                mlo, mhi = _ci(mean_boot, level)
-                dlo, dhi = _ci(med_boot, level)
-                row = {
-                    "system": system,
-                    "replicate": repout.name,
-                    "temporal_sampling_status": sampling_status,
-                    "group": group,
-                    "metric": metric,
-                    **_describe(values),
-                       **{
-                           k: v for k,
-                           v in meta.items() if k != "acf"
-                       }, "bootstrap_draws": local_draws, "ci_level": level,
-                    "mean_ci_low": mlo,
-                    "mean_ci_high": mhi,
-                    "median_ci_low": dlo,
-                    "median_ci_high": dhi,
-                }
-                rep_rows.append(row)
-                local_rows.append(row)
-                cache[(system, repout.name, group, metric)] = {
-                    "mean": mean_boot,
-                    "median": med_boot,
-                    "temporal_valid": temporal_valid
-                }
-                for lag, value in enumerate(meta["acf"]):
-                    a = {
+    # All temporary chunks belong to this call; a failed join preserves the
+    # previously published file and removes staging. The project transaction
+    # remains owned by pipeline.runner / statistics.dispatch.
+    with TemporaryDirectory(prefix=".acf-", dir=outdir) as directory:
+        for system, reps in system_repouts.items():
+            for repout in reps:
+                local_rows, local_acf, local_parts = [], [], []
+                acf_count = 0
+                acf_directory = Path(directory) / str(len(acf_parts))
+                if verbose:
+                    print(f"Statistics {output_name}: loading {system}/{repout.name}", flush=True)
+                series = (selected_series[(system, repout)] if selected_series is not None
+                          else collect_time_series(repout, sources=sources))
+                if verbose:
+                    print(f"Statistics {output_name}: processing {len(series)} observables "
+                          f"for {system}/{repout.name}", flush=True)
+                for (group, metric), table in series.items():
+                    infer = metric_estimator_enabled(cfg, "time_series", (group, metric), "ci")
+                    local_draws = draws if infer else 0
+                    metric_rng = (rng if selected is None else
+                                  selected_rng(seed, "time_series", "replicate", system,
+                                               repout.name, group, metric))
+                    window_covered = True
+                    if scalar_window is not None:
+                        lower, upper = scalar_window
+                        window_covered = table.time_ps.min() <= lower and table.time_ps.max() >= upper
+                        table = table.loc[table.time_ps.between(lower, upper)]
+                    values = pd.to_numeric(table["value"], errors="coerce").to_numpy(float)
+                    times = pd.to_numeric(table["time_ps"], errors="coerce").to_numpy(float)
+                    valid = np.isfinite(values) & np.isfinite(times)
+                    if (group is None and metric.startswith("sdc4_motif_") and "_hs_" in metric
+                            and metric.endswith("_contact_state") and window_covered
+                            and valid.all() and _regular_times(times) and np.isin(values, [0, 1]).all()):
+                        occupied = pd.DataFrame({"time_ps": times[values == 1], "observable": metric})
+                        gap_factor = cfg.get("analyses", {}).get("lifetimes", {}).get("gap_factor", 1.5)
+                        episodes = event_lifetimes(occupied, ["observable"], times, gap_factor)
+                        if not episodes.empty:
+                            hs_episodes.append(episodes.assign(system=system, replicate=repout.name))
+                    temporal_valid = bool(window_covered and valid.all() and _regular_times(times))
+                    conditional = window_covered and group is None and _has_conditional_support(metric) and not temporal_valid
+                    if conditional:
+                        conditional_boot = _conditional_geometry_bootstrap(
+                            np.where(np.isfinite(values), values, np.nan), times, cfg, local_draws, metric_rng
+                        )
+                    values = values[valid]
+                    times = times[valid]
+                    if not len(values):
+                        continue
+                    meta = _temporal(values, times, cfg)
+                    mean_boot = _block_bootstrap(
+                        values,
+                        meta["block_length_frames"],
+                        local_draws,
+                        metric_rng,
+                        "mean"
+                    ) if temporal_valid and local_draws else np.full(local_draws, np.nan)
+                    med_boot = _block_bootstrap(
+                        values,
+                        meta["block_length_frames"],
+                        local_draws,
+                        metric_rng,
+                        "median"
+                    ) if temporal_valid and local_draws else np.full(local_draws, np.nan)
+                    sampling_status = "regular_complete" if temporal_valid else "unavailable_gapped_or_irregular"
+                    if not window_covered:
+                        sampling_status = "unavailable_window_coverage"
+                    if not temporal_valid:
+                        meta.update(acf=np.array([]), tau_int_frames=np.nan,
+                                    tau_int_ps=np.nan, effective_n=np.nan)
+                    if conditional:
+                        mean_boot, med_boot, block, temporal_valid = conditional_boot
+                        if block is not None:
+                            meta.update(block_length_frames=block,
+                                        blocks_per_pseudostudy=int(np.ceil(len(valid) / block)))
+                        sampling_status = (
+                            "regular_conditional_on_availability" if temporal_valid
+                            else "unavailable_conditional_block_support"
+                        )
+                    mlo, mhi = _ci(mean_boot, level)
+                    dlo, dhi = _ci(med_boot, level)
+                    row = {
                         "system": system,
                         "replicate": repout.name,
+                        "temporal_sampling_status": sampling_status,
                         "group": group,
                         "metric": metric,
-                        "lag_frames": lag,
-                         "lag_ps": lag * meta["sample_dt_ps"], "autocorrelation": float(value)}
-                    acf_rows.append(a)
-                    local_acf.append(a)
-            if local_rows and output_name == "time_series":
-                atomic_parquet(
-                    repout / "summary" / "time_series_statistics.parquet",
-                    pd.DataFrame(local_rows)
-                )
-                atomic_parquet(
-                    repout / "summary" / "autocorrelation.parquet",
-                    pd.DataFrame(local_acf)
-                )
-    rep = pd.DataFrame(rep_rows)
-    if rep.empty:
-        return
-    if hs_episodes:
-        atomic_parquet(outdir / "hs_contact_episodes.parquet", pd.concat(hs_episodes, ignore_index=True))
-    atomic_parquet(outdir / "replicate_statistics.parquet", rep)
-    atomic_parquet(outdir / "autocorrelation.parquet", pd.DataFrame(acf_rows))
+                        **_describe(values),
+                           **{
+                               k: v for k,
+                               v in meta.items() if k != "acf"
+                           }, "bootstrap_draws": local_draws, "ci_level": level,
+                        "mean_ci_low": mlo,
+                        "mean_ci_high": mhi,
+                        "median_ci_low": dlo,
+                        "median_ci_high": dhi,
+                    }
+                    rep_rows.append(row)
+                    local_rows.append(row)
+                    cache[(system, repout.name, group, metric)] = {
+                        "mean": mean_boot,
+                        "median": med_boot,
+                        "temporal_valid": temporal_valid
+                    }
+                    for start in range(0, len(meta["acf"]), _ACF_BATCH_ROWS):
+                        stop = min(start + _ACF_BATCH_ROWS, len(meta["acf"]))
+                        lags = np.arange(start, stop)
+                        local_acf.append(pd.DataFrame({
+                            "system": system, "replicate": repout.name, "group": group,
+                            "metric": metric, "lag_frames": lags,
+                            "lag_ps": lags * meta["sample_dt_ps"],
+                            "autocorrelation": meta["acf"][start:stop],
+                        }))
+                        acf_count += stop - start
+                        if acf_count >= _ACF_BATCH_ROWS:
+                            _flush_acf(local_acf, local_parts, acf_directory)
+                            acf_count = 0
+                _flush_acf(local_acf, local_parts, acf_directory)
+                acf_parts.extend(local_parts)
+                if local_rows and output_name == "time_series":
+                    atomic_parquet(
+                        repout / "summary" / "time_series_statistics.parquet",
+                        pd.DataFrame(local_rows)
+                    )
+                    atomic_parquet_parts(
+                        repout / "summary" / "autocorrelation.parquet", local_parts
+                    )
+                del series
+        rep = pd.DataFrame(rep_rows)
+        if rep.empty:
+            return
+        if hs_episodes:
+            atomic_parquet(outdir / "hs_contact_episodes.parquet", pd.concat(hs_episodes, ignore_index=True))
+        atomic_parquet(outdir / "replicate_statistics.parquet", rep)
+        atomic_parquet_parts(outdir / "autocorrelation.parquet", acf_parts)
     if verbose:
         print(f"Statistics {output_name}: aggregating systems and contrasts", flush=True)
     sys_rows, sys_boot = [], {}
