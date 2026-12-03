@@ -52,59 +52,76 @@ exception and insufficient-support cases do not acquire fabricated intervals.
 
 ### Candidate measurement classification
 
-The following is a proposed classification for review, not an approved catalog
-or a second registry of implemented products. Existing detailed measurement
-definitions and ownership below remain the source for implemented estimators.
+One row per distinct scientific measurement or explicitly identified derived
+product. All axes and uncertainty entries are **per configured compatible
+selection or selection combination**, per system; additional grouping axes
+multiply the results. CI means a pointwise bootstrapped 95% confidence interval
+where supported. Approved denotes the agreed reporting-level estimator only;
+proposed and pending rows are not implementation authority. Supplementary is
+a reporting tier, not an output shape. This is a design inventory, not a second
+registry of implemented products.
 
-| Measurement family / product | Shape | Primary axes or grouping | Open decision |
-|---|---|---|---|
-| Bilayer normal / domain tilt / crossing angle | Scalar | selection or helix pair | angle convention and reference |
-| Thickness / local thickness / surface height / curvature | Scalar | region, leaflet where meaningful | anchor population and locality |
-| Area per lipid | Scalar | leaflet | cohort and area estimator |
-| Lipid order | Categorical | lipid type, leaflet | site and molecule weights, sign |
-| Diffusion coefficient | Scalar or categorical | selection or species, leaflet | fit interval, aggregation |
-| Single-/multi-origin MSD | Spatial or sequential | lag, selection, leaflet | origin and block-aware uncertainty |
-| Density 1D/2D | Spatial or sequential | position or XY, species, leaflet | density normalization and reference |
-| RDF | Spatial or sequential | radial bin, selection, species | reference density |
-| Lipid proximity | Categorical | lipid type, reference selection | nearest versus molecule-average distance |
-| Residue membrane distance | Spatial or sequential | chain, residue | reference plane |
-| Lipid enrichment | Categorical | lipid type, region, leaflet | retention and reference population |
-| Lipid–lipid contacts (existing lipid_contacts) | Pairwise | lipid type × lipid type, leaflet | count, neighbors or enrichment baseline |
-| Protein–lipid contacts (existing molecular_contacts and related owners) | Pairwise | protein residue × lipid type | occupancy and abundance normalization |
-| Protein–protein / ligand / glycan contacts | Pairwise | residue × residue or molecular type, as appropriate | eligible partners and event definition |
-| Hydrogen bonds / salt bridges | Pairwise | residue × residue or molecular type | collapse simultaneous atom events |
-| Lipid–lipid hydrogen bonds | Pairwise | lipid type × lipid type | count versus occupancy normalization |
-| Residue occlusion | Pairwise or sequential | residue × partner category or residue | exclusion and union policy |
-| Hydration / ion coordination | Scalar, categorical or sequential | target group, species/type or residue/sugar position | sites, unique unions, normalization |
-| Radius of gyration / RMSD | Scalar | selection | weighting and alignment |
-| RMSF | Spatial or sequential | chain, residue | residue estimator and alignment |
-| DSSP | Spatial or sequential | chain, residue, state | state grouping |
-| SASA / burial | Scalar or sequential | selection or residue | reference and normalization |
-| End-to-end distance / projected extension / orientation / spatial span / relative position / shape anisotropy | Scalar | arbitrary compatible selection or selection pair, component | coordinate reference, endpoint definition, weighting |
-| Dihedrals / conformational categories | Scalar or categorical | residue, state | circular statistics and state bins |
-| Molecular cohorts | Inherits underlying shape | configured species groups | pooling before ratios |
-| Residence / lifetime | Supplementary | inherits underlying interaction axes | censoring and gap convention |
-| State-conditioned outcomes / correlations | Pending | state × observable | baseline status and inference |
+| Measurement | Shape | Primary axes/grouping | Baseline estimator | Units | Uncertainty | Status | Open decision |
+|---|---|---|---|---|---|---|---|
+| Bilayer normal | Scalar | Region | Mean local angular deviation from global normal | ° | Per region | Approved | Anchor population and reference |
+| Domain tilt | Scalar | Domain | Mean angle of domain axis to reference normal | ° | Per domain | Proposed | Axis and angle convention |
+| Helix crossing angle | Scalar | Helix pair | Mean signed crossing angle | ° | Per pair | Proposed | Handedness and circular statistics |
+| Thickness | Scalar | Bilayer selection | Mean upper–lower leaflet separation | Å | Per selection | Approved | Anchor population |
+| Local thickness | Scalar | Region | Mean local upper–lower leaflet separation | Å | Per region | Proposed | Locality and coverage |
+| Surface height | Scalar | Region, leaflet | Mean height relative to reference plane | Å | Per region × leaflet | Proposed | Reference plane |
+| Curvature | Scalar | Region, leaflet | Mean local fitted curvature | Å⁻¹ | Per region × leaflet | Proposed | Curvature convention and fit |
+| Area per lipid | Scalar | Leaflet | Mean projected area per lipid | Å² | Per leaflet | Approved | Cohort and local area |
+| Lipid order | Categorical | Lipid type, leaflet | Mean signed −S_CH | Dimensionless | Per type × leaflet | Approved | Site and molecule weighting |
+| Diffusion coefficient | Scalar or categorical | Leaflet, optional species | Slope-derived lateral diffusion coefficient | nm²/ns | None (descriptive) | Approved | Fit interval and aggregation |
+| Single-origin MSD | Sequential | Lag, leaflet | Mean squared lateral displacement from initial origin | Å² | Per lag × leaflet (pending method) | Proposed | Origin and uncertainty |
+| Multi-origin MSD | Sequential | Lag, leaflet | Mean squared lateral displacement across origins | Å² | Per lag × leaflet | Approved | Correlated-origin uncertainty and species grouping |
+| 1D density | Spatial | Position, species, optional leaflet | Mean number density per spatial bin | nm⁻³ | Per bin × category | Proposed | Number vs mass density and reference |
+| 2D density | Spatial | XY bin, species, leaflet | Mean projected number density | nm⁻² | Per XY bin × category × leaflet | Proposed | Reference frame and area normalization |
+| RDF | Spatial | Radial bin, partner species | Normalized radial pair density | Dimensionless | Per bin × species | Proposed | Reference density |
+| Lipid proximity | Categorical | Lipid type | Mean minimum distance to reference selection | Å | Per type | Proposed | Nearest molecule vs molecule-average |
+| Residue membrane distance | Sequential | Chain, residue | Mean signed distance to membrane reference surface | Å | Per residue | Proposed | Reference plane |
+| Lipid enrichment | Categorical | Lipid type, region, leaflet | Local mole fraction / reference mole fraction | Fold | Per type × region × leaflet | Proposed | Retention and reference population |
+| Lipid–lipid contacts | Pairwise | Lipid type × lipid type, leaflet | Pending choice of pair count, neighbors or enrichment | Pending | Per pair × leaflet | Pending | Primary normalization |
+| Protein–lipid contacts | Pairwise | Residue × lipid type | Fraction of frames with any qualifying contact | Fraction | Per pair | Proposed | Abundance normalization and cutoff |
+| Protein–protein contacts | Pairwise | Residue × residue | Fraction of frames with any qualifying contact | Fraction | Per pair | Proposed | Exclusions and cutoff |
+| Protein–ligand contacts | Pairwise | Residue × ligand residue/type | Fraction of frames with any qualifying contact | Fraction | Per pair | Proposed | Ligand identity and cutoff |
+| Protein–glycan contacts | Pairwise | Residue × sugar residue | Fraction of frames with any qualifying contact | Fraction | Per pair | Proposed | Glycan identity and cutoff |
+| Hydrogen bonds | Pairwise | Residue × residue or molecular type | Fraction of frames with any qualifying H-bond | Fraction | Per pair | Proposed | Collapse simultaneous bonds and direction |
+| Salt bridges | Pairwise | Residue × residue | Fraction of frames with any qualifying salt bridge | Fraction | Per pair | Proposed | Charged groups and cutoff |
+| Lipid–lipid hydrogen bonds | Pairwise | Lipid type × lipid type | Pending count or occupancy estimator | Pending | Per pair | Pending | Population normalization |
+| Residue occlusion | Pairwise or sequential | Residue × partner category or residue | Mean fraction of selected residue atoms contacting partners | Fraction | Per residue × partner or residue | Proposed | Exclusions and union |
+| Hydration | Scalar, categorical or sequential | Group, lipid/sugar type or residue/sugar position | Mean unique water coordination | Waters | Per reported target | Proposed | Site chemistry, unions and normalization |
+| Ion coordination | Scalar, categorical or sequential | Group, ion species or residue/sugar position | Mean unique ion coordination | Ions | Per target × ion species | Proposed | Site chemistry, unions and normalization |
+| Radius of gyration | Scalar | Selection | Mean radius of gyration | Å | Per selection | Proposed | Mass vs equal-site weighting |
+| RMSD | Scalar | Selection | Mean RMSD to reference | Å | Per selection | Proposed | Fit and measurement selections |
+| RMSF | Sequential | Chain, residue | Residue-level RMS fluctuation | Å | Per residue | Proposed | Alignment and residue estimator |
+| DSSP | Sequential | Chain, residue, state | Fraction of frames in each secondary structure state | Fraction | Per residue × state | Proposed | State grouping |
+| SASA | Scalar or sequential | Group or residue | Mean solvent-accessible surface area | nm² | Per group or residue | Proposed | Probe and reference |
+| SASA burial | Scalar or sequential | Group or residue | Mean isolated minus environment SASA | nm² | Per group or residue | Proposed | Matched targets and normalization |
+| End-to-end distance | Scalar | Endpoint pair | Mean endpoint distance | Å | Per pair | Proposed | Endpoint and periodic image |
+| Vertical extension | Scalar | Endpoint pair | Mean normal projection of endpoint displacement | Å | Per pair | Proposed | Signed vs absolute projection |
+| Lateral extension | Scalar | Endpoint pair | Mean in-plane magnitude of endpoint displacement | Å | Per pair | Proposed | Reference plane |
+| Orientation | Scalar | Vector and reference | Mean orientation cosine or angle (choice pending) | Dimensionless or ° | Per selection | Proposed | Angle convention |
+| Spatial span | Scalar | Selection, axis | Mean coordinate range along selected axis | Å | Per selection × axis | Proposed | Periodic image |
+| Relative position | Scalar | Selection pair, component | Mean relative displacement component | Å | Per pair × component | Proposed | Reference frame |
+| Shape anisotropy | Scalar | Selection | Mean relative shape anisotropy | Dimensionless | Per selection | Proposed | Gyration tensor weighting |
+| Dihedral angle | Scalar | Defined torsion | Circular mean angle (when defined) | ° | Per torsion | Proposed | Circular uncertainty and multimodality |
+| Conformational categories | Categorical | Residue or selection, state | Fraction of frames in each defined state | Fraction | Per target × state | Proposed | State bins |
+| Molecular cohorts | Inherits | Configured species groups | Pool eligible numerators and denominators before ratios | Underlying units | Underlying resolution | Proposed | Chemical comparability; aggregation operation, not independent estimator |
+| Residence time | Scalar or categorical | Target, partner type | No baseline; supplementary episode duration | ps | Supplementary; method pending | Supplementary | Censoring and intermittent gaps |
+| Interaction lifetime | Pairwise | Interaction pair | No baseline; supplementary episode duration | ps | Supplementary; method pending | Supplementary | Censoring and gaps |
+| State-conditioned outcomes | Inherits | State × observable | Pending; conditional mean candidate | Underlying units | Pending | Pending | Baseline status and support |
+| Correlations | Pairwise | Observable × observable | Pending; correlation coefficient candidate | Dimensionless | Pending | Pending | Method, temporal dependence and baseline status |
 
 Shared execution, measurement context, geometry utilities, interaction-table
 reducers, solvation postprocessing and multi-origin orchestration are not
-independent scientific measurements.
+independent scientific measurements. Molecular cohorts are aggregation
+operations, not independent trajectory estimators.
 
-### Approved membrane baseline estimands
-
-| Measurement | Baseline estimator | Units | Uncertainty |
-|---|---|---|---|
-| Bilayer normal | Mean local angular deviation from global normal | degrees | Per selection |
-| Thickness | Mean upper–lower leaflet separation | Å | Per selection |
-| Area per lipid | Mean projected area per lipid | Å² | Per selection and leaflet |
-| Membrane order | Mean signed −S_CH grouped by lipid type and leaflet | dimensionless | Per selection, lipid type and leaflet |
-| Diffusion coefficient | Slope-derived lateral diffusion coefficient | nm²/ns | Descriptive; no baseline CI |
-| Multi-origin MSD | Mean squared lateral displacement at each lag | Å² | Per selection, lag and leaflet |
-
-These estimands are approved at the reporting level. Exact local-area
-definitions, anchor populations, lipid-order weights, diffusion fit intervals,
-and default species groupings remain to be specified. A subset of lipid
-molecules cannot automatically inherit the full projected box area as its
+Approved membrane estimands are included above rather than duplicated.
+Exact local-area definitions, anchor populations, lipid-order weights,
+diffusion fit intervals and default species groupings remain to be specified.
+A lipid subset cannot automatically inherit full projected box area as its
 local area. Reject unsupported selection/estimator combinations with a reason.
 
 ### General geometry rather than glycan-specific categories
