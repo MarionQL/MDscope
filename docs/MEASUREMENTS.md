@@ -11,7 +11,11 @@ saved-data identities or defaults until their scientific contracts are approved.
 
 - Measurements are defined by scientific estimands, not by biological systems.
   Domains, motifs, glycans, protomers, ligands and lipid species are configurable
-  selections. Generalize shared kernels only when their estimands agree.
+  selections. Every analysis accepts user-defined selections wherever its
+  mathematical and chemical prerequisites are satisfied; validate incompatible
+  selections explicitly rather than restricting analyses to preset biological
+  targets or silently changing selections. Generalize shared kernels only when
+  their estimands agree.
 - Baseline figures report aggregated system estimates and applicable pointwise
   bootstrapped 95% confidence intervals and between-system contrasts. Independent
   simulation replicas are the replication units; retain replica numerical data.
@@ -34,14 +38,17 @@ saved-data identities or defaults until their scientific contracts are approved.
 
 | Shape | Scientific axes | Uncertainty |
 |---|---|---|
-| Scalar | Single value per selected target | One interval |
-| Categorical profile | One unordered category axis | One interval per category |
-| Spatial or sequential profile | Ordered position, residue, sugar, radial or lag coordinate (including multidimensional spatial grids) | Pointwise interval |
-| Pairwise matrix | Two interacting identity axes | One interval per eligible pair |
+| Scalar | Single value per selected target | One interval per selection and measurement component |
+| Categorical profile | One unordered category axis | One interval per category per selection |
+| Spatial or sequential profile | Ordered position, residue, sugar, radial or lag coordinate (including multidimensional spatial grids) | Pointwise interval per selection |
+| Pairwise matrix | Two interacting identity axes | One interval per eligible pair per selection combination |
 
 System, replica, chain, leaflet and named selection can be grouping dimensions
 rather than additional output shapes. DSSP state is a category attached to
 a residue profile. Plot geometry does not determine output shape.
+No analysis has a fixed number of intervals: selection and grouping axes
+multiply the output shape. The agreed descriptive diffusion-coefficient
+exception and insufficient-support cases do not acquire fabricated intervals.
 
 ### Candidate measurement classification
 
@@ -73,7 +80,7 @@ definitions and ownership below remain the source for implemented estimators.
 | RMSF | Spatial or sequential | chain, residue | residue estimator and alignment |
 | DSSP | Spatial or sequential | chain, residue, state | state grouping |
 | SASA / burial | Scalar or sequential | selection or residue | reference and normalization |
-| Glycan geometry / motif orientation / domain distances | Scalar | selection or selection pair | geometric definitions |
+| End-to-end distance / projected extension / orientation / spatial span / relative position / shape anisotropy | Scalar | arbitrary compatible selection or selection pair, component | coordinate reference, endpoint definition, weighting |
 | Dihedrals / conformational categories | Scalar or categorical | residue, state | circular statistics and state bins |
 | Molecular cohorts | Inherits underlying shape | configured species groups | pooling before ratios |
 | Residence / lifetime | Supplementary | inherits underlying interaction axes | censoring and gap convention |
@@ -83,11 +90,42 @@ Shared execution, measurement context, geometry utilities, interaction-table
 reducers, solvation postprocessing and multi-origin orchestration are not
 independent scientific measurements.
 
+### Approved membrane baseline estimands
+
+| Measurement | Baseline estimator | Units | Uncertainty |
+|---|---|---|---|
+| Bilayer normal | Mean local angular deviation from global normal | degrees | Per selection |
+| Thickness | Mean upper–lower leaflet separation | Å | Per selection |
+| Area per lipid | Mean projected area per lipid | Å² | Per selection and leaflet |
+| Membrane order | Mean signed −S_CH grouped by lipid type and leaflet | dimensionless | Per selection, lipid type and leaflet |
+| Diffusion coefficient | Slope-derived lateral diffusion coefficient | nm²/ns | Descriptive; no baseline CI |
+| Multi-origin MSD | Mean squared lateral displacement at each lag | Å² | Per selection, lag and leaflet |
+
+These estimands are approved at the reporting level. Exact local-area
+definitions, anchor populations, lipid-order weights, diffusion fit intervals,
+and default species groupings remain to be specified. A subset of lipid
+molecules cannot automatically inherit the full projected box area as its
+local area. Reject unsupported selection/estimator combinations with a reason.
+
+### General geometry rather than glycan-specific categories
+
+The current glycan conformation owner measures attachment-to-distal-terminus
+distance, normal/lateral extension, orientation cosine, equal-heavy-atom
+radius of gyration, shape anisotropy, vertical span and attachment-relative
+XYZ position. These are candidates for generic geometry measurements on
+compatible selections; hydration, ion coordination and contacts belong to
+their respective families. Preserve endpoint, periodic-image, reference-frame
+and weighting definitions. Mass-weighted radius of gyration is distinct from
+equal-heavy-atom gyration. Exact decomposition remains pending review.
+
 ### Decision tracker
 
 - [x] Four output shapes and configurable biological selections.
 - [x] Baseline resolution and supplementary atom, replica and lifetime figures.
-- [ ] Review measurement classification against all registered analyses.
+- [x] Approve proposed measurement shapes (generic geometry decomposition pending).
+- [x] Selection-dependent CI cardinality and compatible arbitrary selections.
+- [x] Approve membrane baseline estimands.
+- [ ] Verify measurement classification against all registered analyses.
 - [ ] Approve estimators, units, normalization and supported selection combinations.
 - [ ] Specify aggregation, uncertainty, missingness and contrasts.
 - [ ] Approve figure grammar, consolidation and saved-data requirements.
