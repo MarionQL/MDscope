@@ -260,10 +260,14 @@ statistics:
 | `bootstrap: false` | Keep point estimates; intervals and uncomputed directional probabilities become NaN, draws = 0 |
 | `hierarchy.enabled: false` | Retain replica intervals/description; omit system and contrast bootstrap intervals |
 | `block_within_replicate: false` | Block length 1: **assumes** independent frames within each replica |
-| `interaction_min_occupancy: 0.20` | Retain an interaction if occupancy ≥20% in **any** replica; keep zeros from other replicas |
+| `interaction_min_occupancy: 0.20` | Retain an interaction if occupancy ≥20% in **any** replica; keep zeros from other replicas. Raw occupancy/lifetime plots apply the same threshold across the selected replicas |
 | `interaction_include_kinds` / `exclude_kinds` | Filter before Parquet loading; exclusions win |
 | `hypothesis_families` | Predefine BH correction families; unlisted metrics are exploratory |
 | `matched_window_ps` | `auto` or `[start, stop]`; preserve a separate full-window series |
+
+The `salt_bridges`, `hydrogen_bonds` and `lipid_hydrogen_bonds` raw `occupancy_heatmap` and `lifetime_distribution` figures use `statistics.interaction_min_occupancy` (0 disables screening). At 0.2, an identity must reach **at least 20% in one selected replica**; unselected conditions cannot qualify it. Retained identities keep every saved lower/zero occupancy and completed/censored episode across the selected replicas. Only completed episodes enter lifetime violins, as before. Missing occupancy stays unavailable and cannot qualify an identity; lifetime plots require saved `occupancy.parquet` products when screening is enabled, without estimating occupancy from episode counts or reopening trajectories.
+
+Each screened figure exports `interaction_occupancy_selection.csv` with maximum saved occupancy, retention and missing-data status, alongside the filtered plotting rows. Its receipt tracks occupancy inputs even for lifetime figures, so changed or missing eligibility data invalidates reuse. A valid empty selection produces an explanatory page. Raw products and statistical estimates are unchanged. Re-run **plotting only** to refresh these figures; no trajectory or statistics recalculation is required when the saved occupancy products are present. This renderer change does not alter aggregate H-bond participation/connectivity estimands.
 
 Project-wide defaults and accepted option names are exported in the
 [generated reference](USAGE.md#analysis-options-at-a-glance). Important semantics:

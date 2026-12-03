@@ -32,7 +32,7 @@ def _identity_rows(table, kind):
 
 
 def _saved_episode_data(products, manifest, systems, kind, source):
-    frames = []
+    frames, cohorts = [], []
     for system, replicate, folder in replica_paths(products, manifest, systems):
         file = folder / "interactions" / kind / f"{source}.parquet"
         if not replica_source(products, file):
@@ -40,17 +40,64 @@ def _saved_episode_data(products, manifest, systems, kind, source):
         rows = _identity_rows(read_replica(products, file), kind)
         rows["system"], rows["replicate"] = system, replicate
         frames.append(rows)
+        cohorts.append((system, replicate))
     if not frames:
         raise ValueError(f"No saved {kind} {source} replica products")
-    return pd.concat(frames, ignore_index=True)
+    return pd.concat(frames, ignore_index=True), cohorts
 
 
-def occupancy_pages(table, systems, labels, colors, kind):
+def _validate_occupancy(table):
+    if "occupancy" not in table or table.duplicated(["system", "replicate", "identity"]).any():
+        raise ValueError("Duplicate or missing saved interaction occupancy identity")
+    if (table.occupancy.dropna().lt(0).any()
+            or table.occupancy.dropna().gt(1).any()):
+        raise ValueError("Saved occupancy fraction outside [0,1]")
+
+
+def _screen_interactions(table, occupancy, minimum):
+    """Select whole identities by any replica, never individual rows or events.
+
+    Missing occupancy cannot establish eligibility. Keep its missing status in
+    the selection export rather than treating it as measured zero. Retained
+    identities keep all lower/zero replica values and all censored episodes.
+    """
+    maximum = occupancy.groupby("identity").occupancy.max()
+    identities = sorted(set(table.identity) | set(maximum.index))
+    selection = maximum.reindex(identities).rename("max_occupancy").reset_index()
+    selection["retained"] = selection.max_occupancy.ge(minimum).fillna(False)
+    selection["selection_status"] = np.where(
+        selection.max_occupancy.isna(), "unavailable_occupancy",
+        np.where(selection.retained, "retained", "below_cutoff"))
+    retained = selection.loc[selection.retained, "identity"]
+    return table.loc[table.identity.isin(retained)].copy(), selection
+
+
+def _screened_pages(table, systems, labels, colors, kind, view, minimum, replicates):
+    if table.empty:
+        fig, ax = plt.subplots(figsize=(11, 5.5), layout="constrained")
+        ax.set_axis_off()
+        ax.text(.5, .5, (f"No saved rows remain after the {minimum * 100:g}% occupancy screen\n"
+                        "(at least one selected replica must reach the cutoff)" if minimum else
+                        "No saved interaction rows for the selected replicas"),
+                ha="center", va="center", fontsize=16)
+        fig.suptitle(f"{kind.replace('_', ' ').title()} · {view.replace('_', ' ')}",
+                     fontweight="bold")
+        yield f"{kind}.{view}__page-1", fig
+        return
+    painter = occupancy_pages if view == "occupancy_heatmap" else lifetime_pages
+    for name, fig in painter(table, systems, labels, colors, kind, replicates=replicates):
+        if minimum:
+            fig.text(.01, .045, f"Interaction screen: ≥{minimum * 100:g}% occupancy in any selected replica",
+                     fontsize=8, ha="left")
+        yield name, fig
+
+
+def occupancy_pages(table, systems, labels, colors, kind, *, replicates=None):
     if table.empty:
         raise ValueError("No saved interaction occupancy identities")
     ids = (table.groupby("identity").occupancy.max().sort_values(ascending=False)
            .index.tolist())
-    replicates = {
+    replicates = replicates if replicates is not None else {
         system: sorted(table.loc[table.system.eq(system), "replicate"].unique())
         for system in systems
     }
@@ -92,10 +139,13 @@ def occupancy_pages(table, systems, labels, colors, kind):
                    f"_replicas-{rstart // 12 + 1}"), fig
 
 
-def lifetime_pages(table, systems, labels, colors, kind):
+def lifetime_pages(table, systems, labels, colors, kind, *, replicates=None):
     if "lifetime_ps" not in table or "completed" not in table:
         raise ValueError("Saved lifetimes lack completed/censored event identity")
-    cohorts = list(table.groupby(["system", "replicate"], sort=True))
+    cohorts = (list(table.groupby(["system", "replicate"], sort=True)) if replicates is None else [
+        ((system, replica), table.loc[table.system.eq(system) & table.replicate.eq(replica)])
+        for system in systems for replica in replicates[system]
+    ])
     if not cohorts:
         raise ValueError("No saved lifetimes")
     for start in range(0, len(cohorts), 12):
@@ -138,14 +188,11 @@ def publish_episode_review(cfg, statistics, destination, systems, *, figure_id, 
     systems, labels, colors, products, manifest = prototype_review.review_inputs(
         cfg, statistics, systems, synthetic=synthetic, families=())
     source = "occupancy" if view == "occupancy_heatmap" else "lifetimes"
-    table = _saved_episode_data(products, manifest, systems, kind, source)
+    table, cohorts = _saved_episode_data(products, manifest, systems, kind, source)
+    replicates = {system: sorted({rep for condition, rep in cohorts if condition == system})
+                  for system in systems}
     if source == "occupancy":
-        if "occupancy" not in table or table.duplicated(["system", "replicate", "identity"]).any():
-            raise ValueError("Duplicate or missing saved interaction occupancy identity")
-        if (table.occupancy.dropna().lt(0).any()
-                or table.occupancy.dropna().gt(1).any()):
-            raise ValueError("Saved occupancy fraction outside [0,1]")
-        pages = occupancy_pages(table, systems, labels, colors, kind)
+        _validate_occupancy(table)
     else:
         if "completed" not in table or "lifetime_ps" not in table:
             raise ValueError("Missing saved event completion state or duration")
@@ -154,10 +201,24 @@ def publish_episode_review(cfg, statistics, destination, systems, *, figure_id, 
         if ({"left_censored", "right_censored"} <= set(table)
                 and (table.completed != ~(table.left_censored | table.right_censored)).any()):
             raise ValueError("Inconsistent saved interaction event censoring")
-        pages = lifetime_pages(table, systems, labels, colors, kind)
+    minimum = float(cfg.get("statistics", {}).get("interaction_min_occupancy", 0.0))
+    if not 0 <= minimum <= 1:
+        raise ValueError("statistics.interaction_min_occupancy must be between 0 and 1")
+    tables = {}
+    if minimum:
+        occupancy = (table if source == "occupancy" else
+                     _saved_episode_data(products, manifest, systems, kind, "occupancy")[0])
+        _validate_occupancy(occupancy)
+        table, selection = _screen_interactions(table, occupancy, minimum)
+        tables["interaction_occupancy_selection"] = selection
+    tables[f"saved_{source}_events"] = table
+    pages = _screened_pages(table, systems, labels, colors, kind, view, minimum, replicates)
     return prototype_review.publish_pages(
-        destination, products, {f"saved_{source}_events": table}, [pages],
+        destination, products, tables, [pages],
         {"systems": systems, "labels": labels, "colors": colors,
          "synthetic": synthetic, "figure_id": figure_id,
+         "interaction_min_occupancy": minimum, "replica_cohorts": replicates,
+         "interaction_selection": ("occupancy >= cutoff in any selected replica; retain complete identity"
+                                   if minimum else "disabled; all saved identities"),
          "uncertainty": "descriptive saved replicas; no pooled frame inference"},
         manifest.state, code=(__file__, draw.__file__, prototype_review.__file__))
