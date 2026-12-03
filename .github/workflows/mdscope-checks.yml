@@ -162,6 +162,19 @@ jobs:
           path: /tmp/mdscope-coverage/
           if-no-files-found: warn
           retention-days: 14
+      - name: Execute small performance audit (timings advisory, correctness blocking)
+        if: matrix.python-version == '3.11'
+        run: |
+          python scripts/benchmark_workflow.py --audit /tmp/mdscope-ci-audit \
+            --workloads saved --frames 64 --observables 4 --interactions 2 \
+            --draws 64 --repeat 2 --workers 1 2 --instrument
+      - name: Publish performance measurements and qualification
+        if: always() && matrix.python-version == '3.11'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mdscope-performance-audit
+          path: /tmp/mdscope-ci-audit/
+          retention-days: 30
       - name: Generate current static architecture graphs
         if: matrix.python-version == '3.11'
         run: |
