@@ -15,7 +15,9 @@ saved-data identities or defaults until their scientific contracts are approved.
   mathematical and chemical prerequisites are satisfied; validate incompatible
   selections explicitly rather than restricting analyses to preset biological
   targets or silently changing selections. Generalize shared kernels only when
-  their estimands agree.
+  their estimands agree. Analyses that differ only in molecular selections
+  must be one analysis; distinct physical estimands, event criteria and
+  normalization semantics remain explicit.
 - Baseline figures report aggregated system estimates and applicable pointwise
   bootstrapped 95% confidence intervals and between-system contrasts. Independent
   simulation replicas are the replication units; retain replica numerical data.
@@ -64,10 +66,9 @@ registry of implemented products.
 | Measurement | Shape | Primary axes/grouping | Baseline estimator | Units | Uncertainty | Status | Open decision |
 |---|---|---|---|---|---|---|---|
 | Bilayer normal | Scalar | Region | Mean local angular deviation from global normal | ° | Per region | Approved | Anchor population and reference |
-| Domain tilt | Scalar | Domain | Mean angle of domain axis to reference normal | ° | Per domain | Proposed | Axis and angle convention |
-| Helix crossing angle | Scalar | Helix pair | Mean signed crossing angle | ° | Per pair | Proposed | Handedness and circular statistics |
-| Thickness | Scalar | Bilayer selection | Mean upper–lower leaflet separation | Å | Per selection | Approved | Anchor population |
-| Local thickness | Scalar | Region | Mean local upper–lower leaflet separation | Å | Per region | Proposed | Locality and coverage |
+| Orientation relative to reference | Scalar | Selected vector/axis and reference vector/normal | Mean angle or orientation cosine (choice pending) | ° or dimensionless | Per selection and reference | Proposed | Vector construction, axial vs directed convention |
+| Signed axis crossing angle | Scalar | Ordered pair of compatible molecular axes | Mean signed crossing angle | ° | Per axis pair | Proposed | Handedness, separation and circular statistics |
+| Thickness | Scalar | Compatible bilayer or local region | Mean upper–lower leaflet separation | Å | Per selection | Approved (global); local details pending | Anchor population, local coverage and region definition |
 | Surface height | Scalar | Region, leaflet | Mean height relative to reference plane | Å | Per region × leaflet | Proposed | Reference plane |
 | Curvature | Scalar | Region, leaflet | Mean local fitted curvature | Å⁻¹ | Per region × leaflet | Proposed | Curvature convention and fit |
 | Area per lipid | Scalar | Leaflet | Mean projected area per lipid | Å² | Per leaflet | Approved | Cohort and local area |
@@ -75,58 +76,66 @@ registry of implemented products.
 | Diffusion coefficient | Scalar or categorical | Leaflet, optional species | Slope-derived lateral diffusion coefficient | nm²/ns | None (descriptive) | Approved | Fit interval and aggregation |
 | Single-origin MSD | Sequential | Lag, leaflet | Mean squared lateral displacement from initial origin | Å² | Per lag × leaflet (pending method) | Proposed | Origin and uncertainty |
 | Multi-origin MSD | Sequential | Lag, leaflet | Mean squared lateral displacement across origins | Å² | Per lag × leaflet | Approved | Correlated-origin uncertainty and species grouping |
-| 1D density | Spatial | Position, species, optional leaflet | Mean number density per spatial bin | nm⁻³ | Per bin × category | Proposed | Number vs mass density and reference |
-| 2D density | Spatial | XY bin, species, leaflet | Mean projected number density | nm⁻² | Per XY bin × category × leaflet | Proposed | Reference frame and area normalization |
+| 1D density | Spatial | Position, selected species or group, optional leaflet | Mean number density per spatial bin | nm⁻³ | Per bin × category | Proposed | Number vs mass density and reference |
+| 2D density | Spatial | XY bin, selected species or group, optional leaflet | Mean projected number density | nm⁻² | Per XY bin × category × leaflet where applicable | Proposed | Reference frame and area normalization |
 | RDF | Spatial | Radial bin, partner species | Radial pair density normalized by reference number density | Dimensionless | Per bin × species | Proposed | Reference density, accessible shell volume and uncertainty |
-| Lipid proximity | Categorical | Lipid type | Mean minimum distance to reference selection | Å | Per type | Proposed | Nearest molecule vs molecule-average |
-| Residue membrane distance | Sequential | Chain, residue | Mean signed distance to membrane reference surface | Å | Per residue | Proposed | Reference plane |
-| Lipid enrichment | Categorical | Lipid type, region, leaflet | Local mole fraction / reference mole fraction | Fold | Per type × region × leaflet | Proposed | Retention and reference population |
-| Lipid–lipid contacts | Pairwise | Lipid type × lipid type, leaflet | Pending choice of pair count, neighbors or enrichment | Pending | Per pair × leaflet | Pending | Primary normalization |
-| Protein–lipid contacts | Pairwise | Residue × lipid type | Fraction of frames with any qualifying contact | Fraction | Per pair | Proposed | Abundance normalization and cutoff |
-| Protein–protein contacts | Pairwise | Residue × residue | Fraction of frames with any qualifying contact | Fraction | Per pair | Proposed | Exclusions and cutoff |
-| Protein–ligand contacts | Pairwise | Residue × ligand residue/type | Fraction of frames with any qualifying contact | Fraction | Per pair | Proposed | Ligand identity and cutoff |
-| Protein–glycan contacts | Pairwise | Residue × sugar residue | Fraction of frames with any qualifying contact | Fraction | Per pair | Proposed | Glycan identity and cutoff |
-| Hydrogen bonds | Pairwise | Residue × residue or molecular type | Fraction of frames with any qualifying H-bond | Fraction | Per pair | Proposed | Collapse simultaneous bonds and direction |
+| Minimum-distance proximity | Scalar, categorical or sequential | Reference target × partner group/type, optionally residue | Mean minimum distance under explicitly selected reducer | Å | Per target × partner category or residue | Proposed | Nearest entity vs mean per-entity minimum; solvent baseline eligibility pending |
+| Signed surface distance | Scalar or sequential | Selection or residue × reference surface | Mean signed distance to defined reference surface | Å | Per selection or residue | Proposed | Surface and reference plane |
+| Composition enrichment | Categorical | Molecular type, region, optional leaflet | Local mole fraction / reference mole fraction | Fold | Per type × region × leaflet where applicable | Proposed | Reference population and retention |
+| Contact count | Scalar, categorical or pairwise | Compatible target/partner groups; residue × residue, residue × molecular type, or type × type | Mean number of distinct eligible contacting entity pairs | Pairs | Per reported group or pair | Pending | Pair counting, self-exclusion and primary normalization |
+| Contact neighbors per entity | Categorical or pairwise | Reference entity type × partner type | Mean number of distinct contacting neighbors per reference entity | Entities/entity | Per category or directional pair | Pending | Population weighting and denominator |
+| Contact-pair enrichment | Pairwise | Entity type × entity type, optional leaflet | Observed pair share / possible-pair share | Fold | Per pair | Pending | Reference population and baseline eligibility |
+| Contact occupancy | Pairwise | Residue × residue, residue × molecular type, or molecular type × molecular type | Fraction of frames with any qualifying contact for the reported pair | Fraction | Per pair | Proposed | Cutoff, identity, exclusions and abundance dependence |
+| Hydrogen-bond occupancy | Pairwise | Residue × residue, residue × molecular type, or molecular type × molecular type | Fraction of frames with any qualifying H-bond for the reported pair | Fraction | Per pair | Proposed | Direction, simultaneous bond reduction and population normalization |
 | Salt bridges | Pairwise | Residue × residue | Fraction of frames with any qualifying salt bridge | Fraction | Per pair | Proposed | Charged groups and cutoff |
-| Lipid–lipid hydrogen bonds | Pairwise | Lipid type × lipid type | Pending count or occupancy estimator | Pending | Per pair | Pending | Population normalization |
+| Hydrogen-bond count | Pairwise | Residue or molecular-type pair | Mean simultaneous qualifying H-bonds for the reported pair | Bonds | Per pair | Pending | Baseline eligibility and population normalization |
 | Residue occlusion | Pairwise or sequential | Residue × partner category or residue | Mean fraction of selected residue atoms contacting partners | Fraction | Per residue × partner or residue | Proposed | Exclusions and union |
-| Solvent coordination | Scalar, categorical or sequential | Target group, type or residue/sugar position × solvent species | Mean number of unique solvent entities within specified cutoff | Entities | Per target × solvent species | Proposed | Site chemistry, entity identity and unique unions |
-| Normalized solvent coordination | Scalar, categorical or sequential | Target group, type or residue/sugar position × solvent species | Mean unique solvent count divided by selected target-site count | Entities/site | Per target × solvent species | Proposed | Site denominator and weighting |
-| Solvent coordination occupancy | Scalar, categorical or sequential | Target group, type or residue/sugar position × solvent species | Fraction of frames with at least one coordinating entity | Fraction | Per target × solvent species | Proposed | Target-level vs population-average occupancy |
-| Solvent proximity | Scalar or categorical | Target × solvent species | Mean minimum distance to solvent species | Å | Per target × species | Proposed | Distance reducer; baseline eligibility pending |
-| Solvent bridges | Pairwise | Target pair × solvent species | Fraction of frames with same solvent entity coordinating both targets | Fraction | Per target pair × species | Pending | Geometric vs chemically qualified bridge; baseline eligibility |
-| Solvent residence time | Scalar or categorical | Target × solvent species | No baseline; supplementary sampled coordination episodes | ps | Supplementary; method pending | Supplementary | Censoring, intermittent gaps and survival |
+| Coordination count | Scalar, categorical or sequential | Target group, type or residue/sugar position × coordinating species | Mean number of unique partner entities within specified cutoff | Entities | Per target × species | Proposed | Site chemistry, entity identity and unique unions |
+| Normalized coordination count | Scalar, categorical or sequential | Target group, type or residue/sugar position × coordinating species | Mean unique partner count divided by selected target-site count | Entities/site | Per target × species | Proposed | Site denominator and weighting |
+| Coordination occupancy | Scalar, categorical or sequential | Target group, type or residue/sugar position × coordinating species | Fraction of frames with at least one coordinating entity | Fraction | Per target × species | Proposed | Target-level vs population-average occupancy; derived from shared contact events |
+| Shared-entity bridge occupancy | Pairwise | Target pair × bridging species | Fraction of frames with same partner entity coordinating both targets | Fraction | Per target pair × species | Pending | Geometric vs chemically qualified bridge; baseline eligibility |
 | Radius of gyration | Scalar | Selection | Mean radius of gyration | Å | Per selection | Proposed | Mass vs equal-site weighting |
 | RMSD | Scalar | Selection | Mean RMSD to reference | Å | Per selection | Proposed | Fit and measurement selections |
 | RMSF | Sequential | Chain, residue | Residue-level RMS fluctuation | Å | Per residue | Proposed | Alignment and residue estimator |
 | DSSP | Sequential | Chain, residue, state | Fraction of frames in each secondary structure state | Fraction | Per residue × state | Proposed | State grouping |
 | SASA | Scalar or sequential | Group or residue | Mean solvent-accessible surface area | nm² | Per group or residue | Proposed | Probe and reference |
 | SASA burial | Scalar or sequential | Group or residue | Mean isolated minus environment SASA | nm² | Per group or residue | Proposed | Matched targets and normalization |
-| End-to-end distance | Scalar | Endpoint pair | Mean endpoint distance | Å | Per pair | Proposed | Endpoint and periodic image |
-| Vertical extension | Scalar | Endpoint pair | Mean normal projection of endpoint displacement | Å | Per pair | Proposed | Signed vs absolute projection |
-| Lateral extension | Scalar | Endpoint pair | Mean in-plane magnitude of endpoint displacement | Å | Per pair | Proposed | Reference plane |
-| Orientation | Scalar | Vector and reference | Mean orientation cosine or angle (choice pending) | Dimensionless or ° | Per selection | Proposed | Angle convention |
+| Endpoint distance | Scalar | Defined endpoint pair | Mean endpoint distance | Å | Per pair | Proposed | Endpoint and periodic image |
+| Projected endpoint displacement | Scalar | Endpoint pair, projection axis or plane | Mean signed axial projection or in-plane magnitude, separately identified | Å | Per pair × projection component | Proposed | Signed versus absolute projection and reference plane |
 | Spatial span | Scalar | Selection, axis | Mean coordinate range along selected axis | Å | Per selection × axis | Proposed | Periodic image |
 | Relative position | Scalar | Selection pair, component | Mean relative displacement component | Å | Per pair × component | Proposed | Reference frame |
 | Shape anisotropy | Scalar | Selection | Mean relative shape anisotropy | Dimensionless | Per selection | Proposed | Gyration tensor weighting |
 | Dihedral angle | Scalar | Defined torsion | Circular mean angle (when defined) | ° | Per torsion | Proposed | Circular uncertainty and multimodality |
 | Conformational categories | Categorical | Residue or selection, state | Fraction of frames in each defined state | Fraction | Per target × state | Proposed | State bins |
 | Molecular cohorts | Inherits | Configured species groups | Pool eligible numerators and denominators before ratios | Underlying units | Underlying resolution | Proposed | Chemical comparability; aggregation operation, not independent estimator |
-| Residence time | Scalar or categorical | Target, partner type | No baseline; supplementary episode duration | ps | Supplementary; method pending | Supplementary | Censoring and intermittent gaps |
-| Interaction lifetime | Pairwise | Interaction pair | No baseline; supplementary episode duration | ps | Supplementary; method pending | Supplementary | Censoring and gaps |
+| Contact/coordination episode duration | Scalar, categorical or pairwise | Target × partner identity/type; contact, H-bond, salt-bridge or coordination event | No baseline; supplementary sampled event duration | ps | Supplementary; method pending | Supplementary | Censoring, intermittent gaps, survival and event identity |
 | State-conditioned outcomes | Inherits | State × observable | Pending; conditional mean candidate | Underlying units | Pending | Pending | Baseline status and support |
 | Correlations | Pairwise | Observable × observable | Pending; correlation coefficient candidate | Dimensionless | Pending | Pending | Method, temporal dependence and baseline status |
 
-Water-specific hydration and ion coordination are instances of the same
-solvent coordination measurement, not separate scientific estimators. Solvent
-species and target sites are configurable. Preserve distinct unique-entity
+Selection labels never define separate analyses: protein, glycan, ligand,
+lipid, water and ion variants use compatible common estimators. Contact
+occupancy, pair count, neighbor count and contact-pair enrichment are
+different estimands, not different molecular-selection analyses. Preserve
+bonded molecule identities, complete eligible pair populations, direction,
+and distinct normalizations. Hydrogen-bond count and occupancy differ in
+the treatment of simultaneous events. Salt bridges and hydrogen bonds
+remain distinct chemical event criteria, even when sharing event reduction.
+
+Coordination count differs from pair count because it counts unique partner
+entities per target or union, not every target-partner pair. Water-specific
+hydration is coordination with water selected. Preserve distinct unique-entity
 union counts, per-target means and site-normalized counts; do not sum
-overlapping target counts to obtain a union. RDF is a separate measurement
-and is not automatically a coordination-shell estimator. Existing RDF shell
-candidate/stability diagnostics, local 3D density and SASA-linked exposure
-products require later inventory reconciliation; the generic density and
-conditional-statistics families may cover them. Solvent residence is listed
-explicitly for coverage but should share the generic residence estimator.
+overlapping target counts to obtain a union. RDF is a distinct radial
+distribution estimator, not automatically a coordination-shell estimator.
+Existing shell candidate/stability diagnostics, local 3D density and
+SASA-linked exposure products require later inventory reconciliation.
+Residence and lifetime share the generic sampled-event episode estimator.
+
+Density dimensionality, single- versus multi-origin MSD, and signed axis
+crossing versus reference orientation are retained as distinct scientific
+products because their estimators or units differ, even where implementation
+can share a kernel. Projection components share an estimator family but
+retain distinct identities and sign conventions.
 
 Shared execution, measurement context, geometry utilities, interaction-table
 reducers, solvation postprocessing and multi-origin orchestration are not
