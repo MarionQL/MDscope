@@ -1,5 +1,104 @@
 # Scientific measurements
 
+## Proposed scientific reporting contract (design in progress)
+
+This section records the agreed target policy for the next reporting redesign.
+The remaining sections describe existing implementations; this proposal does not
+claim that current code implements the target policy. Do not change estimators,
+saved-data identities or defaults until their scientific contracts are approved.
+
+### Agreed reporting policy
+
+- Measurements are defined by scientific estimands, not by biological systems.
+  Domains, motifs, glycans, protomers, ligands and lipid species are configurable
+  selections. Generalize shared kernels only when their estimands agree.
+- Baseline figures report aggregated system estimates and applicable pointwise
+  bootstrapped 95% confidence intervals and between-system contrasts. Independent
+  simulation replicas are the replication units; retain replica numerical data.
+- Replica-level figures, atom-level resolution, individual lipid-molecule
+  figures and interaction lifetimes are explicitly requested supplementary
+  products, not automatic baseline figures. Atom-level computation may still
+  be necessary for valid residue/molecule-level measurements.
+- Baseline interactions are residue-pair or chemically meaningful molecular-type
+  pair measurements. For multi-residue lipids use physical bonded molecule
+  identity before grouping into species. A 0.2 occupancy threshold filters
+  displayed occupancy results, not saved evidence or unrelated count metrics.
+- Baseline membrane order is grouped by lipid type and leaflet, not carbon site.
+  Diffusion coefficients are descriptive without baseline CIs; MSD profiles
+  retain lag-specific uncertainty where estimable.
+- Mean minimum protein-to-lipid distance by lipid type is a desired proximity
+  product instead of hard-coded distance bands. Proximity is not enrichment;
+  the exact distance reducer and disposition of existing enrichment are pending.
+
+### Canonical output shapes
+
+| Shape | Scientific axes | Uncertainty |
+|---|---|---|
+| Scalar | Single value per selected target | One interval |
+| Categorical profile | One unordered category axis | One interval per category |
+| Spatial or sequential profile | Ordered position, residue, sugar, radial or lag coordinate (including multidimensional spatial grids) | Pointwise interval |
+| Pairwise matrix | Two interacting identity axes | One interval per eligible pair |
+
+System, replica, chain, leaflet and named selection can be grouping dimensions
+rather than additional output shapes. DSSP state is a category attached to
+a residue profile. Plot geometry does not determine output shape.
+
+### Candidate measurement classification
+
+The following is a proposed classification for review, not an approved catalog
+or a second registry of implemented products. Existing detailed measurement
+definitions and ownership below remain the source for implemented estimators.
+
+| Measurement family / product | Shape | Primary axes or grouping | Open decision |
+|---|---|---|---|
+| Bilayer normal / domain tilt / crossing angle | Scalar | selection or helix pair | angle convention and reference |
+| Thickness / local thickness / surface height / curvature | Scalar | region, leaflet where meaningful | anchor population and locality |
+| Area per lipid | Scalar | leaflet | cohort and area estimator |
+| Lipid order | Categorical | lipid type, leaflet | site and molecule weights, sign |
+| Diffusion coefficient | Scalar or categorical | selection or species, leaflet | fit interval, aggregation |
+| Single-/multi-origin MSD | Spatial or sequential | lag, selection, leaflet | origin and block-aware uncertainty |
+| Density 1D/2D | Spatial or sequential | position or XY, species, leaflet | density normalization and reference |
+| RDF | Spatial or sequential | radial bin, selection, species | reference density |
+| Lipid proximity | Categorical | lipid type, reference selection | nearest versus molecule-average distance |
+| Residue membrane distance | Spatial or sequential | chain, residue | reference plane |
+| Lipid enrichment | Categorical | lipid type, region, leaflet | retention and reference population |
+| Lipid–lipid contacts (existing lipid_contacts) | Pairwise | lipid type × lipid type, leaflet | count, neighbors or enrichment baseline |
+| Protein–lipid contacts (existing molecular_contacts and related owners) | Pairwise | protein residue × lipid type | occupancy and abundance normalization |
+| Protein–protein / ligand / glycan contacts | Pairwise | residue × residue or molecular type, as appropriate | eligible partners and event definition |
+| Hydrogen bonds / salt bridges | Pairwise | residue × residue or molecular type | collapse simultaneous atom events |
+| Lipid–lipid hydrogen bonds | Pairwise | lipid type × lipid type | count versus occupancy normalization |
+| Residue occlusion | Pairwise or sequential | residue × partner category or residue | exclusion and union policy |
+| Hydration / ion coordination | Scalar, categorical or sequential | target group, species/type or residue/sugar position | sites, unique unions, normalization |
+| Radius of gyration / RMSD | Scalar | selection | weighting and alignment |
+| RMSF | Spatial or sequential | chain, residue | residue estimator and alignment |
+| DSSP | Spatial or sequential | chain, residue, state | state grouping |
+| SASA / burial | Scalar or sequential | selection or residue | reference and normalization |
+| Glycan geometry / motif orientation / domain distances | Scalar | selection or selection pair | geometric definitions |
+| Dihedrals / conformational categories | Scalar or categorical | residue, state | circular statistics and state bins |
+| Molecular cohorts | Inherits underlying shape | configured species groups | pooling before ratios |
+| Residence / lifetime | Supplementary | inherits underlying interaction axes | censoring and gap convention |
+| State-conditioned outcomes / correlations | Pending | state × observable | baseline status and inference |
+
+Shared execution, measurement context, geometry utilities, interaction-table
+reducers, solvation postprocessing and multi-origin orchestration are not
+independent scientific measurements.
+
+### Decision tracker
+
+- [x] Four output shapes and configurable biological selections.
+- [x] Baseline resolution and supplementary atom, replica and lifetime figures.
+- [ ] Review measurement classification against all registered analyses.
+- [ ] Approve estimators, units, normalization and supported selection combinations.
+- [ ] Specify aggregation, uncertainty, missingness and contrasts.
+- [ ] Approve figure grammar, consolidation and saved-data requirements.
+- [ ] Reconcile YAML, implementation and acceptance tests.
+
+After approval, place detailed statistical rules in [Statistics](STATISTICS.md),
+reporting architecture in [Architecture](ARCHITECTURE.md), user options in
+[Usage](USAGE.md), and acceptance criteria in [Validation](VALIDATION.md).
+No trajectory recalculation or runtime changes are authorized by this design
+note alone.
+
 ## Scientific analyses
 
 **Start with [the full SDC4 YAML](../synd4_full_mechanisms.yaml)** for real selections and [Configuration](USAGE.md#configuration) for syntax. This page defines **what measurements mean**, where their data live, and what they **cannot** establish.
