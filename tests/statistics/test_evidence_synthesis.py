@@ -320,3 +320,24 @@ def test_integration_rejects_unknown_observable_units(tmp_path):
             frame=pd.read_parquet(path);frame=frame.drop_duplicates([c for c in ('system','replicate','system_1','system_2','profile','position_label') if c in frame]);frame.to_parquet(path)
         sources.append(source)
     with pytest.raises(ValueError,match='units'):integrate_projects(sources,tmp_path/'out')
+
+
+@pytest.mark.parametrize('null', [None, np.nan, pd.NA])
+def test_condition_pattern_null_contrast_identity_is_canonical(null):
+    from hashlib import sha256
+
+    identity = dict(interaction_type='salt_bridges', interaction='ASP1 | LYS2', metric='occupancy')
+    frame = pd.DataFrame([dict(
+        record_type='condition', family='interactions', analysis='salt_bridges',
+        pointwise_result='descriptive', metric='occupancy', estimate=.9,
+        scientific_family='salt_bridges', system='A', system_1=null, system_2=null,
+        observable=json.dumps(identity), evidence_id='saved-occupancy',
+    )])
+    result = detect_patterns(frame, synthesis_settings({}))
+    row = result.iloc[0]
+    expected = json.dumps(['persistent_frame_occupancy', None, None,
+                           {**identity, 'system': 'A'}, ['saved-occupancy']],
+                          sort_keys=True, separators=(',', ':'), allow_nan=False)
+    assert row.pattern_id == sha256(expected.encode()).hexdigest()
+    assert pd.isna(row.system_1) and pd.isna(row.system_2)
+    assert json.loads(row.identity) == {**identity, 'system': 'A'}
