@@ -707,7 +707,136 @@ best practices](https://doi.org/10.33011/livecoms.1.1.5067),
 The block heuristic, minimum support, draw count and screening policy are
 MDscope design choices requiring independent reference and coverage tests.
 
-## 6. Remaining scientific decisions and validation
+## 6. Minimum saved scientific evidence and storage
+
+### Retention contract
+
+Default to grouped **framewise observations**, reduced during trajectory
+analysis to the approved scientific identities and resolution. Preserve
+sufficient evidence to reconstruct requested replica estimates, matched
+windows, approved statistical inference and figures without opening the
+trajectory again. Do not promise arbitrary retrospective selection,
+cutoff or estimator changes when the necessary observations were not saved.
+Fixed nonoverlapping block means alone are not generally sufficient for
+moving-block resampling, dependence estimation or new matched correlations.
+Use more compact sufficient statistics only after independent equivalence
+tests for the supported resampling/window operations.
+
+Save a shared per-replica frame/time grid, topology/identity mappings,
+selection and criterion definitions, units, coordinate source, eligible
+populations, observation coverage and missingness. Separate static metadata
+from repeated numerical rows where useful. Distinct analysis instances
+must retain their identities. Record product schema and provenance,
+including exact evidence dependencies and completion status.
+
+| Measurement family | Minimum retained numerical evidence |
+|---|---|
+| Global thickness, normal, signed surface distance | Framewise reduced distances/angles; valid-anchor support where relevant |
+| APL | Framewise projected area and eligible lipid counts per leaflet |
+| Lipid order | Framewise requested type/leaflet order and eligible site/molecule counts; preserve sufficient weights for the chosen reduction |
+| 1D/2D/3D density | Framewise bin counts or weighted sums, compatible bin coordinates and physical bin volumes/areas |
+| RDF | Framewise radial histogram counts, shell definitions, reference exposures and eligible populations needed for the exact normalization |
+| Contact/H-bond occupancy | Framewise binary grouped pair presence and eligibility/coverage; derive from retained counts when exactly equivalent |
+| Physical entity-pair, atom-pair and H-bond triplet counts | Distinct requested framewise grouped counts; never substitute one count for another |
+| Neighbors, partner fractions, coordination, occlusion | Framewise unique partner or contacted-site counts, relevant eligible population/site denominators, union reductions where requested |
+| Enrichment | Matched observed counts, possible pairs or availability counts and reference exposures; preserve denominator distinctions |
+| Bridge occupancy | Framewise same-partner presence at approved target-pair grouping; chemistry and coverage |
+| RMSD, Rg, anisotropy, molecular geometry and torsions | Framewise reduced values and validity at requested identities |
+| RMSF | Aligned coordinates or demonstrably sufficient positional moments for the approved resampling; final RMSF alone is insufficient |
+| DSSP and conformational categories | Framewise residue assignments/state codes and valid coverage |
+| SASA and burial | Framewise residue/type area, lipid population weighting evidence and matched isolated/environment areas as applicable |
+| Single-origin MSD | Diagnostic time axis and framewise MSD |
+| Multi-origin MSD | Lag sums/counts and sufficient dependence-preserving origin contributions or coordinate evidence; final lag means alone are insufficient for temporal inference |
+| Diffusion coefficient | Per-replica MSD curve, fit interval, coefficient and fit support/diagnostics |
+| Episode duration and survival | Persistent event identities, episode bounds/durations, censoring and sampling/coverage; shared episode records for KM and RMST |
+| State-conditioned means and correlations | Reuse existing exactly matched framewise states/observables; no duplicate input series |
+
+Persistent physical partner identities are necessary during bridge and
+episode extraction. Retain them or valid episode records according to
+requested estimators and supported future reuse. Do not claim that changing
+gap rules or distance hysteresis is possible from finalized episodes alone.
+For sparse storage, retain nonzero grouped observations plus authoritative
+eligibility and frame coverage; reconstruct omitted zeros only when
+attested. No missing species, failed frame or unknown pair becomes zero.
+The 20% occupancy screen occurs after unfiltered aggregation; it must not
+delete underlying observations or aggregate estimates.
+
+### Physical storage and lifecycle
+
+Use existing PyArrow/Parquet and NumPy infrastructure first. Parquet is the
+primary candidate for typed framewise tables, sparse observations, identity
+tables and statistical records. ZSTD level 3 is the initial compression
+candidate, not a measured winner. Benchmark compression and layout before
+finalizing physical defaults. Use selective column reads, bounded-memory
+writes and suitable row groups (initial candidate 32–128 MiB uncompressed).
+Dictionary encode suitable low-cardinality categories. Avoid one file
+per frame/residue/pair or repeated metadata strings where coded identities
+suffice. Dense arrays may use NPY memory mapping or chunked NPZ where
+benchmarks justify it. Keep existing atomic checkpoint and publication
+semantics. YAML stores resolved configuration; JSON stores manifests and
+provenance. CSV is optional export, not a duplicate primary store.
+No new HDF5/Zarr/database dependency unless a measured bottleneck and
+clear net benefit justify it.
+
+Use safe integer widths for indices and counts, compact categorical codes
+and booleans where appropriate. Physical time, accumulated sums/moments,
+final estimates and CI bounds use float64; float32 observations are an
+optimization only after estimator-specific error and threshold validation.
+Reject overflow, lossy identity conversion and unintended precision loss.
+
+Separate essential scientific evidence/identity/coverage from regenerable
+replica summaries, statistics and figures, restart state and disposable
+scratch. An aligned-coordinate cache needed for inference is essential
+evidence regardless of its path name. Remove temporary atomic search data,
+full distance matrices and intermediate histories only after verified
+publication and recovery safety; never discard evidence needed by enabled
+estimators. Do not save bootstrap draws, duplicate CSV tables or individual
+atomic histories by default. Create outputs only for requested products;
+optional supplementary data must be explicitly requested.
+
+Candidate physical hierarchy: resolved_config.yaml, run_metadata.json and
+identity metadata at the appropriate project/replica scope; each replica
+contains observations grouped by enabled analysis family and named run,
+regenerable summaries, execution checkpoint/cache and a manifest;
+project_summary contains statistical products, figures and publication
+manifest. Final physical paths and schema migration remain subject to
+registry/recovery reconciliation. Generate publication figures as requested
+PDF/SVG/PNG products, not as primary numerical evidence.
+
+### Deterministic storage benchmark acceptance
+
+Use representative grouped framewise scalar, residue, sparse pair,
+density/RDF and dense-array evidence with small deterministic fixtures
+and representative production-scale workloads. Compare Parquet/Snappy
+baseline, Parquet/ZSTD levels 1, 3 and 6, appropriate row-group/layout
+choices, NPY memory mapping and chunked NPZ for dense arrays. Evaluate
+HDF5/Zarr only if existing options show a material dense-array bottleneck.
+Compare equivalent numerical contents and reader operations, not different
+scientific estimands or unvalidated precision. Include full writes,
+selected-column/identity reads, matched-window reads, actual statistical
+processing, peak memory, total bytes and file counts. Record environment,
+filesystem, versions, fixture size, seed, repetitions and cache conditions;
+distinguish cold/warm reads and report variability. Run local deterministic
+checks and representative ARC shared-filesystem measurements before choosing
+production defaults; do not infer HPC throughput from local SSD results.
+
+| Benchmark criterion | Weight |
+|---|---:|
+| Statistical read and processing performance | 30% |
+| Peak memory consumption | 25% |
+| Storage footprint | 20% |
+| Write performance | 15% |
+| Maintainability and dependency burden | 10% |
+
+Numerical integrity, scientific support, reproducibility, atomic publication
+and restart/recovery are mandatory acceptance gates regardless of score.
+Use the existing deterministic performance-audit workflow where practical;
+do not create a parallel benchmarking framework. Record baseline, results,
+tradeoffs and selected format/layout per workload. No benchmark has been
+executed by this specification, and compression/layout choices remain
+provisional until measured.
+
+## 7. Remaining scientific decisions and validation
 
 Standalone surface height is excluded from the target measurement inventory.
 Height coordinates may still be necessary internally for global thickness,
@@ -729,11 +858,12 @@ outputs remain in the implementation crosswalk for explicit cutover reconciliati
   verify numerical equivalence before changing YAML or existing outputs.
 - Validate the approved global statistical contract, including screened
   inference, unfiltered aggregation, block support and optional test validity.
-- Finalize minimum saved-data requirements and physical schema/reuse rules.
+- Validate minimum saved-data sufficiency, execute storage benchmarks and
+  finalize physical schema/layout, reuse and recovery rules.
 - Validate canonical reporting and deterministic acceptance tests; detailed
   figure grammar remains deferred.
 
-## 7. Implementation reconciliation and target ownership
+## 8. Implementation reconciliation and target ownership
 
 Source audit: [main d455356](https://github.com/MarionQL/MDscope/tree/d4553560491a7d4b3573735b0bf68c9b675ca163).
 This is static source evidence, not executed numerical or production acceptance.
@@ -847,7 +977,7 @@ memory and production acceptance before removing superseded owners. Update
 architecture, import-layer tests and generated dependency map during actual
 implementation, not in this documentation-only phase.
 
-## 8. Temporary implementation crosswalk
+## 9. Temporary implementation crosswalk
 
 Current implemented identities are not the approved future catalog. This
 crosswalk retains existing mechanism ownership and exact scientific distinctions
