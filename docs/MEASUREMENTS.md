@@ -132,7 +132,6 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 | Geometric contacts | Contact-pair enrichment | Observed pair counts, possible-pair counts and matched populations | Pairwise | Entity type × entity type, optional leaflet | Observed pair share / possible-pair share | Fold | Per pair | Pending | Reference population and normalization |
 | Geometric contacts | Contact occupancy | Binary physical-pair presence and complete eligible-pair/frame coverage | Scalar or pairwise | Specific entity pair or selected group pair; residue or coarser for baseline | Fraction of eligible sampled frames with any qualifying contact; individual-pair binary mean equals occupancy | Fraction | Per selected pair | Approved (reporting-level); implementation details pending | Cutoff, identity and exclusions |
 | Hydrogen-bond detection | Hydrogen-bond occupancy | Qualifying triplets, binary entity-pair presence and eligible frame coverage | Scalar or pairwise | Specific entity pair or selected group pair; residue or coarser for baseline | Fraction of eligible frames with any qualifying H-bond | Fraction | Per selected pair | Approved (reporting-level); chemistry details pending | Chemical roles, exclusions and cutoff validation |
-| Charged-group contacts | Salt bridges | Validated charged-site selections, qualifying distance events and residue-pair coverage | Scalar or pairwise | Residue × residue or selected group pair; residue or coarser for baseline | Fraction of frames with any qualifying salt bridge | Fraction | Per selected pair | Proposed | Charged groups, cutoff and population-level reductions |
 | Hydrogen-bond detection | Hydrogen-bond count | Distinct simultaneous donor–H–acceptor triplets and complete eligible frame coverage | Scalar, categorical, sequential or pairwise | Selection, residue, molecular type or pair of groups | Mean distinct qualifying triplets per frame for requested grouping; count each triplet once within a group or pair | Bonds | Per selection, residue, type or pair | Approved (reporting-level); chemistry details pending | Role, identity and exclusion validation |
 | Hydrogen-bond detection | Unique H-bonded partner count | Distinct partner entity identities with at least one qualifying triplet per target/frame | Scalar, categorical, sequential or pairwise | Selection union, residue, molecular type or target × partner group | Mean unique H-bonded partner entities per target or union; explicit per-entity mean for population grouping | Entities | Per target/group or pair | Approved (reporting-level); chemistry details pending | Target union and partner identity |
 | Hydrogen-bond detection | H-bonds per reference entity | Distinct triplet counts and eligible per-frame reference population size | Scalar, categorical or pairwise | Reference population with selected partner group or type × type (directional) | Mean per-frame H_AB / N_A for disjoint types; 2*H_AA / N_A for identical intermolecular types | Bonds/entity | Per reference group or directional pair | Approved (reporting-level); chemistry details pending | Overlapping populations and chemical eligibility |
@@ -157,8 +156,8 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 | Torsion geometry | Dihedral angle | Ordered torsion sites and per-frame periodic angles | Scalar | Defined torsion | Circular mean angle (when defined) | ° | Per torsion | Proposed | Circular uncertainty and multimodality |
 | Torsion geometry | Conformational categories | Per-frame torsions and specified state bins | Categorical | Residue or selection, state | Fraction of frames in each defined state | Fraction | Per target × state | Proposed | State bins |
 | Derived aggregation | Molecular cohorts | Matched populations, numerator/denominator and underlying estimator observations | Inherits | Configured species groups | Pool eligible numerators and denominators before ratios | Underlying units | Underlying resolution | Proposed | Chemical comparability; aggregation operation, not independent estimator |
-| Geometric contacts / hydrogen-bond detection / charged-group contacts | Contact/coordination episode duration | Persistent event identities, ordered sampled times, gaps and censoring support | Scalar, categorical or pairwise | Target × partner identity/type; contact, H-bond, salt-bridge or coordination event | Summary of sampled qualifying episode durations (estimator pending) | ps | Method pending | Pending | Duration summary, censoring, intermittent gaps and event identity |
-| Geometric contacts / hydrogen-bond detection / charged-group contacts | Event survival function | Time-ordered episode identities and censoring support | Sequential | Episode duration, target and partner grouping | Probability of sampled event episode survival at each duration | Fraction | Method pending | Pending | Censoring, gap convention and replica-aware uncertainty |
+| Geometric contacts / hydrogen-bond detection | Contact/coordination episode duration | Persistent event identities, ordered sampled times, gaps and censoring support | Scalar, categorical or pairwise | Target × partner identity/type; contact, H-bond, salt-bridge or coordination event | Summary of sampled qualifying episode durations (estimator pending) | ps | Method pending | Pending | Duration summary, censoring, intermittent gaps and event identity |
+| Geometric contacts / hydrogen-bond detection | Event survival function | Time-ordered episode identities and censoring support | Sequential | Episode duration, target and partner grouping | Probability of sampled event episode survival at each duration | Fraction | Method pending | Pending | Censoring, gap convention and replica-aware uncertainty |
 | Derived statistics | State-conditioned outcomes | Matched framewise state labels and observable values with support | Inherits | State × observable | Pending; conditional mean candidate | Underlying units | Pending | Pending | State definition, conditional support and aggregation |
 | Derived statistics | Correlations | Matched observable series, sample support and temporal dependence | Pairwise | Observable × observable | Pending; correlation coefficient candidate | Dimensionless | Pending | Pending | Method, temporal dependence and uncertainty |
 
@@ -169,8 +168,8 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 Geometric contact detection shares compatible periodic searches, identity
 mapping, cutoffs and exclusions across occupancy, counts, neighbors,
 coordination, contact-derived enrichment, occlusion, bridging and residence.
-Hydrogen bonds require chemical criteria; charged-group contacts can reuse
-validated geometric searches. Spatial composition enrichment additionally
+Hydrogen bonds require chemical criteria; salt bridges are an optional
+chemically restricted criterion of the geometric contact engine. Spatial composition enrichment additionally
 requires region membership. Different selections alone do not create new
 analyses; incompatible criteria require distinct observations.
 
@@ -217,7 +216,7 @@ Use chemistry-justified cutoffs consistently across conditions. Site-normalized
 counts and any-partner occupancy are distinct optional estimators, not
 supplementary-only products.
 
-### Hydrogen bonds and salt bridges
+### Hydrogen bonds
 
 Count distinct donor–hydrogen–acceptor topology triplets per frame; multiple
 bonds can connect one entity pair. Pair occupancy collapses triplets to
@@ -243,7 +242,27 @@ For disjoint A/B, bonds per A = H_AB/N_A; for identical populations use
 2*H_AA/N_A for intermolecular bonds. Apply the same per-frame normalization,
 eligibility and missingness as contacts. Reference direction is distinct
 from donor/acceptor direction. Counts can exceed one; they are not occupancy.
-Population-level salt-bridge reductions remain unresolved.
+### Salt bridges as a geometric contact criterion
+
+Salt bridges are not an independent estimator. Restrict geometric contact
+detection to validated oppositely charged molecular groups and a configured
+distance cutoff. Use explicit charge-group membership, protonation,
+topology identities and exclusions. Collapse multiple qualifying atom pairs
+to one connected physical residue/entity pair per frame. Reuse existing
+contact occupancy, distinct pair count, unique partner coordination,
+population-normalized neighbors and episode estimators; apply the same
+per-frame reductions, denominators, missingness and grouping rules.
+A group-pair count is not an atom-pair count. Recommended reductions are
+occupancy for residue pairs, unique partners for residue × type, and pair
+counts plus directional normalized neighbors for type × type.
+
+Initial salt-bridge compatibility is restricted to molecular charged
+groups; mobile inorganic ions are excluded from the salt-bridge criterion.
+Ion coordination and shared-ion bridging remain distinct existing
+solvation measurements, not salt bridges. Do not add new inorganic-ion
+salt-bridge support at this stage. An interaction can satisfy both
+hydrogen-bond and salt-bridge criteria. Exact charge-group eligibility,
+protonation, atom selection and cutoff validation remain open.
 
 ### Enrichment, cohorts and local availability
 
@@ -374,8 +393,7 @@ outputs remain in the implementation crosswalk for explicit cutover reconciliati
 
 - Reconcile all registered measurements against the inventory; preserve
   distinct existing products not yet represented (see crosswalk).
-- Resolve generic geometry definitions, salt-bridge
-  population estimators, proximity reducer, density dimensionality/weights,
+- Resolve generic geometry definitions, salt-bridge chemical eligibility and cutoff, proximity reducer, density dimensionality/weights,
   local area/anchor/leaflet policies, order weights and diffusion fit interval.
 - Finalize uncertainty, aggregation, missingness, contrasts, multiple-testing
   interpretation, RDF normalization and block-bootstrap evidence.
