@@ -511,7 +511,74 @@ outputs remain in the implementation crosswalk for explicit cutover reconciliati
 - Validate canonical reporting and deterministic acceptance tests; detailed
   figure grammar remains deferred.
 
-## 6. Temporary implementation crosswalk
+## 6. Implementation reconciliation and candidate ownership
+
+Source audit: [main d455356](https://github.com/MarionQL/MDscope/tree/d4553560491a7d4b3573735b0bf68c9b675ca163).
+This is static source evidence, not executed numerical or production acceptance.
+The registry and output contracts describe existing artifacts; the measurement
+inventory defines target estimands. Do not infer parity from module names.
+
+| Target family / estimators | Existing source owners (under src/mdscope) | Reconciliation |
+|---|---|---|
+| Normal, thickness, curvature, signed surface distance | observables/bilayer_normal.py, membrane.py; mechanisms/local_membrane.py, geometry.py, helix_geometry.py | Retain compatible surface kernels; generalize anchors and references; validate local fits |
+| APL and order | observables/membrane.py, membrane_order.py; mechanisms/local_membrane.py; pipeline/fused_membrane.py | Preserve fused execution; unify cohort and weighting contracts; local area remains distinct |
+| MSD and diffusion | observables/msd.py, multi_origin_msd.py, multi_origin_pipeline.py; statistics/diffusion.py | Preserve efficient origin algorithms; diagnostic single-origin history; validate fit and lag inference |
+| 1D/2D/3D density | observables/density_1d.py, solvation.py; mechanisms/molecular_distributions.py | Shared binning/normalization where compatible; retain dimensional and reference distinctions |
+| RDF | observables/solvation.py, solvation_common.py; statistics/solvation.py | Existing histogram normalization; generalize pair selection; per-bin temporal CI gap |
+| Proximity | observables/residue_membrane_distance.py; interactions/ligand_contacts.py; mechanisms/geometry.py | Generalize exact minimum reduction; distinguish cutoff-limited contacts from untruncated distance |
+| Contact occupancy/count/neighbors, enrichment | observables/lipid_contacts.py, lipid_enrichment.py; interactions/ligand_contacts.py; mechanisms/protomer_contacts.py, molecular_contacts.py, geometry.py | Shared physical-pair reductions, eligibility and matched reference; validate possible-pair enrichment |
+| Salt-bridge criterion | interactions/salt_bridges.py | Existing protein ASP/GLU and LYS/ARG charged sites, default 4 Å; already collapses atom contacts to residue pairs; generalize validated chemistry, exclude inorganic ions |
+| Occlusion, coordination, normalized coordination, coordination occupancy, bridge occupancy | mechanisms/residue_occlusion.py, glycan_conformation.py, motif_environment.py; observables/hydration.py, solvation.py, solvation_postprocess.py | Consolidate compatible contact observations and unique-site/partner reductions; retain chemical and event distinctions |
+| H-bond occupancy/count/unique partners/bonds per reference/neighbors; connected partner fraction | interactions/hydrogen_bonds.py, lipid_hydrogen_bonds.py; statistics/hbond_profiles.py, interactions.py | Both detectors use MDAnalysis HBA; consolidate compatible detection and physical identity reductions; verify each population denominator, generalize connected fraction |
+| RMSD/RMSF | observables/rmsd.py, rmsf.py; pipeline/streaming.py; registry.py | Existing aligned-coordinate evidence; RMSF persisted atom summaries alone cannot supply temporal inference; validate residue reduction |
+| Rg, anisotropy | observables/radius_of_gyration.py; mechanisms/glycan_conformation.py | Existing mass-weighted Rg and equal-site glycan tensor; unify explicit weights without changing estimands |
+| DSSP, SASA, burial | observables/dssp.py, sasa.py; registry.py | Retain kernels and matched reference joins; verify state/radii/identity coverage |
+| Orientation, crossing, endpoint distance/projection, span, relative position | mechanisms/geometry.py, helix_geometry.py, glycan_conformation.py, motif_environment.py | Extract generic vector/axis/endpoint operations; preserve sign, periodic image and degeneracy |
+| Dihedral and conformational categories | mechanisms/motif_environment.py, geometry.py | Generalize torsion definitions and state bins; validate circular inference |
+| RMST and survival | core/residence.py; observables/solvation_postprocess.py, solvation.py; mechanisms/motif_residence.py | Existing span/imputation, frame-gap reducer and KM risk sets; add physical-time gap support, unknown-coverage handling, common-horizon RMST and replica inference |
+| State-conditioned mean | mechanisms/state_outcomes.py; statistics/shared_states.py, time_series.py | Existing conditional outcomes and clustering; generic paired blocks, effective support and state occupancy need validation/extension |
+| Correlations | statistics/residue_correlations.py, coupling.py | Existing raw within-replica Pearson/Spearman is descriptive; coupling correlates block means (different estimand); implement approved explicit-pair aggregation and paired inference |
+
+### Candidate organization (for review, not a runtime migration)
+
+Prefer ownership by physical observation and estimator family rather than
+biological selection. Retain the existing pipeline, configuration, contracts
+and statistics boundaries; do not create a parallel registry or one class per
+measurement. Candidate analysis families are geometric contacts (including
+solvation/occlusion/salt bridges), hydrogen bonds, membrane geometry/area/order,
+spatial distributions (including RDF), displacement, structural alignment,
+gyration, surface accessibility, secondary structure, molecular geometry/torsions,
+and derived kinetics/conditional/correlation estimators. These are logical
+owners, not a requirement for one folder per family. Preserve specialized
+numerical kernels and existing fused passes where they are more efficient.
+
+Consolidate mathematical reductions across interaction criteria where the
+event identity and eligibility are equivalent; distinct H-bond triplet counts
+and binary physical pair counts must remain different. Reuse searches only
+when selection, coordinate source, cutoff, exclusions and coverage are
+compatible; do not materialize a universal atom-pair table. RDF needs radial
+histograms and reference exposures, not only cutoff-contact counts.
+Mechanism-specific configurations become selection/grouping recipes and
+orchestration over generic estimators, not a competing numerical ownership
+layer. Existing saved IDs and recovery semantics remain until explicit cutover.
+
+The remaining implementation crosswalk is retained below for exact legacy
+products and unresolved dispositions, including atom-pair counts, matched local
+contact fraction, projected accessible area, leaflet changes and control
+audits. Do not delete an existing distinct scientific output merely because
+its preferred baseline representation changes. Reconcile these individually
+before cutover. Registry/output schemas, configuration validation, scheduling,
+checkpoints and saved-data readers must agree before migration.
+
+Acceptance sequence: pin source revision and generated architecture/config
+inventories; establish independent numerical references and saved-evidence
+coverage; consolidate compatible interaction reducers first; generalize
+geometry and spatial families; implement approved derived estimators;
+reconcile configuration and persisted IDs; run synthetic parity, restart,
+memory and production acceptance before removing superseded owners.
+No runtime changes or recalculation authorized here.
+
+## 7. Temporary implementation crosswalk
 
 Current implemented identities are not the approved future catalog. This
 crosswalk retains existing mechanism ownership and exact scientific distinctions
