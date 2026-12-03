@@ -96,7 +96,6 @@ correctness. Every uncertainty entry is subject to section 2.
 | Distance and vector geometry | Orientation relative to reference | Defined molecular axis/vector and reference vector or surface normal | Scalar | Selected vector/axis and reference vector/normal | Mean angle or orientation cosine (choice pending) | ° or dimensionless | Per selection and reference | Pending | Proposed | Vector construction, axial vs directed convention |
 | Distance and vector geometry | Signed axis crossing angle | Ordered axes, minimum-image separation and handedness convention | Scalar | Ordered pair of compatible molecular axes | Mean signed crossing angle | ° | Per axis pair | Pending | Proposed | Handedness, separation and circular statistics |
 | Membrane surface geometry | Thickness | Comparable upper/lower anchors and region membership | Scalar | Compatible bilayer or local region | Mean upper–lower leaflet separation | Å | Per selection | Baseline | Approved (global); local details pending | Anchor population, local coverage and region definition |
-| Membrane surface geometry | Surface height | Local leaflet anchors and reference plane | Scalar | Region, leaflet | Mean height relative to reference plane | Å | Per region × leaflet | Pending | Proposed | Reference plane |
 | Membrane surface geometry | Curvature | Local anchor coordinates, fitted surface and fit support | Scalar | Region, leaflet | Mean local fitted curvature | Å⁻¹ | Per region × leaflet | Pending | Proposed | Curvature convention and fit |
 | Membrane area | Area per lipid | Projected area, eligible lipid counts and leaflet assignments | Scalar | Leaflet | Mean projected area per lipid | Å² | Per leaflet | Baseline | Approved | Cohort and local area |
 | Bond orientation | Lipid order | Bonded C–H vectors, reference normal, site/species/leaflet identities | Categorical | Lipid type, leaflet | Mean signed −S_CH | Dimensionless | Per type × leaflet | Baseline | Approved | Site and molecule weighting |
@@ -325,6 +324,11 @@ Temporal gaps affect transition support. Frame counts are not independent
 replicas. No invented inference for descriptive maps or conditioned means.
 
 ## 5. Open scientific decisions and validation
+
+Standalone surface height is excluded from the target measurement inventory.
+Height coordinates may still be necessary internally for thickness, curvature,
+reference-surface distances and other approved estimators. Existing height
+outputs remain in the implementation crosswalk for explicit cutover reconciliation.
 
 - Reconcile all registered measurements against the inventory; preserve
   distinct existing products not yet represented (see crosswalk).
