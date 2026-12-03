@@ -77,7 +77,7 @@ registry of implemented products.
 | Multi-origin MSD | Sequential | Lag, leaflet | Mean squared lateral displacement across origins | Å² | Per lag × leaflet | Approved | Correlated-origin uncertainty and species grouping |
 | 1D density | Spatial | Position, species, optional leaflet | Mean number density per spatial bin | nm⁻³ | Per bin × category | Proposed | Number vs mass density and reference |
 | 2D density | Spatial | XY bin, species, leaflet | Mean projected number density | nm⁻² | Per XY bin × category × leaflet | Proposed | Reference frame and area normalization |
-| RDF | Spatial | Radial bin, partner species | Normalized radial pair density | Dimensionless | Per bin × species | Proposed | Reference density |
+| RDF | Spatial | Radial bin, partner species | Radial pair density normalized by reference number density | Dimensionless | Per bin × species | Proposed | Reference density, accessible shell volume and uncertainty |
 | Lipid proximity | Categorical | Lipid type | Mean minimum distance to reference selection | Å | Per type | Proposed | Nearest molecule vs molecule-average |
 | Residue membrane distance | Sequential | Chain, residue | Mean signed distance to membrane reference surface | Å | Per residue | Proposed | Reference plane |
 | Lipid enrichment | Categorical | Lipid type, region, leaflet | Local mole fraction / reference mole fraction | Fold | Per type × region × leaflet | Proposed | Retention and reference population |
@@ -90,8 +90,12 @@ registry of implemented products.
 | Salt bridges | Pairwise | Residue × residue | Fraction of frames with any qualifying salt bridge | Fraction | Per pair | Proposed | Charged groups and cutoff |
 | Lipid–lipid hydrogen bonds | Pairwise | Lipid type × lipid type | Pending count or occupancy estimator | Pending | Per pair | Pending | Population normalization |
 | Residue occlusion | Pairwise or sequential | Residue × partner category or residue | Mean fraction of selected residue atoms contacting partners | Fraction | Per residue × partner or residue | Proposed | Exclusions and union |
-| Hydration | Scalar, categorical or sequential | Group, lipid/sugar type or residue/sugar position | Mean unique water coordination | Waters | Per reported target | Proposed | Site chemistry, unions and normalization |
-| Ion coordination | Scalar, categorical or sequential | Group, ion species or residue/sugar position | Mean unique ion coordination | Ions | Per target × ion species | Proposed | Site chemistry, unions and normalization |
+| Solvent coordination | Scalar, categorical or sequential | Target group, type or residue/sugar position × solvent species | Mean number of unique solvent entities within specified cutoff | Entities | Per target × solvent species | Proposed | Site chemistry, entity identity and unique unions |
+| Normalized solvent coordination | Scalar, categorical or sequential | Target group, type or residue/sugar position × solvent species | Mean unique solvent count divided by selected target-site count | Entities/site | Per target × solvent species | Proposed | Site denominator and weighting |
+| Solvent coordination occupancy | Scalar, categorical or sequential | Target group, type or residue/sugar position × solvent species | Fraction of frames with at least one coordinating entity | Fraction | Per target × solvent species | Proposed | Target-level vs population-average occupancy |
+| Solvent proximity | Scalar or categorical | Target × solvent species | Mean minimum distance to solvent species | Å | Per target × species | Proposed | Distance reducer; baseline eligibility pending |
+| Solvent bridges | Pairwise | Target pair × solvent species | Fraction of frames with same solvent entity coordinating both targets | Fraction | Per target pair × species | Pending | Geometric vs chemically qualified bridge; baseline eligibility |
+| Solvent residence time | Scalar or categorical | Target × solvent species | No baseline; supplementary sampled coordination episodes | ps | Supplementary; method pending | Supplementary | Censoring, intermittent gaps and survival |
 | Radius of gyration | Scalar | Selection | Mean radius of gyration | Å | Per selection | Proposed | Mass vs equal-site weighting |
 | RMSD | Scalar | Selection | Mean RMSD to reference | Å | Per selection | Proposed | Fit and measurement selections |
 | RMSF | Sequential | Chain, residue | Residue-level RMS fluctuation | Å | Per residue | Proposed | Alignment and residue estimator |
@@ -112,6 +116,17 @@ registry of implemented products.
 | Interaction lifetime | Pairwise | Interaction pair | No baseline; supplementary episode duration | ps | Supplementary; method pending | Supplementary | Censoring and gaps |
 | State-conditioned outcomes | Inherits | State × observable | Pending; conditional mean candidate | Underlying units | Pending | Pending | Baseline status and support |
 | Correlations | Pairwise | Observable × observable | Pending; correlation coefficient candidate | Dimensionless | Pending | Pending | Method, temporal dependence and baseline status |
+
+Water-specific hydration and ion coordination are instances of the same
+solvent coordination measurement, not separate scientific estimators. Solvent
+species and target sites are configurable. Preserve distinct unique-entity
+union counts, per-target means and site-normalized counts; do not sum
+overlapping target counts to obtain a union. RDF is a separate measurement
+and is not automatically a coordination-shell estimator. Existing RDF shell
+candidate/stability diagnostics, local 3D density and SASA-linked exposure
+products require later inventory reconciliation; the generic density and
+conditional-statistics families may cover them. Solvent residence is listed
+explicitly for coverage but should share the generic residence estimator.
 
 Shared execution, measurement context, geometry utilities, interaction-table
 reducers, solvation postprocessing and multi-origin orchestration are not
