@@ -176,3 +176,10 @@ def test_acceptance_requires_all_requested_worker_groups_and_complete_audits(tmp
     b.write_text(json.dumps(report))
     with pytest.raises(RuntimeError, match='Acceptance'):
         API['compare_reports']([a,b], out, require_parity=True)
+
+
+def test_dependency_identity_separates_intended_source_change_from_environment_drift():
+    a = 'numpy==2.0\n-e git+https://github.com/MarionQL/MDscope.git@before#egg=mdscope\n'
+    b = 'numpy==2.0\n-e git+https://github.com/MarionQL/MDscope.git@after#egg=mdscope\n'
+    assert API['dependency_identity'](a) == API['dependency_identity'](b)
+    assert API['dependency_identity'](a) != API['dependency_identity'](b.replace('numpy==2.0', 'numpy==2.1'))

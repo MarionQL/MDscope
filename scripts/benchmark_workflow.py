@@ -100,6 +100,14 @@ def _median(values):
     return float(ordered[midpoint]) if len(ordered) % 2 else float((ordered[midpoint-1] + ordered[midpoint])/2)
 
 
+def dependency_identity(environment_text):
+    """Code under comparison has its own revision, not a dependency identity."""
+    import re
+    lines = [line for line in environment_text.splitlines()
+             if not re.match(r"(?i)(mdscope(?:==|\s+@)|-e .*#egg=mdscope(?:$|&))", line)]
+    return hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+
+
 def digest_files(root, *, numerical=False):
     """Stable input identity / logical table parity; timing manifests are excluded."""
     digest = hashlib.sha256()
@@ -369,6 +377,7 @@ def audit(args):
                       'Wall includes fresh interpreter/imports and work, excludes post-work parity hashing (50 ms marker resolution). CPU includes imports/work. Work-only wall is also recorded.',
                       'RSS sampled every 50 ms on Linux across descendants; shared pages may be counted twice and brief peaks missed.',
                       'I/O at exit is process-local; sampled_tree_io_max stores simultaneous descendant-counter maxima, not cumulative tree I/O; exited/brief children can be missed. read_bytes may be zero for page-cache hits; rchar includes cached reads.',
+                      'The mdscope implementation entry is excluded from dependency identity because its source revision is compared separately; full pip freeze is retained.',
                       'CPU includes child processes but not unrelated Slurm tasks. Native thread limits are requests, not measured utilization.',
                       'Instrumented timings and tracemalloc runs are separate from uninstrumented timings; phase scopes can overlap.',
                       'Retained RSS cannot distinguish live objects from allocator caching. Synthetic data cannot establish production acceptance.',
@@ -377,7 +386,7 @@ def audit(args):
                   ])
     environment_text = subprocess.check_output([sys.executable, '-m', 'pip', 'freeze'], text=True)
     (args.audit / 'environment.txt').write_text(environment_text)
-    report['environment']['dependencies_sha256'] = hashlib.sha256(environment_text.encode()).hexdigest()
+    report['environment']['dependencies_sha256'] = dependency_identity(environment_text)
     if args.saved_results:
         from mdscope.config import load_config, iter_replicates
         resolved = load_config(args.config, check_paths=False)
