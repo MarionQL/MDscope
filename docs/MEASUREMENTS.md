@@ -36,6 +36,40 @@ saved-data identities or defaults until their scientific contracts are approved.
   product instead of hard-coded distance bands. Proximity is not enrichment;
   the exact distance reducer and disposition of existing enrichment are pending.
 
+### Global baseline eligibility
+
+These restrictions take precedence over every estimator-specific tier:
+
+- Baseline figures and reported estimates are aggregated at the system level
+  across eligible independent replicas, with between-system contrasts and
+  applicable uncertainty. Per-replica figures are never baseline; retain
+  replica-level numerical evidence for inference and reproducibility.
+- Residue (including sugar residue) is the finest baseline molecular
+  resolution. Molecular types, domains, selections and coarser populations
+  are permitted. Individual atoms, bonds, carbon sites and individual
+  lipid/solvent molecule identities are supplementary reporting axes,
+  even if they are required internally for calculation.
+- Baseline estimates aggregate over the specified analysis window. Raw
+  trajectory-time series, residue-by-time heatmaps, time-dependent pairwise
+  matrices and individual event histories are supplementary, regardless of
+  whether they are aggregated over replicas. Time-aggregated residue profiles
+  and pairwise matrices remain eligible.
+- Intrinsic estimator coordinates (e.g., MSD lag, RDF radial distance,
+  density position, residue sequence) are not raw trajectory time and can
+  remain baseline axes. A single-origin displacement history must not be
+  relabeled as an origin-averaged lag estimator to bypass this restriction.
+  Residence and survival products remain supplementary.
+- Baseline eligibility requires all of: global resolution/aggregation
+  restrictions, an approved baseline reporting tier, a compatible grouping
+  and sufficient saved observations. Missing uncertainty must be identified,
+  never fabricated. An enabled estimator does not automatically authorize
+  every possible figure or resolution.
+- Calculation, retention and presentation are separate decisions. Framewise
+  residue or molecular observations and replica-specific evidence may be
+  necessary for block bootstrapping without being displayed in baseline
+  figures. Do not discard evidence needed for approved estimators merely
+  because its native resolution is supplementary.
+
 ### Canonical output shapes
 
 | Shape | Scientific axes | Uncertainty |
@@ -138,11 +172,68 @@ not raw counts or neighbors per entity. All eligible baseline estimators
 retain selection-dependent, replica-aware uncertainty where supported.
 Contact-pair enrichment, composition enrichment, site-normalized
 coordination, coordination occupancy, shared-entity bridging and episode
-duration remain supplementary. Hydrogen-bond and salt-bridge residue-pair
-occupancy remain baseline; population-level interaction reductions follow
-the same resolution principle, but their precise simultaneous-event
-counting and normalization must be approved separately. No estimator is
-scientifically approved merely by assigning a tier.
+duration remain supplementary. Salt-bridge residue-pair occupancy remains
+baseline; its population-level reductions remain unresolved. No estimator
+is scientifically approved merely by assigning a tier.
+
+### Hydrogen-bond reductions and reporting
+
+Use one chemically qualified hydrogen-bond detector for compatible selections.
+Identify distinct events by donor, hydrogen and acceptor topology identities
+within each frame; retain role direction internally. Preserve explicit
+chemical roles, topology connectivity, geometric thresholds and exclusions.
+For intermolecular lipid measurements, use bonded whole-molecule identity,
+not residue or species labels as molecule IDs. Current defaults are 3.0 Å
+donor–acceptor distance, 150° donor–H–acceptor angle and 1.2 Å donor–H
+pairing cutoff where applicable; exact selection chemistry and eligibility
+require validation.
+
+An individual residue pair can form multiple simultaneous hydrogen bonds.
+Its bond count is not equivalent to binary occupancy. Distinguish distinct
+bond triplets from distinct physical entity pairs connected by any qualifying
+bond. Baseline priorities are residue × residue occupancy, residue × molecular
+type mean bond count and unique H-bonded partner count, and molecular type ×
+molecular type mean bond count and bonds per reference entity. Population-wide
+any-bond occupancy, atom-resolved events, H-bonded neighbors per entity,
+partner fractions, donor/acceptor directional breakdowns and lifetimes are
+supplementary. The baseline species-pair bond count combines both chemical
+directions without double-counting events. Population normalization is
+directional with respect to the reference population, not donor/acceptor role.
+
+For disjoint populations, per-frame bonds per reference entity are H_AB / N_A,
+where H_AB counts distinct qualifying triplets between the populations in
+either chemical direction. For identical populations use 2*H_AA / N_A for
+intermolecular bonds, each counted once in H_AA. Apply the geometric-contact
+population eligibility, missingness and per-frame normalization rules.
+Overlapping nonidentical populations require explicit incidence definitions
+or rejection. Counts and normalized counts can exceed one and are not
+occupancies; neither removes all effects of partner availability.
+
+### Generalized solvation and RDF
+
+Water hydration and each ion species are partner selections for the same
+coordination engine. Baseline coordination is the mean number of distinct
+partner entities within a specified chemically justified cutoff per target,
+using union counts for composite targets and explicit per-entity means for
+population groupings. A solvent molecule contacting several selected sites
+counts once per target; residue counts cannot be summed to reconstruct a
+whole-selection union. Site-normalized coordination, coordination occupancy,
+bridges, episode duration and survival remain supplementary. Minimum-distance
+proximity remains pending. Geometric shared-entity bridging does not establish
+a chemically qualified hydrogen-bond bridge.
+
+RDF is a distinct baseline radial profile with pointwise replica-aware
+bootstrapped uncertainty where supported. Compatible coordination and RDF
+calculations may reuse periodic distance searches, but RDF pair histograms
+are not unique-partner coordination counts. Reference density must be
+configurable, explicitly identified and comparable across conditions.
+Full-cell and aqueous-region normalization are distinct reference choices;
+neither automatically corrects inaccessible radial shell volume. An
+accessible-shell correction requires a separately validated estimator.
+Keep chemically justified cutoffs consistent across compared systems;
+candidate RDF minima and shell stability are diagnostics rather than
+automatic cutoff selection. Reference density, histogram weighting, shell
+accessibility and bootstrap implementation remain to be validated.
 
 ### Candidate measurement classification
 
@@ -173,7 +264,7 @@ registry of implemented products.
 | Displacement | Multi-origin MSD | Unwrapped trajectories, lag grid, origin coverage and cohorts | Sequential | Lag, leaflet | Mean squared lateral displacement across origins | Å² | Per lag × leaflet | Baseline | Approved | Correlated-origin uncertainty and species grouping |
 | Spatial distributions | 1D density | Selected entity positions, bin counts, frame-specific bin volumes | Spatial | Position, selected species or group, optional leaflet | Mean number density per spatial bin | nm⁻³ | Per bin × category | Pending | Proposed | Number vs mass density and reference |
 | Spatial distributions | 2D density | Projected positions, XY bin counts, frame-specific bin areas | Spatial | XY bin, selected species or group, optional leaflet | Mean projected number density | nm⁻² | Per XY bin × category × leaflet where applicable | Pending | Proposed | Reference frame and area normalization |
-| Spatial distributions | RDF | Radial pair-distance histogram, shell volumes, eligible populations and reference density | Spatial | Radial bin, partner species | Radial pair density normalized by reference number density | Dimensionless | Per bin × species | Pending | Proposed | Reference density, accessible shell volume and uncertainty |
+| Spatial distributions | RDF | Radial pair histogram, shell volumes, eligible populations and reference density | Spatial | Radial bin, selected partner species | Radial pair density normalized by explicitly identified reference number density | Dimensionless | Pointwise per bin × species | Baseline | Proposed (tier approved) | Reference density, accessible shell volume, histogram weighting and bootstrap validation |
 | Distance and vector geometry | Minimum-distance proximity | Untruncated or provably complete minimum distances, entity/type identities and chosen reducer | Scalar, categorical or sequential | Reference target × partner group/type, optionally residue | Mean minimum distance under explicitly selected reducer | Å | Per target × partner category or residue | Pending | Proposed | Nearest entity vs mean per-entity minimum; solvent baseline eligibility pending |
 | Membrane surface geometry | Signed surface distance | Target positions, defined reference surface and sign convention | Scalar or sequential | Selection or residue × reference surface | Mean signed distance to defined reference surface | Å | Per selection or residue | Pending | Proposed | Surface and reference plane |
 | Geometric contacts / region membership | Composition enrichment | Local species counts and matched reference availability; spatial membership where not contact-defined | Categorical | Molecular type, region, optional leaflet | Local mole fraction / reference mole fraction | Fold | Per type × region × leaflet where applicable | Supplementary | Proposed | Reference population and retention |
@@ -181,9 +272,13 @@ registry of implemented products.
 | Geometric contacts | Contact neighbors per entity | Distinct physical pair counts or directed incidences and eligible per-frame reference population sizes | Categorical or pairwise | Reference entity type × partner type (directional) | Mean per-frame contacting neighbors per eligible reference entity; C_AB / N_A for disjoint types, 2*C_AA / N_A for identical types | Entities/entity | Per category or directional pair | Baseline for population pairs | Approved (reporting-level); implementation details pending | Overlapping populations and eligibility |
 | Geometric contacts | Contact-pair enrichment | Observed pair counts, possible-pair counts and matched populations | Pairwise | Entity type × entity type, optional leaflet | Observed pair share / possible-pair share | Fold | Per pair | Supplementary | Pending | Reference population and normalization |
 | Geometric contacts | Contact occupancy | Binary physical-pair presence and complete eligible-pair/frame coverage | Pairwise | Individual residue/entity pair or grouped population pair | Fraction of eligible sampled frames with any qualifying contact; individual-pair binary mean equals occupancy | Fraction | Per pair | Baseline for residue pairs; individual molecule figures and population-pair occupancy supplementary | Approved (reporting-level); implementation details pending | Cutoff, identity and exclusions |
-| Hydrogen-bond detection | Hydrogen-bond occupancy | Qualifying donor–H–acceptor events, collapsed pair presence and eligible frame coverage | Pairwise | Residue × residue, residue × molecular type, or molecular type × molecular type | Fraction of frames with any qualifying H-bond for the reported pair | Fraction | Per pair | Baseline | Proposed | Direction, simultaneous bond reduction and population normalization |
+| Hydrogen-bond detection | Hydrogen-bond occupancy | Qualifying triplets, binary entity-pair presence and eligible frame coverage | Pairwise | Residue × residue or population pair | Fraction of eligible frames with any qualifying H-bond | Fraction | Per pair | Baseline for residue pairs; population-pair and individual molecule occupancy supplementary | Approved (reporting-level); chemistry details pending | Chemical roles, exclusions and cutoff validation |
 | Charged-group contacts | Salt bridges | Validated charged-site selections, qualifying distance events and residue-pair coverage | Pairwise | Residue × residue | Fraction of frames with any qualifying salt bridge | Fraction | Per pair | Baseline | Proposed | Charged groups and cutoff |
-| Hydrogen-bond detection | Hydrogen-bond count | Distinct simultaneous donor–H–acceptor identities grouped by reported pair | Pairwise | Residue or molecular-type pair | Mean simultaneous qualifying H-bonds for the reported pair | Bonds | Per pair | Pending | Pending | Baseline eligibility and population normalization |
+| Hydrogen-bond detection | Hydrogen-bond count | Distinct simultaneous donor–H–acceptor triplets and complete eligible frame coverage | Pairwise | Residue × residue, residue × molecular type or molecular type × molecular type | Mean distinct qualifying triplets per frame, both chemical directions counted once per triplet | Bonds | Per pair | Baseline for residue × type and type × type; residue-pair count supplementary | Approved (reporting-level); chemistry details pending | Role, identity and exclusion validation |
+| Hydrogen-bond detection | Unique H-bonded partner count | Distinct partner entity identities with at least one qualifying triplet per target/frame | Scalar, categorical or pairwise | Individual target × molecular type | Mean unique H-bonded partner entities per target | Entities | Per target × type | Baseline for residue × type | Approved (reporting-level); chemistry details pending | Target union and partner identity |
+| Hydrogen-bond detection | H-bonds per reference entity | Distinct triplet counts and eligible per-frame reference population size | Pairwise | Reference type × partner type (directional) | Mean per-frame H_AB / N_A for disjoint types; 2*H_AA / N_A for identical intermolecular types | Bonds/entity | Per directional pair | Baseline for type × type | Approved (reporting-level); chemistry details pending | Overlapping populations and chemical eligibility |
+| Hydrogen-bond detection | H-bonded neighbors per entity | Distinct connected physical entity pairs and eligible reference population counts | Pairwise | Reference type × partner type (directional) | Mean number of distinct H-bonded neighbors per reference entity | Entities/entity | Per directional pair | Supplementary | Proposed | Eligibility and overlapping populations |
+| Hydrogen-bond detection | H-bonded partner fraction | Unique H-bonded partner count and eligible partner population | Categorical or pairwise | Target × partner population | Mean per-frame fraction of eligible partners connected by any H-bond | Fraction | Per target × type | Supplementary | Proposed | Eligible partner denominator |
 | Geometric contacts | Residue occlusion | Unique contacted target-site identities, partner groups, eligible site counts and exclusions | Pairwise or sequential | Residue × partner category or residue | Mean fraction of selected residue atoms contacting partners | Fraction | Per residue × partner or residue | Baseline | Proposed | Exclusions and union |
 | Geometric contacts | Coordination count | Unique partner entity identities per target or union and frame coverage | Scalar, categorical, sequential or pairwise | Individual target or selected union × partner type; residue × molecular type | Mean distinct contacting partner entities within specified cutoff per target or union | Entities | Per target × species | Baseline | Approved (reporting-level); implementation details pending | Site chemistry, entity identity and unique unions |
 | Geometric contacts | Normalized coordination count | Unique partner counts and eligible target-site counts | Scalar, categorical or sequential | Target group, type or residue/sugar position × coordinating species | Mean unique partner count divided by selected target-site count | Entities/site | Per target × species | Supplementary | Proposed | Site denominator and weighting |
@@ -204,6 +299,7 @@ registry of implemented products.
 | Torsion geometry | Conformational categories | Per-frame torsions and specified state bins | Categorical | Residue or selection, state | Fraction of frames in each defined state | Fraction | Per target × state | Pending | Proposed | State bins |
 | Derived aggregation | Molecular cohorts | Matched populations, numerator/denominator and underlying estimator observations | Inherits | Configured species groups | Pool eligible numerators and denominators before ratios | Underlying units | Underlying resolution | Inherits | Proposed | Chemical comparability; aggregation operation, not independent estimator |
 | Geometric contacts / hydrogen-bond detection / charged-group contacts | Contact/coordination episode duration | Persistent event identities, ordered sampled times, gaps and censoring support | Scalar, categorical or pairwise | Target × partner identity/type; contact, H-bond, salt-bridge or coordination event | Duration of sampled qualifying event episodes | ps | Method pending | Supplementary | Pending | Censoring, intermittent gaps, survival and event identity |
+| Geometric contacts / hydrogen-bond detection / charged-group contacts | Event survival function | Time-ordered episode identities and censoring support | Sequential | Episode duration, target and partner grouping | Probability of sampled event episode survival at each duration | Fraction | Method pending | Supplementary | Pending | Censoring, gap convention and replica-aware uncertainty |
 | Derived statistics | State-conditioned outcomes | Matched framewise state labels and observable values with support | Inherits | State × observable | Pending; conditional mean candidate | Underlying units | Pending | Pending | Pending | Baseline status and support |
 | Derived statistics | Correlations | Matched observable series, sample support and temporal dependence | Pairwise | Observable × observable | Pending; correlation coefficient candidate | Dimensionless | Pending | Pending | Pending | Method, temporal dependence and baseline status |
 
@@ -264,6 +360,9 @@ equal-heavy-atom gyration. Exact decomposition remains pending review.
 - [x] Separate engine, estimator and reporting product responsibilities.
 - [x] Approve contact-family reporting priorities and observation-retention policy.
 - [x] Approve resolution-dependent contact reporting, including population-normalized directional neighbor counts.
+- [x] Approve global baseline resolution, system aggregation and trajectory-time restrictions.
+- [x] Approve resolution-dependent hydrogen-bond reporting and normalized bond counts.
+- [x] Approve generalized coordination and RDF baseline priorities; detailed RDF normalization and uncertainty remain open.
 - [x] Assign candidate shared engine owners and required observations to each inventory row.
 - [ ] Resolve remaining reporting tiers and verify engine ownership against implementation.
 - [ ] Verify measurement classification against all registered analyses.
