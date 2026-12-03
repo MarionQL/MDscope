@@ -407,3 +407,29 @@ Reproduce defects at the affected entry point; use independent references and ta
 
 See [scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts) and [unresolved risks](#scientific-audit).
 
+
+## Deterministic performance audit
+
+`scripts/benchmark_workflow.py` owns development measurements and persisted profile summaries; the existing real-data and kernel benchmarks retain their scientific input qualification. No production dependency or executor is added.
+
+```bash
+python scripts/benchmark_workflow.py --audit /tmp/mdscope-audit --repeat 3 --instrument
+# Independent saved-schema dimensions; replicas is PER condition (two conditions).
+python scripts/benchmark_workflow.py --audit /tmp/mdscope-scaling --workloads saved \
+  --frames 1024 --replicas 3 --observables 128 --interactions 8 --draws 256 \
+  --workers 1 2 4 8 16 --repeat 3 --instrument
+# Optional, separate instrumented runs; never mix these with plain timing medians.
+python scripts/benchmark_workflow.py --audit /tmp/mdscope-alloc --workloads saved \
+  --observables 32 --allocations --cprofile
+python scripts/benchmark_workflow.py --compare /tmp/before/audit.json /tmp/after/audit.json \
+  --comparison-output /tmp/comparison.json
+python scripts/benchmark_workflow.py results/my_project --output /tmp/stages.csv
+```
+
+Use a fresh destination each time. Versioned `audit.json` and `audit.md` contain the same measurements/observations, commands, input identities, seed, revision/dirty state, dimensions, worker counts, affinity, thread limits, repeated wall/CPU/RSS values, output bytes and measurement limits. Logs, environment freeze and a working-tree patch are retained alongside them. Keep generated artifacts outside Git. `saved` uses real Parquet producer schemas and transactional statistics dispatch, including zero/missing traces; it never opens a trajectory. `portable` reuses the independent molecular oracle; `reporting` reuses a maintained production-renderer fixture. Neither is production MD evidence. An explicit `command` workload (`--command` last) can measure an existing qualified real-data command without another runner.
+
+Linux process-tree RSS is sampled through PPid at 50 ms intervals; brief peaks can be missed and shared pages counted more than once. CPU includes completed descendants; exit I/O is process-local, with physical bytes potentially unavailable/zero in containers or cached reads. `rchar` records logical reads. Cold-interpreter wall/CPU includes imports, while work-only wall is also saved; post-work parity hashing is excluded. Non-Linux `/proc` measurements are unavailable. Native thread limits do not establish actual worker utilization. Compare matched repeats on the same host/environment; min/max dispersion is descriptive, not a confidence interval.
+
+Classification thresholds (`--hotspot-share`, `--retained-mib`, `--cpu-efficiency`, `--minimum-speedup`) are explicit and deterministic. Rules report phase shares, resident growth, repeated saved paths, allocated CPU efficiency and worker speedup; instrumented phases may overlap. Cross-audit comparison requires equal inputs/environment for a matched interpretation and reports dimension slopes only when one dimension changes. Repeated reads do not establish redundant reads; RSS growth does not prove a leak. Copy volume/native allocations remain unavailable without additional instrumentation. `--allocations` captures Python allocation sites at replica load/write checkpoints, not native Arrow/NumPy allocator ownership.
+
+No wall-time assertions run on shared CI. Correctness, numerical digest parity across repeats/workers, fixture reproducibility and malformed-input rules are blocking. Production six-replica resource acceptance and Slurm array scaling remain separate gates (#181/#325/#338).
