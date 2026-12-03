@@ -156,10 +156,10 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 | Gyration tensor | Shape anisotropy | Gyration tensor eigenvalues and weights | Scalar | Selection | Mean relative shape anisotropy using same weighting conventions as Rg | Dimensionless | Per selection | Approved definition; validation pending | Validate gyration tensor and degeneracy |
 | Torsion geometry | Dihedral angle | Ordered torsion sites and per-frame periodic angles | Scalar | Defined torsion | Circular mean angle when meaningful; circular uncertainty | ° | Per torsion | Approved definition; validation pending | Validate torsion identity, multimodality and circular inference |
 | Torsion geometry | Conformational categories | Per-frame torsions and specified state bins | Categorical | Residue or selection, state | Fraction of eligible frames in each configured documented state bin | Fraction | Per target × state | Approved definition; validation pending | Validate state boundaries and coverage |
-| Geometric contacts / hydrogen-bond detection | Contact/coordination episode duration | Persistent event identities, ordered sampled times, gaps and censoring support | Scalar, categorical or pairwise | Target × partner identity/type; contact, H-bond, salt-bridge or coordination event | Summary of sampled qualifying episode durations (estimator pending) | ps | Method pending | Pending | Duration summary, censoring, intermittent gaps and event identity |
-| Geometric contacts / hydrogen-bond detection | Event survival function | Time-ordered episode identities and censoring support | Spatial or sequential | Episode duration, target and partner grouping | Probability of sampled event episode survival at each duration | Fraction | Method pending | Pending | Censoring, gap convention and replica-aware uncertainty |
-| Derived statistics | State-conditioned outcomes | Matched framewise state labels and observable values with support | Resolved from underlying observable and state grouping | State × observable | Conditional mean candidate; state and observable matched framewise | Underlying units | Method pending | Pending | Finalize state definition, minimum support, aggregation and inference |
-| Derived statistics | Correlations | Matched observable series, sample support and temporal dependence | Pairwise | Observable × observable | Correlation coefficient; method pending | Dimensionless | Method pending | Pending | Select Pearson/Spearman or alternative; temporal dependence and inference |
+| Geometric contacts / hydrogen-bond detection | Restricted mean episode duration | Persistent event identities, sampled times, censoring and common supported horizon | Scalar, categorical, spatial or sequential, or pairwise | Target × partner group; contact, H-bond, salt-bridge or coordination event | Integral of replica-averaged Kaplan–Meier survival to common supported horizon τ | ps | Replica-cluster bootstrap per reported group | Approved definition; validation pending | Validate horizon, sampled duration convention, censoring and support |
+| Geometric contacts / hydrogen-bond detection | Event survival function | Onset-defined episode durations, censoring and replica identities | Spatial or sequential | Episode duration, target and partner grouping | Equal-replica mean of supported Kaplan–Meier survival curves on common duration grid | Fraction | Pointwise replica-cluster bootstrap | Approved definition; validation pending | Validate risk sets, tied events, support and dependence |
+| Derived statistics | State-conditioned mean | Matched framewise state labels and observable values; state/observable support | Resolved from underlying observable and state grouping | State × observable | Equal-replica mean of supported within-replica conditional means; report state occupancy separately | Underlying units | Paired state–observable replica-aware block bootstrap | Approved definition; validation pending | Validate effective support, missingness and fixed-state inference |
+| Derived statistics | Correlations | Matched within-replica observable series, support and temporal dependence | Pairwise | Observable × observable | Equal-replica mean of within-replica Pearson (default) or Spearman coefficients | Dimensionless | Paired replica-aware block bootstrap per observable pair | Approved definition; validation pending | Validate joint dependence, stationarity and constant/periodic inputs |
 
 ## 4. Special estimator contracts
 
@@ -317,16 +317,60 @@ not insertion energy or cooperativity.
 
 ### Sampled episodes and survival
 
-For contact frames i through j, observed span = t[j]−t[i]; interval-imputed
-duration adds the next observation interval (median interval at trajectory
-end; unavailable with only one observation). Legacy lipid duration uses
-imputation, solvation duration uses observed span. Preserve explicit duration
-convention. Occupancy and episode contact fractions use total sampled frames,
-not elapsed-time weighting on irregular grids. Intermittent gaps permit a
-configured number of absent frames, whose elapsed time enters the span.
-Preserve boundary censoring; Kaplan–Meier excludes left-censored origins and
-retains right-censored at-risk episodes, handling ties. Sampled histories
-cannot establish continuous physical lifetimes.
+Use a persistent physical target–partner event identity and extract episodes
+independently within each replica. Default to uninterrupted sampled contact
+(zero gap tolerance); optionally allow interruptions specified in physical
+time units or distance hysteresis with explicit entry/exit cutoffs.
+Record the exact gap boundary convention; unknown observations or missing
+trajectory intervals must not be treated as observed breaks or bridged.
+Gap-tolerant episodes are not unrestricted intermittent autocorrelation.
+Sampled histories cannot establish continuous physical lifetimes.
+
+Default observed span for contact frames i through j is t[j]−t[i], including
+permitted gaps; a one-frame episode has zero observed span, not proven zero
+physical lifetime. Optional interval-imputed duration adds the next sample
+interval (legacy terminal median interval convention must be labeled and
+validated; unavailable with only one sample). Legacy lipid duration uses
+imputation and solvation duration uses observed span. Record sampling
+resolution and convention; compare only compatible sampling/definitions.
+Occupancy uses sampled frames, not elapsed-time weighting on irregular grids.
+
+Exclude episodes already ongoing at the start or following unknown coverage
+when onset is unobserved. Retain onset-observed episodes still ongoing at
+the end of valid coverage as right-censored at the last confirmed duration.
+A gap of unknown coverage is not a confirmed dissociation. Preserve episode
+identity, start/end observations, duration, censoring, sampling interval,
+criterion, molecular grouping and replica. Validate ties, zero-duration
+episodes, irregular grids and boundary handling.
+
+Use Kaplan–Meier per supported replica: S(t) = product over event times
+u ≤ t of (1 − d_u/n_u), with d_u completed episodes and n_u at risk immediately
+before u; ties retain censored episodes at risk for events at the same time.
+Average supported replica curves equally on a common supported duration grid,
+not by pooling episodes. Record risk sets, contributing replicas, censoring
+counts and duration coverage. Do not extrapolate unsupported tails or change
+replica composition silently along the curve.
+
+The default scalar duration summary is restricted mean sampled episode
+duration (RMST), integral of S(t) from 0 to τ, in ps. Use a recorded common
+restriction horizon τ supported by all included replicas and compared
+systems; do not extrapolate. Integrate the step function exactly. Optional
+median survival duration is unavailable if S never reaches 0.5. Completed-
+episode arithmetic mean and maximum observed duration are diagnostics;
+parametric dissociation-time fits are deferred, not mandatory.
+
+Resample independent replica clusters for pointwise survival and RMST CIs
+and contrasts when supported; do not bootstrap individual episodes as
+independent. Any future within-replica resampling must preserve recurrent
+event dependence and not manufacture episode boundaries. With few replicas,
+report support and limited inference rather than treating more bootstrap
+draws as more independent observations.
+
+Methodological references: [Luzar & Chandler (1996)](https://doi.org/10.1038/379055a0)
+on hydrogen-bond kinetics; [Song et al., PyLipID (2022)](https://doi.org/10.1021/acs.jctc.1c00708)
+on contact hysteresis and lipid kinetics; [Royston & Parmar (2013)](https://doi.org/10.1186/1471-2288-13-152)
+on RMST. KM/RMST applied to sampled MD episodes with equal replica weighting
+is the approved design choice, not a claim of validated physical off-rates.
 
 ### Membrane geometry and order
 
@@ -386,11 +430,65 @@ Reuse exact frame/identity joins rather than recomputing when sufficient.
 
 ### Derived statistics
 
-State-conditioned means retain contributing frames and missing-feature support.
-The current shared-state model uses replica-balanced standardized k-means;
-geometric clusters are not established metastable states or causal coupling.
-Temporal gaps affect transition support. Frame counts are not independent
-replicas. No invented inference for descriptive maps or conditioned means.
+**State-conditioned mean.** Default to explicitly configured, physically
+interpretable states (thresholds, intervals, interaction presence or
+conformational categories). Use common state definitions across systems and
+replicas. For each replica and state, average the observable over jointly
+valid frames assigned to that state. Report state occupancy separately as
+state-assigned frames / valid state-label frames; preserve jointly valid
+outcome counts and missingness. State absence makes its conditional mean
+unavailable, not zero. Aggregate supported replica conditional means equally
+and disclose replica membership; do not pool raw frames. A conditional mean
+and state occupancy describe different quantities.
+
+Use paired temporal-block resampling of labels and outcomes, with replica-aware
+aggregation and recomputation of conditional means, occupancy and contrasts.
+Initial configurable support safeguards for conditional CI eligibility:
+at least two independent supporting replicas and at least 20 estimated
+effective independent observations per reported state estimate. These are
+provisional engineering minima, not literature guarantees; validate effective
+support estimation for conditional ratios and require both systems to qualify
+for inferential contrasts. Below support thresholds report descriptive values
+with explicit insufficient-support status; no universal occupancy cutoff.
+Unknown effective support does not qualify for a CI.
+
+Optional shared clustering uses common features and scaling, replica-balanced
+fit, deterministic seed and recorded model. Distinguish inference conditional
+on the fixed fitted state model from uncertainty of model fitting. Geometric
+clusters are not validated metastable states or causal coupling; temporal gaps
+affect transition support. No new mandatory kinetic modeling dependency.
+
+**Correlation.** Compute Pearson (default) or Spearman (optional) on matched
+valid observations within each replica, then take the equal-replica arithmetic
+mean of coefficients. This estimates mean within-replica association, not
+correlation of pooled frames or Fisher-z aggregation. Constant variables have
+undefined correlation; ordinary correlation of wrapped torsions is unsupported
+without an appropriate circular estimator. Use reasonably stationary windows;
+shared drift can confound association. Require explicitly selected compatible
+observable pairs; no automatic exhaustive correlations. Kendall, mutual
+information, partial, circular and lagged correlation are deferred.
+
+Resample matched observable pairs together in temporal blocks, recompute
+coefficients and aggregate replicas for pointwise 95% CIs and contrasts.
+Choose block support based on joint dependence relevant to the statistic;
+do not use independent-frame significance tests. Record paired coverage,
+effective support and contributing replicas. Correlation is not causation.
+
+**Inference safeguards.** Distinguish within-replica temporal uncertainty,
+between-replica variability and combined hierarchical uncertainty. With
+three replicas an ordinary replica bootstrap has 27 ordered resamples
+and ten distinct count combinations; more draws do not add independent
+simulations. Report limited replica support and do not invent intervals.
+Detailed block length, effective sample size and CI acceptance policies
+remain subject to independent numerical validation and the global statistical
+contract.
+
+Methodological references: [Grossfield et al., uncertainty and sampling
+best practices](https://doi.org/10.33011/livecoms.1.1.5067);
+[Knapp et al., importance of replicas](https://pubmed.ncbi.nlm.nih.gov/30354113/);
+[effective sample size for molecular simulations](https://pmc.ncbi.nlm.nih.gov/articles/PMC3017371/).
+The conditional support thresholds and equal-replica estimands are approved
+MDscope design choices requiring validation, not universal literature rules.
 
 ## 5. Remaining scientific decisions and validation
 
@@ -399,10 +497,10 @@ Height coordinates may still be necessary internally for thickness, curvature,
 reference-surface distances and other approved estimators. Existing height
 outputs remain in the implementation crosswalk for explicit cutover reconciliation.
 
-- Finalize episode-duration summary, continuous/intermittent convention and
-  censoring; survival estimator and replica-aware inference.
-- Finalize state-conditioned support and aggregation, correlation method and
-  temporal dependence. These remain unresolved, not approved by implication.
+- Validate approved RMST/Kaplan–Meier episode definitions, common horizon,
+  censoring, sampling and replica support against independent reference cases.
+- Validate conditional state support, effective sample size and paired block
+  inference; validate Pearson/Spearman, temporal dependence and replica aggregation.
 - Validate approved definitions, chemistry, cutoffs, local area/surface
   estimators, coordinate references, weighting, population eligibility,
   density/RDF normalization and supported selection combinations.
