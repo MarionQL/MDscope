@@ -48,7 +48,8 @@ helpers without independent numerical and topology validation.
 
 Every explicitly enabled, scientifically supported estimator receives a
 canonical system-aggregated baseline figure for each requested compatible
-grouping at the estimator's approved molecular resolution. Interaction-pair
+grouping at the estimator's approved molecular resolution, subject to
+statistical support and interaction eligibility below. Interaction-pair
 and SASA axes have specific restrictions below. Reporting tiers classify
 **products**, never estimators. Estimator selection and presentation are
 independent; enabling one estimator does not enable all reductions of its
@@ -62,7 +63,7 @@ engine. Do not duplicate mathematically equivalent products.
 | Time | Aggregate over analysis window; no raw trajectory time series or residue/pair × time plots |
 | Intrinsic axes | Residue sequence, radial distance, spatial position, origin-averaged MSD lag and event-duration coordinates are eligible |
 | Supplementary | Explicit request only: replica figures, individual atoms/bonds/carbon sites/molecules, trajectory histories, individual event histories and diagnostics |
-| Display filter | Occupancy ≥0.2; never filter saved evidence, counts or unrelated estimators |
+| Interaction eligibility | System occupancy ≥0.2 in at least one compared system; screen inference and reporting after unfiltered aggregation (see global statistical contract) |
 
 Resolve the shape from the requested scientific identity axes and estimator
 coordinates, not from the number of systems or replicas. Use four canonical
@@ -521,7 +522,192 @@ best practices](https://doi.org/10.33011/livecoms.1.1.5067);
 The conditional support thresholds and equal-replica estimands are approved
 MDscope design choices requiring validation, not universal literature rules.
 
-## 5. Remaining scientific decisions and validation
+## 5. Global statistical contract (approved design; validation pending)
+
+### Estimand, aggregation and coverage
+
+The independent experimental unit is a simulation replica, not a frame,
+molecule, contact event, origin, residue or spatial bin. Calculate the
+scientifically specified estimator within each replica, then average replica
+estimates with equal weights. Do not pool raw frames or give longer
+trajectories or more populated molecular groups greater replica weight.
+Estimator-specific conventions (circular quantities, RMST, conditional
+means, correlations and nonlinear reductions) take precedence over generic
+arithmetic reduction where required.
+
+Use a configured analysis start and common physical-time window across
+compared systems by default; determine the common supported intersection
+of the intended replica windows, never equalize by frame count alone.
+Record exact window, actual times, sampling intervals and coverage.
+Validate compatible sampling and use a common grid where required.
+Never interpolate missing observations or join discontinuous sequences
+without an explicitly validated estimator. Optional full-window estimates
+are separately identified, not substitutes for matched contrasts.
+
+Preserve measured zero, absent population, missing observation, invalid
+denominator and insufficient uncertainty as distinct statuses. An eligible
+pair with no event is zero only when complete eligibility and observation
+coverage attest it. Absent species or selections, zero denominators and
+undefined correlations remain missing. Required invalid selections fail
+preflight. Partial supported descriptive summaries identify contributing
+and expected replicas; no complete-population CI if a required replica
+is missing or invalid. Conditional states may explicitly be absent in
+some replicas: disclose the conditional supporting population and require
+comparable definitions/support for contrasts.
+
+### Interaction eligibility and unfiltered aggregation
+
+The default minimum interaction occupancy is 0.20 (inclusive).
+Apply the threshold to the unrounded system-level occupancy, computed
+from complete unfiltered replica observations with equal replica weighting
+over the comparison window. For a comparison retain a compatible identity
+if occupancy reaches the threshold in ANY compared system; use the union
+of qualifying identities for all compared systems and their contrasts.
+For a standalone system apply its own occupancy. Do not treat unavailable
+occupancy as zero or fabricate eligibility; distinguish unresolved support
+from a confirmed below-threshold interaction.
+
+Use this deterministic screening stage before allocating expensive
+bootstrap, permutation or contrast-inference work. For occupancy-screened
+interaction products, skip inference and visualization of below-threshold
+identities; retain their unfiltered point estimates, replica observations,
+coverage and explicit screened-out status. Do not remove events, alter
+denominators, truncate counts, or change any underlying aggregate because
+of the threshold. A qualifying identity in one system retains its valid
+zero or low occupancy in another. Apply screening to the same configured
+interaction identity and criterion, not to a different molecular pair or
+to unrelated estimators. Other interaction-pair estimators may use the
+same matched occupancy eligibility when available (counts, pair enrichment,
+episode/survival products); do not infer occupancy from their magnitude.
+Nonpair coordination/solvation, structural quantities, density, RDF and
+other unrelated products are not screened by a contact-occupancy threshold.
+
+The occupancy screen is data-dependent and is not a hypothesis test or
+proof of scientific irrelevance. Predeclare hypothesis families independently
+of observed occupancy/effect; do not apply BH only to screened survivors
+and claim confirmatory FDR control over the original family. When optional
+confirmatory tests are requested, use a prespecified valid procedure over
+the full hypothesis family or conservatively account for untested hypotheses
+(e.g. p=1 placeholders for adjustment only, never fabricate measured p-values);
+otherwise report screened inference as exploratory and omit adjusted claims.
+Pointwise CIs computed after screening are not selection-adjusted intervals.
+
+### Uncertainty and temporal dependence
+
+Default to pointwise 95% percentile hierarchical bootstrap with 2,000
+initial draws; optional 10,000 draws for endpoint precision, deterministic
+identity-specific seeds, bounded batches, and no retained draw arrays by
+default. Reuse existing validated inference code and compatible shared
+resampling indices, not a second engine. Adaptive draw counts are optional
+after numerical validation. More draws reduce Monte Carlo error, not
+scientific sampling uncertainty.
+
+For supported estimators, resample independent replica identities and
+contiguous moving temporal blocks within each selected replica occurrence,
+recompute the complete replica estimator, then combine replica estimates
+and calculate percentile bounds. Maintain paired observations and
+numerators/denominators, joint state assignments and comparable axes.
+Do not average or subtract existing CI endpoints. Preserve the estimator's
+original weighting, identities and time conventions.
+
+Use automatic autocorrelation-informed block length with a starting
+heuristic of approximately twice statistical inefficiency g (in frames),
+where g = 1 + 2 sum of retained autocorrelations and effective sample
+size is approximately N/g. Retain manual override and record the exact
+truncation rule, block size and effective support. For nonlinear or paired
+statistics use dependence diagnostics relevant to the statistic, not just
+one arbitrary input. Validate smaller/larger block sensitivity. Initial
+provisional support safeguards: at least 20 estimated effective observations
+and approximately 10 nonoverlapping blocks for applicable temporal
+inference. Unreliable dependence estimates, unsupported gaps/irregular
+sampling or inadequate blocks preclude temporal CIs; do not cap a long
+correlation time solely to manufacture support. These are configurable
+engineering minima subject to validation, not universal coverage guarantees.
+
+| Estimator class | Evidence and resampling requirement |
+|---|---|
+| Framewise scalar, occupancy, counts, SASA and coordination | Framewise values or equivalent validated block evidence at approved grouping |
+| Enrichment and normalized reductions | Joint matched counts and denominators; recompute ratios in the specified order |
+| DSSP and spatial/RDF profiles | Joint state/bin observations, histogram counts and frame-specific reference exposures as appropriate |
+| RMSF | Aligned coordinate moments or sufficient aligned-coordinate evidence; recompute nonlinear fluctuation estimator |
+| Multi-origin MSD | Dependence-preserving origin/displacement contributions; no artificial displacement across resampled coordinate-block joins |
+| Conditional means and correlations | Paired temporal blocks of state/outcome or matched observable observations |
+| Event survival and RMST | Replica-cluster bootstrap of supported KM curves, common duration support and horizon; no independent episode bootstrap |
+| Diffusion coefficient | Descriptive per-replica fit and equal-replica aggregate; no CI in current scope |
+| Circular quantities | Valid circular reduction and uncertainty; undefined result for unsupported angular summaries |
+
+At least two fully supported independent replicas are required for a
+system-level bootstrap CI; fewer than five carry a small-replica warning.
+One replica may support within-replica temporal uncertainty, labeled as
+such, not a population-level CI. Distinguish replica SD, temporal
+uncertainty, replica-only intervals and combined hierarchical intervals.
+Do not imply that a small-replica bootstrap is definitive or guarantees
+nominal coverage. For conditional state support retain the more specific
+rules in section 4. All intervals are pointwise unless a separately
+validated simultaneous method is explicitly supported.
+
+### Contrasts, optional hypothesis tests and evidence
+
+Default contrast is system B minus A in original scientific units,
+with ordered identity and direct bootstrap of the contrast; use circular
+differences for periodic quantities. Occupancy differences are fractions
+or percentage points, not relative percent change. Optional relative
+contrasts require valid nonzero reference denominators. Independent
+simulation designs are the default; paired inference requires a documented
+scientific pairing and matched labels, not matching names alone.
+Resample independent groups separately or genuine paired units jointly.
+
+Absolute estimates and compatible differences are the primary numerical
+products. Permutation tests are opt-in, operate on independent replica
+estimates and require an appropriate exchangeability/null design. Prefer
+exact enumeration where practical; otherwise deterministic Monte Carlo
+with valid finite-sampling p-value correction. A 3+3 independent
+two-sided absolute mean-difference permutation has 20 assignments and
+minimum p=0.10 (without additional ties). Independent-frame tests are
+unsupported. Optional BH FDR uses prespecified eligible hypothesis
+families with defensible dependence assumptions; do not claim arbitrary
+dependence control. Defer additional correction methods. Save null p/q
+fields when unsupported/not requested; never derive significance from CI.
+
+Keep evidence categories distinct: pointwise reference excluded/included,
+insufficient uncertainty, descriptive only, and valid adjusted statistical
+finding. Contrast reference is normally zero; absolute enrichment reference
+is one. CI exclusion is not simultaneous, selection-adjusted or
+multiple-testing-adjusted significance. Do not rank heterogeneous scientific
+effects by raw numerical magnitude across units.
+
+### Canonical statistical records
+
+Extend the existing contracts/statistics.py and saved evidence
+infrastructure, not a parallel registry or inference engine. Use a common
+logical record contract across scalar, categorical, spatial/sequential and
+pairwise products; physical storage may remain efficient typed tables.
+
+| Record field group | Required content |
+|---|---|
+| Scientific identity | Exact estimator, named run, molecular grouping and intrinsic coordinates, units and criterion/normalization definition |
+| Population | System, expected/contributing replica IDs, eligible molecular denominator and coverage |
+| Point estimates | Unfiltered replica and system estimates, ordered compatible contrasts, replica SD |
+| Uncertainty | Nullable lower/upper bounds, CI level and method, temporal/replica/hierarchical provenance |
+| Sampling | Analysis window, sample grid, block length/method, effective support, draw count and deterministic seed |
+| Testing | Nullable measured p/q, hypothesis family, design and adjustment method; screening status separate |
+| Validity | Estimate/CI/test support and missingness reasons, occupancy eligibility and low-replica flags |
+| Provenance | Source identities, settings, numerical definition and saved-data dependency receipts |
+
+Compute scientific reductions in analyses, inference in statistics, and
+consume completed saved numerical records in reporting. No trajectory
+access in statistics/reporting, no inference inside plotting. Reuse saved
+products when provenance and sufficient evidence agree. The precise
+minimum persisted observations and physical schemas remain a subsequent
+specification.
+
+Methodological foundations: [Grossfield et al., uncertainty and sampling
+best practices](https://doi.org/10.33011/livecoms.1.1.5067),
+[Knapp et al., importance of replicas](https://pubmed.ncbi.nlm.nih.gov/30354113/).
+The block heuristic, minimum support, draw count and screening policy are
+MDscope design choices requiring independent reference and coverage tests.
+
+## 6. Remaining scientific decisions and validation
 
 Standalone surface height is excluded from the target measurement inventory.
 Height coordinates may still be necessary internally for global thickness,
@@ -541,12 +727,13 @@ outputs remain in the implementation crosswalk for explicit cutover reconciliati
   density/RDF normalization and supported selection combinations.
 - Reconcile all registered products and shared reducers with the inventory;
   verify numerical equivalence before changing YAML or existing outputs.
-- Finalize statistical aggregation, block bootstrap, missingness, contrasts,
-  minimum saved-data requirements and multiple-testing interpretation.
+- Validate the approved global statistical contract, including screened
+  inference, unfiltered aggregation, block support and optional test validity.
+- Finalize minimum saved-data requirements and physical schema/reuse rules.
 - Validate canonical reporting and deterministic acceptance tests; detailed
   figure grammar remains deferred.
 
-## 6. Implementation reconciliation and target ownership
+## 7. Implementation reconciliation and target ownership
 
 Source audit: [main d455356](https://github.com/MarionQL/MDscope/tree/d4553560491a7d4b3573735b0bf68c9b675ca163).
 This is static source evidence, not executed numerical or production acceptance.
@@ -660,7 +847,7 @@ memory and production acceptance before removing superseded owners. Update
 architecture, import-layer tests and generated dependency map during actual
 implementation, not in this documentation-only phase.
 
-## 7. Temporary implementation crosswalk
+## 8. Temporary implementation crosswalk
 
 Current implemented identities are not the approved future catalog. This
 crosswalk retains existing mechanism ownership and exact scientific distinctions
