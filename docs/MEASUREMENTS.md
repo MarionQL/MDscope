@@ -546,7 +546,7 @@ outputs remain in the implementation crosswalk for explicit cutover reconciliati
 - Validate canonical reporting and deterministic acceptance tests; detailed
   figure grammar remains deferred.
 
-## 6. Implementation reconciliation and candidate ownership
+## 6. Implementation reconciliation and target ownership
 
 Source audit: [main d455356](https://github.com/MarionQL/MDscope/tree/d4553560491a7d4b3573735b0bf68c9b675ca163).
 This is static source evidence, not executed numerical or production acceptance.
@@ -574,44 +574,91 @@ inventory defines target estimands. Do not infer parity from module names.
 | State-conditioned mean | mechanisms/state_outcomes.py; statistics/shared_states.py, time_series.py | Existing conditional outcomes; generic paired blocks, effective support and state occupancy need validation/extension; shared-state fitting deferred |
 | Correlations | statistics/residue_correlations.py, coupling.py | Existing raw within-replica Pearson/Spearman is descriptive; coupling correlates block means (different estimand); implement approved explicit-pair aggregation and paired inference |
 
-### Candidate organization (for review, not a runtime migration)
+### Target analysis organization (approved design; implementation pending)
 
-Prefer ownership by physical observation and estimator family rather than
-biological selection. Retain the existing pipeline, configuration, contracts
-and statistics boundaries; do not create a parallel registry or one class per
-measurement. Candidate analysis families are geometric contacts (including
-solvation/occlusion/salt bridges), hydrogen bonds, membrane geometry/area/order,
-spatial distributions (including RDF), displacement, structural alignment,
-gyration, surface accessibility, secondary structure, molecular geometry/torsions,
-and derived kinetics/conditional/correlation estimators. These are logical
-owners, not a requirement for one folder per family. Preserve specialized
-numerical kernels and existing fused passes where they are more efficient.
+Organize by physical measurement family, not biological selection. Use one
+`analyses/` namespace with the following logical family boundaries; choose
+a module or package according to actual cohesion and size, not a mandatory
+folder or class per estimator.
 
-Consolidate mathematical reductions across interaction criteria where the
-event identity and eligibility are equivalent; distinct H-bond triplet counts
-and binary physical pair counts must remain different. Reuse searches only
-when selection, coordinate source, cutoff, exclusions and coverage are
-compatible; do not materialize a universal atom-pair table. RDF needs radial
-histograms and reference exposures, not only cutoff-contact counts.
-Mechanism-specific configurations become selection/grouping recipes and
-orchestration over generic estimators, not a competing numerical ownership
-layer. Existing saved IDs and recovery semantics remain until explicit cutover.
+| Family under analyses/ | Canonical scientific ownership | Key reuse boundary |
+|---|---|---|
+| contacts | Geometric detection, salt-bridge criterion, pair occupancy/counts, atom-pair counts, partner counts/fractions, coordination, occlusion, bridges and enrichment | Shared physical-entity reductions also accept chemically qualified H-bond events |
+| hydrogen_bonds | Donor/H/acceptor detection, distinct triplet counts and triplet counts per reference entity | Use contacts reductions for H-bond occupancy, unique partners, normalized neighbors and connected fraction; preserve distinct triplet multiplicity |
+| membrane | Global thickness/APL, bilayer normals, signed surface distance, lipid order | Shared anchor/leaflet and coordinate primitives; local normals retained; local thickness, curvature and local APL deferred |
+| distributions | 1D/2D/3D density and RDF | Share compatible binning/exposure logic; RDF shell/reference normalization remains distinct |
+| displacement | Single-/multi-origin MSD and diffusion fit | Preserve efficient origin algorithms and specialized execution; single-origin diagnostic only |
+| structure | Alignment-defined RMSD/RMSF, gyration tensor/Rg/anisotropy, DSSP, SASA/burial | Separate focused kernels for alignment, gyration, secondary structure and accessibility; no shared algorithm imposed on unlike observables |
+| geometry | Orientation, crossing, nearest distance, endpoint distance/projection, span, relative position, dihedral and configured conformational categories | Shared PBC/vector/axis primitives; exact nearest search is not a truncated contact query |
+| derived | Episode extraction/reduction, KM/RMST, explicit state-conditioned means and correlations | Saved observations only for offline reductions; incremental episode extraction allowed during execution when needed; shared-state fitting deferred |
 
-The remaining implementation crosswalk is retained below for exact legacy
-products and dispositions, including atom-pair counts, matched local
-contact fraction, projected accessible area, deferred leaflet changes and control
-audits. Do not delete an existing distinct scientific output merely because
-its preferred baseline representation changes. Reconcile these individually
-before cutover. Registry/output schemas, configuration validation, scheduling,
-checkpoints and saved-data readers must agree before migration.
+The inventory's measurement-engine column describes observation provenance,
+not necessarily the canonical reduction owner. For example, H-bond
+occupancy originates from H-bond detection but uses the physical-pair
+presence reducer owned by contacts. Avoid duplicate estimator implementations
+or new independent configuration choices for equivalent aliases. The
+49 inventory rows map to these eight logical families; no second executable
+inventory is introduced.
 
-Acceptance sequence: pin source revision and generated architecture/config
-inventories; establish independent numerical references and saved-evidence
-coverage; consolidate compatible interaction reducers first; generalize
-geometry and spatial families; implement approved derived estimators;
-reconcile configuration and persisted IDs; run synthetic parity, restart,
-memory and production acceptance before removing superseded owners.
-No runtime changes or recalculation authorized here.
+#### Responsibility boundaries
+
+| Existing layer | Target responsibility |
+|---|---|
+| contracts/ | Canonical estimator/product identities, schema, units, supported grouping and evidence requirements; dependency-light declarations, no kernels |
+| config/ | Resolve named measurement runs, selections, criteria, options and validate compatibility against contract owners |
+| core/ | Topology identity, coordinate/PBC, alignment primitives, chemical-site helpers, persistence and recovery primitives; no biological measurement orchestration |
+| analyses/ | Scientific observation kernels and reductions; no CLI, reporting or project orchestration |
+| pipeline/ | Own trajectory readers, fused execution, specialized tasks, dependency scheduling, chunk publication, replay and recovery |
+| statistics/ | Saved-data system aggregation, temporal/replica inference, uncertainty, contrasts, support and statistical manifests |
+| reporting/ | Saved-data presentation only; no trajectory access, estimator recomputation or invented statistics |
+| systems/ | Optional system-specific selection recipes and explicitly scoped validation; no competing generic measurement ownership |
+| registry.py / planning.py | Derived views of existing canonical contracts, configuration and readiness; no duplicate registry |
+
+Dependency direction: contracts and core/config are lower layers; generic
+analysis kernels consume those primitives and must not depend on systems,
+statistics, reporting or pipeline. The pipeline schedules analyses and
+offline saved-data work; statistics invokes pure scientific reducers where
+needed and never reads trajectories. Reporting consumes validated saved
+statistics and numerical contracts. Keep declarations import-light. Avoid
+cross-family circular imports: shared physical-pair reducers accept
+criterion-qualified observations, not detector-specific classes.
+
+#### Observation sharing and execution
+
+Plan requested estimators from validated named runs and compatible selection
+identities. Reuse only equivalent observation definitions (coordinate source,
+sampling grid, selections, identity mapping, cutoff, exclusions and chemistry).
+A superset search may be reused only when exact filtering reproduces each
+requested observation and memory/runtime benefit is established. Do not
+materialize universal atom-pair histories; reduce framewise or in bounded
+chunks and preserve sufficient evidence for requested statistics. H-bond
+triplets, physical entity pairs and atom pairs are distinct identities.
+Composition/region membership, radial exposure, and exact nearest distances
+require their own necessary observations; contact presence cannot reconstruct
+them. Keep the current fused stream, missing-product replay, specialized
+tasks and atomic checkpoints. No one-pass-per-estimator requirement.
+
+Named selections and system recipes specify scientific questions, not new
+numerical engines. Retire overlapping observables/, interactions/ and
+mechanisms/ ownership incrementally only when equivalent functionality and
+public configuration/persisted contracts are reconciled. No internal module
+aliases as a permanent architecture. Preserve current outputs until explicit
+cutover and do not silently change estimands. No directory-only rewrite.
+
+The remaining crosswalk below preserves exact legacy products and dispositions.
+Deferred products do not expand this implementation scope; retain essential
+population denominators and historical evidence until cutover. Reconcile
+matched local contact fractions, projected accessible area and other distinct
+products before removal; do not assume they are equivalent to existing rows.
+
+Acceptance sequence: pin source and generated architecture/config inventories;
+establish independent numerical and evidence baselines; consolidate contact
+and H-bond reductions first; generalize geometry, structure, membrane and
+distributions; implement approved derived estimators; reconcile configuration,
+persisted IDs, scheduling and recovery; run independent parity, restart,
+memory and production acceptance before removing superseded owners. Update
+architecture, import-layer tests and generated dependency map during actual
+implementation, not in this documentation-only phase.
 
 ## 7. Temporary implementation crosswalk
 
