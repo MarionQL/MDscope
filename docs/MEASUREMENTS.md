@@ -48,7 +48,8 @@ helpers without independent numerical and topology validation.
 
 Every explicitly enabled, scientifically supported estimator receives a
 canonical system-aggregated baseline figure for each requested compatible
-grouping at residue or coarser molecular resolution. Reporting tiers classify
+grouping at the estimator's approved molecular resolution. Interaction-pair
+and SASA axes have specific restrictions below. Reporting tiers classify
 **products**, never estimators. Estimator selection and presentation are
 independent; enabling one estimator does not enable all reductions of its
 engine. Do not duplicate mathematically equivalent products.
@@ -57,7 +58,7 @@ engine. Do not duplicate mathematically equivalent products.
 |---|---|
 | Aggregation | System-level estimates and between-system contrasts across independent replicas |
 | Uncertainty | Replica-aware pointwise bootstrapped 95% CI where supported; diffusion coefficient descriptive |
-| Molecular resolution | Residue (including sugar residue), molecular type, selection or coarser |
+| Molecular resolution | Residue (including sugar residue), molecular type, or selection where scientifically appropriate; interaction pairs and SASA use the restricted axes specified below |
 | Time | Aggregate over analysis window; no raw trajectory time series or residue/pair × time plots |
 | Intrinsic axes | Residue sequence, radial distance, spatial position, origin-averaged MSD lag and event-duration coordinates are eligible |
 | Supplementary | Explicit request only: replica figures, individual atoms/bonds/carbon sites/molecules, trajectory histories, individual event histories and diagnostics |
@@ -114,9 +115,8 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 | Membrane surface geometry | Bilayer normal | Same-leaflet anchor coordinates, local fitted normals, global axis | Scalar | Region | Mean local angular deviation from global normal; comparable one-per-lipid anchors | ° | Per region | Approved definition; validation pending | Verify anchor chemistry, fit support and reference orientation |
 | Distance and vector geometry | Orientation relative to reference | Defined molecular axis/vector and reference vector or surface normal | Scalar | Selected vector/axis and reference vector/normal | Mean angle to reference (default); explicit axial or directed convention; cosine selectable | ° or dimensionless | Per selection and reference | Approved definition; validation pending | Validate axis construction and angular reduction |
 | Distance and vector geometry | Signed axis crossing angle | Ordered axes, minimum-image separation and handedness convention | Scalar | Ordered pair of compatible molecular axes | Mean signed crossing angle using ordered axes and documented handedness | ° | Per axis pair | Approved definition; validation pending | Validate separation, sign and circular statistics |
-| Membrane surface geometry | Thickness | Comparable upper/lower anchors and region membership | Scalar | Compatible bilayer or local region | Mean upper–lower leaflet separation using comparable anchors | Å | Per selection | Approved definition; validation pending | Validate local region definition and minimum coverage |
-| Membrane surface geometry | Curvature | Local anchor coordinates, fitted surface and fit support | Scalar | Region, leaflet | Mean signed mean curvature from local quadratic surface fit | Å⁻¹ | Per region × leaflet | Approved definition; validation pending | Validate normal orientation, fit conditioning and small-slope approximation |
-| Membrane area | Area per lipid | Projected area, eligible lipid counts and leaflet assignments | Scalar | Leaflet | Projected area / eligible lipid population per leaflet | Å² | Per leaflet | Approved definition; validation pending | Validate local area separately; define fixed or dynamic cohort |
+| Membrane surface geometry | Thickness | Comparable upper/lower leaflet anchors | Scalar | Whole compatible bilayer | Mean upper–lower leaflet separation using comparable anchors | Å | Per selection | Approved definition; validation pending | Validate anchor chemistry and leaflet coverage; local thickness deferred |
+| Membrane area | Area per lipid | Projected area, eligible lipid counts and leaflet assignments | Scalar | Whole leaflet | Projected area / eligible lipid population per leaflet | Å² | Per leaflet | Approved definition; validation pending | Validate population assignment; local APL deferred |
 | Bond orientation | Lipid order | Bonded C–H vectors, reference normal, site/species/leaflet identities | Categorical | Lipid type, leaflet | Mean signed −S_CH; equal sites within molecule, then equal molecules within type | Dimensionless | Per type × leaflet | Approved definition; validation pending | Verify tail mapping, bond identity and cohort assignment |
 | Displacement | Diffusion coefficient | Lateral MSD curve, lag grid and fit interval | Scalar or categorical | Leaflet, optional species | Per-replica lateral MSD slope over configured fit interval, then system aggregation | nm²/ns | None (descriptive) | Approved definition; validation pending | Validate fit window, lag support and aggregation |
 | Displacement | Single-origin MSD | Unwrapped displacement from initial origin, time grid and cohorts | Spatial or sequential | Elapsed trajectory time, leaflet | Mean squared lateral displacement from fixed initial origin; trajectory diagnostic | Å² | Not required for baseline; method pending | Approved diagnostic disposition; method pending | Validate origin, time grid and diagnostic uncertainty |
@@ -128,12 +128,13 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 | Distance and vector geometry | Minimum-distance proximity | Untruncated or provably complete minimum distances, entity/type identities and chosen reducer | Scalar, categorical or spatial or sequential | Target entity/group × partner type or group | Mean nearest eligible partner distance per target entity, then aggregate | Å | Per target × partner category or residue | Approved definition; validation pending | Validate entity/site distance definition and complete nearest-neighbor search |
 | Membrane surface geometry | Signed surface distance | Target positions, defined reference surface and sign convention | Scalar or sequential | Selection or residue × reference surface | Mean signed distance to configured reference surface with consistently oriented normal | Å | Per selection or residue | Approved definition; validation pending | Validate surface model and sign |
 | Geometric contacts / region membership | Composition enrichment | Local species counts and matched reference availability; spatial membership where not contact-defined | Categorical | Molecular type, region, optional leaflet | Local mole fraction / explicitly matched local or global reference mole fraction | Fold | Per type × region × leaflet where applicable | Approved definition; validation pending | Validate reference population and coverage |
-| Geometric contacts | Contact count | Distinct eligible physical entity pairs per frame, complete frame support | Scalar, categorical, sequential or pairwise | Selection, residue, molecular type or pair of groups | Mean distinct eligible physical entity pairs per frame; binary individual-pair mean equals occupancy | Pairs | Per selection, residue, type or pair | Approved definition; validation pending | Validate configurable cutoff, identity and exclusions |
+| Geometric contacts | Contact count | Distinct eligible physical entity pairs per frame, complete frame support | Scalar, categorical, sequential or pairwise | Residue × residue, residue × lipid type or lipid type × lipid type; other compatible entity axes explicitly configured | Mean distinct eligible physical entity pairs per frame; binary individual-pair mean equals occupancy | Pairs | Per eligible pair | Approved definition; validation pending | Validate configurable cutoff, identity and exclusions |
+| Geometric contacts | Atom-pair contact count | Distinct eligible atom pairs per frame with residue and bonded molecule ownership | Pairwise | Residue × residue, residue × lipid type or lipid type × lipid type; compatible axes configurable | Mean count of distinct qualifying atom pairs grouped by requested identity pair; not physical entity-pair count | Atom pairs | Per eligible identity pair | Approved definition; validation pending | Validate distinct atom pair counting, exclusions and lipid-type population interpretation |
 | Geometric contacts | Contact neighbors per entity | Distinct physical pair counts or directed incidences and eligible per-frame reference population sizes | Categorical or pairwise | Reference entity type × partner type (directional) | Mean per-frame contacting neighbors per eligible reference entity; C_AB / N_A for disjoint types, 2*C_AA / N_A for identical types | Entities/entity | Per category or directional pair | Approved definition; validation pending | Validate disjoint or identical populations; reject ambiguous overlaps |
 | Geometric contacts | Contact-pair enrichment | Observed pair counts, possible-pair counts and matched populations | Pairwise | Entity type × entity type, optional leaflet | Observed contact share / possible-pair share | Fold | Per pair | Approved definition; validation pending | Validate eligible pair population and zero/undefined denominators |
-| Geometric contacts | Contact occupancy | Binary physical-pair presence and complete eligible-pair/frame coverage | Scalar or pairwise | Specific entity pair or selected group pair; residue or coarser for baseline | Fraction of eligible sampled frames with any qualifying contact; individual-pair binary mean equals occupancy | Fraction | Per selected pair | Approved definition; validation pending | Validate configurable cutoff, entity identity and exclusions |
-| Hydrogen-bond detection | Hydrogen-bond occupancy | Qualifying triplets, binary entity-pair presence and eligible frame coverage | Scalar or pairwise | Specific entity pair or selected group pair; residue or coarser for baseline | Fraction of eligible frames with any qualifying H-bond | Fraction | Per selected pair | Approved definition; validation pending | Validate chemical roles, cutoff and exclusions |
-| Hydrogen-bond detection | Hydrogen-bond count | Distinct simultaneous donor–H–acceptor triplets and complete eligible frame coverage | Scalar, categorical, sequential or pairwise | Selection, residue, molecular type or pair of groups | Mean distinct qualifying triplets per frame for requested grouping; count each triplet once within a group or pair | Bonds | Per selection, residue, type or pair | Approved definition; validation pending | Validate distinct triplet identity, chemical roles and exclusions |
+| Geometric contacts | Contact occupancy | Binary physical-pair presence and complete eligible-pair/frame coverage | Pairwise | Residue × residue, residue × molecular type or molecular type × molecular type; no coarser pair axes | Fraction of eligible sampled frames with any qualifying contact; individual-pair binary mean equals occupancy | Fraction | Per selected pair | Approved definition; validation pending | Validate configurable cutoff, entity identity and exclusions |
+| Hydrogen-bond detection | Hydrogen-bond occupancy | Qualifying triplets, binary entity-pair presence and eligible frame coverage | Pairwise | Residue × residue, residue × molecular type or molecular type × molecular type; no coarser pair axes | Fraction of eligible frames with any qualifying H-bond | Fraction | Per selected pair | Approved definition; validation pending | Validate chemical roles, cutoff and exclusions |
+| Hydrogen-bond detection | Hydrogen-bond count | Distinct simultaneous donor–H–acceptor triplets and complete eligible frame coverage | Scalar, categorical, sequential or pairwise | Residue or molecular-type participation profile, or pair of such identities | Mean distinct qualifying triplets per frame for requested grouping; count each triplet once within a group or pair | Bonds | Per selection, residue, type or pair | Approved definition; validation pending | Validate distinct triplet identity, chemical roles and exclusions |
 | Hydrogen-bond detection | Unique H-bonded partner count | Distinct partner entity identities with at least one qualifying triplet per target/frame | Scalar, categorical, sequential or pairwise | Selection union, residue, molecular type or target × partner group | Mean unique H-bonded partner entities per target or union; explicit per-entity mean for population grouping | Entities | Per target/group or pair | Approved definition; validation pending | Validate distinct partner identities and explicit union vs population mean |
 | Hydrogen-bond detection | H-bonds per reference entity | Distinct triplet counts and eligible per-frame reference population size | Scalar, categorical or pairwise | Reference population with selected partner group or type × type (directional) | Mean per-frame H_AB / N_A for disjoint types; 2*H_AA / N_A for identical intermolecular types | Bonds/entity | Per reference group or directional pair | Approved definition; validation pending | Validate eligible reference denominator and disjoint/identical populations |
 | Hydrogen-bond detection | H-bonded neighbors per entity | Distinct connected physical entity pairs and eligible reference population counts | Scalar, categorical or pairwise | Reference population with selected partner group or type × type (directional) | Mean number of distinct H-bonded neighbors per reference entity | Entities/entity | Per reference group or directional pair | Approved definition; validation pending | Validate shared geometric neighbor reducer and eligibility |
@@ -147,8 +148,8 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 | Structural alignment | RMSD | Reference and fitted coordinates, fit and measurement identities | Scalar | Selection | Mean RMSD using explicit fit selection, reference and measurement selection | Å | Per selection | Approved definition; validation pending | Validate alignment and atom correspondence |
 | Structural alignment | RMSF | Fitted coordinate moments by eligible residue/site and time coverage | Spatial or sequential | Chain, residue | Residue-level RMS fluctuation with explicit fit/reference; Cα for conventional protein backbone | Å | Per residue | Approved definition; validation pending | Validate residue reduction and correlated-frame uncertainty |
 | Secondary structure assignment | DSSP | Per-frame residue state assignments and complete residue/frame coverage | Spatial or sequential | Chain, residue, state | Fraction of frames per assigned secondary structure state; configurable grouping of full states | Fraction | Per residue × state | Approved definition; validation pending | Validate state mapping and complete coverage |
-| Surface accessibility | SASA | Per-frame accessible surface by selected residue/group, radii and probe | Scalar or sequential | Group or residue | Mean solvent-accessible area with documented radii and configurable probe | nm² | Per group or residue | Approved definition; validation pending | Validate target, radii, probe and periodic reconstruction |
-| Surface accessibility | SASA burial | Matched isolated and environment SASA at same target and frame | Scalar or sequential | Group or residue | Mean matched isolated minus environment SASA | nm² | Per group or residue | Approved definition; validation pending | Validate matched targets and any requested normalization |
+| Surface accessibility | SASA | Per-frame accessible surface by selected residue/group, radii and probe | Categorical or spatial or sequential | Individual protein/sugar residue or bonded lipid type (configurable compatible grouping) | Mean solvent-accessible area with documented radii and configurable probe | nm² | Per residue or lipid type | Approved definition; validation pending | Validate target identity, radii/probe, matched reference where relevant and per-lipid weighting |
+| Surface accessibility | SASA burial | Matched isolated and environment SASA at same target and frame | Categorical or spatial or sequential | Individual protein/sugar residue or bonded lipid type (configurable compatible grouping) | Mean matched isolated minus environment SASA | nm² | Per residue or lipid type | Approved definition; validation pending | Validate target identity, radii/probe, matched reference where relevant and per-lipid weighting |
 | Distance and vector geometry | Endpoint distance | Defined endpoint coordinates and periodic image | Scalar | Defined endpoint pair | Mean distance between explicit atom, COM or COG endpoints | Å | Per pair | Approved definition; validation pending | Validate endpoint construction and periodic image |
 | Distance and vector geometry | Projected endpoint displacement | Endpoint displacement and projection axis/plane | Scalar | Endpoint pair, projection axis or plane | Mean signed axial projection or planar displacement magnitude | Å | Per pair × projection component | Approved definition; validation pending | Validate projection reference and periodic image |
 | Distance and vector geometry | Spatial span | Periodic-consistent selected coordinates and axis | Scalar | Selection, axis | Mean maximum minus minimum coordinate along selected axis after periodic reconstruction | Å | Per selection × axis | Approved definition; validation pending | Validate periodic image and axis |
@@ -158,7 +159,7 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 | Torsion geometry | Conformational categories | Per-frame torsions and specified state bins | Categorical | Residue or selection, state | Fraction of eligible frames in each configured documented state bin | Fraction | Per target × state | Approved definition; validation pending | Validate state boundaries and coverage |
 | Geometric contacts / hydrogen-bond detection | Restricted mean episode duration | Persistent event identities, sampled times, censoring and common supported horizon | Scalar, categorical, spatial or sequential, or pairwise | Target × partner group; contact, H-bond, salt-bridge or coordination event | Integral of replica-averaged Kaplan–Meier survival to common supported horizon τ | ps | Replica-cluster bootstrap per reported group | Approved definition; validation pending | Validate horizon, sampled duration convention, censoring and support |
 | Geometric contacts / hydrogen-bond detection | Event survival function | Onset-defined episode durations, censoring and replica identities | Spatial or sequential | Episode duration, target and partner grouping | Equal-replica mean of supported Kaplan–Meier survival curves on common duration grid | Fraction | Pointwise replica-cluster bootstrap | Approved definition; validation pending | Validate risk sets, tied events, support and dependence |
-| Derived statistics | State-conditioned mean | Matched framewise state labels and observable values; state/observable support | Resolved from underlying observable and state grouping | State × observable | Equal-replica mean of supported within-replica conditional means; report state occupancy separately | Underlying units | Paired state–observable replica-aware block bootstrap | Approved definition; validation pending | Validate effective support, missingness and fixed-state inference |
+| Derived statistics | State-conditioned mean | Matched framewise state labels and observable values; state/observable support | Resolved from underlying observable and state grouping | State × observable | Equal-replica mean of supported within-replica conditional means; report state occupancy separately | Underlying units | Paired state–observable replica-aware block bootstrap | Approved definition; validation pending | Validate explicit state definitions, effective support and missingness; shared-state model fitting deferred |
 | Derived statistics | Correlations | Matched within-replica observable series, support and temporal dependence | Pairwise | Observable × observable | Equal-replica mean of within-replica Pearson (default) or Spearman coefficients | Dimensionless | Paired replica-aware block bootstrap per observable pair | Approved definition; validation pending | Validate joint dependence, stationarity and constant/periodic inputs |
 
 ## 4. Special estimator contracts
@@ -176,12 +177,32 @@ analyses; incompatible criteria require distinct observations.
 For geometric contacts, hydrogen bonds and salt bridges, atom/site/bond
 identities are internal detection identities. Observations must support
 aggregation to residue (including sugar residue), bonded molecular type,
-named selection or coarser reporting identities before baseline statistical
+appropriate molecular-type or residue reporting identities before baseline statistical
 analysis. Retain the per-frame grouped reductions and eligible denominators
 needed for temporal and replica inference. Individual atom/bond/molecule
 histories are optional supplementary products, not baseline axes. Compute
 the requested reduction before bootstrapping; do not sum individual bond
 occupancies or confidence intervals to obtain grouped occupancy or uncertainty.
+
+Interaction-pair products retain protein residue and individual sugar-residue
+identities, and lipid-type identities (whole bonded lipids mapped to type).
+Default pairs: residue × residue, residue × lipid type, lipid type × lipid
+type. Other compatible molecular types (e.g. solvent species) can be
+configured. Grouping/identity mapping is configurable within these limits;
+named domains, chains, glycan chains and selections restrict the included
+population or facet the product, not replace pair axes with coarser
+domain/whole-selection/pooled-lipid totals. Chain context must remain distinct.
+Single-target coordination unions and explicit nonpair scalar estimators
+are not prohibited by this pair-axis rule. Individual physical molecule or
+atom-pair identities remain supplementary only.
+
+Atom-pair contact count is distinct from physical entity-pair count: count
+each eligible unordered atom pair once per frame (or explicitly directed
+incidence where appropriate), then group by the configured residue/type
+pair before temporal and replica inference. Do not deduplicate atom pairs
+to physical entity pairs for this estimator. Lipid-type totals depend on
+population size; do not silently substitute normalized counts. Sugar
+residues are treated like protein residues for pair grouping.
 
 Collapse atom contacts to distinct eligible physical entity pairs per frame.
 Individual-pair binary count equals occupancy, so do not emit both. Population
@@ -309,8 +330,7 @@ A geometric bridge requires the same partner identity at both targets in
 the same frame. The existing chemical water-bridge criterion requires two
 different water H atoms donating to distinct acceptors; it does not cover
 all bridge orientations. Complete configured pair traces include measured
-zeros; unknown/untracked pairs fail. Temporal shift controls break alignment,
-not crowding (unavailable for irregular or fewer than four frames); spatial
+zeros; unknown/untracked pairs fail. Temporal-shift bridge controls are deferred. Historical spatial
 ion translations can violate steric accessibility. Reference percentiles
 are not CIs or p-values. Steric potassium audits test geometric sensitivity,
 not insertion energy or cooperativity.
@@ -374,16 +394,19 @@ is the approved design choice, not a claim of validated physical off-rates.
 
 ### Membrane geometry and order
 
-Use one anchor per physical lipid and comparable headgroup heights. APL
-uses projected periodic area per eligible lipid; a local subset cannot
-inherit full box area. Thickness is upper minus lower leaflet anchor height;
-local normals fit same-leaflet anchors. Mean curvature uses an oriented local quadratic surface fit; it is a
-conditioned small-slope proxy, not a mechanical modulus. Insufficient/rank-
-deficient anchor coverage is missing. Circular leaflet geometry requires
-normal perpendicular to lateral vectors; in-plane shear may be supported,
-normal shear fails. Existing local height/footprint maps require orthorhombic
-boxes and planar assumptions. Footprint accessible area is projected disk-union
-grid quadrature, not molecular free area.
+Use one anchor per physical lipid and comparable headgroup heights. Initial
+scope includes global thickness (upper minus lower leaflet anchor height)
+and whole-leaflet APL (projected periodic area / eligible lipid count).
+Local thickness, curvature and local APL are deferred; do not generalize,
+enable or implement these now. Local normals remain supported for approved
+normal/orientation estimators; require sufficient well-conditioned anchors.
+Circular leaflet geometry requires normal perpendicular to lateral vectors;
+in-plane shear may be supported, normal shear fails. Existing local
+height/footprint maps require orthorhombic boxes and planar assumptions.
+Footprint accessible area is projected disk-union grid quadrature, not
+molecular free area. Leaflet population counts may be necessary internal
+denominators; standalone population/count and leaflet-change products are
+not current reconciliation priorities.
 
 Fixed initial APL/MSD cohorts, fixed lipid-order leaflets and dynamic leaflet
 assignments are distinct. Signed −S_CH uses bonded C–H vectors and a defined
@@ -425,7 +448,13 @@ circular treatment; operational Ramachandran bins are not DSSP.
 
 SASA uses probe-inflated geometric surface, explicit element radii, compatible
 frames and compact periodic targets; burial is matched isolated minus
-environment SASA. Incomplete target membership is missing, not partial SASA.
+environment SASA. Baseline SASA and burial are configurable by individual
+protein residue, sugar residue or bonded lipid type. For lipid types sum
+selected atom surfaces within each eligible physical lipid, then use the
+mean per lipid of that type; record eligible populations and matched
+isolated/environment identities. Do not silently pool species or report
+whole-selection totals as the baseline. Incomplete target membership is
+missing, not partial SASA.
 Reuse exact frame/identity joins rather than recomputing when sufficient.
 
 ### Derived statistics
@@ -452,8 +481,10 @@ for inferential contrasts. Below support thresholds report descriptive values
 with explicit insufficient-support status; no universal occupancy cutoff.
 Unknown effective support does not qualify for a CI.
 
-Optional shared clustering uses common features and scaling, replica-balanced
-fit, deterministic seed and recorded model. Distinguish inference conditional
+Shared-state model fitting and clustering are deferred for this scope.
+Explicit configured state definitions remain supported. Historical shared
+clustering uses common features and scaling, replica-balanced fit,
+deterministic seed and recorded model. Distinguish inference conditional
 on the fixed fitted state model from uncertainty of model fitting. Geometric
 clusters are not validated metastable states or causal coupling; temporal gaps
 affect transition support. No new mandatory kinetic modeling dependency.
@@ -493,15 +524,19 @@ MDscope design choices requiring validation, not universal literature rules.
 ## 5. Remaining scientific decisions and validation
 
 Standalone surface height is excluded from the target measurement inventory.
-Height coordinates may still be necessary internally for thickness, curvature,
+Height coordinates may still be necessary internally for global thickness,
 reference-surface distances and other approved estimators. Existing height
 outputs remain in the implementation crosswalk for explicit cutover reconciliation.
 
 - Validate approved RMST/Kaplan–Meier episode definitions, common horizon,
   censoring, sampling and replica support against independent reference cases.
+- Scope exclusions: local thickness, curvature, local APL, bridge temporal-shift
+  controls and shared-state fitting are deferred. Leaflet population counts
+  and changes are low-priority reporting products; preserve needed denominators.
+  Historical implementations stay until explicit cutover.
 - Validate conditional state support, effective sample size and paired block
   inference; validate Pearson/Spearman, temporal dependence and replica aggregation.
-- Validate approved definitions, chemistry, cutoffs, local area/surface
+- Validate approved definitions, chemistry, cutoffs, supported surface
   estimators, coordinate references, weighting, population eligibility,
   density/RDF normalization and supported selection combinations.
 - Reconcile all registered products and shared reducers with the inventory;
@@ -520,23 +555,23 @@ inventory defines target estimands. Do not infer parity from module names.
 
 | Target family / estimators | Existing source owners (under src/mdscope) | Reconciliation |
 |---|---|---|
-| Normal, thickness, curvature, signed surface distance | observables/bilayer_normal.py, membrane.py; mechanisms/local_membrane.py, geometry.py, helix_geometry.py | Retain compatible surface kernels; generalize anchors and references; validate local fits |
-| APL and order | observables/membrane.py, membrane_order.py; mechanisms/local_membrane.py; pipeline/fused_membrane.py | Preserve fused execution; unify cohort and weighting contracts; local area remains distinct |
+| Normal, global thickness, signed surface distance | observables/bilayer_normal.py, membrane.py; mechanisms/local_membrane.py, geometry.py, helix_geometry.py | Retain compatible surface kernels; generalize anchors and references; local thickness and curvature deferred |
+| APL and order | observables/membrane.py, membrane_order.py; mechanisms/local_membrane.py; pipeline/fused_membrane.py | Preserve fused execution; unify cohort and weighting contracts; local APL deferred |
 | MSD and diffusion | observables/msd.py, multi_origin_msd.py, multi_origin_pipeline.py; statistics/diffusion.py | Preserve efficient origin algorithms; diagnostic single-origin history; validate fit and lag inference |
 | 1D/2D/3D density | observables/density_1d.py, solvation.py; mechanisms/molecular_distributions.py | Shared binning/normalization where compatible; retain dimensional and reference distinctions |
 | RDF | observables/solvation.py, solvation_common.py; statistics/solvation.py | Existing histogram normalization; generalize pair selection; per-bin temporal CI gap |
 | Proximity | observables/residue_membrane_distance.py; interactions/ligand_contacts.py; mechanisms/geometry.py | Generalize exact minimum reduction; distinguish cutoff-limited contacts from untruncated distance |
-| Contact occupancy/count/neighbors, enrichment | observables/lipid_contacts.py, lipid_enrichment.py; interactions/ligand_contacts.py; mechanisms/protomer_contacts.py, molecular_contacts.py, geometry.py | Shared physical-pair reductions, eligibility and matched reference; validate possible-pair enrichment |
+| Contact occupancy/count/neighbors, atom-pair count, enrichment | observables/lipid_contacts.py, lipid_enrichment.py; interactions/ligand_contacts.py; mechanisms/protomer_contacts.py, molecular_contacts.py, geometry.py | Shared physical-pair and distinct atom-pair reductions; preserve residue/type pair axes; validate eligibility and matched reference |
 | Salt-bridge criterion | interactions/salt_bridges.py | Existing protein ASP/GLU and LYS/ARG charged sites, default 4 Å; already collapses atom contacts to residue pairs; generalize validated chemistry, exclude inorganic ions |
 | Occlusion, coordination, normalized coordination, coordination occupancy, bridge occupancy | mechanisms/residue_occlusion.py, glycan_conformation.py, motif_environment.py; observables/hydration.py, solvation.py, solvation_postprocess.py | Consolidate compatible contact observations and unique-site/partner reductions; retain chemical and event distinctions |
 | H-bond occupancy/count/unique partners/bonds per reference/neighbors; connected partner fraction | interactions/hydrogen_bonds.py, lipid_hydrogen_bonds.py; statistics/hbond_profiles.py, interactions.py | Both detectors use MDAnalysis HBA; consolidate compatible detection and physical identity reductions; verify each population denominator, generalize connected fraction |
 | RMSD/RMSF | observables/rmsd.py, rmsf.py; pipeline/streaming.py; registry.py | Existing aligned-coordinate evidence; RMSF persisted atom summaries alone cannot supply temporal inference; validate residue reduction |
 | Rg, anisotropy | observables/radius_of_gyration.py; mechanisms/glycan_conformation.py | Existing mass-weighted Rg and equal-site glycan tensor; unify explicit weights without changing estimands |
-| DSSP, SASA, burial | observables/dssp.py, sasa.py; registry.py | Retain kernels and matched reference joins; verify state/radii/identity coverage |
+| DSSP, SASA, burial | observables/dssp.py, sasa.py; registry.py | Retain kernels and matched reference joins; verify state/radii/identity coverage and residue/type SASA aggregation |
 | Orientation, crossing, endpoint distance/projection, span, relative position | mechanisms/geometry.py, helix_geometry.py, glycan_conformation.py, motif_environment.py | Extract generic vector/axis/endpoint operations; preserve sign, periodic image and degeneracy |
 | Dihedral and conformational categories | mechanisms/motif_environment.py, geometry.py | Generalize torsion definitions and state bins; validate circular inference |
 | RMST and survival | core/residence.py; observables/solvation_postprocess.py, solvation.py; mechanisms/motif_residence.py | Existing span/imputation, frame-gap reducer and KM risk sets; add physical-time gap support, unknown-coverage handling, common-horizon RMST and replica inference |
-| State-conditioned mean | mechanisms/state_outcomes.py; statistics/shared_states.py, time_series.py | Existing conditional outcomes and clustering; generic paired blocks, effective support and state occupancy need validation/extension |
+| State-conditioned mean | mechanisms/state_outcomes.py; statistics/shared_states.py, time_series.py | Existing conditional outcomes; generic paired blocks, effective support and state occupancy need validation/extension; shared-state fitting deferred |
 | Correlations | statistics/residue_correlations.py, coupling.py | Existing raw within-replica Pearson/Spearman is descriptive; coupling correlates block means (different estimand); implement approved explicit-pair aggregation and paired inference |
 
 ### Candidate organization (for review, not a runtime migration)
@@ -563,8 +598,8 @@ orchestration over generic estimators, not a competing numerical ownership
 layer. Existing saved IDs and recovery semantics remain until explicit cutover.
 
 The remaining implementation crosswalk is retained below for exact legacy
-products and unresolved dispositions, including atom-pair counts, matched local
-contact fraction, projected accessible area, leaflet changes and control
+products and dispositions, including atom-pair counts, matched local
+contact fraction, projected accessible area, deferred leaflet changes and control
 audits. Do not delete an existing distinct scientific output merely because
 its preferred baseline representation changes. Reconcile these individually
 before cutover. Registry/output schemas, configuration validation, scheduling,
