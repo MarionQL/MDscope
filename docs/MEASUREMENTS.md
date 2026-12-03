@@ -1,7 +1,7 @@
 # Scientific measurements
 
-This document defines the **target scientific reporting contract** and records
-remaining decisions. The inventory is a design specification, not a registry of
+This document defines the **approved target scientific measurement, inference,
+storage and reporting contracts** and records remaining validation and cutover decisions. The inventory is a design specification, not a registry of
 implemented products. The temporary implementation crosswalk at the end preserves
 current measurement identities until reconciliation. No runtime changes,
 migration or trajectory recalculation are authorized by this document alone.
@@ -44,72 +44,176 @@ versus all-pairs distance, fixed versus dynamic populations, projection/PBC
 limits, atom chemistry and precision. Do not deduplicate superficially similar
 helpers without independent numerical and topology validation.
 
-## 2. Reporting contract
+## 2. Reporting contract and visual grammar
 
-Every explicitly enabled, scientifically supported estimator receives a
-canonical system-aggregated baseline figure for each requested compatible
-grouping at the estimator's approved molecular resolution, subject to
-statistical support and interaction eligibility below. Interaction-pair
-and SASA axes have specific restrictions below. Reporting tiers classify
-**products**, never estimators. Estimator selection and presentation are
-independent; enabling one estimator does not enable all reductions of its
-engine. Do not duplicate mathematically equivalent products.
+### Eligibility and resolution
 
-| Dimension | Baseline rule |
-|---|---|
-| Aggregation | System-level estimates and between-system contrasts across independent replicas |
-| Uncertainty | Replica-aware pointwise bootstrapped 95% CI where supported; diffusion coefficient descriptive |
-| Molecular resolution | Residue (including sugar residue), molecular type, or selection where scientifically appropriate; interaction pairs and SASA use the restricted axes specified below |
-| Time | Aggregate over analysis window; no raw trajectory time series or residue/pair × time plots |
-| Intrinsic axes | Residue sequence, radial distance, spatial position, origin-averaged MSD lag and event-duration coordinates are eligible |
-| Supplementary | Explicit request only: replica figures, individual atoms/bonds/carbon sites/molecules, trajectory histories, individual event histories and diagnostics |
-| Interaction eligibility | System occupancy ≥0.2 in at least one compared system; screen inference and reporting after unfiltered aggregation (see global statistical contract) |
+Every enabled, scientifically supported estimator receives a canonical
+system-aggregated baseline composition for each compatible requested
+grouping, subject to section 5 interaction screening. Reporting tiers
+classify products, not estimators. Enabling a detector does not enable all
+its reductions. Keep distinct estimands separate; do not duplicate equivalent
+products. Use the approved residue (including sugar residue), lipid-type,
+molecular-type or selection resolution from the inventory and section 4.
+Additional grouping dimensions (chain, leaflet, species, component, state)
+multiply numerical estimates, not necessarily files.
 
-Resolve the shape from the requested scientific identity axes and estimator
-coordinates, not from the number of systems or replicas. Use four canonical
-figure families:
+Baseline figures show absolute system estimates and compatible contrasts,
+with pointwise 95% CIs where supported. Valid descriptive estimates remain
+visible without invented intervals; identify unavailable estimates and
+uncertainty separately. Diffusion is descriptive. No trajectory-time
+histories or individual replicas, atoms, bonds, carbon sites, molecules
+or episodes in baseline figures. These are supplementary on explicit
+request only. Single-origin MSD is a history diagnostic; origin-averaged
+lag and aggregate episode-duration/survival are intrinsic axes and eligible.
+Supporting computations and diagnostics need no independent baseline.
+Report every screened, unsupported or unavailable requested product and
+reason in the publication manifest; do not silently omit it.
 
-| Shape | Axes | Baseline figure | CI resolution |
+### Canonical shapes and rendering
+
+Resolve shape from scientific identity axes and intrinsic coordinates,
+not number of systems or replicas. The four families are:
+
+| Shape | Default rendering | CI resolution | Optional compatible variant |
 |---|---|---|---|
-| Scalar | Selected target/component | Point-and-interval plot by system | Per selection/component |
-| Categorical | One unordered category | Categorical point-and-interval plot | Per category |
-| Spatial or sequential | Ordered residue, position, grid, radial or lag/duration coordinate | Profile with pointwise CI band; spatial heatmap for multidimensional grids | Per bin/position |
-| Pairwise | Two interacting identity axes | Heatmap | Per eligible pair |
+| Scalar | System point-and-interval estimates; contrast forest panel | Per selection/component | Consolidated forest across compatible selections |
+| Categorical | Horizontal grouped points and intervals | Per category | Composition display only for mutually exclusive exhaustive fractions |
+| Spatial or sequential | Ordered profiles with pointwise CI bands; spatial maps for multidimensional grids | Per bin/position | Step/marker profiles, DSSP state overview, orthogonal density slices |
+| Pairwise | Consolidated heatmap atlas | Per eligible pair | Two-group ordered connectivity/arc plot |
 
-All CI resolutions are per system and selection combination; additional
-grouping dimensions (chain, leaflet, species, component) multiply estimates.
-DSSP state is a category on a residue profile. A spatial XY grid is not a
-pairwise identity matrix. Preserve numerical estimates and intervals for
-heatmaps; companion uncertainty or contrast panels may convey uncertainty
-without overcrowding cells. Comparable panels use compatible scales.
-Pointwise CI exclusion is not multiple-testing-adjusted significance.
+Use original scientific units and common axes/scales for comparable
+panels. Show absolute estimates and directly calculated contrasts together
+where practical; use a companion composition when needed for legibility.
+No default scalar bars, smoothing, missing-value interpolation or
+independent-frame distributions. Separate incompatible units. Do not
+calculate contrasts or confidence intervals in rendering; consume section 5
+records. Pointwise intervals are not simultaneous or adjusted significance.
 
-A selected estimator must have sufficient observations and a scientifically
-valid aggregate. Do not fabricate CIs, substitute a different estimator,
-or silently omit an unsupported result: report unavailable products and reasons.
-When a requested resolution exists only at atom/individual-molecule level
-or as a trajectory history, it is supplementary; do not invent a coarser
-estimator to manufacture a baseline figure. Single-origin MSD history from
-one fixed origin remains a trajectory-time product, not an origin-averaged
-lag profile. An explicitly enabled aggregate episode-duration statistic or
-survival curve is eligible for baseline at compatible group resolution;
-individual episode histories are supplementary. Diagnostics and supporting
-computations are not independent scientific estimators and need not produce
-baseline figures.
+**Scalar and categorical.** Use points for system estimates and supported
+intervals; contrast reference zero, absolute enrichment reference one.
+Use configured biological category order with stable deterministic fallback.
+Missing species are unavailable, never zero. Facet compatible leaflets,
+regions and components. Stacked composition is not appropriate for
+overlapping contact occupancies or other nonexhaustive fractions.
 
-Collect only observations required by enabled estimators. Preserve sufficient
-framewise/blockwise and replica numerical evidence for aggregation and
-uncertainty; full atom-pair histories need not be retained by default.
-Supplementary products reuse saved data when sufficient; otherwise disclose
-missing observations and identify minimal additional computation.
+**Ordered profiles.** Preserve physical distance, sequence, lag or
+episode-duration axes. Use discrete markers/steps when appropriate;
+Kaplan–Meier is a step function. Break lines and CI bands at missing
+positions and chain boundaries. Show separate coordinated chain panels.
+DSSP retains full state assignments in evidence and configurable state
+grouping in quantitative occupancy/contrast profiles. Optional dominant
+state tracks are descriptive; contiguous annotated secondary-structure
+regions require at least four residues and do not change occupancy.
+Use validated topology correspondence for cross-system residue comparisons.
+
+**Spatial maps.** 1D density uses profiles; 2D density uses matched
+system/contrast maps; 3D density uses orthogonal slices at explicitly
+defined physical coordinates, with supported uncertainty information.
+Integrated projections are optional distinct reductions with their own
+units and upstream inference, never renderer-side integration of CIs.
+Use matched grids, common extents/scales and equal spatial aspect ratio
+where units match. Defer interactive 3D and isosurfaces initially.
+
+**Pairwise atlas.** Use identical ordered identity axes across absolute
+and contrast panels, shared absolute magnitude scale and a diverging
+contrast scale centered at zero. Occupancy uses 0–100%; correlation
+uses −1 to +1 for absolute coefficients. Absolute enrichment has reference
+one. Preserve symmetric undirected and asymmetric directional estimands;
+do not force symmetry for convenience. Distinguish measured zero,
+screened identity, missing data and missing uncertainty. Use contrast
+CI-reference-exclusion markers or companion uncertainty panels and retain
+numerical bounds for every supported cell; marker legend must say pointwise,
+not adjusted significance. Do not encode unavailable intervals as inclusion
+of zero. For eligible interaction identities use the same section 5 union
+screen for all compared systems and contrasts.
+
+**Two-group connectivity (optional pairwise variant).** Require exactly
+two meaningfully ordered molecular groups and two compared systems,
+sufficiently sparse compatible nonnegative pair estimates and a declared
+sequence-separation boundary. Within each group, use local arcs above and
+long-range arcs below its sequence track; between-group connections join
+parallel tracks. Render only supported requested pair products; do not
+invent within-group measurements for an intergroup-only request. Width
+encodes the larger absolute system estimate using a shared scale; color
+encodes ordered contrast direction, with neutral occupancy differences
+at absolute difference ≤10 percentage points by default (configurable).
+Other estimators require a threshold in their own units. This neutral
+threshold is descriptive, not an inferential decision. Encode CI support
+separately if shown. Reuse the same numerical pair records and occupancy
+eligibility as the heatmap; prefer the heatmap for dense or unordered
+pairs, or unsupported connectivity conditions. No new scientific estimator.
+
+### Visual identity, composition and publication
+
+Use one centralized publication style: white background, consistent
+sans-serif typography, explicit quantities/units, restrained grid lines,
+panel letters A/B/C, shared legends and compatible limits. Configurable
+system colors reuse the approved project palette (teal with glycolipids,
+orange without in the SDC4 example); do not hardcode biological system
+names or adopt illustrative hex values as validated defaults. CI bands
+use restrained system-color transparency. Absolute heatmaps use a shared
+magnitude palette rather than different system hues; contrast palettes
+encode ordered direction consistently, centered at the reference.
+Neutral direction, screened cells, missing estimates and unsupported
+uncertainty must be distinguishable. Use accessible legends and labels.
+
+Optional sequence overlays use validated metadata: separate chain tracks,
+light TM/domain shading, dotted glycan attachment markers, restrained
+motif brackets/shading, topology-ordered sugar labels and leaflet facets.
+One reusable annotation implementation serves profiles, DSSP and pairwise
+views; annotation presence never changes numerical evidence.
+
+Consolidate one coherent estimator/grouping question into one composition
+where legible: systems together, separate coordinated chains, leaflet
+facets, common category/sequence axes, absolute and contrast panels.
+Separate different estimands or units unless a deliberate compatible
+multipanel request exists. Increase figure dimensions before pagination;
+keep complete related matrices together rather than arbitrary matrix
+blocks. Paginate only when legibility requires it, with consistent axes,
+scales and ordering. Do not create a file per species, leaflet, residue,
+system or replica by default.
+
+Use deterministic composition identities, filenames, panel ordering and
+publication manifests. Export vector PDF/SVG and configurable PNG.
+Provide one consolidated statistical table collection with exact estimator,
+group, units, system estimates/CIs, ordered contrast/CIs, replica support
+and evidence status; canonical numerical records remain Parquet, CSV
+and publication tables are optional exports. Avoid individual statistical
+table figures/PDFs per analysis. Preserve complete unfiltered saved evidence
+even when the presentation is screened.
+
+### Reporting implementation and acceptance
+
+Keep a small general-purpose layer: canonical statistics → figure planning
+(shape/grouping/eligibility) → data preparation (order, validated joins,
+scales, annotations) → shared rendering primitives → export/publication.
+Reuse existing contract/catalog owners; do not create a competing registry
+or one bespoke renderer per biological selection. Rendering cannot open
+trajectories, rerun inference, invent CIs, change estimands, average
+existing CI bounds or silently omit eligible results. Derived projections
+and other scientific reductions must be requested and calculated upstream.
+Supplementary products reuse saved evidence or report minimal additional
+requirements (section 6). Automatic pattern discovery is deferred for
+this reporting scope; retain existing evidence until cutover.
+
+Require deterministic numerical and visual reference tests: identical and
+reversed contrasts, missing species and missing CIs, exact 20% screening
+boundary and union, symmetric/directional matrices, chain/gap handling,
+circular contrasts, common scales, optional annotations, disabled outputs,
+consolidation before pagination, exact numerical exports, and supported
+versus unavailable figure plans. Test connectivity local/long-range tracks,
+neutral threshold and widths against pair records; verify density slice
+coordinates and step-function survival. Review rendered synthetic reference
+images for scientific readability; production acceptance is separate.
 
 ## 3. Measurement inventory
 
 One row per distinct estimator or derived product. Engine labels denote
-candidate shared owners. Shape and grouping determine canonical presentation,
+shared observation provenance. Shape and grouping determine canonical presentation,
 not an estimator-specific reporting tier. Approval status records scientific
-definition decisions, not implementation correctness. Unresolved definitions
-must be finalized before use. Every uncertainty entry is subject to section 2.
+definition decisions, not implementation correctness. Unresolved validation questions must pass before use. Every uncertainty entry
+is subject to section 5; presentation follows section 2.
 
 | Measurement engine | Scientific estimator | Required observations | Shape | Primary axes/grouping | Estimator definition | Units | Uncertainty | Approval status | Open decision |
 |---|---|---|---|---|---|---|---|---|---|
@@ -120,35 +224,35 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 | Membrane area | Area per lipid | Projected area, eligible lipid counts and leaflet assignments | Scalar | Whole leaflet | Projected area / eligible lipid population per leaflet | Å² | Per leaflet | Approved definition; validation pending | Validate population assignment; local APL deferred |
 | Bond orientation | Lipid order | Bonded C–H vectors, reference normal, site/species/leaflet identities | Categorical | Lipid type, leaflet | Mean signed −S_CH; equal sites within molecule, then equal molecules within type | Dimensionless | Per type × leaflet | Approved definition; validation pending | Verify tail mapping, bond identity and cohort assignment |
 | Displacement | Diffusion coefficient | Lateral MSD curve, lag grid and fit interval | Scalar or categorical | Leaflet, optional species | Per-replica lateral MSD slope over configured fit interval, then system aggregation | nm²/ns | None (descriptive) | Approved definition; validation pending | Validate fit window, lag support and aggregation |
-| Displacement | Single-origin MSD | Unwrapped displacement from initial origin, time grid and cohorts | Spatial or sequential | Elapsed trajectory time, leaflet | Mean squared lateral displacement from fixed initial origin; trajectory diagnostic | Å² | Not required for baseline; method pending | Approved diagnostic disposition; method pending | Validate origin, time grid and diagnostic uncertainty |
-| Displacement | Multi-origin MSD | Unwrapped trajectories, lag grid, origin coverage and cohorts | Spatial or sequential | Lag, leaflet | Mean squared lateral displacement over valid origins within each replica | Å² | Per lag × leaflet | Approved definition; validation pending | Validate correlated-origin bootstrap, species grouping and lag coverage |
-| Spatial distributions | 1D density | Selected entity positions, bin counts, frame-specific bin volumes | Spatial or sequential | Position, selected species or group, optional leaflet | Mean number density per bin (default) or mass density with explicit weighting | nm⁻³ or mass/nm³ | Per bin × category | Approved definition; validation pending | Validate reference, bin volume and mass units |
-| Spatial distributions | 2D density | Projected positions, XY bin counts, frame-specific bin areas | Spatial or sequential | XY bin, selected species or group, optional leaflet | Mean projected number density (default) or mass density per area | nm⁻² or mass/nm² | Per XY bin × category × leaflet where applicable | Approved definition; validation pending | Validate projection frame, area normalization and mass units |
-| Spatial distributions | 3D density | Selected entity positions, XYZ bin counts and bin volumes | Spatial or sequential | XYZ grid, selected species or group | Mean number density (default) or mass density per volume | nm⁻³ or mass/nm³ | Per XYZ bin × category | Approved variant; validation pending | Validate local reference frame, grid support and volume normalization |
-| Spatial distributions | RDF | Radial pair histogram, shell volumes, eligible populations and reference density | Spatial or sequential | Radial bin, selected partner species | Radial pair density normalized by explicitly configured reference number density | Dimensionless | Pointwise per bin × species | Approved definition; validation pending | Validate reference region, shell accessibility, histogram weighting and bootstrap |
+| Displacement | Single-origin MSD | Unwrapped displacement from initial origin, time grid and cohorts | Spatial or spatial or sequential | Elapsed trajectory time, leaflet | Mean squared lateral displacement from fixed initial origin; trajectory diagnostic | Å² | Supplementary diagnostic; no baseline CI | Approved diagnostic disposition; validation pending | Validate origin and time grid; optional diagnostic uncertainty deferred |
+| Displacement | Multi-origin MSD | Unwrapped trajectories, lag grid, origin coverage and cohorts | Spatial or spatial or sequential | Lag, leaflet | Mean squared lateral displacement over valid origins within each replica | Å² | Per lag × leaflet | Approved definition; validation pending | Validate correlated-origin bootstrap, species grouping and lag coverage |
+| Spatial distributions | 1D density | Selected entity positions, bin counts, frame-specific bin volumes | Spatial or spatial or sequential | Position, selected species or group, optional leaflet | Mean number density per bin (default) or mass density with explicit weighting | nm⁻³ or mass/nm³ | Per bin × category | Approved definition; validation pending | Validate reference, bin volume and mass units |
+| Spatial distributions | 2D density | Projected positions, XY bin counts, frame-specific bin areas | Spatial or spatial or sequential | XY bin, selected species or group, optional leaflet | Mean projected number density (default) or mass density per area | nm⁻² or mass/nm² | Per XY bin × category × leaflet where applicable | Approved definition; validation pending | Validate projection frame, area normalization and mass units |
+| Spatial distributions | 3D density | Selected entity positions, XYZ bin counts and bin volumes | Spatial or spatial or sequential | XYZ grid, selected species or group | Mean number density (default) or mass density per volume | nm⁻³ or mass/nm³ | Per XYZ bin × category | Approved variant; validation pending | Validate local reference frame, grid support and volume normalization |
+| Spatial distributions | RDF | Radial pair histogram, shell volumes, eligible populations and reference density | Spatial or spatial or sequential | Radial bin, selected partner species | Radial pair density normalized by explicitly configured reference number density | Dimensionless | Pointwise per bin × species | Approved definition; validation pending | Validate reference region, shell accessibility, histogram weighting and bootstrap |
 | Distance and vector geometry | Minimum-distance proximity | Untruncated or provably complete minimum distances, entity/type identities and chosen reducer | Scalar, categorical or spatial or sequential | Target entity/group × partner type or group | Mean nearest eligible partner distance per target entity, then aggregate | Å | Per target × partner category or residue | Approved definition; validation pending | Validate entity/site distance definition and complete nearest-neighbor search |
-| Membrane surface geometry | Signed surface distance | Target positions, defined reference surface and sign convention | Scalar or sequential | Selection or residue × reference surface | Mean signed distance to configured reference surface with consistently oriented normal | Å | Per selection or residue | Approved definition; validation pending | Validate surface model and sign |
+| Membrane surface geometry | Signed surface distance | Target positions, defined reference surface and sign convention | Scalar or spatial or sequential | Selection or residue × reference surface | Mean signed distance to configured reference surface with consistently oriented normal | Å | Per selection or residue | Approved definition; validation pending | Validate surface model and sign |
 | Geometric contacts / region membership | Composition enrichment | Local species counts and matched reference availability; spatial membership where not contact-defined | Categorical | Molecular type, region, optional leaflet | Local mole fraction / explicitly matched local or global reference mole fraction | Fold | Per type × region × leaflet where applicable | Approved definition; validation pending | Validate reference population and coverage |
-| Geometric contacts | Contact count | Distinct eligible physical entity pairs per frame, complete frame support | Scalar, categorical, sequential or pairwise | Residue × residue, residue × lipid type or lipid type × lipid type; other compatible entity axes explicitly configured | Mean distinct eligible physical entity pairs per frame; binary individual-pair mean equals occupancy | Pairs | Per eligible pair | Approved definition; validation pending | Validate configurable cutoff, identity and exclusions |
+| Geometric contacts | Contact count | Distinct eligible physical entity pairs per frame, complete frame support | Pairwise | Residue × residue, residue × lipid type or lipid type × lipid type; other compatible entity axes explicitly configured | Mean distinct eligible physical entity pairs per frame; binary individual-pair mean equals occupancy | Pairs | Per eligible pair | Approved definition; validation pending | Validate configurable cutoff, identity and exclusions |
 | Geometric contacts | Atom-pair contact count | Distinct eligible atom pairs per frame with residue and bonded molecule ownership | Pairwise | Residue × residue, residue × lipid type or lipid type × lipid type; compatible axes configurable | Mean count of distinct qualifying atom pairs grouped by requested identity pair; not physical entity-pair count | Atom pairs | Per eligible identity pair | Approved definition; validation pending | Validate distinct atom pair counting, exclusions and lipid-type population interpretation |
 | Geometric contacts | Contact neighbors per entity | Distinct physical pair counts or directed incidences and eligible per-frame reference population sizes | Categorical or pairwise | Reference entity type × partner type (directional) | Mean per-frame contacting neighbors per eligible reference entity; C_AB / N_A for disjoint types, 2*C_AA / N_A for identical types | Entities/entity | Per category or directional pair | Approved definition; validation pending | Validate disjoint or identical populations; reject ambiguous overlaps |
 | Geometric contacts | Contact-pair enrichment | Observed pair counts, possible-pair counts and matched populations | Pairwise | Entity type × entity type, optional leaflet | Observed contact share / possible-pair share | Fold | Per pair | Approved definition; validation pending | Validate eligible pair population and zero/undefined denominators |
 | Geometric contacts | Contact occupancy | Binary physical-pair presence and complete eligible-pair/frame coverage | Pairwise | Residue × residue, residue × molecular type or molecular type × molecular type; no coarser pair axes | Fraction of eligible sampled frames with any qualifying contact; individual-pair binary mean equals occupancy | Fraction | Per selected pair | Approved definition; validation pending | Validate configurable cutoff, entity identity and exclusions |
 | Hydrogen-bond detection | Hydrogen-bond occupancy | Qualifying triplets, binary entity-pair presence and eligible frame coverage | Pairwise | Residue × residue, residue × molecular type or molecular type × molecular type; no coarser pair axes | Fraction of eligible frames with any qualifying H-bond | Fraction | Per selected pair | Approved definition; validation pending | Validate chemical roles, cutoff and exclusions |
-| Hydrogen-bond detection | Hydrogen-bond count | Distinct simultaneous donor–H–acceptor triplets and complete eligible frame coverage | Scalar, categorical, sequential or pairwise | Residue or molecular-type participation profile, or pair of such identities | Mean distinct qualifying triplets per frame for requested grouping; count each triplet once within a group or pair | Bonds | Per selection, residue, type or pair | Approved definition; validation pending | Validate distinct triplet identity, chemical roles and exclusions |
-| Hydrogen-bond detection | Unique H-bonded partner count | Distinct partner entity identities with at least one qualifying triplet per target/frame | Scalar, categorical, sequential or pairwise | Selection union, residue, molecular type or target × partner group | Mean unique H-bonded partner entities per target or union; explicit per-entity mean for population grouping | Entities | Per target/group or pair | Approved definition; validation pending | Validate distinct partner identities and explicit union vs population mean |
+| Hydrogen-bond detection | Hydrogen-bond count | Distinct simultaneous donor–H–acceptor triplets and complete eligible frame coverage | Scalar, categorical, spatial or sequential or pairwise | Residue or molecular-type participation profile, or pair of such identities | Mean distinct qualifying triplets per frame for requested grouping; count each triplet once within a group or pair | Bonds | Per selection, residue, type or pair | Approved definition; validation pending | Validate distinct triplet identity, chemical roles and exclusions |
+| Hydrogen-bond detection | Unique H-bonded partner count | Distinct partner entity identities with at least one qualifying triplet per target/frame | Scalar, categorical, spatial or sequential or pairwise | Selection union, residue, molecular type or approved residue/type pair | Mean unique H-bonded partner entities per target or union; explicit per-entity mean for population grouping | Entities | Per target/group or pair | Approved definition; validation pending | Validate distinct partner identities and explicit union vs population mean |
 | Hydrogen-bond detection | H-bonds per reference entity | Distinct triplet counts and eligible per-frame reference population size | Scalar, categorical or pairwise | Reference population with selected partner group or type × type (directional) | Mean per-frame H_AB / N_A for disjoint types; 2*H_AA / N_A for identical intermolecular types | Bonds/entity | Per reference group or directional pair | Approved definition; validation pending | Validate eligible reference denominator and disjoint/identical populations |
 | Hydrogen-bond detection | H-bonded neighbors per entity | Distinct connected physical entity pairs and eligible reference population counts | Scalar, categorical or pairwise | Reference population with selected partner group or type × type (directional) | Mean number of distinct H-bonded neighbors per reference entity | Entities/entity | Per reference group or directional pair | Approved definition; validation pending | Validate shared geometric neighbor reducer and eligibility |
-| Geometric contacts / hydrogen-bond detection | Connected partner fraction | Unique connected partner count and eligible partner population | Scalar, categorical, sequential or pairwise | Selection, residue or grouped target × eligible partner population | Mean per-frame fraction of eligible partners connected by selected contact criterion | Fraction | Per target/group or pair | Approved definition; validation pending | Validate partner denominator and union vs population mean |
-| Geometric contacts | Residue occlusion | Unique contacted target-site identities, partner groups, eligible site counts and exclusions | Pairwise or sequential | Residue × partner category or residue | Mean unique contacted target atoms / eligible selected target atoms | Fraction | Per residue × partner or residue | Approved definition; validation pending | Validate atom eligibility, exclusions and union |
-| Geometric contacts | Coordination count | Unique partner entity identities per target or union and frame coverage | Scalar, categorical, sequential or pairwise | Individual target or selected union × partner type; residue × molecular type | Mean distinct contacting partner entities within specified cutoff per target or union | Entities | Per target × species | Approved definition; validation pending | Validate selected site chemistry, entity identity and target union |
-| Geometric contacts | Normalized coordination count | Unique partner counts and eligible target-site counts | Scalar, categorical or sequential | Target group, type or residue/sugar position × coordinating species | Mean per-frame unique partner count / eligible selected target-site count | Entities/site | Per target × species | Approved definition; validation pending | Validate site denominator and weighting |
-| Geometric contacts | Coordination occupancy | Presence of at least one qualifying partner per target and complete frame coverage | Scalar, categorical or sequential | Target group, type or residue/sugar position × coordinating species | Fraction of eligible frames with any partner per target; explicit mean of target occupancies for population grouping | Fraction | Per target × species | Approved definition; validation pending | Validate target vs population support |
+| Geometric contacts / hydrogen-bond detection | Connected partner fraction | Unique connected partner count and eligible partner population | Scalar, categorical, spatial or sequential or pairwise | Selection, residue or molecular type; approved residue/type pair when pairwise | Mean per-frame fraction of eligible partners connected by selected contact criterion | Fraction | Per target/group or pair | Approved definition; validation pending | Validate partner denominator and union vs population mean |
+| Geometric contacts | Residue occlusion | Unique contacted target-site identities, partner groups, eligible site counts and exclusions | Pairwise or spatial or sequential | Residue × partner category or residue | Mean unique contacted target atoms / eligible selected target atoms | Fraction | Per residue × partner or residue | Approved definition; validation pending | Validate atom eligibility, exclusions and union |
+| Geometric contacts | Coordination count | Unique partner entity identities per target or union and frame coverage | Scalar, categorical, spatial or sequential or pairwise | Individual target or selected union × partner type; residue × molecular type | Mean distinct contacting partner entities within specified cutoff per target or union | Entities | Per target × species | Approved definition; validation pending | Validate selected site chemistry, entity identity and target union |
+| Geometric contacts | Normalized coordination count | Unique partner counts and eligible target-site counts | Scalar, categorical or spatial or sequential | Target group, type or residue/sugar position × coordinating species | Mean per-frame unique partner count / eligible selected target-site count | Entities/site | Per target × species | Approved definition; validation pending | Validate site denominator and weighting |
+| Geometric contacts | Coordination occupancy | Presence of at least one qualifying partner per target and complete frame coverage | Scalar, categorical or spatial or sequential | Target group, type or residue/sugar position × coordinating species | Fraction of eligible frames with any partner per target; explicit mean of target occupancies for population grouping | Fraction | Per target × species | Approved definition; validation pending | Validate target vs population support |
 | Geometric contacts | Shared-entity bridge occupancy | Same partner identity across both targets in same frame; chemical qualification if requested | Pairwise | Target pair; bridging species as grouping | Fraction of eligible frames with same partner entity contacting both targets; optional chemical qualification | Fraction | Per target pair × species | Approved definition; validation pending | Validate bridge chemistry and event identity |
 | Gyration tensor | Radius of gyration | Periodic-consistent coordinates, center and weights | Scalar | Selection | Mean Rg; mass-weighted default, equal-site weighting selectable | Å | Per selection | Approved definition; validation pending | Validate weighting, center and periodic reconstruction |
 | Structural alignment | RMSD | Reference and fitted coordinates, fit and measurement identities | Scalar | Selection | Mean RMSD using explicit fit selection, reference and measurement selection | Å | Per selection | Approved definition; validation pending | Validate alignment and atom correspondence |
-| Structural alignment | RMSF | Fitted coordinate moments by eligible residue/site and time coverage | Spatial or sequential | Chain, residue | Residue-level RMS fluctuation with explicit fit/reference; Cα for conventional protein backbone | Å | Per residue | Approved definition; validation pending | Validate residue reduction and correlated-frame uncertainty |
-| Secondary structure assignment | DSSP | Per-frame residue state assignments and complete residue/frame coverage | Spatial or sequential | Chain, residue, state | Fraction of frames per assigned secondary structure state; configurable grouping of full states | Fraction | Per residue × state | Approved definition; validation pending | Validate state mapping and complete coverage |
+| Structural alignment | RMSF | Fitted coordinate moments by eligible residue/site and time coverage | Spatial or spatial or sequential | Chain, residue | Residue-level RMS fluctuation with explicit fit/reference; Cα for conventional protein backbone | Å | Per residue | Approved definition; validation pending | Validate residue reduction and correlated-frame uncertainty |
+| Secondary structure assignment | DSSP | Per-frame residue state assignments and complete residue/frame coverage | Spatial or spatial or sequential | Chain, residue, state | Fraction of frames per assigned secondary structure state; configurable grouping of full states | Fraction | Per residue × state | Approved definition; validation pending | Validate state mapping and complete coverage |
 | Surface accessibility | SASA | Per-frame accessible surface by selected residue/group, radii and probe | Categorical or spatial or sequential | Individual protein/sugar residue or bonded lipid type (configurable compatible grouping) | Mean solvent-accessible area with documented radii and configurable probe | nm² | Per residue or lipid type | Approved definition; validation pending | Validate target identity, radii/probe, matched reference where relevant and per-lipid weighting |
 | Surface accessibility | SASA burial | Matched isolated and environment SASA at same target and frame | Categorical or spatial or sequential | Individual protein/sugar residue or bonded lipid type (configurable compatible grouping) | Mean matched isolated minus environment SASA | nm² | Per residue or lipid type | Approved definition; validation pending | Validate target identity, radii/probe, matched reference where relevant and per-lipid weighting |
 | Distance and vector geometry | Endpoint distance | Defined endpoint coordinates and periodic image | Scalar | Defined endpoint pair | Mean distance between explicit atom, COM or COG endpoints | Å | Per pair | Approved definition; validation pending | Validate endpoint construction and periodic image |
@@ -158,8 +262,8 @@ must be finalized before use. Every uncertainty entry is subject to section 2.
 | Gyration tensor | Shape anisotropy | Gyration tensor eigenvalues and weights | Scalar | Selection | Mean relative shape anisotropy using same weighting conventions as Rg | Dimensionless | Per selection | Approved definition; validation pending | Validate gyration tensor and degeneracy |
 | Torsion geometry | Dihedral angle | Ordered torsion sites and per-frame periodic angles | Scalar | Defined torsion | Circular mean angle when meaningful; circular uncertainty | ° | Per torsion | Approved definition; validation pending | Validate torsion identity, multimodality and circular inference |
 | Torsion geometry | Conformational categories | Per-frame torsions and specified state bins | Categorical | Residue or selection, state | Fraction of eligible frames in each configured documented state bin | Fraction | Per target × state | Approved definition; validation pending | Validate state boundaries and coverage |
-| Geometric contacts / hydrogen-bond detection | Restricted mean episode duration | Persistent event identities, sampled times, censoring and common supported horizon | Scalar, categorical, spatial or sequential, or pairwise | Target × partner group; contact, H-bond, salt-bridge or coordination event | Integral of replica-averaged Kaplan–Meier survival to common supported horizon τ | ps | Replica-cluster bootstrap per reported group | Approved definition; validation pending | Validate horizon, sampled duration convention, censoring and support |
-| Geometric contacts / hydrogen-bond detection | Event survival function | Onset-defined episode durations, censoring and replica identities | Spatial or sequential | Episode duration, target and partner grouping | Equal-replica mean of supported Kaplan–Meier survival curves on common duration grid | Fraction | Pointwise replica-cluster bootstrap | Approved definition; validation pending | Validate risk sets, tied events, support and dependence |
+| Geometric contacts / hydrogen-bond detection | Restricted mean episode duration | Persistent event identities, sampled times, censoring and common supported horizon | Scalar, categorical, spatial or sequential, or pairwise | Target × partner grouping at approved pair axes where pairwise; contact, H-bond, salt-bridge or coordination event | Integral of replica-averaged Kaplan–Meier survival to common supported horizon τ | ps | Replica-cluster bootstrap per reported group | Approved definition; validation pending | Validate horizon, sampled duration convention, censoring and support |
+| Geometric contacts / hydrogen-bond detection | Event survival function | Onset-defined episode durations, censoring and replica identities | Spatial or spatial or sequential | Episode duration, target and partner grouping | Equal-replica mean of supported Kaplan–Meier survival curves on common duration grid | Fraction | Pointwise replica-cluster bootstrap | Approved definition; validation pending | Validate risk sets, tied events, support and dependence |
 | Derived statistics | State-conditioned mean | Matched framewise state labels and observable values; state/observable support | Resolved from underlying observable and state grouping | State × observable | Equal-replica mean of supported within-replica conditional means; report state occupancy separately | Underlying units | Paired state–observable replica-aware block bootstrap | Approved definition; validation pending | Validate explicit state definitions, effective support and missingness; shared-state model fitting deferred |
 | Derived statistics | Correlations | Matched within-replica observable series, support and temporal dependence | Pairwise | Observable × observable | Equal-replica mean of within-replica Pearson (default) or Spearman coefficients | Dimensionless | Paired replica-aware block bootstrap per observable pair | Approved definition; validation pending | Validate joint dependence, stationarity and constant/periodic inputs |
 
@@ -177,9 +281,8 @@ analyses; incompatible criteria require distinct observations.
 
 For geometric contacts, hydrogen bonds and salt bridges, atom/site/bond
 identities are internal detection identities. Observations must support
-aggregation to residue (including sugar residue), bonded molecular type,
-appropriate molecular-type or residue reporting identities before baseline statistical
-analysis. Retain the per-frame grouped reductions and eligible denominators
+aggregation to approved residue (including sugar residue) or bonded
+molecular-type reporting identities before baseline statistical analysis. Retain the per-frame grouped reductions and eligible denominators
 needed for temporal and replica inference. Individual atom/bond/molecule
 histories are optional supplementary products, not baseline axes. Compute
 the requested reduction before bootstrapping; do not sum individual bond
@@ -194,8 +297,7 @@ named domains, chains, glycan chains and selections restrict the included
 population or facet the product, not replace pair axes with coarser
 domain/whole-selection/pooled-lipid totals. Chain context must remain distinct.
 Single-target coordination unions and explicit nonpair scalar estimators
-are not prohibited by this pair-axis rule. Individual physical molecule or
-atom-pair identities remain supplementary only.
+are not prohibited by this pair-axis rule. Individual physical molecule or atom-pair identities remain supplementary only.
 
 Atom-pair contact count is distinct from physical entity-pair count: count
 each eligible unordered atom pair once per frame (or explicitly directed
@@ -209,8 +311,8 @@ Collapse atom contacts to distinct eligible physical entity pairs per frame.
 Individual-pair binary count equals occupancy, so do not emit both. Population
 any-contact occupancy may saturate. Recommended reductions are occupancy
 for residue pairs, unique partner coordination for residue × type, and
-pair count plus directional neighbors for type × type. Other explicitly
-selected valid estimators retain canonical figures. Occlusion is the fraction of eligible
+pair count plus directional neighbors for type × type. Other explicitly selected valid estimators retain canonical figures subject
+to section 5 eligibility. Occlusion is the fraction of eligible
 target sites touched, with union fractions counting each site once; partner
 fractions can overlap. It is not SASA burial. Current protein occlusion
 excludes same-chain neighbors within ±2 sequence positions; preserve explicit
@@ -259,11 +361,13 @@ Recommended estimators are occupancy for residue pairs, bond count and
 unique H-bonded partner count for residue × type, and bond count and bonds
 per reference entity for type × type. These are recommendations, not
 reporting-tier restrictions; each explicitly enabled compatible reduction
-receives its canonical figure. Count both chemical directions once per distinct triplet.
+receives its canonical figure subject to section 5 eligibility. Count both
+chemical directions once per distinct triplet.
 For disjoint A/B, bonds per A = H_AB/N_A; for identical populations use
 2*H_AA/N_A for intermolecular bonds. Apply the same per-frame normalization,
 eligibility and missingness as contacts. Reference direction is distinct
 from donor/acceptor direction. Counts can exceed one; they are not occupancy.
+
 ### Salt bridges as a geometric contact criterion
 
 Salt bridges are not an independent estimator. Restrict geometric contact
@@ -473,12 +577,10 @@ and state occupancy describe different quantities.
 
 Use paired temporal-block resampling of labels and outcomes, with replica-aware
 aggregation and recomputation of conditional means, occupancy and contrasts.
-Initial configurable support safeguards for conditional CI eligibility:
-at least two independent supporting replicas and at least 20 estimated
-effective independent observations per reported state estimate. These are
-provisional engineering minima, not literature guarantees; validate effective
-support estimation for conditional ratios and require both systems to qualify
-for inferential contrasts. Below support thresholds report descriptive values
+Apply section 5 provisional support safeguards to conditional CI eligibility,
+using the supporting replica population and effective independent observations
+of the conditional estimator. Validate effective support estimation for
+conditional ratios and require both systems to qualify for inferential contrasts. Below support thresholds report descriptive values
 with explicit insufficient-support status; no universal occupancy cutoff.
 Unknown effective support does not qualify for a CI.
 
@@ -506,14 +608,7 @@ Choose block support based on joint dependence relevant to the statistic;
 do not use independent-frame significance tests. Record paired coverage,
 effective support and contributing replicas. Correlation is not causation.
 
-**Inference safeguards.** Distinguish within-replica temporal uncertainty,
-between-replica variability and combined hierarchical uncertainty. With
-three replicas an ordinary replica bootstrap has 27 ordered resamples
-and ten distinct count combinations; more draws do not add independent
-simulations. Report limited replica support and do not invent intervals.
-Detailed block length, effective sample size and CI acceptance policies
-remain subject to independent numerical validation and the global statistical
-contract.
+Inference safeguards and block-support rules are centralized in section 5.
 
 Methodological references: [Grossfield et al., uncertainty and sampling
 best practices](https://doi.org/10.33011/livecoms.1.1.5067);
@@ -576,7 +671,7 @@ denominators, truncate counts, or change any underlying aggregate because
 of the threshold. A qualifying identity in one system retains its valid
 zero or low occupancy in another. Apply screening to the same configured
 interaction identity and criterion, not to a different molecular pair or
-to unrelated estimators. Other interaction-pair estimators may use the
+to unrelated estimators. Other interaction-pair estimators use the
 same matched occupancy eligibility when available (counts, pair enrichment,
 episode/survival products); do not infer occupancy from their magnitude.
 Nonpair coordination/solvation, structural quantities, density, RDF and
@@ -599,8 +694,9 @@ initial draws; optional 10,000 draws for endpoint precision, deterministic
 identity-specific seeds, bounded batches, and no retained draw arrays by
 default. Reuse existing validated inference code and compatible shared
 resampling indices, not a second engine. Adaptive draw counts are optional
-after numerical validation. More draws reduce Monte Carlo error, not
-scientific sampling uncertainty.
+after numerical validation. More draws reduce Monte Carlo error, not scientific sampling uncertainty.
+With three replicas an ordinary replica bootstrap has 27 ordered resamples
+and ten distinct count combinations.
 
 For supported estimators, resample independent replica identities and
 contiguous moving temporal blocks within each selected replica occurrence,
@@ -860,8 +956,8 @@ outputs remain in the implementation crosswalk for explicit cutover reconciliati
   inference, unfiltered aggregation, block support and optional test validity.
 - Validate minimum saved-data sufficiency, execute storage benchmarks and
   finalize physical schema/layout, reuse and recovery rules.
-- Validate canonical reporting and deterministic acceptance tests; detailed
-  figure grammar remains deferred.
+- Validate the approved reporting grammar against deterministic numerical
+  and visual references and representative production results.
 
 ## 8. Implementation reconciliation and target ownership
 
