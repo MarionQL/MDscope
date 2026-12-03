@@ -148,15 +148,40 @@ pairs, or unsupported connectivity conditions. No new scientific estimator.
 
 Use one centralized publication style: white background, consistent
 sans-serif typography, explicit quantities/units, restrained grid lines,
-panel letters A/B/C, shared legends and compatible limits. Configurable
-system colors reuse the approved project palette (teal with glycolipids,
-orange without in the SDC4 example); do not hardcode biological system
-names or adopt illustrative hex values as validated defaults. CI bands
-use restrained system-color transparency. Absolute heatmaps use a shared
-magnitude palette rather than different system hues; contrast palettes
-encode ordered direction consistently, centered at the reference.
-Neutral direction, screened cells, missing estimates and unsupported
+panel letters A/B/C, shared legends and compatible limits. Define system
+colors through validated configuration with stable semantic roles. The
+approved SDC4 palette is:
+
+| Role | Hex |
+|---|---|
+| With glycolipids (teal) | `#006971` |
+| Without glycolipids (rust) | `#AA4B26` |
+| Neutral contrast / unavailable uncertainty (gray) | `#9EAFB6` |
+| Diverging heatmap midpoint (off-white) | `#FAF9F7` |
+
+Absolute points, intervals and profile bands retain their configured
+condition colors regardless of marginal CI overlap. For contrast
+point-and-interval plots, use the entire supported contrast interval:
+teal if strictly above zero for with-minus-without, rust if strictly
+below zero, gray if the interval includes or touches zero. Reverse the
+direction-to-condition mapping when the contrast order reverses. Color
+both the point and its interval consistently. Unavailable uncertainty
+uses a gray open marker without an interval, not a filled gray point.
+Invalid interval bounds are rejected. Generalize to configured
+condition colors for other systems, with neutral gray for reference
+inclusion. These encodings indicate pointwise interval support, not
+adjusted significance.
+
+Absolute heatmaps use a shared magnitude palette rather than different
+system hues. Contrast heatmaps preserve quantitative effect magnitude
+using a diverging palette (rust/off-white/teal for the SDC4 comparison),
+with separate CI-support encodings. Connectivity colors retain their
+declared descriptive direction and neutral-threshold semantics; encode
+CI support independently. Do not flatten quantitative maps into
+significance categories. Screened cells, missing estimates and unsupported
 uncertainty must be distinguishable. Use accessible legends and labels.
+Centralize palette constants and contrast color selection in reusable
+reporting primitives; no ad hoc substitute orange or teal values.
 
 Optional sequence overlays use validated metadata: separate chain tracks,
 light TM/domain shading, dotted glycan attachment markers, restrained
@@ -226,7 +251,9 @@ boundary and union, symmetric/directional matrices, chain/gap handling,
 circular contrasts, common scales, optional annotations, disabled outputs,
 consolidation before pagination, combined/separate scalar layout parity,
 independent unit axes, configurable membership/order, compact scalar tick
-legibility, exact numerical exports, and supported
+legibility, exact palette values, positive/negative/zero-touching contrast
+intervals, unavailable-CI open markers and reversed-direction color parity,
+exact numerical exports, and supported
 versus unavailable figure plans. Test connectivity local/long-range tracks,
 neutral threshold and widths against pair records; verify density slice
 coordinates and step-function survival. Review rendered synthetic reference
