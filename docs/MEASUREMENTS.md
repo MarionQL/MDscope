@@ -167,8 +167,31 @@ views; annotation presence never changes numerical evidence.
 Consolidate one coherent estimator/grouping question into one composition
 where legible: systems together, separate coordinated chains, leaflet
 facets, common category/sequence axes, absolute and contrast panels.
-Separate different estimands or units unless a deliberate compatible
-multipanel request exists. Increase figure dimensions before pagination;
+Scalar composition is configurable: combine related enabled scalar metrics
+into a named scientific summary (recommended for membrane, protein and
+glycan properties), or keep estimator-specific compositions separate.
+Use exact estimator/run/group identities and explicit ordering; grouping
+is presentation metadata, not a new measurement or inference setting.
+In combined mode, show compact vertical system point-and-interval
+small multiples with direct condition labels and metric-specific absolute
+axes, plus a consolidated contrast forest block. Group contrast rows by
+compatible units and meaning, with separate labeled numerical axes for
+incompatible units; align zero references where practical. Never place
+unlike units on one shared quantitative axis or silently standardize effects.
+Single-scalar separate mode uses compact vertical absolute and contrast
+panels; multi-category separate mode uses horizontal grouped points and
+forest rows. Limit tick density, avoid redundant legends/headings, and
+move methodological prose to captions or metadata. Keep all requested
+eligible numerical products; collapse equivalent visual duplicates only
+when equivalence is established, with an explicit presentation record.
+Selection of combined/separate layouts must not alter inference, evidence,
+eligibility, scientific definitions or numerical exports. Validate named
+composition membership, prevent accidental duplicate assignments, and
+retain a deterministic separate fallback for unassigned eligible metrics.
+Apply the same generic mechanism across molecular classes; no hardcoded
+membrane, protein or glycan renderer. Keep incompatible profile/matrix
+shapes separate by default. Descriptive diffusion and MSD retain their
+own appropriate compositions unless explicitly requested otherwise. Increase figure dimensions before pagination;
 keep complete related matrices together rather than arbitrary matrix
 blocks. Paginate only when legibility requires it, with consistent axes,
 scales and ordering. Do not create a file per species, leaflet, residue,
@@ -201,7 +224,9 @@ Require deterministic numerical and visual reference tests: identical and
 reversed contrasts, missing species and missing CIs, exact 20% screening
 boundary and union, symmetric/directional matrices, chain/gap handling,
 circular contrasts, common scales, optional annotations, disabled outputs,
-consolidation before pagination, exact numerical exports, and supported
+consolidation before pagination, combined/separate scalar layout parity,
+independent unit axes, configurable membership/order, compact scalar tick
+legibility, exact numerical exports, and supported
 versus unavailable figure plans. Test connectivity local/long-range tracks,
 neutral threshold and widths against pair records; verify density slice
 coordinates and step-function survival. Review rendered synthetic reference
