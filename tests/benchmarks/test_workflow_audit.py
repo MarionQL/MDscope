@@ -101,3 +101,85 @@ def test_matched_comparison_requires_environment_and_identity(tmp_path):
     b.write_text(json.dumps(report))
     with pytest.raises(ValueError, match='schema'):
         API['compare_reports']([a,b], out)
+
+
+@pytest.mark.parametrize('problem', ['digest', 'config', 'workload', 'repeats', 'failed'])
+def test_production_acceptance_rejects_unmatched_or_failed_results(tmp_path, problem):
+    from copy import deepcopy
+    row = complete(cpu_seconds=2., peak_tree_rss_bytes=100, output_bytes=50, numerical_digest='same')
+    row['workload'] = 'finalization'
+    baseline = dict(schema_version=1, revision='before', environment={'host': 'same'},
+                    dimensions={'draws': 100, 'seed': 9}, configuration_identity='actual-config',
+                    runs=[row.copy(), row.copy()])
+    candidate = deepcopy(baseline)
+    candidate['revision'] = 'after'
+    if problem == 'digest':
+        candidate['runs'][0]['numerical_digest'] = 'different'
+    elif problem == 'config':
+        candidate['configuration_identity'] = 'other-settings'
+    elif problem == 'workload':
+        for r in candidate['runs']:
+            r['workload'] = 'saved'
+    elif problem == 'repeats':
+        candidate['runs'].pop()
+    else:
+        candidate['runs'][0]['status'] = 'failed'
+    a, b, out = tmp_path/'baseline.json', tmp_path/'candidate.json', tmp_path/'out.json'
+    a.write_text(json.dumps(baseline))
+    b.write_text(json.dumps(candidate))
+    with pytest.raises(RuntimeError, match='Acceptance'):
+        API['compare_reports']([a, b], out, require_parity=True)
+    # The failing comparison is still available for diagnosis.
+    assert out.exists()
+
+
+def test_comparison_groups_distinct_workloads(tmp_path):
+    row = complete(cpu_seconds=2., peak_tree_rss_bytes=100, output_bytes=50, numerical_digest='same')
+    report = dict(schema_version=1, revision='before', environment={}, dimensions={},
+                  configuration_identity='config', runs=[row.copy(), {**row, 'workload': 'finalization'}])
+    a, b, out = tmp_path/'a.json', tmp_path/'b.json', tmp_path/'out.json'
+    a.write_text(json.dumps(report)); b.write_text(json.dumps(report))
+    records = API['compare_reports']([a, b], out)
+    assert {r['workload'] for r in records} == {'saved', 'finalization'}
+    assert all(r['repeats'] == [1, 1] for r in records)
+
+
+def test_numerical_digest_separates_timing_inventory_from_scientific_values(tmp_path):
+    import pandas as pd
+    folder = tmp_path/'project_summary/statistics'
+    folder.mkdir(parents=True)
+    table = folder/'scientific.parquet'
+    inventory = folder/'output_inventory.parquet'
+    pd.DataFrame({'value': [0., 1., float('nan')]}).to_parquet(table)
+    pd.DataFrame({'path': ['statistics_phase_profile.json'], 'bytes': [1]}).to_parquet(inventory)
+    before = API['digest_files'](tmp_path, numerical=True)
+    pd.DataFrame({'path': ['statistics_phase_profile.json'], 'bytes': [999]}).to_parquet(inventory)
+    assert API['digest_files'](tmp_path, numerical=True) == before
+    pd.DataFrame({'value': [0., 2., float('nan')]}).to_parquet(table)
+    assert API['digest_files'](tmp_path, numerical=True) != before
+
+
+def test_acceptance_requires_all_requested_worker_groups_and_complete_audits(tmp_path):
+    from copy import deepcopy
+    row = complete(cpu_seconds=1., peak_tree_rss_bytes=100, output_bytes=50, numerical_digest='same')
+    report = dict(schema_version=1, revision='x', environment={}, dimensions={},
+                  acceptance_status='complete', runs=[row.copy(), row.copy()])
+    a, b, out = tmp_path/'a.json', tmp_path/'b.json', tmp_path/'out.json'
+    a.write_text(json.dumps(report)); b.write_text(json.dumps(report))
+    assert API['compare_reports']([a,b], out, require_parity=True)[0]['parity']
+    other = deepcopy(report)
+    other['runs'] += [{**row, 'workers': 2}, {**row, 'workers': 2}]
+    b.write_text(json.dumps(other))
+    with pytest.raises(RuntimeError, match='Acceptance'):
+        API['compare_reports']([a,b], out, require_parity=True)
+    report['acceptance_status'] = 'failed'
+    b.write_text(json.dumps(report))
+    with pytest.raises(RuntimeError, match='Acceptance'):
+        API['compare_reports']([a,b], out, require_parity=True)
+
+
+def test_dependency_identity_separates_intended_source_change_from_environment_drift():
+    a = 'numpy==2.0\n-e git+https://github.com/MarionQL/MDscope.git@before#egg=mdscope\n'
+    b = 'numpy==2.0\n-e git+https://github.com/MarionQL/MDscope.git@after#egg=mdscope\n'
+    assert API['dependency_identity'](a) == API['dependency_identity'](b)
+    assert API['dependency_identity'](a) != API['dependency_identity'](b.replace('numpy==2.0', 'numpy==2.1'))

@@ -28,9 +28,14 @@ def detect_patterns(frame, settings, residue_axis=None):
     def emit(kind, group, identity):
         members = sorted(set(group.evidence_id))
         first = group.iloc[0]
-        key = canonical([kind, first.system_1, first.system_2, identity, members])
+        # Condition/descriptive rows have no contrast pair. pandas may
+        # materialize those null fields as None, NaN or pd.NA; their scientific
+        # identity is JSON null in every supported pandas version.
+        system_1 = None if pd.isna(first.system_1) else first.system_1
+        system_2 = None if pd.isna(first.system_2) else first.system_2
+        key = canonical([kind, system_1, system_2, identity, members])
         rows.append(dict(pattern_id=sha256(key.encode()).hexdigest(), pattern=kind,
-                         system_1=first.system_1, system_2=first.system_2,
+                         system_1=system_1, system_2=system_2,
                          identity=canonical(identity),
                          n_scientific_families=group.scientific_family.nunique(),
                          n_measurements=len(members), member_evidence_ids=canonical(members),

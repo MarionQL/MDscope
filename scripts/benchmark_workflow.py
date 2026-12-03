@@ -85,7 +85,6 @@ import hashlib
 import math
 import os
 import platform
-import numpy as np
 import subprocess
 import sys
 import time
@@ -94,10 +93,35 @@ REPO = Path(__file__).resolve().parents[1]
 SCHEMA_VERSION = 1
 
 
+def _median(values):
+    # Keep initialization measurement free of benchmark-only NumPy imports.
+    ordered = sorted(values)
+    midpoint = len(ordered)//2
+    return float(ordered[midpoint]) if len(ordered) % 2 else float((ordered[midpoint-1] + ordered[midpoint])/2)
+
+
+def dependency_identity(environment_text):
+    """Code under comparison has its own revision, not a dependency identity."""
+    import re
+    lines = [line for line in environment_text.splitlines()
+             if not re.match(r"(?i)(mdscope(?:==|\s+@)|-e .*#egg=mdscope(?:$|&))", line)]
+    return hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+
+
 def digest_files(root, *, numerical=False):
     """Stable input identity / logical table parity; timing manifests are excluded."""
     digest = hashlib.sha256()
-    for path in sorted(Path(root).rglob('*.parquet')):
+    for path in sorted(Path(root).rglob('*')):
+        if not path.is_file() or path.suffix not in ({'.parquet'} if numerical else {'.parquet', '.npy', '.npz', '.json', '.yaml'}):
+            continue
+        relative = path.relative_to(root)
+        # Publication metadata includes byte sizes and optional timing JSON;
+        # compare scientific tables independently of that changing inventory.
+        if numerical and relative.as_posix() == 'project_summary/statistics/output_inventory.parquet':
+            continue
+        if not numerical and (any(part in {'project_summary', '.archives', '.state', 'figures', 'reports'} for part in relative.parts)
+                              or path.name in {'autocorrelation.parquet', 'time_series_statistics.parquet'}):
+            continue
         digest.update(str(path.relative_to(root)).encode())
         if numerical:
             import pandas as pd
@@ -183,7 +207,7 @@ def classify(records, *, hotspot_share=.5, retained_bytes=64 * 1024**2,
         base = groups.get((workload, identity, 1))
         if workers == 1 or not base:
             continue
-        speedup = np.median(base) / np.median(groups[workload, identity, workers])
+        speedup = _median(base) / _median(groups[workload, identity, workers])
         findings.append(dict(rule='worker_scaling', workload=workload, workers=workers, value=speedup,
                              recommendation='retain default' if speedup < minimum_speedup else 'validate on production'))
     return sorted(findings, key=lambda x: (x['rule'], x.get('run', -1), x.get('stage', ''), x.get('workers', 0)))
@@ -191,7 +215,7 @@ def classify(records, *, hotspot_share=.5, retained_bytes=64 * 1024**2,
 
 def markdown(report):
     lines = ['# MDscope performance audit', '', f"Revision: `{report['revision']}`; schema {SCHEMA_VERSION}.",
-             '', 'Synthetic workloads are software evidence, not production performance claims.', '',
+             '', 'Synthetic workloads are software evidence, not production performance claims.' if report.get('synthetic', True) else 'Owner-supplied saved data; execution site and input provenance require separate verification.', '',
              '| Workload | Workers | Instrumented | Repeats | Wall median [min, max] s | Peak tree RSS MiB | CPU median s |',
              '|---|---:|---|---:|---:|---:|---:|']
     groups = {}
@@ -201,9 +225,9 @@ def markdown(report):
     for (workload, workers, instrumented), runs in sorted(groups.items()):
         wall = [r['wall_seconds'] for r in runs]
         lines.append(f"| {workload} | {workers} | {instrumented} | {len(runs)} | "
-                     f"{np.median(wall):.3f} [{min(wall):.3f}, {max(wall):.3f}] | "
+                     f"{_median(wall):.3f} [{min(wall):.3f}, {max(wall):.3f}] | "
                      f"{max(r['peak_tree_rss_bytes'] for r in runs)/1024**2:.1f} | "
-                     f"{np.median([r['cpu_seconds'] for r in runs]):.3f} |")
+                     f"{_median([r['cpu_seconds'] for r in runs]):.3f} |")
     lines += ['', '## Deterministic observations', '']
     lines += ['- ' + json.dumps(f, sort_keys=True) for f in report['findings']]
     lines += ['', '## Measurement limits', ''] + ['- ' + x for x in report['limitations']]
@@ -219,18 +243,38 @@ def child(args):
     phases, memory, reads = [], [], []
     allocation_sites = []
     allocated_max = 0
+    bootstrap_usage = dict(calls=0, active=0, peak_active=0, thread_cpu_seconds=0.)
     if args.instrument:
         os.environ["MDSCOPE_PROFILE"] = "1"
-    if args.instrument and args.workload == 'saved':
+    if args.instrument and args.workload in {'saved', 'finalization'}:
         import mdscope.statistics.time_series as ts
+        from mdscope.statistics import common
+        import threading
         import pandas as pd
+        lock = threading.Lock()
+        reduce_batch = common._reduce_bootstrap_batch
+        def measured_batch(*a, **kw):
+            started_cpu = time.thread_time()
+            with lock:
+                bootstrap_usage['calls'] += 1
+                bootstrap_usage['active'] += 1
+                bootstrap_usage['peak_active'] = max(bootstrap_usage['peak_active'], bootstrap_usage['active'])
+            try:
+                return reduce_batch(*a, **kw)
+            finally:
+                with lock:
+                    bootstrap_usage['active'] -= 1
+                    bootstrap_usage['thread_cpu_seconds'] += time.thread_time() - started_cpu
+        common._reduce_bootstrap_batch = measured_batch
         original_read = pd.read_parquet
 
         def read(path, *a, **kw):
             reads.append(str(path))
             return original_read(path, *a, **kw)
         pd.read_parquet = read
-        for name in ('collect_time_series', '_temporal', '_block_bootstrap', 'atomic_parquet'):
+        for name in ('collect_time_series', '_temporal', '_block_bootstrap', 'atomic_parquet', 'atomic_parquet_parts'):
+            if not hasattr(ts, name):
+                continue
             original = getattr(ts, name)
 
             def wrapper(*a, _name=name, _fn=original, **kw):
@@ -244,8 +288,8 @@ def child(args):
                 start = time.perf_counter()
                 result = _fn(*a, **kw)
                 phases.append(dict(stage=_name, seconds=time.perf_counter() - start))
-                if _name == 'collect_time_series':
-                    memory.append(dict(replica=str(a[0]), **proc_tree(os.getpid())))
+                if _name == 'collect_time_series' or (_name.startswith('atomic_parquet') and 'summary' in Path(a[0]).parts):
+                    memory.append(dict(stage=_name, replica=str(a[0]), **proc_tree(os.getpid())))
                 return result
             setattr(ts, name, wrapper)
     if args.allocations:
@@ -260,19 +304,26 @@ def child(args):
         run_saved(args.source, args.destination, draws=args.draws, seed=args.seed, interactions=args.interactions)
     elif args.workload == 'portable':
         run_portable(args.destination)
+    elif args.workload == 'finalization':
+        from mdscope.pipeline.runner import finalize_project
+        finalize_project(args.config, results_dir=args.destination)
     elif args.workload == 'reporting':
         run_reporting(args.destination)
     elif args.workload == 'initialization':
         import mdscope.cli  # noqa: F401
     elif args.workload == 'command':
-        subprocess.run(args.command, check=True)
+        subprocess.run([token.replace('{output}', str(args.destination)) for token in args.command], check=True)
     wall = time.perf_counter() - started
     if args.cprofile:
         profiler.disable()
         profiler.dump_stats(str(args.result.with_suffix('.pstats')))
     usage = resource.getrusage(resource.RUSAGE_SELF)
     descendants = resource.getrusage(resource.RUSAGE_CHILDREN)
-    result = dict(work_seconds=wall, cpu_seconds=usage.ru_utime + usage.ru_stime + descendants.ru_utime + descendants.ru_stime,
+    worker_limit = None
+    if args.workload in {'saved', 'finalization'}:
+        from mdscope.statistics.common import _bootstrap_workers
+        worker_limit = _bootstrap_workers()
+    result = dict(bootstrap_worker_limit=worker_limit, bootstrap_batch_usage=bootstrap_usage if args.instrument else None, work_seconds=wall, cpu_seconds=usage.ru_utime + usage.ru_stime + descendants.ru_utime + descendants.ru_stime,
                   process_peak_rss_bytes=usage.ru_maxrss * (1024 if sys.platform == 'linux' else 1),
                   replica_memory=memory, io_at_exit=proc_tree(os.getpid()),
                   phases=[dict(stage=name, seconds=sum(p['seconds'] for p in phases if p['stage'] == name))
@@ -285,8 +336,9 @@ def child(args):
     # CPU/RSS above exclude parity hashing. Process-tree samples include hashing;
     # separate the result marker so the parent can stop sampling before it.
     args.result.write_text(json.dumps(result))
-    if args.workload == 'saved':
+    if args.workload in {'saved', 'finalization'} or (args.workload == 'command' and args.destination.exists()):
         result['numerical_digest'] = digest_files(args.destination, numerical=True)
+        result['numerical_digest_exclusions'] = ['project_summary/statistics/output_inventory.parquet: publication byte/path metadata includes optional timing profiles']
     args.result.write_text(json.dumps(result))
 
 
@@ -297,15 +349,25 @@ def audit(args):
     if args.audit.exists():
         raise FileExistsError(f'Use a fresh audit directory: {args.audit}')
     args.audit.mkdir(parents=True)
-    source = args.audit / 'inputs'
-    saved_fixture(source, frames=args.frames, replicas=args.replicas, observables=args.observables,
-                  interactions=args.interactions, seed=args.seed)
+    source = args.saved_results.resolve() if args.saved_results else args.audit / 'inputs'
+    if args.saved_results:
+        if not source.is_dir() or source == args.audit.resolve() or args.audit.resolve().is_relative_to(source):
+            raise ValueError('saved input directory must exist and contain neither audit outputs nor itself')
+    else:
+        saved_fixture(source, frames=args.frames, replicas=args.replicas, observables=args.observables,
+                      interactions=args.interactions, seed=args.seed)
     identity = digest_files(source)
     env = {**os.environ, 'MDSCOPE_PROFILE': '0', 'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1',
            'MKL_NUM_THREADS': '1', 'NUMEXPR_NUM_THREADS': '1', 'VECLIB_MAXIMUM_THREADS': '1'}
-    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
+    import mdscope
+    implementation = Path(mdscope.__file__).resolve().parent
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=implementation, text=True).strip()
     report = dict(schema_version=SCHEMA_VERSION, revision=revision,
-                  dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=REPO)),
+                  dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=implementation)),
+                  harness_revision=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip(),
+                  harness_source_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                  implementation_path=str(implementation), input_path=str(source),
+                  synthetic=not bool(args.saved_results),
                   environment=dict(python=sys.version, platform=platform.platform(), cpu_count=os.cpu_count(),
                                    affinity=sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else None,
                                    native_threads=1),
@@ -314,25 +376,48 @@ def audit(args):
                   runs=[], limitations=[
                       'Wall includes fresh interpreter/imports and work, excludes post-work parity hashing (50 ms marker resolution). CPU includes imports/work. Work-only wall is also recorded.',
                       'RSS sampled every 50 ms on Linux across descendants; shared pages may be counted twice and brief peaks missed.',
-                      'I/O at exit is process-local; sampled descendant maxima are advisory, not exact tree I/O accounting. read_bytes may be zero for page-cache hits; rchar includes cached reads.',
+                      'I/O at exit is process-local; sampled_tree_io_max stores simultaneous descendant-counter maxima, not cumulative tree I/O; exited/brief children can be missed. read_bytes may be zero for page-cache hits; rchar includes cached reads.',
+                      'The mdscope implementation entry is excluded from dependency identity because its source revision is compared separately; full pip freeze is retained.',
                       'CPU includes child processes but not unrelated Slurm tasks. Native thread limits are requests, not measured utilization.',
                       'Instrumented timings and tracemalloc runs are separate from uninstrumented timings; phase scopes can overlap.',
-                      'Retained RSS cannot distinguish live objects from allocator caching. No production inputs or ARC allocation available.',
+                      'Retained RSS cannot distinguish live objects from allocator caching. Synthetic data cannot establish production acceptance.',
                       'Full-resolution 160-frame GROMACS benchmark unavailable; restored release fixtures contain only 41/40 frames.',
-                      'Copy volume and I/O amplification causes unavailable without native allocation/syscall instrumentation.',
+                      'Copy volume and I/O amplification causes unavailable without native allocation/syscall instrumentation. Saved-read counters instrument pandas only; Arrow batch joins are not counted.',
                   ])
-    (args.audit / 'environment.txt').write_text(subprocess.check_output([sys.executable, '-m', 'pip', 'freeze'], text=True))
-    (args.audit / 'revision.patch').write_bytes(subprocess.check_output(['git', 'diff', 'HEAD'], cwd=REPO))
+    environment_text = subprocess.check_output([sys.executable, '-m', 'pip', 'freeze'], text=True)
+    (args.audit / 'environment.txt').write_text(environment_text)
+    report['environment']['dependencies_sha256'] = dependency_identity(environment_text)
+    if args.saved_results:
+        from mdscope.config import load_config, iter_replicates
+        resolved = load_config(args.config, check_paths=False)
+        encoded = json.dumps(resolved, sort_keys=True, default=str)
+        (args.audit / 'resolved_config.json').write_text(encoded)
+        report['configuration_identity'] = hashlib.sha256(encoded.encode()).hexdigest()
+        report['dimensions'] = dict(frames=None, observables=None, interactions=None,
+                                    replicas=len(list(iter_replicates(resolved, args.config))),
+                                    draws=resolved['statistics']['bootstrap_draws'], seed=resolved['statistics']['seed'])
+        report['limitations'].append('Production frame/observable/interaction counts are not inferred from CLI synthetic dimensions; actual configuration is recorded in resolved_config.json.')
+    (args.audit / 'harness.patch').write_bytes(subprocess.check_output(['git', 'diff', 'HEAD'], cwd=REPO))
+    (args.audit / 'revision.patch').write_bytes(subprocess.check_output(['git', 'diff', 'HEAD'], cwd=implementation))
     for workload in args.workloads:
-        for workers in (args.workers if workload == 'saved' else [1]):
+        for workers in (args.workers if workload in {'saved', 'finalization'} else [1]):
             for repeat in range(args.repeat + int(args.instrument)):
                 instrumented = repeat == args.repeat
                 label = f'{workload}-w{workers}-r{repeat}'
                 result = args.audit / f'{label}.json'
                 destination = args.audit / label
+                if workload == 'finalization':
+                    import shutil
+                    shutil.copytree(source, destination, ignore=lambda directory, names:
+                                    [n for n in names if n in {'project_summary', '.archives', 'figures', 'reports'}]
+                                    if Path(directory).resolve() == source else [])
+                    if digest_files(destination) != identity or digest_files(source) != identity:
+                        raise RuntimeError('Saved inputs changed during snapshot staging; timing not started')
                 cmd = [sys.executable, str(Path(__file__).resolve()), '--child', '--workload', workload,
                        '--source', str(source), '--destination', str(destination), '--result', str(result),
                        '--draws', str(args.draws), '--seed', str(args.seed), '--interactions', str(args.interactions)]
+                if args.config:
+                    cmd += ['--config', str(args.config.resolve())]
                 if instrumented:
                     cmd.append('--instrument')
                     if args.cprofile:
@@ -344,6 +429,7 @@ def audit(args):
                 start = time.perf_counter()
                 peak = max_threads = 0
                 measured_wall = None
+                tree_io_max = dict(read_bytes=0, write_bytes=0, rchar=0, wchar=0)
                 with (args.audit / f'{label}.log').open('w') as log:
                     process = subprocess.Popen(cmd, env={**env, 'MDSCOPE_STATS_WORKERS': str(workers)}, stdout=log, stderr=log)
                     while process.poll() is None:
@@ -354,27 +440,42 @@ def audit(args):
                                 sample = proc_tree(process.pid)
                                 peak = max(peak, sample['rss_bytes'])
                                 max_threads = max(max_threads, sample['threads'])
+                                for key in tree_io_max:
+                                    tree_io_max[key] = max(tree_io_max[key], sample[key])
                         time.sleep(.05)
                 record = json.loads(result.read_text()) if result.exists() else {}
                 record.update(workload=workload, workers=workers, instrumented=instrumented,
                               allocated_cpus=int(os.environ.get('SLURM_CPUS_PER_TASK', len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1)),
                               wall_seconds=measured_wall or time.perf_counter() - start, peak_tree_rss_bytes=peak,
-                              peak_tree_threads=max_threads, input_identity=identity, command=cmd,
+                              peak_tree_threads=max_threads, sampled_tree_io_max=tree_io_max, input_identity=identity, command=cmd,
                               exit_code=process.returncode, status='complete' if process.returncode == 0 else 'failed',
                               output_bytes=sum(p.stat().st_size for p in destination.rglob('*') if p.is_file()))
+                if 'cpu_seconds' in record:
+                    record['cpu_hours'] = record['cpu_seconds']/3600
+                    record['allocated_cpu_hours'] = record['wall_seconds']*record['allocated_cpus']/3600
                 report['runs'].append(record)
                 report['findings'] = classify(report['runs'], hotspot_share=args.hotspot_share, retained_bytes=args.retained_mib*1024**2, cpu_efficiency=args.cpu_efficiency, minimum_speedup=args.minimum_speedup)
                 (args.audit / 'audit.json').write_text(json.dumps(report, indent=2))
                 (args.audit / 'audit.md').write_text(markdown(report))
                 print(f"{label}: {record['status']} {record['wall_seconds']:.3f}s {peak/1024**2:.1f} MiB", flush=True)
-    digests = {r.get('numerical_digest') for r in report['runs'] if r['workload'] == 'saved' and r['status'] == 'complete'}
-    if len(digests) > 1:
-        raise RuntimeError('Numerical parity failed across repeats/workers; inspect audit.json')
+    failure = None
+    if digest_files(source) != identity:
+        failure = 'Source inputs changed during audit; results are not matched acceptance'
+    digests = {r.get('numerical_digest') for r in report['runs'] if r['workload'] in {'saved', 'finalization'} and r['status'] == 'complete'}
+    if len(digests) > 1 or None in digests:
+        failure = 'Numerical parity failed across repeats/workers; inspect audit.json'
     if any(r['status'] != 'complete' for r in report['runs']):
-        raise RuntimeError('One or more workloads failed; inspect retained logs')
+        failure = 'One or more workloads failed; inspect retained logs'
+    report['acceptance_status'] = 'failed' if failure else 'complete'
+    if failure:
+        report['findings'].append(dict(rule='acceptance_failure', observation=failure))
+    (args.audit / 'audit.json').write_text(json.dumps(report, indent=2))
+    (args.audit / 'audit.md').write_text(markdown(report))
+    if failure:
+        raise RuntimeError(failure)
 
 
-def compare_reports(paths, output):
+def compare_reports(paths, output, *, require_parity=False):
     """Compare repeated matched runs; unmatched dimensions report descriptive slopes."""
     reports = [json.loads(path.read_text()) for path in paths]
     for report in reports:
@@ -382,30 +483,38 @@ def compare_reports(paths, output):
             raise ValueError('unsupported audit schema')
     records = []
     baseline = reports[0]
+    incomplete_groups = False
     for candidate in reports[1:]:
         same_environment = baseline['environment'] == candidate['environment']
-        for workers in sorted({r['workers'] for r in baseline['runs']}):
-            a = [r for r in baseline['runs'] if r['status'] == 'complete' and not r['instrumented'] and r['workers'] == workers and r['workload'] == 'saved']
-            b = [r for r in candidate['runs'] if r['status'] == 'complete' and not r['instrumented'] and r['workers'] == workers and r['workload'] == 'saved']
+        groups = lambda report: {(r['workload'], r['workers']) for r in report['runs'] if r['workload'] in {'saved', 'finalization'}}
+        incomplete_groups |= groups(baseline) != groups(candidate)
+        for workload, workers in sorted({(r['workload'], r['workers']) for r in baseline['runs'] if r['workload'] in {'saved', 'finalization'}}):
+            a = [r for r in baseline['runs'] if r['status'] == 'complete' and not r['instrumented'] and r['workers'] == workers and r['workload'] == workload]
+            b = [r for r in candidate['runs'] if r['status'] == 'complete' and not r['instrumented'] and r['workers'] == workers and r['workload'] == workload]
             if not a or not b:
                 continue
-            matched = a[0]['input_identity'] == b[0]['input_identity'] and baseline['dimensions'] == candidate['dimensions']
+            config_match = baseline.get('configuration_identity') == candidate.get('configuration_identity')
+            if workload == 'finalization' and not baseline.get('configuration_identity'):
+                config_match = False
+            matched = (a[0]['input_identity'] == b[0]['input_identity']
+                       and baseline['dimensions'] == candidate['dimensions'] and config_match)
             parity = {r.get('numerical_digest') for r in a + b}
-            entry = dict(baseline=baseline['revision'], candidate=candidate['revision'], workers=workers,
+            entry = dict(workload=workload, baseline=baseline['revision'], candidate=candidate['revision'], workers=workers,
                          same_environment=same_environment, matched_inputs=matched,
                          parity=matched and len(parity) == 1 and None not in parity,
                          repeats=[len(a), len(b)])
             for key in ('wall_seconds', 'cpu_seconds', 'peak_tree_rss_bytes', 'output_bytes'):
                 left, right = [r[key] for r in a], [r[key] for r in b]
-                entry[key] = dict(baseline_median=float(np.median(left)), candidate_median=float(np.median(right)),
+                entry[key] = dict(baseline_median=float(_median(left)), candidate_median=float(_median(right)),
                                   baseline_range=[min(left), max(left)], candidate_range=[min(right), max(right)])
-            entry['interpretation'] = ('matched synthetic comparison' if matched and same_environment
+            entry['interpretation'] = ('matched comparison; workload qualification remains authoritative' if matched and same_environment
                                        else 'unmatched descriptive comparison; no improvement claim')
             if not matched:
                 changed = [k for k in baseline['dimensions'] if baseline['dimensions'][k] != candidate['dimensions'][k]]
                 if len(changed) == 1:
                     dimension = changed[0]
-                    ratio = candidate['dimensions'][dimension] / baseline['dimensions'][dimension]
+                    left_dimension, right_dimension = baseline['dimensions'][dimension], candidate['dimensions'][dimension]
+                    ratio = right_dimension / left_dimension if left_dimension and right_dimension else 0
                     if ratio > 0 and ratio != 1:
                         entry['scaling'] = dict(dimension=dimension, ratio=ratio, slopes={
                             key: math.log(value['candidate_median']/value['baseline_median']) / math.log(ratio)
@@ -413,6 +522,14 @@ def compare_reports(paths, output):
                             and value['baseline_median'] > 0 and value['candidate_median'] > 0})
             records.append(entry)
     output.write_text(json.dumps(dict(schema_version=SCHEMA_VERSION, comparisons=records), indent=2))
+    if require_parity:
+        if incomplete_groups or not records or any(not r['matched_inputs'] or not r['same_environment'] or not r['parity']
+                              or min(r['repeats']) < 2 for r in records):
+            raise RuntimeError('Acceptance requires matched repeated inputs/config/environment and exact cross-revision numerical parity')
+        if any(report.get('acceptance_status') != 'complete' for report in reports):
+            raise RuntimeError('Acceptance requires completed audit/source-consistency verification')
+        if any(r['status'] != 'complete' for report in reports for r in report['runs']):
+            raise RuntimeError('Acceptance includes failed/incomplete runs')
     return records
 
 
@@ -423,9 +540,12 @@ def main():
     parser.add_argument('--audit', type=Path)
     parser.add_argument('--compare', nargs='+', type=Path)
     parser.add_argument('--comparison-output', type=Path)
+    parser.add_argument('--require-parity', action='store_true')
     parser.add_argument('--child', action='store_true', help=argparse.SUPPRESS)
-    parser.add_argument('--workloads', nargs='+', choices=['saved', 'portable', 'initialization', 'reporting', 'command'],
+    parser.add_argument('--workloads', nargs='+', choices=['saved', 'portable', 'initialization', 'reporting', 'finalization', 'command'],
                         default=['initialization', 'portable', 'saved', 'reporting'])
+    parser.add_argument('--saved-results', type=Path)
+    parser.add_argument('--config', type=Path)
     parser.add_argument('--frames', type=int, default=256)
     parser.add_argument('--replicas', type=int, default=3)
     parser.add_argument('--observables', type=int, default=32)
@@ -451,10 +571,14 @@ def main():
     if args.compare:
         if len(args.compare) < 2 or args.comparison_output is None:
             parser.error('--compare needs at least two audits and --comparison-output')
-        compare_reports(args.compare, args.comparison_output)
+        compare_reports(args.compare, args.comparison_output, require_parity=args.require_parity)
         return
     if not args.child and args.audit is None:
         parser.error('--audit is required')
+    if not args.child and ('finalization' in args.workloads) != bool(args.saved_results and args.config):
+        parser.error('finalization requires --saved-results and --config, and vice versa')
+    if args.saved_results and args.workloads != ['finalization']:
+        parser.error('production finalization must run separately from synthetic workloads')
     if 'command' in args.workloads and not args.command:
         parser.error('command workload requires --command (last option)')
     if args.allocations or args.cprofile:

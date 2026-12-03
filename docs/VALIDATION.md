@@ -433,3 +433,19 @@ Linux process-tree RSS is sampled through PPid at 50 ms intervals; brief peaks c
 Classification thresholds (`--hotspot-share`, `--retained-mib`, `--cpu-efficiency`, `--minimum-speedup`) are explicit and deterministic. Rules report phase shares, resident growth, repeated saved paths, allocated CPU efficiency and worker speedup; instrumented phases may overlap. Cross-audit comparison requires equal inputs/environment for a matched interpretation and reports dimension slopes only when one dimension changes. Repeated reads do not establish redundant reads; RSS growth does not prove a leak. Copy volume/native allocations remain unavailable without additional instrumentation. `--allocations` captures Python allocation sites at replica load/write checkpoints, not native Arrow/NumPy allocator ownership.
 
 No wall-time assertions run on shared CI. Correctness, numerical digest parity across repeats/workers, fixture reproducibility and malformed-input rules are blocking. Production six-replica resource acceptance and Slurm array scaling remain separate gates (#181/#325/#338).
+
+### Saved-only ARC acceptance
+
+`slurm/audit_saved_results.sh` reuses the shared Slurm environment setup and the same audit runner. It benchmarks a pinned baseline and the candidate in separate processes, with isolated **copied** saved inputs (no hard links), excluding previous project publications to prevent reuse from masquerading as recomputation. Staging/hashing are outside the timer. Reserve disk space for one full saved-input copy per repeat/worker/revision; these copies are retained for inspection. Input hashes are rechecked after staging and execution. Actual resolved YAML methods/seed/draws, implementation and harness revisions, environment, job ID and Slurm accounting are persisted. `--require-parity` rejects missing/failed/unmatched runs and unequal scientific tables; the byte/path publication inventory is recorded separately because profiling legitimately changes that metadata. No trajectory reader is scheduled.
+
+From the candidate checkout, after setting the actual YAML and completed-results path:
+
+```bash
+mkdir -p slurm-out/mdscope
+sbatch --cpus-per-task=16 --mem=8G slurm/audit_saved_results.sh \
+  /absolute/path/production.yaml /absolute/path/completed_results \
+  "$PWD/real_test_results/arc_audit_$(date +%Y%m%d_%H%M%S)" \
+  429768a 1 2 4 8 16
+```
+
+Eight GiB is an explicit test allocation, not an optimization or evidence that production fits. Override resources to match the available node/account. A failed/OOM baseline remains failed evidence and the script still attempts the candidate. The initial `sacct-at-exit.txt` may precede final batch accounting; collect `sacct -j JOB --parsable2 --units=M --format=JobID,State,ExitCode,Elapsed,AllocCPUS,TotalCPU,MaxRSS,MaxDiskRead,MaxDiskWrite` after completion using `job_id.txt`. Queue/failed jobs are not passes. Production input availability, ARC 1/2/4 replica-array scaling, full-resolution 160-frame checks and six-replica scientific acceptance remain external; completed production trajectories should not be rerun just for this audit. No executor/default change is justified by the local worker matrix.
