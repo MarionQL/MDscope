@@ -1,0 +1,56 @@
+name: Issue 359 evidence validation
+on:
+  push:
+    branches: [audit/359-evidence]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MPLBACKEND: Agg
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Pin implementation and install
+        run: |
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/issue-359-evidence.yml' ':!.github/issue-359/workload.py'
+          cp .github/issue-359/workload.py "$RUNNER_TEMP/evidence-workload.py"
+          git checkout --detach HEAD^
+          mkdir evidence
+          git rev-parse HEAD | tee evidence/revision.txt
+          python -m pip install -e '.[test]'
+          { python -VV; uname -smr; nproc; python -m pip freeze --exclude-editable; } > evidence/environment.txt
+      - name: Required evidence and recovery checks
+        run: |
+          python -m pytest -q -ra --junitxml=evidence/required.xml             tests/contracts/test_analysis_output_descriptors.py tests/pipeline/test_saved_input_validation.py             tests/pipeline/test_restart_artifact_contract.py | tee evidence/required.log
+      - name: Affected checks
+        if: success() || failure()
+        run: |
+          python -m pytest -q -ra --junitxml=evidence/affected.xml             tests/contracts/test_import_layering.py tests/contracts/test_lightweight_cli_imports.py             tests/pipeline/test_stream_restart_equivalence.py tests/pipeline/test_mixed_observer_restart.py             | tee evidence/affected.log
+          python scripts/architecture_map.py --check-docs --check-links | tee evidence/docs.log
+          python scripts/check_config_contracts.py --output evidence/plans | tee evidence/plans.log
+      - name: Run matched storage and projection benchmarks
+        if: success() || failure()
+        run: |
+          for format in npy parquet-snappy parquet-zstd-1 parquet-zstd-3 parquet-zstd-6 npz-control; do
+            python scripts/benchmark_workflow.py --audit "evidence/bench/$format"               --workloads command --repeat 3 --workers 1 --frames 64 --observables 4               --interactions 2 --draws 64 --command python "$RUNNER_TEMP/evidence-workload.py" '{output}' "$format"
+          done
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue-359-evidence
+          path: evidence/
+          retention-days: 90
