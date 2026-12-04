@@ -1,0 +1,29 @@
+flowchart TD
+    subgraph flow["Runtime and saved-data flow"]
+        YAML["YAML · config.load_config / resolve_config"] --> Runs["config/runs.py · analysis_runs"]
+        Runs --> Plan["planning.build_plan · registry.analysis_output_plan"]
+        Plan --> Stream["pipeline/streaming.run_streaming_pass"]
+        Plan --> Tasks["pipeline/replica_tasks.specialized_tasks"]
+        Stream --> Source["Source coordinates · fused membrane/extensions/mechanisms"]
+        Stream --> Fitted["Fitted coordinates · RMSD/RMSF"]
+        Tasks --> Specialized["Specialized execution · multi-origin MSD and distance"]
+        Source --> Evidence["Replica artifacts · descriptors and atomic writes"]
+        Fitted --> Evidence
+        Specialized --> Evidence
+        Evidence --> Validate["pipeline/persisted_inputs.validate_analysis_output"]
+        Validate --> Inference["statistics/dispatch.analyze_project"]
+        Inference --> Manifest["Saved statistics manifest"]
+        Manifest --> Catalog["reporting/production.publish_project / catalog.publish_catalog"]
+        Catalog --> Release["Composition, table and publication receipts"]
+        Source -. separate contact paths .-> Contact["Residue/molecule pairs, atom pairs, H-bond triplets"]
+        Contact -. "distinct identities / no universal pair table" .-> Evidence
+        Evidence -. "averaged MSD lacks ordered origin evidence" .-> Missing["Approved correlated-origin inference gap"]
+        Inference -. "block-mean coupling vs raw matched correlations" .-> Distinct["Incompatible estimands"]
+    end
+    subgraph imports["Python imports · selected direction only"]
+        PR["mdscope.pipeline.persisted_inputs"] --> CR["mdscope.config"]
+        PR --> CO["mdscope.contracts.outputs"]
+        PR --> RR["mdscope.registry"]
+        PR --> HO["mdscope.observables.hydration"]
+        CR --> CS["mdscope.contracts.statistics"]
+    end
