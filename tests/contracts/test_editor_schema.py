@@ -134,3 +134,46 @@ def test_adjacent_scalar_boundaries_agree(section, value):
     assert list(Draft7Validator(editor_schema()).iter_errors(raw))
     with pytest.raises(ValueError):
         resolve_config(raw)
+
+
+def test_describe_uses_canonical_estimator_definitions():
+    from mdscope.authoring import describe_analysis
+    from mdscope.contracts.measurements import estimator_definition
+
+    listed = describe_analysis()["estimators"]
+    assert len(listed) == 49
+    definition = estimator_definition("area_per_lipid")
+    assert listed[definition.id]["group_axes"] == ("leaflet",)
+    assert listed[definition.id]["units"] == definition.units
+
+
+def test_yaml_loader_rejects_literal_duplicate_runs_and_preserves_merges(tmp_path):
+    from mdscope.config import load_config
+    from mdscope.config.runs import measurement_requests
+
+    path = tmp_path / "named.yaml"
+    path.write_text("""
+systems:
+  sample: {topology: topology.pdb, replicates: [replica.dcd]}
+analyses:
+  sasa:
+    runs:
+      surface: {target_selection: protein}
+      surface: {enabled: false}
+""")
+    with pytest.raises(ValueError, match="duplicate key 'surface'"):
+        load_config(path, check_paths=False)
+    path.write_text("""
+systems:
+  sample: {topology: topology.pdb, replicates: [replica.dcd]}
+analyses:
+  sasa:
+    runs:
+      surface: &surface {target_selection: protein, probe_radius_A: 1.5}
+      alternate: {<<: *surface, probe_radius_A: 1.7}
+      disabled: false
+""")
+    requests = measurement_requests(load_config(path, check_paths=False))
+    assert [item.key.run_id for item in requests] == ["surface", "alternate"]
+    assert requests[0].key.scientific_id != requests[1].key.scientific_id
+    assert not (tmp_path / "mdscope_results").exists()

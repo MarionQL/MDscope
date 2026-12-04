@@ -7,6 +7,8 @@ reported as *unmapped*, rather than guessed from file naming conventions.
 
 from __future__ import annotations
 
+import json
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -180,18 +182,19 @@ def build_plan(cfg: dict, config_path: str | Path, *,
     No disk access and no trajectory or bootstrap computations occur here.
     Topology counts, when supplied, must come from genuine topology preflight.
     """
-    from .config.runs import structural_selection_requirements
+    from .config.runs import measurement_requests, structural_selection_requirements
     config_path = Path(config_path).resolve()
     reps = list(iter_replicates(cfg, config_path))
     template_root = Path("__replica__")
+    requests = measurement_requests(cfg)
     entries = analysis_output_plan(cfg, template_root)
 
     outputs = []
-    registered_by_name: dict[str, list[str]] = {}
+    registered_runs = set()
     for entry in entries:
         required = required_artifacts(entry, cfg)
         relative_paths = [_relative(Path(p), template_root) for p in required]
-        registered_by_name.setdefault(entry.name, []).extend(relative_paths)
+        registered_runs.add((entry.name, entry.run_id or "default"))
         for index, path in enumerate(relative_paths):
             outputs.append({
                 "analysis": entry.name,
@@ -209,7 +212,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
     order_spec = cfg["analyses"]["membrane_order"]
     for name in cfg["analyses"]:
         for run in analysis_runs(cfg, name):
-            status = ("registered" if name in registered_by_name
+            status = ("registered" if (name, run.run_id) in registered_runs
                       else "saved_data_stage" if name in SAVED_DATA_ANALYSES
                       else "control" if name in CONTROL_ANALYSES
                       else "primary_artifact_not_registered")
@@ -259,7 +262,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
             })
 
     # Hydration can be implicitly scheduled by enabled SDC4 sugar-water metrics.
-    if "hydration" in registered_by_name and not any(
+    if ("hydration", "default") in registered_runs and not any(
             item["analysis"] == "hydration" for item in selected):
         meta = ANALYSIS_METADATA["hydration"]
         selected.append({
@@ -420,6 +423,7 @@ def build_plan(cfg: dict, config_path: str | Path, *,
         "topology_counts": topology_counts,
         "analyses": selected,
         "registered_replica_outputs": outputs,
+        "measurement_requests": json.loads(json.dumps([asdict(request) for request in requests])),
         "observable_contracts": scalar_contracts(cfg),
         "structural_profile_outputs": structural_profile_contracts(cfg) + density_output_contracts(cfg),
         "profile_variables": configured_profile_variables(cfg),

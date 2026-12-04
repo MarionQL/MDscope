@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import time_ps
-from ..contracts.sasa import SASA_DEFAULTS
+from ..contracts.sasa import SASA_DEFAULTS, sasa_algorithm
 from ..core.persistence import atomic_parquet, ensure_dir
 from ..core.progress import track
 from ..core.sequence import residue_label
@@ -129,19 +129,17 @@ def sasa_instances(universe, cfg, *, validate_only=False):
             raise ValueError(f"SASA run {run.run_id}: no radii for elements {missing}")
         radii = [float(radii_model[e]) for e in symbols]
         params = freesasa.Parameters() if freesasa is not None else None
-        algorithm = str(spec.get("algorithm", SASA_DEFAULTS["algorithm"])).lower()
-        if algorithm in {"shrake_rupley", "shrake-rupley", "sr"}:
+        algorithm = sasa_algorithm(spec.get("algorithm", SASA_DEFAULTS["algorithm"]))
+        if algorithm == "shrake_rupley":
             if params is not None:
                 params.setAlgorithm(freesasa.ShrakeRupley)
             if params is not None and spec.get("n_points") is not None:
                 params.setNPoints(int(spec["n_points"]))
-        elif algorithm in {"lee_richards", "lee-richards", "lr"}:
+        else:
             if params is not None:
                 params.setAlgorithm(freesasa.LeeRichards)
             if params is not None and spec.get("n_slices") is not None:
                 params.setNSlices(int(spec["n_slices"]))
-        else:
-            raise ValueError("sasa.algorithm must be shrake_rupley or lee_richards")
         if params is not None and spec.get("probe_radius_A") is not None:
             params.setProbeRadius(float(spec["probe_radius_A"]))
         if params is not None and spec.get("n_threads") is not None:
@@ -169,6 +167,8 @@ def sasa_instances(universe, cfg, *, validate_only=False):
         if reference == run_id or reference not in instances:
             raise ValueError(f"SASA run {run_id}: unknown/self reference_run {reference!r}")
         baseline = instances[reference]
+        if not np.array_equal(baseline["target_atoms"], baseline["occluders"].indices):
+            raise ValueError(f"SASA run {run_id}: reference_run must use only the isolated target as occluders")
         if (not np.array_equal(state["target_atoms"], baseline["target_atoms"])
                 or not np.array_equal(state["target_radii"], baseline["target_radii"])
                 or state["settings"] != baseline["settings"]):

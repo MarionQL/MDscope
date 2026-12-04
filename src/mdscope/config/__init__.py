@@ -36,11 +36,42 @@ from .runs import (
 from .validation import residue_response_settings, validate_config
 
 
+class _ConfigLoader(yaml.SafeLoader):
+    """Reject repeated explicit keys before standard YAML merge resolution."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self._checked_mappings = set()
+
+    def flatten_mapping(self, node):
+        if node in self._checked_mappings:
+            return super().flatten_mapping(node)
+        self._checked_mappings.add(node)
+        keys = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                key = "<<"
+            else:
+                key = self.construct_object(key_node)
+            try:
+                duplicate = key in keys
+                keys.add(key)
+            except TypeError:
+                # Preserve SafeLoader's own unhashable-key diagnostic.
+                continue
+            if duplicate:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    f"duplicate key {key!r}", key_node.start_mark,
+                )
+        super().flatten_mapping(node)
+
+
 def load_config(path: str | Path, *, check_paths: bool = True) -> dict[str, Any]:
     """Load a user YAML file; any parse or validation failure is a ``ConfigError``."""
     try:
         with open(path) as handle:
-            raw = yaml.safe_load(handle) or {}
+            raw = yaml.load(handle, Loader=_ConfigLoader) or {}
     except FileNotFoundError as exc:
         raise InputPathError(f"Configuration file does not exist: {path}") from exc
     except yaml.YAMLError as exc:

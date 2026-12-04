@@ -98,6 +98,9 @@ def analysis_output_plan(cfg: dict, repout: Path) -> tuple[FusedOutput, ...]:
                        for run in analysis_runs(cfg, 'sasa'))
     if analysis_enabled(cfg, "potassium_bridge_audit"):
         entries.append(fused_output(repout, "potassium_bridge_audit"))
+    keys = {(entry.name, entry.run_id or "default") for entry in entries}
+    if len(keys) != len(entries) or len({entry.path for entry in entries}) != len(entries):
+        raise ValueError("Duplicate analysis run or output path in the persisted plan")
     return tuple(entries)
 
 
@@ -249,12 +252,13 @@ def structural_profile_contracts(cfg):
 
 def scalar_contracts(cfg, *, include_figures=True):
     """Deterministic pre-run scalar identities, including membrane and DSSP."""
+    from .config.runs import area_per_lipid_enabled
     from .contracts.reporting import composition_descriptor, COMPOSITION_BINDINGS
     result = structural_scalar_contracts(cfg, include_figures=include_figures)
     specs = []
     membrane = cfg["analyses"]["membrane"]
     if membrane.get("enabled"):
-        if membrane.get("area_per_lipid", {}).get("enabled", True):
+        if area_per_lipid_enabled(cfg):
             specs.extend(("membrane", f"area_per_lipid{suffix}_A2", "angstrom^2")
                          for suffix in ("_upper", "_lower", ""))
         if membrane.get("thickness", {}).get("enabled", True):
