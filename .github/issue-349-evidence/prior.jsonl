@@ -1,0 +1,2 @@
+{"atoms": 40000, "requests": 2, "wall_seconds": [0.8709, 0.5727, 0.4665], "peak_rss_kib": 125916, "topology_digest_calls": 3, "grouping_digest_calls": 0, "ownership_calls": 3, "topology": "18ea0b9e7cc6a740ca13f3537fc33d0c4d9acf74ea5baea22c39025181038e08", "grouped": 40000}
+{"atoms": 40000, "requests": 17, "wall_seconds": [1.0098, 0.6162, 0.5046], "peak_rss_kib": 125520, "topology_digest_calls": 3, "grouping_digest_calls": 0, "ownership_calls": 3, "topology": "18ea0b9e7cc6a740ca13f3537fc33d0c4d9acf74ea5baea22c39025181038e08", "grouped": 40000}

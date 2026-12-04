@@ -1,0 +1,2 @@
+{"entry_point": "preflight", "topology_opens": 1, "identity_builds": 1, "trajectory_opens": 0}
+{"entry_point": "topology_aware_inspect", "topology_opens": 2, "identity_builds": 1, "trajectory_opens": 0}
