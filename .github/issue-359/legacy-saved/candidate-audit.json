@@ -1,0 +1,474 @@
+{
+  "schema_version": 1,
+  "revision": "08e7e57a674bd71b624ad00aced115d9cc2b2419",
+  "dirty": false,
+  "harness_revision": "08e7e57a674bd71b624ad00aced115d9cc2b2419",
+  "harness_source_sha256": "27d5bfe148d28190cbfb89c3988196617eaced91d9dfaa6e0c53666c2b3f3124",
+  "implementation_path": "/workspace/mdscope-359/src/mdscope",
+  "input_path": "/workspace/mdscope-359-benchmark/saved-final/inputs",
+  "synthetic": true,
+  "environment": {
+    "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "cpu_count": 3,
+    "affinity": [
+      0,
+      1,
+      2
+    ],
+    "native_threads": 1,
+    "dependencies_sha256": "dbefaa2e3a37881e6d0192ad0d9286227b46be0eb76f1e64358e7acfdc52263c"
+  },
+  "thresholds": {
+    "hotspot_share": 0.5,
+    "retained_mib": 64,
+    "cpu_efficiency": 0.5,
+    "minimum_speedup": 1.1
+  },
+  "dimensions": {
+    "frames": 64,
+    "replicas": 2,
+    "observables": 4,
+    "interactions": 2,
+    "draws": 64,
+    "seed": 2026
+  },
+  "runs": [
+    {
+      "bootstrap_worker_limit": 1,
+      "bootstrap_batch_usage": null,
+      "work_seconds": 1.132726616000582,
+      "cpu_seconds": 1.16474,
+      "process_peak_rss_bytes": 148865024,
+      "replica_memory": [],
+      "io_at_exit": {
+        "rss_bytes": 149131264,
+        "read_bytes": 0,
+        "write_bytes": 815104,
+        "rchar": 28992950,
+        "wchar": 518037,
+        "threads": 4
+      },
+      "phases": [],
+      "saved_reads": 0,
+      "repeated_reads": 0,
+      "numerical_digest": "dd8ab3ced906ac2ad3939f7a76663a49265f70ed2e7c4278fa39bfcf50a76ad9",
+      "numerical_digest_exclusions": [
+        "project_summary/statistics/output_inventory.parquet: publication byte/path metadata includes optional timing profiles"
+      ],
+      "workload": "saved",
+      "workers": 1,
+      "instrumented": false,
+      "allocated_cpus": 3,
+      "wall_seconds": 1.209381848000703,
+      "peak_tree_rss_bytes": 149061632,
+      "peak_tree_threads": 4,
+      "sampled_tree_io_max": {
+        "read_bytes": 0,
+        "write_bytes": 720896,
+        "rchar": 28638916,
+        "wchar": 427238
+      },
+      "input_identity": "621b126e405f9031a83a1ffec5e5b09c135f8b8ba888d82a176e45d69b41940e",
+      "command": [
+        "/workspace/MDscope/.venv/bin/python",
+        "/workspace/mdscope-359/scripts/benchmark_workflow.py",
+        "--child",
+        "--workload",
+        "saved",
+        "--source",
+        "/workspace/mdscope-359-benchmark/saved-final/inputs",
+        "--destination",
+        "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r0",
+        "--result",
+        "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r0.json",
+        "--draws",
+        "64",
+        "--seed",
+        "2026",
+        "--interactions",
+        "2"
+      ],
+      "exit_code": 0,
+      "status": "complete",
+      "output_bytes": 473510,
+      "cpu_hours": 0.00032353888888888893,
+      "allocated_cpu_hours": 0.0010078182066672525
+    },
+    {
+      "bootstrap_worker_limit": 1,
+      "bootstrap_batch_usage": null,
+      "work_seconds": 0.9450781849991472,
+      "cpu_seconds": 0.980758,
+      "process_peak_rss_bytes": 148783104,
+      "replica_memory": [],
+      "io_at_exit": {
+        "rss_bytes": 149110784,
+        "read_bytes": 0,
+        "write_bytes": 724992,
+        "rchar": 28992949,
+        "wchar": 518037,
+        "threads": 4
+      },
+      "phases": [],
+      "saved_reads": 0,
+      "repeated_reads": 0,
+      "numerical_digest": "dd8ab3ced906ac2ad3939f7a76663a49265f70ed2e7c4278fa39bfcf50a76ad9",
+      "numerical_digest_exclusions": [
+        "project_summary/statistics/output_inventory.parquet: publication byte/path metadata includes optional timing profiles"
+      ],
+      "workload": "saved",
+      "workers": 1,
+      "instrumented": false,
+      "allocated_cpus": 3,
+      "wall_seconds": 0.9941086010003346,
+      "peak_tree_rss_bytes": 148836352,
+      "peak_tree_threads": 4,
+      "sampled_tree_io_max": {
+        "read_bytes": 0,
+        "write_bytes": 532480,
+        "rchar": 28626872,
+        "wchar": 341416
+      },
+      "input_identity": "621b126e405f9031a83a1ffec5e5b09c135f8b8ba888d82a176e45d69b41940e",
+      "command": [
+        "/workspace/MDscope/.venv/bin/python",
+        "/workspace/mdscope-359/scripts/benchmark_workflow.py",
+        "--child",
+        "--workload",
+        "saved",
+        "--source",
+        "/workspace/mdscope-359-benchmark/saved-final/inputs",
+        "--destination",
+        "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r1",
+        "--result",
+        "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r1.json",
+        "--draws",
+        "64",
+        "--seed",
+        "2026",
+        "--interactions",
+        "2"
+      ],
+      "exit_code": 0,
+      "status": "complete",
+      "output_bytes": 473510,
+      "cpu_hours": 0.0002724327777777778,
+      "allocated_cpu_hours": 0.0008284238341669455
+    },
+    {
+      "bootstrap_worker_limit": 1,
+      "bootstrap_batch_usage": null,
+      "work_seconds": 1.0452904800004035,
+      "cpu_seconds": 1.084104,
+      "process_peak_rss_bytes": 148934656,
+      "replica_memory": [],
+      "io_at_exit": {
+        "rss_bytes": 149094400,
+        "read_bytes": 0,
+        "write_bytes": 724992,
+        "rchar": 28992949,
+        "wchar": 518037,
+        "threads": 4
+      },
+      "phases": [],
+      "saved_reads": 0,
+      "repeated_reads": 0,
+      "numerical_digest": "dd8ab3ced906ac2ad3939f7a76663a49265f70ed2e7c4278fa39bfcf50a76ad9",
+      "numerical_digest_exclusions": [
+        "project_summary/statistics/output_inventory.parquet: publication byte/path metadata includes optional timing profiles"
+      ],
+      "workload": "saved",
+      "workers": 1,
+      "instrumented": false,
+      "allocated_cpus": 3,
+      "wall_seconds": 1.1105069289988023,
+      "peak_tree_rss_bytes": 148930560,
+      "peak_tree_threads": 4,
+      "sampled_tree_io_max": {
+        "read_bytes": 0,
+        "write_bytes": 614400,
+        "rchar": 28638916,
+        "wchar": 419278
+      },
+      "input_identity": "621b126e405f9031a83a1ffec5e5b09c135f8b8ba888d82a176e45d69b41940e",
+      "command": [
+        "/workspace/MDscope/.venv/bin/python",
+        "/workspace/mdscope-359/scripts/benchmark_workflow.py",
+        "--child",
+        "--workload",
+        "saved",
+        "--source",
+        "/workspace/mdscope-359-benchmark/saved-final/inputs",
+        "--destination",
+        "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r2",
+        "--result",
+        "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r2.json",
+        "--draws",
+        "64",
+        "--seed",
+        "2026",
+        "--interactions",
+        "2"
+      ],
+      "exit_code": 0,
+      "status": "complete",
+      "output_bytes": 473510,
+      "cpu_hours": 0.00030114,
+      "allocated_cpu_hours": 0.0009254224408323352
+    },
+    {
+      "bootstrap_worker_limit": 1,
+      "bootstrap_batch_usage": {
+        "calls": 48,
+        "active": 0,
+        "peak_active": 1,
+        "thread_cpu_seconds": 0.0015951130000000369
+      },
+      "work_seconds": 0.40579201000036846,
+      "cpu_seconds": 0.9896969999999999,
+      "process_peak_rss_bytes": 148779008,
+      "replica_memory": [
+        {
+          "stage": "collect_time_series",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/perturbed/rep1",
+          "rss_bytes": 138178560,
+          "read_bytes": 0,
+          "write_bytes": 204800,
+          "rchar": 27662471,
+          "wchar": 86347,
+          "threads": 4
+        },
+        {
+          "stage": "atomic_parquet",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/perturbed/rep1/summary/time_series_statistics.parquet",
+          "rss_bytes": 141795328,
+          "read_bytes": 0,
+          "write_bytes": 233472,
+          "rchar": 27717439,
+          "wchar": 108126,
+          "threads": 4
+        },
+        {
+          "stage": "atomic_parquet_parts",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/perturbed/rep1/summary/autocorrelation.parquet",
+          "rss_bytes": 142102528,
+          "read_bytes": 0,
+          "write_bytes": 241664,
+          "rchar": 27784811,
+          "wchar": 113537,
+          "threads": 4
+        },
+        {
+          "stage": "collect_time_series",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/perturbed/rep2",
+          "rss_bytes": 142102528,
+          "read_bytes": 0,
+          "write_bytes": 241664,
+          "rchar": 27847837,
+          "wchar": 113537,
+          "threads": 4
+        },
+        {
+          "stage": "atomic_parquet",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/perturbed/rep2/summary/time_series_statistics.parquet",
+          "rss_bytes": 142135296,
+          "read_bytes": 0,
+          "write_bytes": 270336,
+          "rchar": 27902809,
+          "wchar": 135311,
+          "threads": 4
+        },
+        {
+          "stage": "atomic_parquet_parts",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/perturbed/rep2/summary/autocorrelation.parquet",
+          "rss_bytes": 142143488,
+          "read_bytes": 0,
+          "write_bytes": 278528,
+          "rchar": 27970182,
+          "wchar": 140722,
+          "threads": 4
+        },
+        {
+          "stage": "collect_time_series",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/reference/rep1",
+          "rss_bytes": 142143488,
+          "read_bytes": 0,
+          "write_bytes": 278528,
+          "rchar": 28033209,
+          "wchar": 140722,
+          "threads": 4
+        },
+        {
+          "stage": "atomic_parquet",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/reference/rep1/summary/time_series_statistics.parquet",
+          "rss_bytes": 142163968,
+          "read_bytes": 0,
+          "write_bytes": 311296,
+          "rchar": 28088182,
+          "wchar": 162496,
+          "threads": 4
+        },
+        {
+          "stage": "atomic_parquet_parts",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/reference/rep1/summary/autocorrelation.parquet",
+          "rss_bytes": 142180352,
+          "read_bytes": 0,
+          "write_bytes": 319488,
+          "rchar": 28155555,
+          "wchar": 167907,
+          "threads": 4
+        },
+        {
+          "stage": "collect_time_series",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/reference/rep2",
+          "rss_bytes": 142184448,
+          "read_bytes": 0,
+          "write_bytes": 319488,
+          "rchar": 28218582,
+          "wchar": 167907,
+          "threads": 4
+        },
+        {
+          "stage": "atomic_parquet",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/reference/rep2/summary/time_series_statistics.parquet",
+          "rss_bytes": 142209024,
+          "read_bytes": 0,
+          "write_bytes": 348160,
+          "rchar": 28273555,
+          "wchar": 189686,
+          "threads": 4
+        },
+        {
+          "stage": "atomic_parquet_parts",
+          "replica": "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3/reference/rep2/summary/autocorrelation.parquet",
+          "rss_bytes": 142225408,
+          "read_bytes": 0,
+          "write_bytes": 356352,
+          "rchar": 28340928,
+          "wchar": 195097,
+          "threads": 4
+        }
+      ],
+      "io_at_exit": {
+        "rss_bytes": 149065728,
+        "read_bytes": 0,
+        "write_bytes": 729088,
+        "rchar": 29652973,
+        "wchar": 519414,
+        "threads": 4
+      },
+      "phases": [
+        {
+          "stage": "_block_bootstrap",
+          "seconds": 0.0027838099958898965
+        },
+        {
+          "stage": "_temporal",
+          "seconds": 0.0023422050016961293
+        },
+        {
+          "stage": "atomic_parquet",
+          "seconds": 0.02003147200048261
+        },
+        {
+          "stage": "atomic_parquet_parts",
+          "seconds": 0.008727691001695348
+        },
+        {
+          "stage": "collect_time_series",
+          "seconds": 0.03681760900144582
+        }
+      ],
+      "saved_reads": 27,
+      "repeated_reads": 8,
+      "numerical_digest": "dd8ab3ced906ac2ad3939f7a76663a49265f70ed2e7c4278fa39bfcf50a76ad9",
+      "numerical_digest_exclusions": [
+        "project_summary/statistics/output_inventory.parquet: publication byte/path metadata includes optional timing profiles"
+      ],
+      "workload": "saved",
+      "workers": 1,
+      "instrumented": true,
+      "allocated_cpus": 3,
+      "wall_seconds": 1.0037379570003395,
+      "peak_tree_rss_bytes": 148832256,
+      "peak_tree_threads": 4,
+      "sampled_tree_io_max": {
+        "read_bytes": 0,
+        "write_bytes": 540672,
+        "rchar": 29298939,
+        "wchar": 342861
+      },
+      "input_identity": "621b126e405f9031a83a1ffec5e5b09c135f8b8ba888d82a176e45d69b41940e",
+      "command": [
+        "/workspace/MDscope/.venv/bin/python",
+        "/workspace/mdscope-359/scripts/benchmark_workflow.py",
+        "--child",
+        "--workload",
+        "saved",
+        "--source",
+        "/workspace/mdscope-359-benchmark/saved-final/inputs",
+        "--destination",
+        "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3",
+        "--result",
+        "/workspace/mdscope-359-benchmark/saved-final/saved-w1-r3.json",
+        "--draws",
+        "64",
+        "--seed",
+        "2026",
+        "--interactions",
+        "2",
+        "--instrument"
+      ],
+      "exit_code": 0,
+      "status": "complete",
+      "output_bytes": 474887,
+      "cpu_hours": 0.0002749158333333333,
+      "allocated_cpu_hours": 0.0008364482975002829
+    }
+  ],
+  "limitations": [
+    "Wall includes fresh interpreter/imports and work, excludes post-work parity hashing (50 ms marker resolution). CPU includes imports/work. Work-only wall is also recorded.",
+    "RSS sampled every 50 ms on Linux across descendants; shared pages may be counted twice and brief peaks missed.",
+    "I/O at exit is process-local; sampled_tree_io_max stores simultaneous descendant-counter maxima, not cumulative tree I/O; exited/brief children can be missed. read_bytes may be zero for page-cache hits; rchar includes cached reads.",
+    "The mdscope implementation entry is excluded from dependency identity because its source revision is compared separately; full pip freeze is retained.",
+    "CPU includes child processes but not unrelated Slurm tasks. Native thread limits are requests, not measured utilization.",
+    "Instrumented timings and tracemalloc runs are separate from uninstrumented timings; phase scopes can overlap.",
+    "Retained RSS cannot distinguish live objects from allocator caching. Synthetic data cannot establish production acceptance.",
+    "Full-resolution 160-frame GROMACS benchmark unavailable; restored release fixtures contain only 41/40 frames.",
+    "Copy volume and I/O amplification causes unavailable without native allocation/syscall instrumentation. Saved-read counters instrument pandas only; Arrow batch joins are not counted."
+  ],
+  "findings": [
+    {
+      "run": 0,
+      "rule": "low_allocated_cpu_efficiency",
+      "value": 0.32102901768246234,
+      "limitation": "Does not distinguish serial work, I/O and thread overhead"
+    },
+    {
+      "run": 1,
+      "rule": "low_allocated_cpu_efficiency",
+      "value": 0.32885675971857253,
+      "limitation": "Does not distinguish serial work, I/O and thread overhead"
+    },
+    {
+      "run": 2,
+      "rule": "low_allocated_cpu_efficiency",
+      "value": 0.3254081452024778,
+      "limitation": "Does not distinguish serial work, I/O and thread overhead"
+    },
+    {
+      "run": 3,
+      "rule": "low_allocated_cpu_efficiency",
+      "value": 0.3286704440129969,
+      "limitation": "Does not distinguish serial work, I/O and thread overhead"
+    },
+    {
+      "run": 3,
+      "rule": "repeated_saved_reads",
+      "value": 8,
+      "limitation": "Repeated paths observed; necessity and byte amplification are unmeasured"
+    }
+  ],
+  "acceptance_status": "complete"
+}

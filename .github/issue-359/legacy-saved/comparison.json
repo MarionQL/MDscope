@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "comparisons": [
+    {
+      "workload": "saved",
+      "baseline": "3ae46b28322f420200ebf3546be07ba1a8fb24b1",
+      "candidate": "08e7e57a674bd71b624ad00aced115d9cc2b2419",
+      "workers": 1,
+      "same_environment": true,
+      "matched_inputs": true,
+      "parity": true,
+      "repeats": [
+        3,
+        3
+      ],
+      "wall_seconds": {
+        "baseline_median": 1.2857822599999054,
+        "candidate_median": 1.1105069289988023,
+        "baseline_range": [
+          1.0019665919990075,
+          1.3848192189998372
+        ],
+        "candidate_range": [
+          0.9941086010003346,
+          1.209381848000703
+        ]
+      },
+      "cpu_seconds": {
+        "baseline_median": 1.258687,
+        "candidate_median": 1.084104,
+        "baseline_range": [
+          0.997606,
+          1.3347539999999998
+        ],
+        "candidate_range": [
+          0.980758,
+          1.16474
+        ]
+      },
+      "peak_tree_rss_bytes": {
+        "baseline_median": 148525056.0,
+        "candidate_median": 148930560.0,
+        "baseline_range": [
+          148385792,
+          148783104
+        ],
+        "candidate_range": [
+          148836352,
+          149061632
+        ]
+      },
+      "output_bytes": {
+        "baseline_median": 473510.0,
+        "candidate_median": 473510.0,
+        "baseline_range": [
+          473510,
+          473510
+        ],
+        "candidate_range": [
+          473510,
+          473510
+        ]
+      },
+      "interpretation": "matched comparison; workload qualification remains authoritative"
+    }
+  ]
+}
