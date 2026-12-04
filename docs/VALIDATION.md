@@ -109,7 +109,7 @@ Numerical oracles and short release tests exist; **six-production-replica conver
 
 ### Other model assumptions
 
-The [scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts) and [analysis guide](MEASUREMENTS.md#scientific-analyses)
+The [scientific contracts](MEASUREMENTS.md#1-general-scientific-contract) and [analysis guide](MEASUREMENTS.md#3-measurement-inventory)
 define estimators and reference models. Remaining model-specific risks include:
 
 - Density in oblique or undulating cells; fitting/mass/geometry dependence of structural metrics.
@@ -405,7 +405,7 @@ Review estimands, inputs/outputs, units, populations, provenance, assumptions, m
 
 Reproduce defects at the affected entry point; use independent references and targeted fault injection. Verify artifact identity, integrity and completeness, not existence alone. Measure trajectory passes, memory, I/O and dense allocations when changing hot paths. Never weaken assertions; CI does not establish convergence.
 
-See [scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts) and [unresolved risks](#scientific-audit).
+See [scientific contracts](MEASUREMENTS.md#1-general-scientific-contract) and [unresolved risks](#scientific-audit).
 
 
 ## Deterministic performance audit

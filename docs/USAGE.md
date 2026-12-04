@@ -474,7 +474,7 @@ Preflight first confirms optional backends required by enabled analyses (FreeSAS
 - `report CONFIG --results-dir RESULTS` publishes the configured saved-data figures, statistical tables and PDF reports.
 - Use `statistics.block.*`; retired aliases, `analyses.autocorrelation` and `analyses.distribution_statistics` are unsupported.
 
-[Scientific estimators](MEASUREMENTS.md#scientific-analyses) · [Workflow and restart](#workflows-and-saved-results) · [Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts)
+[Scientific estimators](MEASUREMENTS.md#3-measurement-inventory) · [Workflow and restart](#workflows-and-saved-results) · [Scientific contracts](MEASUREMENTS.md#1-general-scientific-contract)
 
 ### Existing results and readiness
 
@@ -526,7 +526,7 @@ interface plus TM/motif reductions. Generic membrane-relative measurements
 currently require the validated z-normal reference, with orthorhombic local
 surfaces/maps. Unsupported references fail explicitly.
 
-The complete [measurement inventory](MEASUREMENTS.md#independent-molecular-mechanism-measurements) and [reuse policy](VALIDATION.md#migration-and-numerical-reuse)
+The complete [measurement inventory](MEASUREMENTS.md#3-measurement-inventory) and [reuse policy](VALIDATION.md#migration-and-numerical-reuse)
 explains the eight switches, preserved historical metric names, corrected
 bonded lipid ownership, density carbon selection and recovery boundaries.
 
@@ -614,7 +614,7 @@ lists the selected work and registered outputs. Protein fitting never rotates
 source-frame membrane measurements. Protein H bonds/DSSP use MDAnalysis private
 `_single_frame` interfaces: rerun real-data parity after backend upgrades.
 Fixed and dynamic leaflet populations differ; see
-[Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts).
+[Scientific contracts](MEASUREMENTS.md#1-general-scientific-contract).
 
 ### Restart and file retention
 
@@ -624,9 +624,9 @@ Use one finalization/plotting writer per project. Failed publication preserves p
 
 ### SDC4 topology checkpoints
 
-- Audit both topologies: water/ions, lipid anchors, HS attachments, configured motifs and analysis frames. Release-specific identities and measurements: [SDC4 analyses](MEASUREMENTS.md#syndecan-4-sdc4-mechanisms).
+- Audit both topologies: water/ions, lipid anchors, HS attachments, configured motifs and analysis frames. Release-specific identities and measurements: [SDC4 implementation crosswalk](MEASUREMENTS.md#9-temporary-implementation-crosswalk).
 - The YAML owns the enabled measurement list and atom selectors. Preflight audits both GGIVG TM sequences through the same resolver as runtime; `require_gxxxg: true` fails early when either is missing. Validate rebuilt topologies.
-- Geometry/SASA assumptions: [Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts).
+- Geometry/SASA assumptions: [Scientific contracts](MEASUREMENTS.md#1-general-scientific-contract).
 - Adding fused measurements to completed runs replays only missing outputs in one shared pass. Re-finalize statistics afterwards.
 
 ### Find and interpret results
@@ -667,9 +667,9 @@ mdscope scan-residue-regions RESULTS/project_summary/statistics   # residue-resp
 mdscope statistics analysis.yaml --results-dir PATH   # finalize results stored elsewhere
 ```
 
-Changing `analyses.lipid_contacts.classes` or `statistics.residue_response` settings affects only these offline products, not the per-frame observers. Rerun the replica pipeline only for genuinely missing measurement products. Definitions of these products: [Analyses](STATISTICS.md#residue-response-heatmap) and [lipid contacts](MEASUREMENTS.md#lipid-contact-classes-and-statistics).
+Changing `analyses.lipid_contacts.classes` or `statistics.residue_response` settings affects only these offline products, not the per-frame observers. Rerun the replica pipeline only for genuinely missing measurement products. Definitions of these products: [Analyses](STATISTICS.md#residue-response-heatmap) and [lipid contacts](STATISTICS.md#statistical-inventory-and-consolidation).
 
-[Configuration](#configuration) · [Analysis definitions](MEASUREMENTS.md#scientific-analyses) · [Scientific audit](VALIDATION.md#scientific-audit)
+[Configuration](#configuration) · [Analysis definitions](MEASUREMENTS.md#3-measurement-inventory) · [Scientific audit](VALIDATION.md#scientific-audit)
 
 #### Clean rerun after residue identity corrections
 
