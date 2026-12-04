@@ -1,0 +1,73 @@
+name: MDscope issue 348 Chunk A
+on:
+  push:
+    branches: [audit/348-chunk-a-actions]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: 3ae46b28322f420200ebf3546be07ba1a8fb24b1
+      APPROVED_DOC_BLOB: 7f152b0ebe26df376cec395ad93645317bbcf852
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/refactor/scientific-contract
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Verify source and install inspection dependencies
+        run: |
+          set -x
+          out="$RUNNER_TEMP/mdscope-348-chunk-a"
+          mkdir -p "$out"
+          {
+            git status --porcelain=v1 --branch
+            git rev-parse HEAD HEAD:docs/MEASUREMENTS.md
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            test "$(git rev-parse HEAD:docs/MEASUREMENTS.md)" = "$APPROVED_DOC_BLOB"
+            test -z "$(git status --porcelain=v1)"
+            uname -sm
+            cat /etc/os-release
+            python --version
+            python -m pip --version
+            python -m pip install -e . 'jsonschema>=4.18'
+            python -m pip freeze --exclude-editable
+          } 2>&1 | tee "$out/environment.log"
+      - name: Run deterministic inspections
+        run: |
+          out="$RUNNER_TEMP/mdscope-348-chunk-a"
+          failed=0
+          run() {
+            local name="$1" status=0
+            shift
+            "$@" >"$out/$name.out" 2>"$out/$name.err" || status=$?
+            { printf '%s\t' "$name"; printf '%q ' "$@"; printf '\texit=%s\n' "$status"; } | tee -a "$out/commands.tsv"
+            if (( status != 0 )); then
+              failed=1
+              cat "$out/$name.out" "$out/$name.err"
+            fi
+          }
+          run architecture python scripts/architecture_map.py --output "$out/architecture"
+          run affected-tests python scripts/architecture_map.py --affected-tests --baseline "$SOURCE_SHA"
+          run test-inventory python scripts/architecture_map.py --test-inventory
+          run docs-links python scripts/architecture_map.py --check-docs --check-links
+          run check-docs python scripts/architecture_map.py --check-docs
+          run check-links python scripts/architecture_map.py --check-links
+          run statistics-section python scripts/architecture_map.py --docs-section 'docs/STATISTICS.md#replicate-statistics-and-identity'
+          run config python scripts/check_config_contracts.py --output "$out/config"
+          run final-status git status --porcelain=v1 --branch
+          test -z "$(git status --porcelain=v1)"
+          exit "$failed"
+      - name: Upload inspection evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mdscope-348-chunk-a
+          path: ${{ runner.temp }}/mdscope-348-chunk-a/
+          if-no-files-found: error
+          retention-days: 30
