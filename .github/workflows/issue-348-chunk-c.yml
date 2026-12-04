@@ -1,0 +1,59 @@
+name: MDscope issue 348 Chunk C blueprint
+on:
+  push:
+    branches: [audit/348-chunk-c]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  blueprint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: review
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3ae46b28322f420200ebf3546be07ba1a8fb24b1
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 53751e752ad49f24b391f9f8789715d01136fc69
+          path: accepted
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: mdscope-348-chunk-a
+          run-id: 47377653780
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Prepare Graphviz
+        shell: bash
+        run: |
+          if ! command -v dot; then
+            sudo apt-get update
+            sudo apt-get install -y graphviz
+          fi
+          dot -V
+      - name: Generate and verify the design packet
+        shell: bash
+        run: |
+          mkdir -p packet/diagrams
+          cp -R review/.github/issue-348-chunk-c/. packet/
+          accepted=accepted/.github/issue-348-chunk-b
+          python --version
+          python packet/support/make_packet.py packet source baseline "$accepted"
+          python packet/support/check_packet.py packet source baseline "$accepted" | tee packet/support/validation.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: mdscope-348-chunk-c-blueprint
+          path: packet/
+          if-no-files-found: error
+          retention-days: 30
