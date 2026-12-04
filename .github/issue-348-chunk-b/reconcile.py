@@ -47,6 +47,7 @@ assert git(repo, 'rev-parse', 'HEAD:docs/MEASUREMENTS.md') == SPEC_BLOB
 assert not git(repo, 'status', '--porcelain=v1')
 source = repo / 'src/mdscope'
 config = runpy.run_path(str(source / 'config/defaults.py'))
+outputs = runpy.run_path(str(source / 'contracts/outputs.py'))
 stats = runpy.run_path(str(source / 'contracts/statistics.py'))
 reporting = runpy.run_path(str(source / 'contracts/reporting.py'))
 index = json.loads((baseline / 'architecture/architecture.json').read_text())['source_index']
@@ -54,6 +55,9 @@ index = {module['path']: module['symbols'] for module in index.values()}
 plans = {path.name.removesuffix('.plan.json'): json.loads(path.read_text())
          for path in sorted((baseline / 'config').glob('*.plan.json'))}
 assert len(plans) == 5
+analysis_schema = json.loads((baseline / 'config/mdscope.schema.json').read_text())[
+    'properties']['analyses']['properties']
+assert set(config['DEFAULTS']['analyses']) <= set(analysis_schema)
 spec_rows = []
 for line_number, line in enumerate((repo / 'docs/MEASUREMENTS.md').read_text().splitlines(), 1):
     if line.startswith('## 4.'):
@@ -99,7 +103,7 @@ reverse = {}
 analysis_rows = defaultdict(set)
 for row in data:
     for name in row['config-owners'].split(','):
-        assert name in config['DEFAULTS']['analyses'], name
+        assert name in analysis_schema, name
         analysis_rows[name].add(row['row'])
 
 def put(kind, identity, owners, targets, disposition, compatibility, evidence, note=''):
@@ -119,7 +123,7 @@ controls = {'alignment': 'Alignment is a control used by fitted estimators.',
             'lifetimes': 'Sampled lifetime controls do not establish common-horizon RMST.'}
 deferred = {'shared_states': 'Shared-state fitting is explicitly deferred.',
             'coupling_screen': 'Exploratory block-mean association differs from raw paired correlation.'}
-for name in config['DEFAULTS']['analyses']:
+for name in analysis_schema:
     target = analysis_rows[name]
     disposition = ('Retain' if name in controls else 'Defer' if name in deferred
                    else 'Unresolved' if name in {'local_environment', 'local_membrane', 'potassium_bridge_audit'}
@@ -127,7 +131,8 @@ for name in config['DEFAULTS']['analyses']:
     note = controls.get(name, deferred.get(name, 'Inspect dynamic identities within listed owners before cutover.'))
     if name == 'lifetimes':
         target = {'46', '47'}
-    put('analysis', name, [name], target, disposition, 'Unknown', 'config/defaults.py::DEFAULTS', note)
+    put('analysis', name, [name], target, disposition, 'Unknown', ('config/defaults.py::DEFAULTS' if name in config['DEFAULTS']['analyses']
+         else 'config_schema.py and generated mdscope.schema.json'), note)
 for name in sorted(config['MULTI_RUN_ANALYSES']):
     put('named-run capability', name, [name], analysis_rows[name], 'Retain', 'Unknown',
         'config/defaults.py::MULTI_RUN_ANALYSES', 'Keep exact run identities in compatibility decisions.')
@@ -135,25 +140,46 @@ for name in config['GROUP_ANALYSES']:
     put('selection-group capability', name, [name], analysis_rows[name], 'Retain', 'Unknown',
         'config/defaults.py::GROUP_ANALYSES', 'Preserve separate configured selection groups.')
 
+for name, descriptor in outputs['OUTPUT_DESCRIPTORS'].items():
+    declared = ([descriptor.primary_path] if descriptor.primary_path else []) + list(descriptor.companions)
+    if descriptor.named_run:
+        directory, filename = descriptor.named_run
+        declared.append(f'{directory}/<run>/{filename}')
+    for filename in declared:
+        put('declared output descriptor', f'{name}:{filename}', [name], analysis_rows[name],
+            'Unresolved', 'Unknown', 'contracts/outputs.py::OUTPUT_DESCRIPTORS',
+            'Descriptor-relative paths and dynamic required companions are resolved by registry.required_artifacts.')
+for filename, owner in outputs['MECHANISM_FILE_OWNER'].items():
+    put('declared mechanism companion', f'{owner}:{filename}', [owner], analysis_rows[owner],
+        'Unresolved', 'Unknown', 'contracts/outputs.py::MECHANISM_FILE_OWNER')
+
 for label, plan in plans.items():
     for item in plan['analyses']:
         name = item['analysis']
         put('resolved analysis run', item['id'], [name], analysis_rows[name], 'Unresolved', 'Unknown',
             label + '.plan.json#analyses', 'Configured identity, not verified saved availability.')
-    for field in ('registered_replica_outputs', 'conditional_replica_outputs'):
+    for field in ('registered_replica_outputs', 'conditional_replica_outputs', 'structural_profile_outputs'):
         for item in plan[field]:
             name = item.get('analysis')
             target = analysis_rows[name] if name else set()
             put('replica artifact', item['path_within_replica'], [name] if name else [],
                 target, 'Unresolved', 'Unknown', label + '.plan.json#' + field,
                 'File-level identity. A complete per-file scientific disposition requires actual schema and support.')
+    for item in plan['structural_profile_outputs']:
+        name = item['analysis']
+        put('replica artifact', item['path_within_replica'], [name], analysis_rows[name],
+            'Unresolved', 'Unknown', label + '.plan.json#structural_profile_outputs',
+            item.get('statistics_requirement', 'Validate coordinate and identity coverage before reuse.'))
     for item in plan['observable_contracts']:
         identity = next((item[key] for key in ('id', 'analysis', 'name', 'metric', 'path_within_replica')
                          if isinstance(item.get(key), str)), None)
         if identity:
             name = item.get('analysis')
+            metric = item.get('metric') or identity
+            identity = ':'.join(str(part or 'default') for part in (name, item.get('group'), metric))
             put('observable contract', identity, [name] if name else [], analysis_rows[name] if name else (),
-                'Unresolved', 'Unknown', label + '.plan.json#observable_contracts')
+                'Unresolved', 'Unknown', label + '.plan.json#observable_contracts',
+                f'Coordinate source: {item.get("coordinate_source", "unspecified")}; {item.get("path_within_replica", "path not specified")}.')
     for item in plan['reporting']['reports']:
         identity = item if isinstance(item, str) else item.get('id')
         if identity:
@@ -217,6 +243,11 @@ for row, (line, cells) in zip(data, spec_rows, strict=True):
         symbols_checked.add(ref)
         locations.append(f'src/mdscope/{path}:{md["line"]} {md.get("signature", symbol)}')
     owners = set(row['config-owners'].split(','))
+    configured = sorted({
+        f'{label}:{entry["id"]}:{entry.get("coordinate_source", "unspecified")}'
+        for label, plan in plans.items()
+        for entry in plan['analyses'] if entry['analysis'] in owners
+    })
     relevant = lambda item: bool(owners & item['owners'])
     # Keep edge relations separate from readiness. Several files/figures contain multiple estimands.
     related = lambda kind: sorted(item['identity'] for item in reverse.values()
@@ -225,6 +256,8 @@ for row, (line, cells) in zip(data, spec_rows, strict=True):
                         observations=observations, shape=shape, grouping=grouping, units=units,
                         uncertainty=uncertainty, validation=validation, **row_without_id(row),
                         exact_symbol_locations='; '.join(locations),
+                        configured_runs_and_coordinate_roles='; '.join(configured),
+                        named_run_owners='; '.join(sorted(owners & config['MULTI_RUN_ANALYSES'])),
                         candidate_saved_paths='; '.join(related('replica artifact')),
                         candidate_statistics_families=family_stats[row['family']],
                         candidate_figure_ids='; '.join(related('figure composition')),
@@ -238,7 +271,14 @@ def normalized(item):
 
 reverse_rows = [normalized(reverse[key]) for key in sorted(reverse)]
 assert len(reverse_rows) == len(reverse)
-assert {row['identity'] for row in reverse_rows if row['kind'] == 'analysis'} == set(config['DEFAULTS']['analyses'])
+for item in reverse_rows:
+    if item['disposition'] == 'Unresolved':
+        item['next_review'] = 'D10'
+    else:
+        item['next_review'] = ''
+assert all(item['targets'] or item['disposition'] in {'Unresolved', 'Retain', 'Defer'}
+           for item in reverse_rows)
+assert {row['identity'] for row in reverse_rows if row['kind'] == 'analysis'} == set(analysis_schema)
 assert {row['identity'] for row in reverse_rows if row['kind'] == 'figure composition'} == set(reporting['COMPOSITION_BINDINGS'])
 assert all(row['milestone'].isdigit() and row['existing-behavior-and-gap'] for row in forward)
 assert not any(row['disposition'] == 'Retain' for row in forward)
@@ -247,7 +287,12 @@ write_rows(out / 'reverse.tsv', reverse_rows)
 write_rows(out / 'saved-compatibility.tsv', [
     {key: row[key] for key in ('row','estimator','saved-compatibility','minimum-evidence',
                                'candidate_saved_paths','exact_symbol_locations','milestone')}
-    for row in forward])
+    for row in forward] + [
+    dict(row='legacy', estimator=f"{item['kind']}: {item['identity']}",
+         **{'saved-compatibility': item['saved_compatibility'],
+            'minimum-evidence': item['note'], 'candidate_saved_paths': item['identity'],
+            'exact_symbol_locations': item['evidence'], 'milestone': 'D10'})
+    for item in reverse_rows])
 coverage = {key: dict(Counter(row[key] for row in forward))
             for key in ('family', 'disposition', 'saved-compatibility', 'inference', 'reporting')}
 assert all(sum(counts.values()) == 49 for counts in coverage.values())
