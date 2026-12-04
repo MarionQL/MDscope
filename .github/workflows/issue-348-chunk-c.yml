@@ -33,6 +33,12 @@ jobs:
           run-id: 47377653780
           github-token: ${{ github.token }}
           path: baseline
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: mdscope-348-chunk-b
+          run-id: 47379795650
+          github-token: ${{ github.token }}
+          path: reconciled
       - name: Prepare Graphviz
         shell: bash
         run: |
@@ -49,7 +55,7 @@ jobs:
           accepted=accepted/.github/issue-348-chunk-b
           python --version
           python packet/support/make_packet.py packet source baseline "$accepted"
-          python packet/support/check_packet.py packet source baseline "$accepted" | tee packet/support/validation.log
+          python packet/support/check_packet.py packet source baseline "$accepted" reconciled | tee packet/support/validation.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

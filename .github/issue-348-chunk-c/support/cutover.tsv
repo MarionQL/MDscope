@@ -1,0 +1,43 @@
+prefix	target	milestone	boundary
+observables/bilayer_normal.py	analyses/membrane.py	353	Move fit_local_normals and numerical support. Keep fused observer out of science.
+observables/membrane.py	analyses/membrane.py	353	Move compatible membrane_metrics pieces. Split MSD state and provenance into displacement.
+observables/membrane_order.py	analyses/membrane.py	353	Keep validated C–H setup and numerical calculations. Replace site-pooled inference where it differs from target.
+observables/density_1d.py	analyses/distributions.py;pipeline/fused_membrane.py	353	Move histogram and exposure. Move chunk writer/reader roles to existing execution and saved profile boundaries.
+observables/solvation.py	analyses/contacts.py;analyses/distributions.py;pipeline/fused_extensions.py	350,353,355	Split unique coordination, histogram/reference and observer state. Route episodes to derived, preserve exact sparse frame support.
+observables/solvation_common.py	analyses/distributions.py;analyses/contacts.py	350,353	Move reusable role assemblers to factual owner and remove retired defaults after YAML migration.
+observables/solvation_postprocess.py	analyses/derived.py;analyses/distributions.py;analyses/structure.py	352,353,355	Split generic KM and episodes, radial reductions and exact saved SASA joins. No separate speculative diagnostics runtime contract.
+observables/msd.py	analyses/displacement.py;core/trajectory_sources.py	354	Keep incremental source path/diagnostic, move validated frame matching and keep history nonbaseline.
+observables/multi_origin_msd.py	analyses/displacement.py	354	Keep optimized FFT and stable lag fit semantics, augment evidence.
+observables/multi_origin_pipeline.py	pipeline/replica_tasks.py;analyses/displacement.py	354	Move source-driven specialized task boundary, avoid extra decode.
+observables/rmsd.py	analyses/structure.py	352	Move compute_rmsd unchanged with compatible aligned inputs.
+observables/radius_of_gyration.py	analyses/structure.py	352	Move validated weighted numeric behavior. Keep explicit periodic reconstruction in caller.
+observables/rmsf.py	analyses/structure.py;statistics/profiles.py	352,356	Move pure moments and residue behavior to structure, keep canonical evidence reading/validation at inference boundary.
+observables/dssp.py	analyses/structure.py;pipeline/replica_tasks.py	352	Separate full-state numerical work from backend/scheduling.
+observables/sasa.py	analyses/structure.py;pipeline/fused_extensions.py	352	Move residue calculation and matched join, keep named run publication under lifecycle.
+observables/structure_profiles.py	pipeline/replica_tasks.py;statistics/profiles.py	352,356	Separate specialized writer and saved input decoding.
+observables/residue_membrane_distance.py	analyses/geometry.py;pipeline/fused_distance.py	352	Keep exact hybrid and complete fallback, retain bounded batch staging.
+observables/hydration.py	analyses/contacts.py;pipeline/fused_extensions.py	350	Keep unique-water/site and target-owner semantics, move hydrate-specific observer state.
+observables/lipid_contacts.py	analyses/contacts.py;pipeline/fused_membrane.py	350	Move contact_matrix and compatible reductions with molecule ownership.
+observables/lipid_enrichment.py	analyses/contacts.py	350	Keep matched composition fold logic with explicit reference. Retain actual audits needed for provenance.
+interactions/hydrogen_bonds.py	analyses/hydrogen_bonds.py;pipeline/fused_extensions.py	351	Move detection/identity semantics, remove second write path after fused/specialized parity.
+interactions/lipid_hydrogen_bonds.py	analyses/hydrogen_bonds.py;pipeline/fused_extensions.py	351	Share chemically compatible detector, keep physical owner mapping and explicit triplet behavior.
+interactions/interaction_tables.py	contracts/outputs.py;statistics/interactions.py	349,356	Move table facts to contracts and saved input reduction to statistics.
+interactions/salt_bridges.py	analyses/contacts.py	350	Consolidate chemically validated salt bridge criterion into physical observation.
+interactions/ligand_contacts.py	analyses/contacts.py;analyses/geometry.py	350,352	Consolidate atom/entity pair observations and nearest distance by separate supported estimands.
+mechanisms/geometry.py	analyses/geometry.py;analyses/membrane.py;analyses/contacts.py	350,352,353	Split vector, leaflet and contact primitives by responsibility.
+mechanisms/glycan_conformation.py	analyses/geometry.py;analyses/structure.py;analyses/contacts.py	350,352	Move compatible endpoint/tensor/contact values into configured generic selections.
+mechanisms/helix_geometry.py	analyses/geometry.py;analyses/membrane.py	352,353	Move compatible local/global angle and crossing behavior into validated axis references.
+mechanisms/local_membrane.py	analyses/membrane.py;analyses/geometry.py	352,353	Keep reusable local normal, signed-distance and order primitives. Deferred thickness/curvature have no target runtime producer.
+mechanisms/local_environment.py	analyses/contacts.py;analyses/distributions.py	350,353,358	Keep qualifying scientific primitives, retire separate preset fingerprints and their bindings at cutover.
+mechanisms/molecular_contacts.py	analyses/contacts.py;analyses/derived.py	350,355	Move compatible residue, molecule, region and availability reductions. Preserve approved episode identities.
+mechanisms/molecular_cohorts.py	core/molecules.py;analyses/contacts.py	349,350	Move shared bonded identity/availability owners. Drop species-specific normalization where scientifically incompatible.
+mechanisms/molecular_distributions.py	analyses/distributions.py	353	Keep compatible projection, replace aggregate-only grid evidence when inference requested.
+mechanisms/motif_environment.py	analyses/geometry.py;analyses/structure.py;analyses/contacts.py	350,352	Move explicit torsion, geometry and site subset algorithms. Remove hardcoded motif orchestration after recipe parity.
+mechanisms/protein_interface.py	analyses/contacts.py	350	Reuse filtered bond/atom and paired interface numerics with exact grouping.
+mechanisms/protomer_contacts.py	analyses/contacts.py;statistics/profiles.py	350,356	Split physical observation from saved profile preparation. Preserve residue-pair vs atom-pair count.
+mechanisms/residue_occlusion.py	analyses/contacts.py;statistics/profiles.py	350,356	Move numeric union site coverage reduction, keep reader identity and eligibility.
+mechanisms/motif_residence.py	analyses/derived.py	355	Consolidate episode extraction, reject unknown-coverage use as observed no contact.
+mechanisms/state_outcomes.py	analyses/derived.py;statistics/dispatch.py	355,356	Keep matched physical state input and mean logic. Retire hardcoded choices and deferred fitted-state consumers.
+mechanisms/fused.py	pipeline/fused_all.py;pipeline/fused_extensions.py	349,358	Move observer construction, grouping and lifecycle to existing common pipeline ownership.
+mechanisms/measurement_context.py	pipeline/fused_all.py;core/coordinate_contracts.py	349,358	Keep per-frame borrowed arrays and validated identities; remove duplicate mechanism-only context.
+mechanisms/mechanistic_common.py	core/geometry.py;pipeline/fused_extensions.py	349,358	Move only shared checks and geometry semantics with current callers, remove obsolete adapter glue.

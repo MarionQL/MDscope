@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree
 
-root, source, baseline, accepted = map(Path, sys.argv[1:])
+root, source, baseline, accepted, reconciled = map(Path, sys.argv[1:])
 support = root / "support"
 package = source / "src/mdscope"
 checks = []
@@ -33,7 +33,7 @@ routes = read(support / "routes.tsv")
 files = read(support / "affected.tsv")
 contract_rows = read(support / "contracts.tsv")
 layer = read(accepted / "estimator-layers.tsv")
-forward = read(accepted / "forward-evidence.tsv")
+forward = read(reconciled / "forward.tsv")
 pathway = (root / "ESTIMATOR_PATHWAYS.md").read_text()
 spec_file = source / "docs/MEASUREMENTS.md"
 spec = spec_file.read_text().split("## 3. Measurement inventory", 1)[1].split("## 4.", 1)[0]
@@ -70,6 +70,12 @@ for (file, name), node in proposed.items():
         missing_signatures.append(f"{file}::{name}")
 check("All declared proposed arguments and return types are annotated", [], missing_signatures)
 target = {item["file"]: item for item in files}
+cutover = read(support / "cutover.tsv")
+check("Every cutover source exists and destination has an owner", [], [
+    item["prefix"] for item in cutover if not (package / item["prefix"]).is_file()
+    or any(path not in target and not (package / path).is_file()
+           for path in item["target"].split(";"))
+])
 check("No duplicate target file decisions", len(files), len(target))
 check("Proposed interface files have owner blueprints", [], sorted({
     file for file, _ in proposed if file not in target

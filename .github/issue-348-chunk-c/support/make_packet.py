@@ -113,7 +113,7 @@ for item in files:
 blue.extend(["", "## Existing producer and consumer routes at cutover", "",
     "The following are exact current-path decision points from the accepted Chunk B inventory. The handoff supplies the required replacement or retention boundary. Shared source modules listed in multiple rows are split at function-level ownership, then removed only when remaining callers and recovery behavior permit. No permanent aliases.",
 ])
-retire_modules = set()
+retire_modules = {entry["prefix"] for entry in rows(support / "cutover.tsv")}
 for file, found in sorted(baseline_routes.items()):
     if file in {item["file"] for item in files}:
         continue
@@ -128,23 +128,31 @@ for file, found in sorted(baseline_routes.items()):
 
 existing = {str(p.relative_to(pkg)) for p in pkg.rglob("*.py")}
 created = {item["file"] for item in files if item["change"] == "Create"}
-retained = sorted(existing | created | {"analyses/__init__.py"})
+retired_facades = {f"{p}/__init__.py" for p in ("mechanisms", "observables", "interactions")}
+retained = sorted((existing - retire_modules - retired_facades) | created | {"analyses/__init__.py"})
+with (root / "FILE_BLUEPRINT.md").open("a") as handle:
+    handle.write("\n## Source files consolidated at cutover\n\n")
+    handle.write("These are planned migrations. Until the exact callers, saved evidence and recovery oracles pass, retain the source route. The three legacy numerical package facades can be removed after all their callers move.\n\n")
+    handle.write("| Source | Destination | Owner |\n|---|---|---|\n")
+    for entry in rows(support / "cutover.tsv"):
+        handle.write(f"| `{entry['prefix']}` | {entry['target']} | #{entry['milestone'].replace(',', ', #')} |\n")
+    handle.write("\n[Cutover evidence and behavior by file](support/cutover.tsv).\n")
 tree = ["# Target package and module structure", "",
-        "Scientific execution stays in the existing role-based system. Eight numerical family modules sit in one `analyses/` package. Shared source wrappers and historical diagnostics marked † are transitional consolidation candidates. The tree explicitly includes the source modules slated for inspection at #358 so there is no implied deletion of unreviewed callers. A dagger is not a claim that a source module remains in the steady-state target. All other baseline files listed without a new marker retain their path. Exact ownership and status for affected files are in the [file blueprint](FILE_BLUEPRINT.md).",
+        "Scientific execution stays in the existing role-based system. Eight numerical family modules sit in one `analyses/` package. Legacy numerical producer files move as listed in the cutover ledger and are omitted from the proposed steady-state tree. Their actual removal is conditional on migrated callers and validation at #358. Unlisted support modules retain their paths, with no duplicate target scientific ownership. Some specialized legacy statistical/reporting submodules are retained only for the supported numerical or rendering primitives; final filename cleanup follows caller migration. Exact ownership and status for affected files are in the [file blueprint](FILE_BLUEPRINT.md).",
         "", "## Tree", "", "```text", "src/mdscope/"]
-folder = ""
+previous_dirs = []
 for file in retained:
     dirs = file.split("/")
     label = "  " + "  "*(len(dirs)-1) + dirs[-1]
-    current = "/".join(dirs[:-1])
-    if current and current != folder:
-        tree.append("  " + current + "/")
+    for depth, directory in enumerate(dirs[:-1]):
+        if previous_dirs[:depth + 1] != dirs[:depth + 1]:
+            tree.append("  " + "  " * depth + directory + "/")
     if file in created or file == "analyses/__init__.py":
         label += "  [create]"
     if file in retire_modules or file == "core/residence.py":
         label += "  †"
     tree.append(label)
-    folder = current
+    previous_dirs = dirs[:-1]
 tree.extend(["```", "", "## Dependency and ownership rules", "",
              "`contracts` owns definitions and schema primitives and has no MDscope imports. `core` owns numerical primitives, identity tools and atomic primitives. `config` owns validated YAML, defaults and request expansion. `registry` and `planning` derive views. `pipeline` owns observers, trajectory access, checkpoint and replay. `statistics` owns read-only saved-data inference and canonical receipts. `reporting` consumes the narrow read-only manifest interface, handles presentation only and owns figure publication. `systems` holds optional recipes outside numerical ownership. The reporting manifest node represents `statistics/manifest.py` only. All presentation and planning module imports of statistics are restricted to the import-light read/identity boundary after cutover.", "",
              "Arrows in the [package diagram](diagrams/package.svg) mean importer → permitted dependency. `contacts` is shown separately from the other analysis modules because H-bond reducers may call shared physical-pair reducers, while contacts never imports the H-bond detector. Existing cycles described by Chunk A are removed by making contract facts import-light and moving shared helpers downward or restricting call direction. Diagrams describe design edges. Cutover import-layer tests must prove all actual imports conform.", "",
