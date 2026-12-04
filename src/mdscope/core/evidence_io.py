@@ -134,9 +134,11 @@ def _frame_metadata(grid):
 def _support(rows, axes):
     """Digest one group stripe's support: intrinsic axes, state and eligibility.
 
-    Required roles of one estimator are aligned (see
-    ``EstimatorDefinition.evidence_role``); equal digests on a shared grid
-    stripe prove equal support without holding several role payloads.
+    Every currently declared role contract is aligned with the other roles of
+    its estimator (see ``EstimatorDefinition.evidence_role``); equal digests on
+    a shared grid stripe prove equal support without holding several role
+    payloads. A future compound contract with different supports is the one
+    place that would relax ``_require_aligned``.
     """
     digest = sha256(json.dumps(axes, allow_nan=False).encode())
     digest.update(rows["state"].tobytes())
@@ -161,7 +163,8 @@ def write_evidence(
     transaction accepts the new receipt. This writer never replaces results.
     Incoming grids must arrive in ordinal order per stream, with aligned stripes.
     Publication is refused unless ``verify_evidence`` could admit the result
-    within ``admission_budget_bytes``; that check uses receipts only.
+    under ``admission_budget_bytes`` (see ``_admission_plan``); that check uses
+    receipts only.
     """
     if encoding not in _CODECS or type(max_part_bytes) is not int or max_part_bytes < _GRID.itemsize:
         raise ValueError("Unsupported evidence encoding or part size")
@@ -313,14 +316,19 @@ def _require_budget(grid, parts, budget_bytes, scope):
               + 6 * (grid.decoded_bytes + sum(p.decoded_bytes for p in parts))
               + grid.nbytes + sum(p.nbytes for p in parts))
     if needed > budget_bytes:
-        raise ValueError(f"{scope} exceeds byte budget ({needed} bytes); smaller stored stripes required")
+        raise ValueError(f"{scope} exceeds byte budget: needs {needed} bytes, budget {budget_bytes}. "
+                         "Raise the budget or rewrite with smaller stripes (write_evidence max_part_bytes)")
 
 
 def _admission_plan(manifest, budget_bytes):
-    """Check receipts and the aligned admission budget before any payload opens.
+    """Check receipts and the admission budget before any payload opens.
 
-    The budget unit is every required role of one group on one grid stripe:
-    the set an estimator reduces jointly, such as APL area with its count.
+    The budget is a conservative bound, not the admission peak. It is checked
+    against every required role of one group on one grid stripe together:
+    the set a downstream reducer may hold at once, such as APL area with its
+    count. ``verify_evidence`` itself holds only one grid stripe and one role
+    stripe at a time, so its actual payload memory is at most the largest
+    single-role requirement that ``iter_evidence`` checks.
     """
     if budget_bytes is None:
         budget_bytes = _DEFAULT_ADMISSION_BYTES
@@ -491,10 +499,11 @@ def _admit_stripe(root, manifest, definition, stream, part, grid, stream_digest)
 def verify_evidence(manifest: EvidenceManifest, root: Path, *, budget_bytes: int | None = None) -> None:
     """Admit complete committed evidence without trusting the writer.
 
-    Receipts and the aligned budget are checked before any payload opens.
-    Each stripe is then decoded, digest-verified and validated one at a time;
-    aligned roles are compared through their support digests.
-    ``budget_bytes`` defaults to 16 MiB.
+    Receipts and the conservative combined-role budget (``_admission_plan``,
+    default 16 MiB) are checked before any payload opens. Stripes are then
+    decoded, digest-verified and validated sequentially, one grid stripe and
+    one role stripe at a time; aligned roles are compared through their
+    support digests rather than held together.
     """
     streams, grids, inventory = _admission_plan(manifest, budget_bytes)
     root = Path(root).resolve()

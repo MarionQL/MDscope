@@ -339,7 +339,7 @@ def test_admission_budget_covers_aligned_roles_before_payload_decode(tmp_path, m
             evidence_io.verify_evidence(manifest, root, budget_bytes=budget)
     assert opened == []
     target = tmp_path / "unadmissible"
-    with pytest.raises(ValueError, match="Aligned evidence stripe exceeds byte budget"):
+    with pytest.raises(ValueError, match="Aligned evidence stripe exceeds byte budget.*max_part_bytes"):
         evidence_io.write_evidence(target, batches(), request, encoding="npy", admission_budget_bytes=high)
     assert not target.exists() and not list(tmp_path.glob(".evidence-*"))
     opened.clear()

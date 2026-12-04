@@ -544,8 +544,10 @@ def validate_saved_evidence(manifest, request, root: Path, *, binding=None, depe
 
     Readers with a known topology/cohort must supply its expected binding.
     Saved-only validation checks the attested binding and every committed part.
-    ``budget_bytes`` bounds each aligned group stripe (all required roles
-    together; default 16 MiB) and is enforced before any payload is decoded.
+    ``budget_bytes`` (default 16 MiB) is checked before any payload is decoded
+    against all required roles of one group stripe together. That is a
+    conservative bound for joint downstream reduction; admission itself
+    decodes one role stripe at a time.
     """
     from ..core.evidence_io import load_evidence_manifest, verify_evidence
 

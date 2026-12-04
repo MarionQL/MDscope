@@ -28,17 +28,28 @@ class EstimatorDefinition:
         ``units`` above describe the published estimate. Frame evidence keeps
         its own role units and value types: a binary presence indicator becomes
         a fraction only after reduction, and an eligible lipid count is not an
-        area. All required roles of one estimator are aligned: they share one
-        frame grid, group keys, intrinsic axes, observation state and
-        eligibility. A required role without a declared frame contract is
-        unsupported for committed evidence until its producer declares one.
+        area. A required role without a declared frame contract is unsupported
+        for committed evidence until its producer adds one to
+        ``_EVIDENCE_ROLES`` below.
+
+        Every estimator whose roles are all declared today has aligned roles:
+        they share one frame grid, group keys, intrinsic axes, observation
+        state and eligibility, and committed evidence must agree on that
+        support (``core/evidence_io._require_aligned``). This is a property of
+        the declared contracts, not of every estimator. A compound estimator
+        whose roles legitimately differ in support must declare that when its
+        contracts are added (#360/#361/#363), rather than inherit this rule.
         """
         if role not in self.required_evidence_roles:
             raise ValueError(f"Evidence role {role!r} is not required by {self.id}")
         try:
             return _EVIDENCE_ROLES[role]
         except KeyError as exc:
-            raise ValueError(f"Evidence role {role!r} has no declared frame contract") from exc
+            raise ValueError(
+                f"Evidence role {role!r} has no declared frame contract; committed {self.id} evidence "
+                "is unsupported until its unit, value kinds and domain are added to "
+                "contracts/measurements.py::_EVIDENCE_ROLES"
+            ) from exc
 
 
 @dataclass(frozen=True)
@@ -365,9 +376,10 @@ _DEFINITIONS = (
 )
 _BY_ID = {definition.id: definition for definition in _DEFINITIONS}
 
-# Frame contracts for roles with fixed single-array semantics. Compound roles
-# (for example vector_reduce or bin_count_exposure) are declared by their
-# producers; until then committed evidence for them is rejected as unsupported.
+# Frame contracts for roles with fixed single-array semantics. To support a new
+# role, add one entry here; validation, writing and admission need no change.
+# Compound roles (for example vector_reduce or bin_count_exposure) are declared
+# by their producers; until then committed evidence for them is rejected.
 _EVIDENCE_ROLES = {
     'projected_area': EvidenceRoleContract('Å²', 'f', 'positive'),
     'eligible_lipid_count': EvidenceRoleContract('lipids', 'iu', 'positive'),
