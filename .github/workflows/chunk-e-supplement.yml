@@ -1,0 +1,48 @@
+name: Chunk E APL, H-bond and planning
+on:
+  push:
+    branches: [audit/348-chunk-e-supplement]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  supplement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Verify exact runtime tree and install
+        run: |
+          mkdir -p evidence
+          base=3ae46b28322f420200ebf3546be07ba1a8fb24b1
+          git fetch --depth=1 origin "$base"
+          git diff --exit-code "$base" HEAD -- . ':!.github/issue-348-chunk-e/apl_reference.py' ':!.github/workflows/chunk-e-supplement.yml'
+          { git rev-parse HEAD; python -VV; cat /etc/os-release; lscpu; free -m; python -m pip freeze; } > evidence/host.txt
+          python -m pip install -e '.[test]'
+          python -m pip freeze --exclude-editable > evidence/dependencies.txt
+      - name: APL hand oracle and existing H-bond and membrane tests
+        run: |
+          python .github/issue-348-chunk-e/apl_reference.py | tee evidence/apl.log
+          python -m pytest -vv -ra --junitxml=evidence/targeted.xml             tests/integration/test_lipid_hbond_integration.py             tests/integration/test_fused_membrane.py             tests/core/test_leaflet_partition_contract.py             tests/observables/test_dual_msd_trajectory.py             tests/observables/test_density_profile_grid.py             tests/observables/test_solvation_postprocess.py             2>&1 | tee evidence/targeted.log
+      - name: Bounded maintained configuration planning workload
+        if: success() || failure()
+        run: |
+          python scripts/benchmark_workflow.py --audit /tmp/mdscope-e-planning             --workloads command --repeat 3 --workers 1             --command python scripts/check_config_contracts.py --output '{output}'             2>&1 | tee evidence/planning.log
+      - name: Upload supplemental evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mdscope-348-e-supplement
+          path: |
+            evidence/
+            /tmp/mdscope-e-planning/
+          retention-days: 90
