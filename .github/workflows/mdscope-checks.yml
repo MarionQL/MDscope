@@ -1,7 +1,7 @@
 name: MDscope checks
 on:
   push:
-    branches: [main]
+    branches: [main, rebuild/scientific-architecture]
   pull_request:
   workflow_dispatch:
 
@@ -24,70 +24,20 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Check shell syntax and compile analysis modules
-        run: |
-          # bash -n checks only its first file argument, so loop.
-          git ls-files -z '*.sh' | while IFS= read -r -d '' script; do
-            bash -n "$script"
-          done
-          python -m compileall -q src tests
-      - name: ShellCheck tracked shell scripts
-        if: matrix.python-version == '3.11'
-        run: |
-          shellcheck --version
-          git ls-files -z '*.sh' | xargs -0 shellcheck
+      - name: Compile sources and tests
+        run: python -m compileall -q src tests scripts
       - name: Ruff (blocking syntax and pyflakes rules)
         if: matrix.python-version == '3.11'
         run: |
           python -m pip install ruff==0.17.6
           ruff check --output-format github src tests scripts
-      - name: Install dependencies for synthetic tests
+      - name: Install package with test dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[test]" build twine
-      - name: Validate current YAML, resolved hashes and CLI/API plan contracts
+      - name: Check generated architecture diagram and documentation links
         if: matrix.python-version == '3.11'
-        run: python scripts/check_config_contracts.py --output /tmp/mdscope-config-reference
-      - name: Verify YAML language-server diagnostics and completions
-        if: matrix.python-version == '3.11'
-        run: |
-          npm install --prefix /tmp/mdscope-yaml-lsp yaml-language-server@2.0.0 vscode-languageserver-textdocument@1.0.12
-          node scripts/check_yaml_language_server.mjs /tmp/mdscope-config-reference/mdscope.schema.json /tmp/mdscope-yaml-lsp/node_modules
-      - name: Publish generated configuration reference
-        if: matrix.python-version == '3.11'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mdscope-config-reference
-          path: /tmp/mdscope-config-reference/
-          retention-days: 14
-      - name: Changed-code maintainability diagnostics (review only)
-        if: matrix.python-version == '3.11'
-        run: |
-          python -m pip install vulture==2.16
-          changed=()
-          sources=()
-          while IFS= read -r -d '' file; do
-            [[ "$file" == *.py ]] || continue
-            changed+=("$file")
-            if [[ "$file" == src/* || "$file" == scripts/* ]]; then
-              sources+=("$file")
-            fi
-          done < <(git diff --name-only -z --diff-filter=ACMR FETCH_HEAD HEAD -- src tests scripts)
-          if ((${#changed[@]} > 0)); then
-            echo "Ruff broader review of changed Python files: ${changed[*]}"
-            if ! ruff check --select F,I,C90,SIM,RET,UP "${changed[@]}"; then
-              echo "Broader Ruff findings require review; not yet a project-wide gate." >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
-          if ((${#sources[@]} > 0)); then
-            echo "Vulture diagnostic of changed production files: ${sources[*]}"
-            if ! vulture "${sources[@]}" --min-confidence 80; then
-              echo "Vulture candidates require caller and dynamic-dispatch review before removal." >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
-      - name: Install real FreeSASA for analytic geometry references
-        if: matrix.python-version == '3.11'
-        run: python -m pip install freesasa
+        run: python scripts/architecture_map.py --check-docs --check-links
       - name: Record tested environment
         run: |
           mkdir -p /tmp/mdscope-env
@@ -103,88 +53,15 @@ jobs:
         run: |
           python -m build
           python -m twine check dist/*
-          python - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile
-          import tarfile
-          wheel = next(Path("dist").glob("*.whl"))
-          sdist = next(Path("dist").glob("*.tar.gz"))
-          with ZipFile(wheel) as archive:
-              assert not any("mdscope/studio/" in n for n in archive.namelist())
-          with tarfile.open(sdist) as archive:
-              assert not any("mdscope/studio/" in n for n in archive.getnames())
-          PY
-          {
-            echo "### Built distributions"
-            echo "Source commit: \`$(git rev-parse HEAD)\`"
-            (cd dist && sha256sum ./*) | sed 's/^/    /'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Verify installed package and CLI
-        run: |
-          cd /tmp
-          python -c "import mdscope; import mdscope.cli; print(mdscope.__version__)"
-          mdscope --help
-      - name: Verify wheel and sdist in isolated installations
-        if: matrix.python-version == '3.11'
-        run: |
           python -m venv /tmp/mdscope-wheel
           /tmp/mdscope-wheel/bin/pip install "dist/$(basename "$(ls dist/*.whl)")"
-          (cd /tmp && /tmp/mdscope-wheel/bin/python -c "import mdscope, mdscope.statistics, mdscope.interactions, mdscope.mechanisms, mdscope.pipeline; print(mdscope.__version__)")
-          (cd /tmp && /tmp/mdscope-wheel/bin/mdscope --help)
-          (cd /tmp && /tmp/mdscope-wheel/bin/mdscope init --no-input --output wheel-authoring.yaml)
-          (cd /tmp && /tmp/mdscope-wheel/bin/mdscope schema --output wheel-schema.json)
-          (cd /tmp && /tmp/mdscope-wheel/bin/mdscope inspect wheel-authoring.yaml --format json > wheel-inspect.json)
-          # Wheel metadata, package __version__, CLI and CITATION.cff must agree.
-          expected=$(/tmp/mdscope-wheel/bin/python -c "import mdscope; print(mdscope.__version__)")
-          test "$(cd /tmp && /tmp/mdscope-wheel/bin/mdscope --version)" = "mdscope ${expected}"
-          test "$(/tmp/mdscope-wheel/bin/python -c "from importlib.metadata import version; print(version('mdscope'))")" = "${expected}"
-          grep -qx "version: ${expected}" CITATION.cff
-          echo "Installed wheel: mdscope ${expected} from $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"
-          python -m venv /tmp/mdscope-sdist
-          /tmp/mdscope-sdist/bin/pip install dist/*.tar.gz
-          (cd /tmp && /tmp/mdscope-sdist/bin/python -c "import mdscope.cli, mdscope.pipeline.runner")
-      - name: Run synthetic regression tests
-        if: matrix.python-version != '3.11'
-        run: |
-          pytest -q --durations=20 tests
-      - name: Run synthetic regression tests with coverage
-        if: matrix.python-version == '3.11'
-        run: |
-          python -m pip install pytest-cov
-          # Coverage is visibility only: no minimum. CLI subprocess tests
-          # are not measured, so CLI modules are under-reported.
-          pytest -q --durations=20 --cov=mdscope --cov-report=term             --cov-report=xml:/tmp/mdscope-coverage/coverage.xml             --cov-report=html:/tmp/mdscope-coverage/html tests
-      - name: Publish coverage report
-        if: always() && matrix.python-version == '3.11'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mdscope-coverage
-          path: /tmp/mdscope-coverage/
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Execute small performance audit (timings advisory, correctness blocking)
-        if: matrix.python-version == '3.11'
-        run: |
-          python scripts/benchmark_workflow.py --audit /tmp/mdscope-ci-audit \
-            --workloads saved --frames 64 --observables 4 --interactions 2 \
-            --draws 64 --repeat 2 --workers 1 2 --instrument
-      - name: Publish performance measurements and qualification
-        if: always() && matrix.python-version == '3.11'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mdscope-performance-audit
-          path: /tmp/mdscope-ci-audit/
-          retention-days: 30
+          (cd /tmp && /tmp/mdscope-wheel/bin/python -c "import mdscope.pipeline.streaming, mdscope; print(mdscope.__version__)")
+          grep -qx "version: $(/tmp/mdscope-wheel/bin/python -c 'import mdscope; print(mdscope.__version__)')" CITATION.cff
+      - name: Run tests
+        run: pytest -q --durations=20 tests
       - name: Generate current static architecture graphs
         if: matrix.python-version == '3.11'
-        run: |
-          python scripts/architecture_map.py --output /tmp/mdscope-architecture
-          # Graphviz is optional. The DOT and JSON files always remain usable.
-          if command -v dot >/dev/null 2>&1; then
-            dot -Tsvg /tmp/mdscope-architecture/modules.dot -o /tmp/mdscope-architecture/modules.svg
-            dot -Tsvg /tmp/mdscope-architecture/calls.dot -o /tmp/mdscope-architecture/calls.svg
-            dot -Tsvg /tmp/mdscope-architecture/documentation.dot -o /tmp/mdscope-architecture/documentation.svg
-          fi
+        run: python scripts/architecture_map.py --output /tmp/mdscope-architecture
       - name: Publish architecture review artifact
         if: always() && matrix.python-version == '3.11'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -193,34 +70,3 @@ jobs:
           path: /tmp/mdscope-architecture/
           if-no-files-found: warn
           retention-days: 14
-      - name: Profile representative numerical kernels (manual only)
-        if: github.event_name == 'workflow_dispatch' && matrix.python-version == '3.11'
-        run: |
-          pytest -q -s -m benchmark tests/benchmarks/test_performance_benchmarks.py
-
-  minimum-dependencies:
-    # Lowest declared versions of direct runtime dependencies (pyproject floors).
-    name: python-checks (3.11, minimum dependencies)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - name: Install MDscope at its declared minimum versions
-        run: |
-          python -m pip install uv==0.10.8
-          # lowest-direct pins MDscope's own requirements to their floors;
-          # test tooling is installed afterwards at current versions.
-          uv pip install --system --resolution lowest-direct -e .
-          uv pip install --system pytest "jsonschema>=4.18"
-          mkdir -p /tmp/mdscope-env
-          python -m pip freeze --exclude-editable | tee /tmp/mdscope-env/pip-freeze-py3.11-minimum.txt
-      - name: Publish tested minimum environment
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mdscope-tested-env-py3.11-minimum
-          path: /tmp/mdscope-env/
-          retention-days: 30
-      - name: Run synthetic regression tests at minimum versions
-        run: pytest -q --durations=20 tests

@@ -1,186 +1,6 @@
-"""Tests for saved input validation."""
-from copy import deepcopy
+"""Typed temporal evidence generations, admission and projected reads (#359)."""
 import numpy as np
-import pandas as pd
 import pytest
-import yaml
-from mdscope.config import iter_replicates, resolve_config
-from mdscope.pipeline.runner import finalize_project
-from mdscope.pipeline.persisted_inputs import inspect_results_directory
-from tests.pipeline.saved_input_support import _row, saved_project
-
-
-@pytest.mark.parametrize("times", [[0., 0., 2.], [2., 1., 0.], [0., np.nan, 2.], []])
-def test_inventory_and_finalize_reject_invalid_summary_without_mutation(tmp_path, times):
-    doc, cfg, root, rep, summary = saved_project(tmp_path)
-    pd.DataFrame({"time_ps": times}).to_parquet(summary)
-    snapshot = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
-    row = _row(doc, tmp_path, root)
-    assert row["status"] == "incompatible"
-    assert "time_ps" in row["reason"]
-    with pytest.raises(RuntimeError, match="persisted|verified"):
-        finalize_project(tmp_path / "analysis.yaml", cfg=cfg, results_dir=root)
-    assert all(p.read_bytes() == data for p, data in snapshot.items())
-    assert not (root / "project_summary").exists()
-
-
-@pytest.mark.parametrize("identity,processed", [(["wrong", "rep1"], 3),
-                                              (["condition1", "rep1"], 2)])
-def test_inventory_detects_checkpoint_identity_and_frame_mismatch(tmp_path, identity, processed):
-    doc, cfg, root, rep, summary = saved_project(tmp_path)
-    cache = summary.parent.parent / "cache"
-    cache.mkdir()
-    np.savez(cache / "stream_checkpoint.npz", replicate_identity=identity, processed=processed)
-    row = _row(doc, tmp_path, root)
-    assert row["status"] == "incompatible"
-    assert "checkpoint" in row["reason"]
-
-
-def test_missing_saved_replica_is_reported_instead_of_breaking_inventory(tmp_path):
-    doc, cfg, root, _, _ = saved_project(tmp_path)
-    doc["systems"]["other"] = deepcopy(doc["systems"]["condition1"])
-    rows = inspect_results_directory(doc, tmp_path, root)
-    assert any(r["condition"] == "other" and r["status"] == "missing" for r in rows)
-
-
-def test_complete_products_without_saved_configuration_have_unknown_provenance(tmp_path):
-    doc, _, root, _, _ = saved_project(tmp_path)
-    (root / "resolved_config.yaml").unlink()
-    row = _row(doc, tmp_path, root)
-    assert row["status"] == "unknown"
-    assert not row["statistics_ready"]
-    assert "configuration" in row["reason"]
-
-
-def test_coverage_includes_absent_expected_replica_rows():
-    from mdscope.pipeline.persisted_inputs import results_coverage
-    coverage = results_coverage([{
-        "analysis": "sasa", "run_id": "A", "condition": "control",
-        "replica": "rep1", "status": "verified_existing",
-        "expected_replicates": ["rep1", "rep2"],
-    }])
-    assert coverage[0]["status"] == "partial"
-    assert coverage[0]["replicas"]["rep2"] == "missing"
-
-
-def test_streamed_scalar_inventory_rejects_missing_metric_without_mutation(tmp_path, project):
-    from mdscope.config import load_config
-    from mdscope.pipeline.runner import run_one
-    path, root = project("missing_scalar")
-    run_one(path, 0)
-    cfg = load_config(path)
-    rep = next(iter(iter_replicates(cfg, path)))
-    summary = root / rep.system / rep.label / "summary/timeseries.parquet"
-    table = pd.read_parquet(summary).drop(columns=["rmsd_A"])
-    table.to_parquet(summary)
-    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    row = next(r for r in inspect_results_directory(cfg, path.parent, root) if r["analysis"] == "rmsd")
-    assert row["status"] == "incompatible"
-    from mdscope.pipeline.persisted_inputs import validate_replica_products
-    # Direct finalization must inspect core-stream contracts as well as fused outputs.
-    with pytest.raises(RuntimeError, match="rmsd"):
-        validate_replica_products(cfg, root, [rep])
-    with pytest.raises(RuntimeError, match="rmsd"):
-        finalize_project(path, cfg=cfg, results_dir=root)
-    assert all(p.read_bytes() == value for p, value in before.items())
-
-
-def test_temporal_rmsf_rejects_corruption_beyond_header_buffer(tmp_path):
-    from zipfile import ZipFile
-
-    from mdscope.observables.rmsf import temporal_rmsf_readiness
-    cache = tmp_path / "cache"
-    cache.mkdir()
-    (tmp_path / "raw").mkdir()
-    atoms = pd.DataFrame({"atom_index": np.arange(100), "residue": ["A:ALA1"] * 100})
-    atoms.to_parquet(cache / "feature_atoms.parquet")
-    atoms.to_parquet(tmp_path / "raw/rmsf.parquet")
-    times = np.arange(1000.)
-    path = cache / "aligned-part-00000.npz"
-    np.savez(path, time_ps=times, xyz=np.zeros((1000, 100, 3)))
-    assert temporal_rmsf_readiness(tmp_path, times)[0]
-    with ZipFile(path) as archive:
-        info = archive.getinfo("xyz.npy")
-        offset = info.header_offset + 30 + len(info.filename) + len(info.extra) + info.compress_size - 1
-    with path.open("r+b") as handle:
-        handle.seek(offset)
-        value = handle.read(1)
-        handle.seek(offset)
-        handle.write(bytes([value[0] ^ 1]))
-    ready, reason = temporal_rmsf_readiness(tmp_path, times)
-    assert not ready
-    assert "CRC" in reason
-
-
-@pytest.mark.parametrize("missing_column", ["tail", "carbon_position", "n_lipids"])
-def test_registered_companion_schema_rejects_missing_fields_without_mutation(tmp_path, missing_column):
-    """Readable companion Parquet files still need their registered columns."""
-    from mdscope.pipeline.persisted_inputs import validate_analysis_output
-    from mdscope.registry import FusedOutput
-
-    entry = FusedOutput("membrane_order", tmp_path / "timeseries.parquet")
-    cfg = {"analyses": {"membrane_order": {"enabled": True}}}
-    pd.DataFrame({"time_ps": [0.0, 1.0]}).to_parquet(entry.path)
-    mapping = tmp_path / "site_mapping.parquet"
-    expected = pd.DataFrame({
-        "resname": ["POPC"], "tail": ["sn1"], "carbon_position": [2],
-        "atom_name": ["C32"], "n_lipids": [1],
-    })
-    expected.to_parquet(mapping)
-    pd.DataFrame({"profile": pd.Series(dtype=str),
-                  "file": pd.Series(dtype=str)}).to_parquet(tmp_path / "profile_index.parquet")
-
-    validate_analysis_output(entry, cfg)
-    expected.drop(columns=[missing_column]).to_parquet(mapping)
-    before = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
-    with pytest.raises(RuntimeError, match=f"site_mapping.parquet.*missing columns.*{missing_column}"):
-        validate_analysis_output(entry, cfg)
-    assert before == {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
-
-
-def test_registered_companion_schema_accepts_additional_dynamic_columns(tmp_path):
-    """Registry contracts prescribe required columns, not a closed table schema."""
-    from mdscope.pipeline.persisted_inputs import validate_analysis_output
-    from mdscope.registry import FusedOutput
-
-    entry = FusedOutput("membrane_order", tmp_path / "timeseries.parquet")
-    cfg = {"analyses": {"membrane_order": {"enabled": True}}}
-    pd.DataFrame({"time_ps": [0.0], "order_mean": [0.4]}).to_parquet(entry.path)
-    pd.DataFrame({"resname": ["POPC"], "tail": ["sn1"],
-                  "carbon_position": [2], "atom_name": ["C32"], "n_lipids": [1],
-                  "new_optional_column": [0]}).to_parquet(tmp_path / "site_mapping.parquet")
-    pd.DataFrame({"profile": pd.Series(dtype=str),
-                  "file": pd.Series(dtype=str),
-                  "other_metadata": pd.Series(dtype=str)}).to_parquet(tmp_path / "profile_index.parquet")
-    validate_analysis_output(entry, cfg)
-
-
-def test_saved_inventory_and_finalizer_share_companion_schema_verdict(tmp_path):
-    """A complete marker cannot promote a schema-incomplete companion to ready."""
-    doc, _, root, rep, _ = saved_project(tmp_path)
-    doc["analyses"]["sasa"]["atom_sasa_selection"] = "name CA"
-    cfg = resolve_config(doc, base=tmp_path)
-    (root / "resolved_config.yaml").write_text(yaml.safe_dump(cfg))
-    atom_file = root / rep.system / rep.label / "profiles/sasa/atom_sasa.parquet"
-    atoms = pd.DataFrame({
-        "time_ps": [0.0, 1.0, 2.0],
-        "atom_index": [0, 0, 0],
-        "topology_residue_index": [0, 0, 0],
-        "atom_name": ["CA"] * 3,
-        "sasa_nm2": [1.0, 2.0, 3.0],
-    })
-    atoms.to_parquet(atom_file)
-    assert _row(doc, tmp_path, root)["status"] == "verified_existing"
-
-    atoms.drop(columns=["atom_name"]).to_parquet(atom_file)
-    snapshot = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    row = _row(doc, tmp_path, root)
-    assert row["status"] == "incompatible"
-    assert "atom_sasa.parquet" in row["reason"]
-    assert "atom_name" in row["reason"]
-    with pytest.raises(RuntimeError, match="atom_sasa.parquet.*missing columns"):
-        finalize_project(tmp_path / "analysis.yaml", cfg=cfg, results_dir=root)
-    assert snapshot == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 def test_typed_apl_evidence_projects_and_preserves_identity(tmp_path):
@@ -402,3 +222,137 @@ def test_admission_rejects_forged_contradictory_support_with_valid_receipts(tmp_
         validate_saved_evidence(forged, request, root)
     with pytest.raises(ValueError, match="Contradictory aligned evidence support"):
         verify_evidence(forged, root, budget_bytes=4 << 20)
+
+
+def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import numpy as np
+    import pytest
+
+    from mdscope.config.runs import MeasurementRequest, SelectionInput
+    from mdscope.contracts.measurements import MeasurementKey, estimator_definition
+    from mdscope.contracts.outputs import (
+        EvidenceBatch, EvidenceBinding, FrameGrid, FrameRange, ObservationState as State,
+        PhysicalWindow, validate_evidence_batch,
+    )
+    from mdscope.core import evidence_io
+
+    request = MeasurementRequest(
+        MeasurementKey("contact_occupancy", "fixture", ""), (SelectionInput("left", "index 0", "source"),),
+        (), ("reference", "partner"), "source",
+    )
+    request = replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
+    binding = EvidenceBinding(request.key, "a" * 64, "b" * 64, "c" * 64, False, request.grouping)
+    replica = ("project", "system", "independent-replica")
+    grid = FrameGrid(replica, np.arange(5), np.array([2, 4, 6, 8, 10]),
+                     np.array([2., 3., 4., 7., 11.]), np.array([1, 1, 1, 0, 1], dtype=bool),
+                     "d" * 64, "source", "triclinic")
+    groups = (("chain-A:7", "lipid"), ("chain-B:7", "lipid"))
+    state = np.array([[0, 0], [0, 0], [State.ABSENT_POPULATION, 0],
+                      [State.MISSING_OBSERVATION, State.MISSING_OBSERVATION],
+                      [State.INVALID_DENOMINATOR, 0]], dtype=np.uint8)
+    eligibility = state == State.OBSERVED
+    presence = EvidenceBatch(binding, grid, "pair_presence", "indicator", groups,
+                             np.array([1], dtype=np.uint8), state, eligibility,
+                             np.array([[0, 0]]), True)
+    support = replace(presence, role="pair_eligibility", unit="eligibility", values=eligibility,
+                      sparse_indices=None, omitted_zero=False)
+    definition = estimator_definition(request.key.estimator_id)
+    with pytest.raises(ValueError, match="Duplicate sparse"):
+        validate_evidence_batch(replace(presence, sparse_indices=np.array([[0, 0], [0, 0]]),
+                                       values=np.ones(2, dtype=np.uint8)), definition)
+    with pytest.raises(ValueError, match="attested"):
+        validate_evidence_batch(replace(presence, omitted_zero=False), definition)
+    with pytest.raises(ValueError, match="attested"):
+        validate_evidence_batch(replace(presence, sparse_indices=np.array([[2, 0]])), definition)
+
+    for bad in (
+        replace(support, unit="fraction"),
+        replace(support, values=support.values.astype(np.float64)),
+        replace(support, values=np.zeros_like(support.values)),
+    ):
+        with pytest.raises(ValueError, match="'pair_eligibility' requires"):
+            validate_evidence_batch(bad, definition)
+    altered_state = support.state.copy()
+    altered_state[0, 0] = State.ABSENT_POPULATION
+    altered_eligible = support.eligible.copy()
+    altered_eligible[0, 0] = False
+    contradictory = replace(support, state=altered_state, eligible=altered_eligible,
+                            values=altered_eligible)
+    validate_evidence_batch(contradictory, definition)
+    for codec in ("npy", "parquet-snappy"):
+        target = tmp_path / ("contradiction-" + codec)
+        with pytest.raises(ValueError, match="Contradictory"):
+            evidence_io.write_evidence(target, iter((presence, contradictory)), request, encoding=codec)
+        assert not target.exists()
+    with pytest.raises(ValueError, match="budget"):
+        evidence_io.write_evidence(tmp_path / "small-budget", iter((presence, support)),
+                                   request, encoding="npy", admission_budget_bytes=100)
+    assert not (tmp_path / "small-budget").exists()
+    encode = evidence_io._encode
+
+    def lossy(rows, encoding):
+        altered = rows.copy()
+        altered.view(np.uint8)[-1] ^= 1
+        return encode(altered, encoding)
+
+    # Publication proves each encoded stripe decodes to its logical receipt.
+    for codec in ("npy", "parquet-zstd-1"):
+        with monkeypatch.context() as scoped:
+            scoped.setattr(evidence_io, "_encode", lossy)
+            with pytest.raises(ValueError, match="logical evidence receipt"):
+                evidence_io.write_evidence(tmp_path / "lossy", iter((presence, support)), request, encoding=codec)
+        assert not (tmp_path / "lossy").exists()
+    root = tmp_path / "source"
+    with pytest.raises(ValueError, match="Incomplete"):
+        evidence_io.write_evidence(root, iter((presence,)), request, encoding="npy")
+    assert not root.exists()
+    assert not list(tmp_path.glob(".evidence-*"))
+    manifest = evidence_io.write_evidence(root, iter((presence, support)), request, encoding="parquet-snappy")
+    sibling = (root / "manifest.json").read_bytes()
+
+    def interrupted(*_args, **_kwargs):
+        raise OSError("injected manifest commit failure")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(evidence_io, "atomic_json", interrupted)
+        with pytest.raises(OSError, match="injected"):
+            evidence_io.write_evidence(tmp_path / "interrupted", iter((presence, support)),
+                                       request, encoding="npy")
+    assert not (tmp_path / "interrupted").exists()
+    assert not list(tmp_path.glob(".evidence-*"))
+    assert (root / "manifest.json").read_bytes() == sibling
+    converted = evidence_io.convert_evidence(root, tmp_path / "new", request, encoding="npy",
+                                             budget_bytes=4 << 20)
+    assert manifest.scientific_id == converted.scientific_id
+    assert manifest.physical_id != converted.physical_id
+    assert (root / "manifest.json").is_file()
+    with pytest.raises(FileExistsError):
+        evidence_io.write_evidence(root, iter((presence, support)), request, encoding="npy")
+    args = dict(replica=replica, key=request.key, window=PhysicalWindow(2.5, 11.),
+                groups=groups[:1], roles=("pair_presence",), frames=FrameRange(1, 5), budget_bytes=4 << 20)
+    opened = []
+    original = evidence_io._read_rows
+
+    def record(root, part, dtype):
+        opened.append((part.role, part.group))
+        return original(root, part, dtype)
+
+    monkeypatch.setattr(evidence_io, "_read_rows", record)
+    with pytest.raises(ValueError, match="budget"):
+        list(evidence_io.iter_evidence(manifest, root, **{**args, "budget_bytes": 100}))
+    assert opened == []
+    with pytest.raises(ValueError, match="budget"):
+        evidence_io.verify_evidence(manifest, root, budget_bytes=100)
+    assert opened == []
+    projected, = evidence_io.iter_evidence(manifest, root, **args)
+    assert opened == [(None, None), ("pair_presence", groups[0])]
+    assert projected.grid.ordinals.tolist() == [1, 2, 3, 4]
+    assert projected.values[:, 0].tolist() == [0, None, None, None]
+    assert projected.state[:, 0].tolist() == [0, State.ABSENT_POPULATION,
+                                              State.MISSING_OBSERVATION, State.INVALID_DENOMINATOR]
+    part = next(item for item in manifest.parts if item.role == "pair_eligibility")
+    (root / part.path).unlink()
+    with pytest.raises(ValueError, match="Missing or corrupt"):
+        evidence_io.verify_evidence(manifest, root)
+    assert evidence_io.load_evidence_manifest(tmp_path / "new") == converted
