@@ -1,6 +1,6 @@
 # Function interfaces and algorithms
 
-Signatures are proposals. Use `numpy.typing.NDArray` for arrays and keyword-only scientific policy. Types named in [DATA_CONTRACTS.md](DATA_CONTRACTS.md) are logical schema contracts. `FrameView` is the borrowed frame index/time, finite positions `float[atom,3]` in Å, full triclinic box, role and immutable topology identity. It expires after the observer update. `ResolvedSelection` contains canonical ordered atom indices and precomputed site/residue/molecule maps from the validated request. An `EvidenceBatch` has time-first dimensions as specified by its role. Producers return sufficient role-specific observations plus coverage and validity. The pipeline owns file writes. Helpers may allocate within a configured frame/chunk budget. Invalid incompatible shape, units, axis, scope, identity or selection raises before mutation where known. Scientifically absent or unsupported observations return explicit status.
+Signatures are proposals. Use `numpy.typing.NDArray` for arrays and keyword-only scientific policy. Types named in [DATA_CONTRACTS.md](DATA_CONTRACTS.md) are logical schema contracts. `FrameView` is the borrowed frame index/time, finite positions `float[atom,3]` in Å, full triclinic box, role and immutable topology identity. It expires after the observer update. `ResolvedSelection` contains canonical ordered atom indices and precomputed site/residue/molecule maps from the validated request. An `EvidenceBatch` has time-first dimensions as specified by its role. Per-frame kernels return transient hits or reduced frame contributions. Observer accumulation produces validated time-first evidence batches at flush. The pipeline owns file writes. Helpers may allocate within a configured frame/chunk budget. Invalid incompatible shape, units, axis, scope, identity or selection raises before mutation where known. Scientifically absent or unsupported observations return explicit status.
 
 ## Shared contracts and runtime integration (#349)
 
@@ -36,18 +36,25 @@ def commit_evidence_part(repout: Path, part: int, batches: tuple[EvidenceBatch, 
 ## Contact observations (#350) and H-bond chemistry (#351)
 
 ```python
-# analyses/contacts.py
+# analyses/contacts/pairs.py
 def contact_pairs(frame: FrameView, left: ResolvedSelection, right: ResolvedSelection,
                   *, criterion: ContactCriterion) -> PairHits: ...
-def reduce_contacts(hits: PairHits, request: MeasurementRequest,
-                    eligibility: EligibleAxes) -> EvidenceBatch: ...
+def reduce_pairs(hits: PairHits, request: MeasurementRequest,
+                 eligibility: EligibleAxes) -> FrameContribution: ...
+# analyses/contacts/coordination.py
+def reduce_coordination(hits: PairHits, request: MeasurementRequest,
+                        eligibility: EligibleAxes) -> FrameContribution: ...
+# analyses/contacts/enrichment.py
+def reduce_composition(local: NDArray[np.int64], reference: NDArray[np.int64],
+                       eligibility: EligibleAxes) -> FrameContribution: ...
+# analyses/contacts/bridges.py
 def bridge_presence(left: PairHits, right: PairHits, eligibility: EligibleAxes,
-                    request: MeasurementRequest) -> EvidenceBatch: ...
+                    request: MeasurementRequest) -> FrameContribution: ...
 # analyses/hydrogen_bonds.py
 def hydrogen_bond_triplets(frame: FrameView, selection: ChemicalSelection,
                            *, criterion: HBondCriterion) -> TripletHits: ...
 def reduce_hydrogen_bonds(hits: TripletHits, eligibility: EligibleAxes,
-                          request: MeasurementRequest) -> EvidenceBatch: ...
+                          request: MeasurementRequest) -> FrameContribution: ...
 ```
 
 `PairHits` and `TripletHits` are bounded transient int64 index arrays, with respectively two and three columns and optional Å/degree qualification fields. The inputs carry immutable identity maps, explicit exclusions, atom roles and per-frame coverage. They are transient, except for pending bridge or episode state and explicitly required saved diagnostic evidence. Compare periodic distances in Å under the configured cutoff inclusivity. Reuse capped searches and exact class reduction from `contact_matrix` where equivalent. Use minimum image and explicit de-duplication for symmetric input. Salt bridges are a geometric predicate between declared oppositely charged sites with inorganic ions excluded. Do not infer charge from species labels alone. HBA uses declared chemical roles, validated D–H bonds, distances and angle thresholds; preserve triplet multiplicity and reject invalid chemistry.
@@ -62,15 +69,24 @@ def reduce_hydrogen_bonds(hits: TripletHits, eligibility: EligibleAxes,
 ```python
 # analyses/geometry.py
 def geometry_observation(frame: FrameView, selection: ResolvedSelection,
-                         request: MeasurementRequest) -> EvidenceBatch: ...
+                         request: MeasurementRequest) -> FrameContribution: ...
 def nearest_distance(frame: FrameView, target: ResolvedSelection,
                      partner: ResolvedSelection, *, budget_bytes: int) -> NDArray[np.float64]: ...
-# analyses/structure.py
-def structure_observation(frame: FrameView, selection: ResolvedSelection,
-                          request: MeasurementRequest) -> EvidenceBatch: ...
+# analyses/structure/alignment.py
+def rmsd_observation(frame: FrameView, selection: ResolvedSelection,
+                     reference_A: NDArray[np.float64]) -> FrameContribution: ...
+# analyses/structure/gyration.py
+def gyration_observation(frame: FrameView, selection: ResolvedSelection,
+                         weights: NDArray[np.float64], request: MeasurementRequest) -> FrameContribution: ...
+# analyses/structure/dssp.py
+def dssp_observation(frame: FrameView, amino_atoms: ResolvedSelection,
+                     assignment: DSSPAssignment) -> FrameContribution: ...
+# analyses/structure/sasa.py
+def sasa_observation(frame: FrameView, state: SASARunState) -> FrameContribution: ...
+def sasa_burial(isolated: EvidenceBatch, environment: EvidenceBatch) -> EvidenceBatch: ...
+# analyses/structure/rmsf.py
 def residue_rmsf(coords: NDArray[np.floating], residue_index: NDArray[np.int64],
                  *, weights: NDArray[np.int64] | None = None) -> NDArray[np.float64]: ...
-def sasa_burial(isolated: EvidenceBatch, environment: EvidenceBatch) -> EvidenceBatch: ...
 ```
 
 - Vector geometry accepts validated mode and resolved axes/endpoint selections. Compute atom, mass COM or equal-site COG after declared reconstruction. Apply minimum-image relative displacement before projection. Endpoint distance is norm, signed axial projection is dot product with a unit axis, planar projection is its orthogonal norm. Span is max−min along the declared axis in a coherent periodic image. Orientation clamps normalized dot product and applies axial absolute or directed signed convention; convert to degrees or retain cosine. Signed crossing uses ordered axes, `sign((u × v) · d)` and unsigned angle under pinned conventions. Degenerate eigenvectors, coincident endpoints and near-zero handedness follow explicit scientific validity policy rather than fabricated reliable sign. Torsion uses ordered periodic sites and configured bins. `nearest_distance` uses existing exact hybrid search with completeness proof or bounded exhaustive fallback. Return minimum per target identity in Å with validity metadata in caller. Never truncate by a contact cutoff. Tests: signed crossing reverses with the defined ordered geometry, COM/COG differs on unequal masses, orthogonal projection and wrap boundary, empty partner and true nearest beyond initial radius.
@@ -82,12 +98,13 @@ def sasa_burial(isolated: EvidenceBatch, environment: EvidenceBatch) -> Evidence
 ```python
 # analyses/membrane.py
 def membrane_observation(frame: FrameView, anchors: ResolvedSelection,
-                         request: MeasurementRequest) -> EvidenceBatch: ...
-# analyses/distributions.py
+                         request: MeasurementRequest) -> FrameContribution: ...
+# analyses/distributions/density.py
 def density_histogram(frame: FrameView, selection: ResolvedSelection,
-                      request: MeasurementRequest) -> EvidenceBatch: ...
+                      request: MeasurementRequest) -> FrameContribution: ...
+# analyses/distributions/rdf.py
 def rdf_histogram(frame: FrameView, target: ResolvedSelection, partner: ResolvedSelection,
-                  request: MeasurementRequest) -> EvidenceBatch: ...
+                  request: MeasurementRequest) -> FrameContribution: ...
 ```
 
 Membrane observations use verified one-per-lipid anchors and explicit leaflet/eligible cohort. APL records projected area and counts per leaflet with area in Å². Thickness uses compatible leaflet anchors and validated periodic separation in Å. Local fitted normals retain valid-neighbor support and yield degrees relative to the configured normal. Signed distances retain the requested surface/normal with orientation. Lipid order uses eligible bonded C–H vectors and the configured director, evaluates `-(3 cos²θ−1)/2` with the approved sign, and weights sites equally within molecule, then molecules equally within type/leaflet. Validate sparse/degenerate normal fit, planar bilayer with known separation, known leaflet count, perpendicular/parallel bonds and differing site counts. No local APL, thickness or curvature work.
@@ -129,41 +146,32 @@ Conditional means and occupancy are distinct outputs with joint valid support. R
 
 ```python
 # statistics/windows.py
-def supported_window(grids: Mapping[ReplicaKey, FrameGrid],
-                     requested_ps: tuple[float, float] | None) -> WindowSupport: ...
+def supported_window(coverage: Mapping[ReplicaKey, GridCoverage],
+                     requested_ps: tuple[float, float] | None, *,
+                     paired_samples: tuple[SamplePair, ...] | None = None) -> WindowSupport: ...
+# core/evidence_io.py
+def iter_evidence(manifest: EvidenceManifest, root: Path, *, replica: ReplicaKey,
+                  key: MeasurementKey, window: PhysicalWindow, groups: tuple[GroupKey, ...],
+                  roles: tuple[EvidenceRole, ...], frames: FrameRange | None = None,
+                  budget_bytes: int) -> Iterator[EvidenceBatch]: ...
 # statistics/common.py
 def draw_batches(support: WindowSupport, policy: ResamplingPolicy, *,
-                 identity: MeasurementKey, batch_draws: int) -> Iterator[DrawBatch]: ...
+                 identity: CanonicalDrawKey, batch_draws: int) -> Iterator[DrawBatch]: ...
 # statistics/selection.py
 def occupancy_union(occupancy: Mapping[SystemKey, float | None], *,
                     threshold: float = 0.20) -> ScreenState: ...
 # statistics/dispatch.py
-def infer_measurement(request: MeasurementRequest, evidence: Mapping[ReplicaKey, EvidenceBatch],
-                      policy: InferencePolicy) -> tuple[StatisticalRecord, ...]: ...
+def infer_measurement(request: MeasurementRequest, saved: Mapping[ReplicaKey, EvidenceManifest],
+                      root: Path, policy: InferencePolicy, *, budget_bytes: int) -> Iterator[StatisticalRecord]: ...
 # statistics/replicate_contrasts.py
-def ordered_contrast(reference: SystemEstimate, target: SystemEstimate, *,
-                     design: ContrastDesign) -> StatisticalRecord: ...
+def canonical_contrast(low: SystemEstimate, high: SystemEstimate,
+                       draws: CanonicalDrawPlan, *, design: ContrastDesign) -> StatisticalRecord: ...
+def ordered_contrast(canonical: StatisticalRecord, *, reference: SystemKey,
+                     target: SystemKey) -> StatisticalRecord: ...
 ```
 
-`WindowSupport` records intended replicas, actual finite physical time intersection and sampling coverage. Explicit irregular/gapped/partial outcomes must not invent regular samples. `DrawBatch` carries deterministic replica-index and ordered compatible temporal index draws, not reconstructed observations. Existing selected RNG, block index/weight and hierarchical primitives remain reusable. Bound batches by memory including tensor columns and working percentile samples. Preserve deterministic RNG order independent of batching and reuse indices only for exactly compatible support/sampling. Compute nonlinear weight rules inside draw, circular point and ordered direct circular contrasts with validity, and independent groups separately or scientific pairs jointly. Replica-only survival, descriptive diffusion, and diagnostics select their defined policies. Seed includes exact scientific key, window, sorted replica identities and contrast direction. CI is pointwise 95% with default 2,000 draws. Validate approximately 2g block heuristic and provisional 20 effective observations/~10 non-overlapping blocks, with explicit override/method/coverage. System CI requires at least two supported independent replicas, and warn below five.
+See [Bounded inference and contrast symmetry](BOUNDED_INFERENCE.md) for read projection, draw scheduling, memory bounds, reversal transforms, supported temporal windows and numerical tests. One-replica, one-group-tile cursor ownership replaces a project-wide evidence mapping. Derived reducers that require random access use a budgeted temporary scratch representation. Project publication streams finished records.
 
-```text
-validate saved manifests, request, population and complete coverage
-choose common supported physical-time window over intended replica cohort
-reduce each replica on all eligible observations in that window
-aggregate equal-replica unfiltered points and compute compatible ordered point contrasts
-if applicable pair identity: get exact same-criterion occupancy and screen by unrounded union
-emit all replica/system/contrast points, including supported screened estimates
-for eligible identities with supported policy:
-    compute dependence/support, then allocate deterministic bounded draw batches
-    resample compatible replica units and temporal roles jointly as required
-    recompute the whole replica estimator and aggregate the replicate draw
-    compute direct contrast per draw and compatible percentile interval
-    if explicitly requested and exchangeable: replica-level permutation and declared family adjustment
-finish canonical records with independent point, CI, test and screening states and receipts
-```
-
-Exactly 0.20 anywhere supported qualifies, measured zero in another system stays zero. If no known qualifier and any occupancy unavailable, record unresolved rather than confirmed screened. Screening does not modify point estimates, observations or denominator. Predeclared hypothesis families include applicable untested members according to valid procedure; no BH claim over screened survivors. Independent 3+3 exact two-sided has 20 assignments and minimum p=0.10 absent other ties. Test threshold ±ulp and missing, reverse/paired contrasts, unequal frame counts with equal replicas, linear/nonlinear parity, rotated circular boundary, and deterministic batch/worker parity.
 
 ## Reporting (#357)
 
@@ -182,3 +190,48 @@ def publish_project(cfg: dict, root: Path) -> None: ...
 ```
 
 Define and validate plans from completed canonical records and exact selection. Key order and display labels are deterministic. Plan unavailable and screened records explicitly. Prepare sorted shared axes, masks, preserved direct contrasts, physical slices and prepared annotations. Reject ambiguous grid/identity mappings rather than infer them. Logical arrays preserve each selected record's point, CI and support. No inference, raw trajectory or scientific setting changes. Share Matplotlib primitives across family handlers and use existing transaction/book helpers. Publication stage validates all outputs and digests before atomic commit; no partial generation. Independent fixture tests verify paired input equality for combined and separate compositions, CI endpoint zero, reverse palette mapping, open missing-CI points, fully ordered directional atlas, identical stored exports, chain gap splitting, survival steps, explicit slice coordinates and plotting settings invariant under evidence/inference hashes.
+
+## Dispatch and reusable numerical boundaries
+
+The factory chooses a small adapter from the validated estimator ID, coordinate phase and input kind. Fused observers call the selected method. Dispatch does no numerical reduction itself. A derived reducer is invoked by the saved-evidence statistics path, rather than registered as a frame detector. The following retained references are pinned baseline declarations; moving them is allowed without rewriting equivalent numerical behavior.
+
+| Dispatch | Kernel route, retained sources and dependencies | Reference cases |
+|---|---|---|
+| Contacts | Physical/atom pair/count/occupancy/neighbor/pair enrichment → `contacts/pairs.py` with `mechanisms.geometry._contacts` search and `observables.lipid_contacts.contact_matrix` where compatible. Unique neighbors/sites/partners → `coordination.py` with `observables.solvation.unique_target_solvent_pairs`. Matched composition → `enrichment.py` with `observables.lipid_enrichment.shell_fold`. Shared partner → `bridges.py` with `observables.solvation_postprocess.bridge_pair_occupancy` scientific behavior. All accept numeric indices and explicit eligibility from core/contracts. | Duplicate atom hits, physical-pair count vs multiplicity, disjoint waters, matched denominator, case with inactive species |
+| H-bonds | `hydrogen_bond_triplets` owns bounded chemistry detection; baseline `FusedExtensions._setup_protein_hba`, `_setup_lipid_hba`, plus validated `interactions.lipid_hydrogen_bonds.tabulate_events` role filtering. `reduce_hydrogen_bonds` forwards qualified, deduplicated atom pairs with owner IDs to shared pair/coordination reducers for approved physical outputs. Count triplets here. Analyses H-bonds may import contacts; contacts cannot import H-bonds. | Two distinct triplets to one physical pair yield triplet count 2 and presence 1. Valid empty frame vs unverified donor chemistry |
+| Geometry | `geometry_observation` routes grouped exact nearest to `nearest_distance`, using `observables.residue_membrane_distance._minimum_by_residue_hybrid`. Endpoints/orientation/torsions/axes use `mechanisms.geometry._vector`, `_angle`, `_backbone_axis` and the `calc_dihedrals` kernel used in `mechanisms.motif_environment.measure`. No episode or reporting dependencies. | Minimum outside candidate cutoff, known wrapped separation, cross-product sign, degeneracy and circular bins |
+| Structure | Separate seven approved estimator IDs into alignment/RMSF, gyration/tensor, DSSP assignment and SASA/burial typed routes. RMSD reuses `observables.rmsd.compute_rmsd`. RMSF retains `observables.rmsf.Welford`, `statistics.profiles._rmsf_profile` semantics and weighted moments from its `_prepare_profile`. Gyration reuses `observables.radius_of_gyration.compute_rg` for its supported policy. DSSP reuses backend computation in `observables.dssp._run_dssp` without its IO. SASA reuses `sasa_instances`, numeric evaluation inside `sasa_residue_rows`, and exact one-to-one matched-area subtraction within `write_sasa_burial`. FreeSASA imports stay local to its submodule; neither RMSF nor assignments require it. | Weighted and unweighted tensor, full state assignments, analytic sphere, exact paired burial and nonlinear per-draw residue RMSF |
+| Membrane | `membrane_observation` selects leaflet geometry, scalar thickness/APL, signed normal distance, eligible bond order. Reuse `observables.bilayer_normal.fit_local_normals`, validated numerical quantities inside `observables.membrane.membrane_metrics`, and site preparation from `observables.membrane_order.order_setup`. Numerical functions depend on core anchors/geometry and contracts; MSD route stays separate. | Flat and tilted membrane, Å² area per supported leaflet, per-molecule order weighting, missing anchor reference |
+| Distributions | Cartesian 1D/2D/3D → `density.py` reuses binning from `DensityProfileAccumulator.update` and projection from `mechanisms.molecular_distributions.measure`. Radial → `rdf.py` reuses `observables.solvation_common.rdf_from_counts` and compatible `observables.solvation.aqueous_slab_density`. Shared grid/exposure contracts do not merge volumetric density with normalized radial reference. | Known bins and physical exposures, equal cell volume vs varying volumes, expected shell volume and bulk/aqueous difference |
+| Displacement | Factory routes fixed-origin frame work to `displacement_evidence` using numerics from `observables.msd.msd_metrics`. Existing specialized tasks own multi-origin data access; the pure lag algorithm reuses `observables.multi_origin_msd.multi_origin_msd`, and fitting reuses `fit_multi_origin_curve`. No fitted source accepted. | Direct lag agreement, periodic minimum-image crossing, physical slope unit check and unavailable dependence evidence |
+| Derived | Route episode sources through `extract_episodes` with `core.residence.sampled_episode_durations`; `survival_curve` reuses compatible risk-set equations in `observables.solvation_postprocess.kaplan_meier`. Then exact step integral for RMST. Route state and correlation matching to separate typed kernels using existing logic in `mechanisms.state_outcomes.SDC4StateOutcomes.add` and `statistics.residue_correlations.correlate_replica` where compatible. No fitted-state model or plotting imports. | Onset/censor/tied risk, absent conditional state, ranks/ties, matched blocks, differing replica support |
+
+Proposed modified lower-level functions below expose only reused numerical responsibilities that need new shapes. Existing unchanged algorithms keep their signatures when inputs already match.
+
+```python
+# analyses/geometry.py
+def signed_crossing(u: NDArray[np.float64], v: NDArray[np.float64],
+                    separation: NDArray[np.float64]) -> float | None: ...
+def projected_displacement(displacement: NDArray[np.float64],
+                           axis: NDArray[np.float64], *, planar: bool) -> float | None: ...
+# analyses/membrane.py
+def projected_area(box: NDArray[np.float64], axis: int) -> float: ...
+def leaflet_apl(area_A2: float, eligible_counts: NDArray[np.int64]) -> FrameContribution: ...
+def grouped_ch_order(vectors: NDArray[np.float64], unit_normal: NDArray[np.float64],
+                     molecule_ids: NDArray[np.int64],
+                     leaflet_types: NDArray[np.int64]) -> FrameContribution: ...
+# analyses/structure/gyration.py
+def weighted_tensor(positions: NDArray[np.float64],
+                    weights: NDArray[np.float64]) -> NDArray[np.float64]: ...
+# analyses/structure/sasa.py
+def group_surface_areas(areas_A2: NDArray[np.float64], group_ids: NDArray[np.int64],
+                        expected_members: NDArray[np.int64]) -> FrameContribution: ...
+# analyses/distributions/density.py
+def weighted_cartesian_bins(positions: NDArray[np.float64], edges: tuple[NDArray[np.float64], ...],
+                            weights: NDArray[np.float64] | None) -> NDArray[np.float64]: ...
+# analyses/distributions/rdf.py
+def radial_exposure(edges_A: NDArray[np.float64], reference_density_A3: float,
+                    eligible_target_count: int) -> NDArray[np.float64]: ...
+```
+
+The geometry vectors have length 3 and Å separation; normalize axes and apply sign from the triple product. A degenerate triple product with an undefined sign is missing under the configured tolerance. APL processes two leaflets with no cross-leaflet pooling; zero eligible count marks invalid denominator. Bond arrays are `[bond,3]` with aligned bonded molecule IDs and one approved type/leaflet key per molecule. Weighted tensor uses finite coordinates and positive total weight and returns a symmetric `[3,3]` tensor in Å². Surface area grouping uses expected membership to reject partial residues, converts Å² to nm² once; lipid caller first gathers one area per bonded molecule, then computes type mean with exact counts. Cartesian positions are `[site,dimension]`; edges define result bin lengths and histogram boundaries. RDF exposure multiplies shell volume in Å³ by eligible target count and compatible number density in Å⁻³. Zero exposure invalidates that bin; it never induces observed zero density. Verify analytic projected cell area and sphere, weighted tensor trace, and explicit shell-edge volumes using existing scientific fixture boundaries described above.

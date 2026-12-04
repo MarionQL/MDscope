@@ -36,3 +36,7 @@ Inventory each completed project's manifests and exact measurement identities, i
 - [Implementation prerequisites](diagrams/implementation.svg)
 
 Each diagram has a matching editable DOT source. The packet is temporary planning evidence. Chunk D and #349 are gated on owner review. #348 remains open.
+
+## Focused owner corrections
+
+Start with the [change summary](CHANGE_SUMMARY.md), then see the [end-to-end walkthroughs](WALKTHROUGHS.md), [observer lifecycle](LIFECYCLE.md) and [bounded inference design](BOUNDED_INFERENCE.md). These resolve the current review questions on module cohesion, paired and independent time support, and memory-bounded canonical contrasts.

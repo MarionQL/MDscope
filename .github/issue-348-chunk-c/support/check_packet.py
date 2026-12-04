@@ -186,7 +186,7 @@ check("Data links and required divisions are represented in contracts documentat
     not in (root / "DATA_CONTRACTS.md").read_text().lower()
     and item["contract"] != "ReducerInputs"
 ])
-check("Editable and rendered diagrams have identical names", 11, len(
+check("Editable and rendered diagrams have identical names", 12, len(
     {p.stem for p in (root / "diagrams").glob("*.dot")}
     & {p.stem for p in (root / "diagrams").glob("*.svg")}
 ))
@@ -206,6 +206,37 @@ for page in root.glob("*.md"):
             if not link.startswith(("http", "#")) and link != "VALIDATION_REPORT.md" and not (root / link).is_file():
                 local_links.append(f"{page.name}:{link}")
 check("Local Markdown links resolve inside the packet", [], local_links)
+
+check("Target routes retain eight scientific ownership families", 8,
+      len({item["module"].split("/")[0] for item in routes}))
+check("Three diverse ownership families have split source modules", [], [
+    family for family, minimum in (("contacts", 4), ("structure", 5), ("distributions", 2))
+    if len({item["module"] for item in routes if item["module"].startswith(family + "/")}) < minimum
+])
+check("Bounded inference API opens replica/interval/group/role projection",
+      ["replica", "key", "window", "groups", "roles", "frames", "budget_bytes"],
+      [a.arg for a in proposed[("core/evidence_io.py", "iter_evidence")].args.kwonlyargs])
+check("Inference accepts saved manifests in place of memory-resident evidence",
+      "Mapping[ReplicaKey, EvidenceManifest]",
+      ast.unparse(proposed[("statistics/dispatch.py", "infer_measurement")].args.args[1].annotation))
+check("Contrast draw and orientation responsibilities are separate",
+      ["low", "high", "draws", "canonical"],
+      [a.arg for key in ("canonical_contrast", "ordered_contrast")
+       for a in proposed[("statistics/replicate_contrasts.py", key)].args.args])
+check("Representative pairwise presence byte estimate", 24_000_000_000, 2*6*20_000*100_000)
+check("Pairwise tile principal buffers fit the 128 MiB budget", True,
+      2*20_000*256 + 32*20_000*4 + 2*32*256*8 + 10_000*256*8 < 128*1024**2)
+walks = (root / "WALKTHROUGHS.md").read_text()
+check("Three end-to-end examples", 3, len(re.findall(r"^## ", walks, re.M)))
+check("Walkthrough existing test references found", [], sorted({
+    test for test in re.findall(r"`(tests/[^ `]+\.py)`", walks) if not (source / test).is_file()
+}))
+check("Walkthrough entry points are present in typed interfaces", [], [
+    name for name in ("sasa_observation", "sasa_burial", "hydrogen_bond_triplets",
+                      "occupancy_union", "leaflet_apl", "canonical_contrast", "ordered_contrast",
+                      "prepare_figure", "publish_project")
+    if name not in {symbol for _, symbol in proposed}
+])
 
 with (support / "validation.tsv").open("w", newline="") as handle:
     writer = csv.writer(handle, delimiter="\t")

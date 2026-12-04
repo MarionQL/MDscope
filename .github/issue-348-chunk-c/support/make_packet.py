@@ -55,7 +55,7 @@ pathways = ["# Target estimator pathways", "",
             "Proposed identifiers are review keys until #349 accepts the contract. Every request passes through the validated named-run configuration, exact evidence contract, saved-only inference and publication selection. Measurement and saved evidence may use different resolution. All applicable contrasts are direct ordered B minus A using compatible independent or genuinely paired units, with circular differences when required. Screened pairs keep unfiltered points. Support gates apply to every interval. Physical layout is provisional."]
 for family in milestone:
     pathways.extend(["", f"## {family.replace('_', ' ').title()}"])
-    for r in (item for item in routes if item["module"] == family):
+    for r in (item for item in routes if item["module"].split("/")[0] == family):
         key = r["row"]
         row = layers[key]
         _, name, _, approved_shape, grouping, definition, units, _, _, validation = [x.strip() for x in science[int(key)-1]]
@@ -73,7 +73,7 @@ for family in milestone:
                "Direct compatible ordered contrasts and pointwise uncertainty when supported.")
         pathways.extend([
             "", f"### {key} {name}", "",
-            f"`{r['id']}` → `analyses/{family}.py::{r['kernel']}` (#{milestone[family]}).",
+            f"`{r['id']}` → `analyses/{r['module']}.py::{r['kernel']}` (#{milestone[family]}).",
             f"**Selection and observation.** {grouping}. {row['resolution']}. Units {units}. {definition.rstrip('.')}.",
             f"**Evidence.** `{r['evidence']}`. {row['minimum'].rstrip('.')}.",
             f"**Inference.** {row['reduction'].rstrip('.')}. {bootstrap[row['bootstrap']]} {agg}",
@@ -129,7 +129,7 @@ for file, found in sorted(baseline_routes.items()):
 existing = {str(p.relative_to(pkg)) for p in pkg.rglob("*.py")}
 created = {item["file"] for item in files if item["change"] == "Create"}
 retired_facades = {f"{p}/__init__.py" for p in ("mechanisms", "observables", "interactions")}
-retained = sorted((existing - retire_modules - retired_facades) | created | {"analyses/__init__.py"})
+retained = sorted((existing - retire_modules - retired_facades) | created | {"analyses/__init__.py", "analyses/contacts/__init__.py", "analyses/structure/__init__.py", "analyses/distributions/__init__.py"})
 with (root / "FILE_BLUEPRINT.md").open("a") as handle:
     handle.write("\n## Source files consolidated at cutover\n\n")
     handle.write("These are planned migrations. Until the exact callers, saved evidence and recovery oracles pass, retain the source route. The three legacy numerical package facades can be removed after all their callers move.\n\n")
@@ -138,7 +138,7 @@ with (root / "FILE_BLUEPRINT.md").open("a") as handle:
         handle.write(f"| `{entry['prefix']}` | {entry['target']} | #{entry['milestone'].replace(',', ', #')} |\n")
     handle.write("\n[Cutover evidence and behavior by file](support/cutover.tsv).\n")
 tree = ["# Target package and module structure", "",
-        "Scientific execution stays in the existing role-based system. Eight numerical family modules sit in one `analyses/` package. Legacy numerical producer files move as listed in the cutover ledger and are omitted from the proposed steady-state tree. Their actual removal is conditional on migrated callers and validation at #358. Unlisted support modules retain their paths, with no duplicate target scientific ownership. Some specialized legacy statistical/reporting submodules are retained only for the supported numerical or rendering primitives; final filename cleanup follows caller migration. Exact ownership and status for affected files are in the [file blueprint](FILE_BLUEPRINT.md).",
+        "Scientific execution stays in the existing role-based system. Eight scientific ownership families sit under `analyses/`. Contacts, structure and distributions split at distinct kernel, dependency and test boundaries. Legacy numerical producer files move as listed in the cutover ledger and are omitted from the proposed steady-state tree. Their actual removal is conditional on migrated callers and validation at #358. Unlisted support modules retain their paths, with no duplicate target scientific ownership. Some specialized legacy statistical/reporting submodules are retained only for the supported numerical or rendering primitives; final filename cleanup follows caller migration. Exact ownership and status for affected files are in the [file blueprint](FILE_BLUEPRINT.md).",
         "", "## Tree", "", "```text", "src/mdscope/"]
 previous_dirs = []
 for file in retained:
@@ -147,7 +147,7 @@ for file in retained:
     for depth, directory in enumerate(dirs[:-1]):
         if previous_dirs[:depth + 1] != dirs[:depth + 1]:
             tree.append("  " + "  " * depth + directory + "/")
-    if file in created or file == "analyses/__init__.py":
+    if file in created or file.startswith("analyses/") and file.endswith("/__init__.py"):
         label += "  [create]"
     if file in retire_modules or file == "core/residence.py":
         label += "  †"
@@ -198,14 +198,14 @@ diagram("package", "Target package imports", "Importer → permitted dependency"
 diagram("modules", "Principal affected modules", "Importer → permitted principal dependency",
         [("registry", "runs", ""), ("runs", "defs", ""), ("stream", "factory", ""), ("factory", "registry", ""),
          ("factory", "science", ""), ("science", "outputs", ""), ("science", "mol", ""),
-         ("stream", "checkpoint", ""), ("dispatch", "science", ""), ("dispatch", "common", ""),
+         ("stream", "checkpoint", ""), ("dispatch", "science", ""), ("dispatch", "common", ""), ("dispatch", "reader", "bounded evidence"),
          ("dispatch", "stats_contract", ""), ("production", "catalog", ""), ("catalog", "prepare", ""),
          ("catalog", "render", ""), ("render", "prepare", "prepared type"), ("prepare", "fig_contract", ""),
          ("production", "manifest", ""), ("runner", "stream", ""), ("runner", "dispatch", ""), ("runner", "production", "")],
         nodes={"defs":"contracts/measurements.py","outputs":"contracts/outputs.py","stats_contract":"contracts/statistics.py",
                "fig_contract":"contracts/reporting.py","runs":"config/runs.py","registry":"registry.py",
                "stream":"pipeline/streaming.py","factory":"pipeline/fused_all.py","runner":"pipeline/runner.py",
-               "science":"analyses/*.py","mol":"core/molecules.py","checkpoint":"core/checkpoints.py",
+               "science":"analyses/ family kernels","reader":"core/evidence_io.py","mol":"core/molecules.py","checkpoint":"core/checkpoints.py",
                "dispatch":"statistics/dispatch.py","common":"statistics/common.py","manifest":"statistics/manifest.py",
                "production":"reporting/production.py","catalog":"reporting/catalog.py",
                "prepare":"reporting/prepare.py","render":"reporting/render.py"},
@@ -213,7 +213,7 @@ diagram("modules", "Principal affected modules", "Importer → permitted princip
                   ("Saved inference and publication",["dispatch","common","manifest","production","catalog","prepare","render"])])
 diagram("scientific-flow", "Scientific data flow", "Producer → next stage, edge identifies data",
         [("YAML","Planning","Validated requests"),("Planning","Observers","Run and coordinate phase"),
-         ("Observers","Evidence","Temporal values and eligibility"),("Evidence","Inference","Manifests and scientific roles"),
+         ("Observers","Frame contributions","Reduced values + validity"),("Frame contributions","Evidence","Accumulate, flush, commit"),("Evidence","Inference","Manifests and scientific roles"),
          ("Inference","Canonical records","Estimates, contrasts and support"),
          ("Canonical records","Aggregate publication","Four-family plans"),
          ("Evidence","Optional diagnostics","Compatible saved histories"),
@@ -238,9 +238,9 @@ diagram("replay-calls","Evidence persistence and replay","Caller → callee",
          ("commit_evidence_part","checkpoint commit","after digest verification")])
 diagram("inference-calls","Saved inference","Caller → callee",
         [("analyze_project","infer_measurement",""),("infer_measurement","supported_window",""),
-         ("infer_measurement","point reducer","unfiltered"),("infer_measurement","occupancy_union","applicable pairs"),
+         ("infer_measurement","iter_evidence","replica + window + group + role"),("infer_measurement","point reducer","unfiltered"),("infer_measurement","occupancy_union","applicable pairs"),
          ("infer_measurement","draw_batches","supported only"),("infer_measurement","family reducer","each draw"),
-         ("infer_measurement","ordered_contrast","compatible conditions")])
+         ("infer_measurement","canonical_contrast","one draw plan"),("canonical_contrast","ordered_contrast","reverse same distribution")])
 diagram("publication-calls","Figure planning and publication","Caller → callee",
         [("publish_project","read_statistics_manifest",""),("publish_project","publication_plan",""),
          ("publish_project","publish_catalog",""),("publish_catalog","plan_figures",""),
@@ -259,3 +259,13 @@ diagram("implementation","Implementation prerequisites","Accepted milestone → 
         nodes={"348":"#348 Baseline and plan","349":"#349 Contracts","350":"#350 Contacts","351":"#351 H-bonds",
                "352":"#352 Geometry/structure","353":"#353 Membrane/distributions","354":"#354 Displacement",
                "355":"#355 Derived","356":"#356 Inference","357":"#357 Reporting","358":"#358 Cutover","325":"#325 Production gate"})
+
+diagram("family-kernels", "Scientific family decomposition", "Resolved execution or saved-data reducer selects a kernel; H-bonds reuse physical pair reduction",
+        [("Bound execution route","Contacts","source"),("Bound execution route","Structure","source / fitted"),
+         ("Bound execution route","Distributions","source"),("Bound execution route","Other five families","source / fitted / saved"),
+         ("Contacts","Pairs","physical / atom"),("Contacts","Coordination","site / unique"),
+         ("Contacts","Enrichment","matched exposure"),("Contacts","Bridges","same partner"),
+         ("Structure","Alignment and RMSF","reference / fitted"),("Structure","Gyration","tensor"),
+         ("Structure","DSSP","assignment"),("Structure","SASA","library / paired burial"),
+         ("Distributions","Cartesian density","area / volume"),("Distributions","RDF","shell exposure"),
+         ("Hydrogen-bond adapter","Pairs","qualified hits")], direction="TB")
