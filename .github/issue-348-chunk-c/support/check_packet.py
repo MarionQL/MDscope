@@ -186,7 +186,7 @@ check("Data links and required divisions are represented in contracts documentat
     not in (root / "DATA_CONTRACTS.md").read_text().lower()
     and item["contract"] != "ReducerInputs"
 ])
-check("Editable and rendered diagrams have identical names", 10, len(
+check("Editable and rendered diagrams have identical names", 11, len(
     {p.stem for p in (root / "diagrams").glob("*.dot")}
     & {p.stem for p in (root / "diagrams").glob("*.svg")}
 ))

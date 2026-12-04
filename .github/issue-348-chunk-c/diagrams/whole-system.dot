@@ -1,0 +1,45 @@
+digraph MDscope {
+  graph [rankdir=TB, bgcolor="#FAF9F7", pad=0.34, nodesep=0.48, ranksep=0.57,
+         fontname="DejaVu Sans", labelloc=t, labeljust=l,
+         label=<<FONT POINT-SIZE="24"><B>MDscope · Whole-system blueprint</B></FONT><BR ALIGN="LEFT"/><FONT POINT-SIZE="11">Chunk C  |  Proposed architecture  |  Arrows show execution and data flow</FONT><BR ALIGN="LEFT"/><BR/>];
+  node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=11, margin="0.17,0.11", penwidth=1.2];
+  edge [fontname="DejaVu Sans", fontsize=9, color="#465966", fontcolor="#465966", arrowsize=.7, penwidth=1.2];
+
+  yaml [label="YAML / CLI\nSelections · named runs · requested products", fillcolor="#DCEAFE", color="#3867A0"];
+  contract [label="Contracts + registry\nEstimator definitions · exact IDs · eligible axes", fillcolor="#DCEAFE", color="#3867A0"];
+  runner [label="Pipeline\nPreflight · fused source/fitted phases · specialized tasks", fillcolor="#DDF1F3", color="#006971"];
+  topo [label="Core\nBonded identity · coordinate roles · physical time", fillcolor="#DDF1F3", color="#006971"];
+  recovery [label="Checkpoint + replay\nVerify parts · resume pending keys", fillcolor="#DDF1F3", color="#006971"];
+
+  families [shape=plain, label=<
+    <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="5" CELLPADDING="12" COLOR="#688175">
+      <TR><TD COLSPAN="4" BGCOLOR="#285747"><FONT COLOR="white"><B>ANALYSES · 8 SCIENTIFIC FAMILIES / 49 ESTIMATORS</B></FONT></TD></TR>
+      <TR><TD BGCOLOR="#DDEDE3"><B>Contacts</B><BR/><FONT POINT-SIZE="9">Pairs · coordination · bridges</FONT></TD>
+          <TD BGCOLOR="#DDEDE3"><B>Hydrogen bonds</B><BR/><FONT POINT-SIZE="9">Triplets · shared pair reducers</FONT></TD>
+          <TD BGCOLOR="#DDEDE3"><B>Geometry</B><BR/><FONT POINT-SIZE="9">Axes · distances · torsions</FONT></TD>
+          <TD BGCOLOR="#DDEDE3"><B>Structure</B><BR/><FONT POINT-SIZE="9">RMSF · DSSP · SASA</FONT></TD></TR>
+      <TR><TD BGCOLOR="#DDEDE3"><B>Membrane</B><BR/><FONT POINT-SIZE="9">Leaflets · thickness · order</FONT></TD>
+          <TD BGCOLOR="#DDEDE3"><B>Distributions</B><BR/><FONT POINT-SIZE="9">Density · RDF · exposure</FONT></TD>
+          <TD BGCOLOR="#DDEDE3"><B>Displacement</B><BR/><FONT POINT-SIZE="9">MSD · descriptive diffusion</FONT></TD>
+          <TD BGCOLOR="#DDEDE3"><B>Derived</B><BR/><FONT POINT-SIZE="9">Survival · state means · correlation</FONT></TD></TR>
+    </TABLE>>];
+  evidence [label="Saved scientific evidence\nTime grids · grouped observations · eligibility · provenance", fillcolor="#F7E8CB", color="#976B25"];
+  infer [label="Saved-data inference\nEqual replicas · resampling · direct contrasts · occupancy screen", fillcolor="#EDE3F8", color="#745495"];
+  stats [label="Canonical statistical records\nEstimates · intervals · support · source receipts", fillcolor="#EDE3F8", color="#745495"];
+  opts [label="Opt-in display settings\nExact diagnostic keys", fillcolor="#FBE5DC", color="#AA4B26"];
+  diag [label="Optional diagnostics\nSelected saved histories and fit views", fillcolor="#FBE5DC", color="#AA4B26"];
+  reports [label="Default aggregate reporting\nScalar · categorical · spatial / sequential · pairwise", fillcolor="#FBE5DC", color="#AA4B26"];
+  publish [label="Transactional publication\nFigures · numerical exports · manifest", fillcolor="#FBE5DC", color="#AA4B26"];
+
+  {rank=same; yaml; contract;}
+  {rank=same; topo; runner; recovery;}
+  {rank=same; evidence; opts;}
+  {rank=same; reports; diag;}
+  yaml -> contract -> runner -> families -> evidence -> infer -> stats -> reports -> publish;
+  topo -> runner;
+  runner -> recovery [dir=both, style=dashed, color="#006971", label="restart"];
+  evidence -> diag [style=dashed, color="#AA4B26", label="saved evidence"];
+  opts -> diag [style=dashed, color="#AA4B26"];
+  stats -> diag [style=dashed, color="#AA4B26", label="source receipts"];
+  diag -> publish [style=dashed, color="#AA4B26"];
+}

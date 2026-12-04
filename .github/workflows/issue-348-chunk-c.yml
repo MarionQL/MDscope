@@ -55,6 +55,7 @@ jobs:
           accepted=accepted/.github/issue-348-chunk-b
           python --version
           python packet/support/make_packet.py packet source baseline "$accepted"
+          dot -Tsvg packet/diagrams/whole-system.dot -o packet/diagrams/whole-system.svg
           python packet/support/check_packet.py packet source baseline "$accepted" reconciled | tee packet/support/validation.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

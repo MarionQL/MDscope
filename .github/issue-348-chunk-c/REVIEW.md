@@ -29,6 +29,7 @@ Inventory each completed project's manifests and exact measurement identities, i
 
 ## Diagrams
 
+- [Whole-system overview](diagrams/whole-system.svg) ([editable DOT](diagrams/whole-system.dot))
 - [Package dependencies](diagrams/package.svg) and [principal module dependencies](diagrams/modules.svg)
 - [Scientific data flow](diagrams/scientific-flow.svg) and [contract ownership](diagrams/contracts.svg)
 - Focused calls for [configuration](diagrams/config-calls.svg), [streaming](diagrams/execution-calls.svg), [replay](diagrams/replay-calls.svg), [inference](diagrams/inference-calls.svg) and [publication](diagrams/publication-calls.svg)
