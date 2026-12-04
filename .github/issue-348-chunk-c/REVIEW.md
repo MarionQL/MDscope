@@ -40,3 +40,7 @@ Each diagram has a matching editable DOT source. The packet is temporary plannin
 ## Focused owner corrections
 
 Start with the [change summary](CHANGE_SUMMARY.md), then see the [end-to-end walkthroughs](WALKTHROUGHS.md), [observer lifecycle](LIFECYCLE.md) and [bounded inference design](BOUNDED_INFERENCE.md). These resolve the current review questions on module cohesion, paired and independent time support, and memory-bounded canonical contrasts.
+
+## Final architectural stress review
+
+Start with [STRESS_REVIEW.md](STRESS_REVIEW.md) and [STRESS_VALIDATION.md](STRESS_VALIDATION.md) for the focused interface corrections, ten impact cases, five generalization cases, and benchmark gates. Prior checks and the target tree remain evidence at their original revision.
