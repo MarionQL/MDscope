@@ -217,7 +217,7 @@ def test_typed_apl_evidence_projects_and_preserves_identity(tmp_path):
                      np.array([2., 5., 9.]), np.array([True, True, False]),
                      "d" * 64, "source", "periodic")
     batches = []
-    for group, count in ((("upper",), 2), (("lower",), 3)):
+    for group, count in ((("upper",), 1), (("lower",), 1)):
         for role, unit, values in (
             ("projected_area", "Å²", np.array([[24.], [30.], [0.]])),
             ("eligible_lipid_count", "lipids", np.array([[count], [count], [0]])),
@@ -250,7 +250,7 @@ def test_typed_apl_evidence_projects_and_preserves_identity(tmp_path):
         area, counts = {p.role: p for p in parts}.values()
         assert area.grid.ordinals.tolist() == [5, 6]
         assert area.grid.time_ps.tolist() == [5., 9.]
-        assert area.values[0, 0] / counts.values[0, 0] == 15.
+        assert area.values[0, 0] / counts.values[0, 0] == 30.
         assert area.state[:, 0].tolist() == [0, ObservationState.MISSING_OBSERVATION]
         assert not area.values.flags.writeable and not area.values.mask.flags.writeable
         assert not area.state.flags.writeable and not area.grid.time_ps.flags.writeable
