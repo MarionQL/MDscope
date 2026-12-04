@@ -121,4 +121,3 @@ def test_exact_selection_membership_and_optional_absence():
         assert receipts[request.key].fingerprint != bound.fingerprint
         assert receipts[request.key].selections[0].fingerprint == headgroups.fingerprint
         assert changed.bonded_population_bound == (anchors is not None)
-
