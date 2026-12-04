@@ -1,0 +1,81 @@
+name: Issue 300 lifecycle validation
+on:
+  push:
+    branches: [audit/300-lifecycle]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MPLBACKEND: Agg
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      # Matched baseline: the integration branch after #359 merged (#376).
+      BASELINE: 3d98d426
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Pin implementation and install
+        run: |
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/issue-300-lifecycle.yml' ':!.github/issue-300'
+          cp .github/issue-300/workload.py "$RUNNER_TEMP/lifecycle-workload.py"
+          cp .github/issue-300/summarize.py "$RUNNER_TEMP/lifecycle-summarize.py"
+          git checkout --detach HEAD^
+          mkdir evidence
+          git rev-parse HEAD | tee evidence/revision.txt
+          python -m pip install -e '.[test]'
+          { python -VV; uname -smr; nproc; python -m pip freeze --exclude-editable; } > evidence/environment.txt
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE"
+      - name: Required focused lifecycle checks
+        run: |
+          python -m pytest -q -ra --junitxml=evidence/required.xml \
+            tests/pipeline/test_unified_fused_replay.py tests/pipeline/test_fused_only_frame_lifecycle.py \
+            tests/pipeline/test_mixed_observer_restart.py tests/pipeline/test_stream_restart_equivalence.py \
+            | tee evidence/required.log
+      - name: Affected checks
+        if: success() || failure()
+        run: |
+          python -m pytest -q -ra --junitxml=evidence/affected.xml \
+            tests/contracts/test_import_layering.py tests/contracts/test_lightweight_cli_imports.py \
+            tests/contracts/test_registry_execution_boundary.py tests/pipeline/test_streaming_smoke.py \
+            tests/pipeline/test_restart_artifact_contract.py tests/pipeline/test_saved_input_validation.py \
+            tests/core/test_checkpoint_integrity.py \
+            | tee evidence/affected.log
+          python scripts/architecture_map.py --check-docs --check-links | tee evidence/docs.log
+          python scripts/check_config_contracts.py --output evidence/plans | tee evidence/plans.log
+      - name: Run matched stream, resume and replay benchmarks, and canonical evidence commits
+        if: success() || failure()
+        run: |
+          bench() {  # label source-root mode frames chunk
+            PYTHONPATH="$2" FIXTURE_REPO="$PWD" python scripts/benchmark_workflow.py --audit "evidence/bench/$1" \
+              --workloads command --repeat 3 --workers 1 --frames 64 --observables 4 \
+              --interactions 2 --draws 64 --command python "$RUNNER_TEMP/lifecycle-workload.py" '{output}' "$3" "$4" "$5"
+          }
+          for mode in stream resume replay; do
+            bench "candidate-$mode" "$PWD/src" "$mode" 480 40
+            bench "baseline-${BASELINE:0:7}-$mode" "$RUNNER_TEMP/baseline/src" "$mode" 480 40
+          done
+          # Canonical evidence commits exist only in the candidate: the baseline refuses them.
+          for mode in canonical canonical_resume; do
+            bench "candidate-$mode" "$PWD/src" "$mode" 480 40
+          done
+          python "$RUNNER_TEMP/lifecycle-summarize.py" evidence/bench | tee evidence/bench-summary.md
+          find evidence/bench -type d -name 'project' -prune -exec rm -rf {} +
+          find evidence/bench -type d -name 'results' -prune -exec rm -rf {} +
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue-300-lifecycle
+          path: evidence/
+          retention-days: 90
