@@ -227,9 +227,11 @@ def _validate_selections(cfg, base, *, systems, emit):
                     f"(matched {group['alignment_atoms']}) in {topology}. "
                     "Check the group's alignment_selection."
                 )
+        if cfg["analyses"].get("sasa", {}).get("enabled", False):
+            sasa_instances(universe, cfg, validate_only=True)
         if requests:
             try:
-                identities, bound = bind_measurement_selections(universe, requests, species_anchors={})
+                identities, bound = bind_measurement_selections(universe, requests)
             except ValueError as exc:
                 raise ValueError(f"System {system!r}: {exc}") from exc
             counts["measurement_requests"] = [
@@ -238,18 +240,19 @@ def _validate_selections(cfg, base, *, systems, emit):
                     "run_id": key.run_id,
                     "scientific_id": key.scientific_id,
                     "topology_id": identities.topology_id,
+                    "grouping_id": identities.grouping_id,
+                    "bound_scientific_id": receipt.fingerprint,
+                    "bonded_population_bound": identities.bonded_population_bound,
                     "selections": {
                         item.selection.id: {
                             "atoms": int(item.atom_indices.size),
                             "fingerprint": item.fingerprint,
                         }
-                        for item in selections
+                        for item in receipt.selections
                     },
                 }
-                for key, selections in bound.items()
+                for key, receipt in bound.items()
             ]
-        if cfg["analyses"].get("sasa", {}).get("enabled", False):
-            sasa_instances(universe, cfg, validate_only=True)
         for run in analysis_runs(cfg, "density_1d"):
             reference = run.spec.get("membrane_center_selection")
             if reference:
@@ -261,7 +264,8 @@ def _validate_selections(cfg, base, *, systems, emit):
                 if not len(universe.select_atoms(selection)):
                     raise ValueError(f"{system}: density_1d[{run.run_id}].{label} selection matched no atoms")
         membrane = cfg["analyses"].get("membrane", {})
-        if membrane.get("enabled") and not len(universe.select_atoms(membrane["headgroup_selection"])):
+        apl_checked = any(request.key.estimator_id == "area_per_lipid" for request in requests)
+        if not apl_checked and membrane.get("enabled") and not len(universe.select_atoms(membrane["headgroup_selection"])):
             raise ValueError(f"{system}: membrane headgroup_selection matched no atoms")
         if cfg["analyses"]["membrane_order"].get("enabled"):
             from ..observables.membrane_order import order_preflight

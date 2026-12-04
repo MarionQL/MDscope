@@ -104,3 +104,44 @@ def test_sasa_fused_vs_independent(monkeypatch, tmp_path):
         pd.read_parquet(fused / "profiles/sasa/atom_sasa.parquet"),
         check_dtype=False, rtol=1e-12, atol=1e-12,
     )
+
+
+def test_exact_matched_sasa_backend_validation():
+    import MDAnalysis as mda
+    import pytest
+
+    from mdscope.config.runs import bind_measurement_selections, measurement_requests
+    from mdscope.observables.sasa import sasa_instances
+
+    universe = mda.Universe.empty(3, n_residues=3, atom_resindex=[0, 1, 2])
+    universe.add_TopologyAttr("names", ["CA", "CB", "O"])
+    universe.add_TopologyAttr("elements", ["C", "C", "O"])
+    universe.add_TopologyAttr("resnames", ["ALA", "ALA", "HOH"])
+    universe.add_TopologyAttr("resids", [1, 2, 3])
+    isolated = {"target_selection": "index 0:1", "algorithm": "SR", "n_points": 100}
+    environment = {"target_selection": "name CA CB", "occluder_selection": "all",
+                   "algorithm": "shrake_rupley", "n_points": 100, "reference_run": "isolated"}
+
+    def cfg(changes):
+        return {"analyses": {"sasa": {"runs": {
+            "isolated": isolated, "environment": {**environment, **changes},
+        }}}}
+
+    valid = cfg({})
+    states = sasa_instances(universe, valid, validate_only=True)
+    assert states["environment"]["target_atoms"].tolist() == [0, 1]
+    _, receipts = bind_measurement_selections(universe, measurement_requests(valid))
+    assert {key.estimator_id for key in receipts} == {"sasa", "sasa_burial"}
+    for changes in (
+        {"target_selection": "index 1"},
+        {"element_radii_A": {"C": 2.1}},
+        {"probe_radius_A": 1.7},
+        {"algorithm": "lee_richards"},
+        {"n_points": 200},
+    ):
+        with pytest.raises(ValueError, match="reference_run must have identical"):
+            sasa_instances(universe, cfg(changes), validate_only=True)
+
+    isolated["occluder_selection"] = "all"
+    with pytest.raises(ValueError, match="reference_run must use only the isolated target"):
+        sasa_instances(universe, valid, validate_only=True)

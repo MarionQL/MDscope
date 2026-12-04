@@ -90,6 +90,8 @@ class IdentityTable:
     """Immutable topology-indexed membership. Labels never serve as join keys."""
 
     topology_id: str
+    grouping_id: str
+    bonded_population_bound: bool
     atom_index: NDArray[np.int64]
     residue_index: NDArray[np.int64]
     chain_id: NDArray[np.str_]
@@ -113,7 +115,7 @@ def build_identity_table(
     universe: mda.Universe,
     atom_selections: Mapping[str, NDArray[np.int64]],
     *,
-    species_anchors: Mapping[str, NDArray[np.int64]],
+    species_anchors: Mapping[str, NDArray[np.int64]] | None,
 ) -> IdentityTable:
     """Bind exact role memberships and bonded lipid owners without coordinates."""
     atoms = universe.atoms
@@ -127,7 +129,7 @@ def build_identity_table(
 
     anchors = {}
     absent = []
-    for species, indices in sorted(species_anchors.items()):
+    for species, indices in sorted((species_anchors or {}).items()):
         if not isinstance(species, str) or not species.strip():
             raise ValueError("A lipid species must be a nonempty name")
         indices = _atom_indices(indices, size, species)
@@ -165,7 +167,20 @@ def build_identity_table(
         )},
     }
     topology_id = sha256(json.dumps(topology, sort_keys=True).encode()).hexdigest()
+    # An unbound population is distinct from an explicit empty/absent cohort.
+    # Hash only owned rows; residue/chain grouping is fixed by topology_id.
+    owned = molecule_id >= 0
+    grouping = {
+        "topology": topology_id,
+        "bonded_population_bound": species_anchors is not None,
+        "owned_indices": rows[owned].tolist(),
+        "molecule_ids": molecule_id[owned].tolist(),
+        "species": molecule_type[owned].tolist(),
+        "absent_species": absent,
+    }
+    grouping_id = sha256(json.dumps(grouping, sort_keys=True).encode()).hexdigest()
     for array in (rows, residues, chains, molecule_id, molecule_type):
         array.flags.writeable = False
-    return IdentityTable(topology_id, rows, residues, chains, molecule_id,
+    return IdentityTable(topology_id, grouping_id, species_anchors is not None,
+                         rows, residues, chains, molecule_id,
                          molecule_type, tuple(map(tuple, memberships)), tuple(absent))

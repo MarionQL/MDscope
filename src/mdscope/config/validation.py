@@ -86,3 +86,5 @@ def validate_measurement_requests(requests: tuple[MeasurementRequest, ...]) -> N
                     or any(dependency.estimator_id != "sasa" for dependency in request.dependencies)
                     or request.dependencies[1].run_id != key.run_id):
                 raise ValueError(f"{slot}: burial requires ordered isolated and environment SASA runs")
+        if key.scientific_id != request.scientific_fingerprint():
+            raise ValueError(f"{slot}: stale or inconsistent scientific fingerprint")

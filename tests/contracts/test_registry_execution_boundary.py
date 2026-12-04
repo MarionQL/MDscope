@@ -367,3 +367,40 @@ def test_topology_aware_plan_binds_exact_request_without_writing(project):
     with pytest.raises(ConfigError, match="Required selection 'headgroups' matched zero atoms"):
         inspect_configuration(path, check_topology=True)
     assert not (path.parent / raw["project"]["output"]).exists()
+
+
+def test_canonical_request_fingerprints_include_exact_dependencies():
+    from dataclasses import replace
+
+    import pytest
+
+    from mdscope.config.runs import measurement_requests
+    from mdscope.config.validation import validate_measurement_requests
+
+    isolated = {"target_selection": "name CA", "probe_radius_A": 1.4}
+    environment = {"target_selection": "name CA", "occluder_selection": "protein",
+                   "reference_run": "isolated"}
+    cfg = {"analyses": {"sasa": {"runs": {"isolated": isolated, "environment": environment}}}}
+    first, second, burial = original = measurement_requests(cfg)
+    assert burial.dependencies == (first.key, second.key)
+    assert original == measurement_requests(cfg)
+
+    stale = replace(first, selections=(replace(first.selections[0], expression="name N"), first.selections[1]))
+    with pytest.raises(ValueError, match="scientific fingerprint"):
+        validate_measurement_requests((stale, second, burial))
+    with pytest.raises(ValueError, match="invalid measurement dependency"):
+        validate_measurement_requests((first, second, replace(
+            burial, dependencies=(replace(first.key, scientific_id="0" * 64), second.key),
+        )))
+    with pytest.raises(ValueError, match="scientific fingerprint"):
+        validate_measurement_requests((replace(first, key=replace(first.key, scientific_id="0" * 64)),))
+
+    environment.update(label="Display label", n_threads=4, algorithm="SR")
+    cfg["plots"] = {"enabled": True}
+    assert original == measurement_requests(cfg)
+    isolated["probe_radius_A"] = 1.5
+    updated = measurement_requests(cfg)
+    assert updated[0].key != first.key
+    assert updated[1].key == second.key
+    assert updated[2].key != burial.key
+    assert updated[2].dependencies == (updated[0].key, second.key)

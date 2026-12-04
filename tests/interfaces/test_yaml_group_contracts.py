@@ -88,14 +88,37 @@ def test_exact_selection_membership_and_optional_absence():
     }}})
     absent = SelectionInput("optional_species", "name NO_MATCH", "source", required=False)
     request = replace(request, selections=(*request.selections, absent))
+    request = replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
     table, selections = bind_measurement_selections(
         universe, (request,), species_anchors={"selected": np.array([0, 2])},
     )
-    headgroups, optional = selections[request.key]
+    headgroups, optional = selections[request.key].selections
     assert headgroups.atom_indices.tolist() == [0, 2]
     assert headgroups.topology_id == table.topology_id
     assert not optional.atom_indices.size
     assert table.molecule_id.tolist() == [0, 0, 2, 2]
     required = replace(request, selections=(replace(absent, id="headgroups", required=True),))
+    required = replace(required, key=replace(required.key, scientific_id=required.scientific_fingerprint()))
     with pytest.raises(ValueError, match="matched zero atoms"):
         bind_measurement_selections(universe, (required,), species_anchors={})
+
+    bound = selections[request.key]
+    exact = {"selected": np.array([0, 2])}
+    again, same = bind_measurement_selections(universe, (request,), species_anchors=exact)
+    assert table.bonded_population_bound
+    assert again.grouping_id == table.grouping_id
+    assert same[request.key].fingerprint == bound.fingerprint
+    for anchors in (
+        {"different_species": exact["selected"]},
+        {"selected": np.array([0])},
+        {**exact, "absent": np.empty(0, dtype=np.int64)},
+        {},
+        None,
+    ):
+        changed, receipts = bind_measurement_selections(universe, (request,), species_anchors=anchors)
+        assert changed.topology_id == table.topology_id
+        assert changed.grouping_id != table.grouping_id
+        assert receipts[request.key].fingerprint != bound.fingerprint
+        assert receipts[request.key].selections[0].fingerprint == headgroups.fingerprint
+        assert changed.bonded_population_bound == (anchors is not None)
+

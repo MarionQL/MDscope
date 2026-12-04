@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -299,21 +299,28 @@ class MeasurementRequest:
     dependencies: tuple[MeasurementKey, ...] = ()
 
 
+    def scientific_fingerprint(self) -> str:
+        """Derive the configured scientific identity from this request's inputs."""
+        definition = estimator_definition(self.key.estimator_id)
+        return _scientific_digest({
+            "estimator": definition.id, "units": definition.units,
+            "reduction": definition.reduction, "support": definition.support_policy,
+            "evidence": definition.required_evidence_roles, "role": self.coordinate_role,
+            "groups": self.grouping, "selections": [asdict(item) for item in self.selections],
+            "criterion": self.criterion_values,
+            "dependencies": [asdict(key) for key in self.dependencies],
+        })
+
+
 def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=()):
     definition = estimator_definition(estimator_id)
     criteria = tuple((key, json.dumps(value, sort_keys=True, allow_nan=False))
                      for key, value in sorted(criterion.items()))
-    identity = {
-        "estimator": estimator_id, "units": definition.units,
-        "definition": definition.reduction, "support": definition.support_policy,
-        "evidence": definition.required_evidence_roles, "reduction": definition.reduction,
-        "role": definition.coordinate_role, "groups": grouping,
-        "selections": [asdict(selection) for selection in selections],
-        "criterion": criteria, "dependencies": [asdict(key) for key in dependencies],
-    }
-    key = MeasurementKey(estimator_id, run_id, _scientific_digest(identity))
-    return MeasurementRequest(key, selections, criteria, grouping,
-                              definition.coordinate_role, dependencies)
+    request = MeasurementRequest(
+        MeasurementKey(estimator_id, run_id, ""), selections, criteria, grouping,
+        definition.coordinate_role, dependencies,
+    )
+    return replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
 
 
 def _scientific_digest(identity) -> str:
@@ -328,7 +335,7 @@ def area_per_lipid_enabled(cfg: dict) -> bool:
 
 def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
     """Expand checked APL and exact named SASA requests from the existing YAML."""
-    from ..contracts.sasa import SASA_DEFAULTS
+    from ..contracts.sasa import SASA_DEFAULTS, sasa_algorithm
     from .validation import validate_measurement_requests
 
     requests = []
@@ -354,7 +361,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             "algorithm", "periodic", "probe_radius_A", "element_radii_A",
             "n_points", "n_slices", "atom_sasa_expected_matches",
         ) if spec.get(name) is not None}}
-        criterion["algorithm"] = str(criterion["algorithm"]).lower()
+        criterion["algorithm"] = sasa_algorithm(criterion["algorithm"])
         criterion["probe_radius_A"] = float(criterion["probe_radius_A"])
         if "element_radii_A" in criterion:
             criterion["element_radii_A"] = {str(k).upper(): float(v) for k, v in criterion["element_radii_A"].items()}
@@ -379,18 +386,34 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
     return result
 
 
-def bind_measurement_selections(universe, requests, *, species_anchors):
-    """Resolve atom memberships once, then bind each role to the topology identity."""
+@dataclass(frozen=True)
+class BoundMeasurement:
+    """Topology-local grouping and selection receipt for one configured request."""
+
+    selections: tuple[ResolvedSelection, ...]
+    fingerprint: str
+
+
+def bind_measurement_selections(universe, requests, *, species_anchors=None):
+    """Bind selections and declared groups on one topology without sampling frames.
+
+    Whole-leaflet requests require #360 to supply eligible bonded anchors and
+    leaflet support before evidence can be produced. #361 supplies anchors
+    when selecting the bonded-lipid SASA grouping. Current SASA is residue-level.
+    """
     from ..core.molecules import build_identity_table
 
     from .validation import validate_measurement_requests
 
     validate_measurement_requests(requests)
     selected = {}
+    expressions = {}
     for request in requests:
         for selection in request.selections:
             if selection not in selected:
-                atoms = universe.select_atoms(selection.expression).indices
+                if selection.expression not in expressions:
+                    expressions[selection.expression] = universe.select_atoms(selection.expression).indices
+                atoms = expressions[selection.expression]
                 if selection.required and not len(atoms):
                     raise ValueError(f"Required selection {selection.id!r} matched zero atoms: {selection.expression}")
                 selected[selection] = atoms
@@ -406,19 +429,15 @@ def bind_measurement_selections(universe, requests, *, species_anchors):
                 "topology": table.topology_id, "selection": asdict(selection), "atoms": atoms.tolist(),
             }),
         )
-    by_key = {request.key: tuple(bound[item] for item in request.selections)
-              for request in requests}
+    selections_by_key = {request.key: tuple(bound[item] for item in request.selections)
+                         for request in requests}
+    by_key = {}
     for request in requests:
-        selections = {item.selection.id: item.atom_indices for item in by_key[request.key]}
-        if request.key.estimator_id == "sasa":
-            if np.setdiff1d(selections["target"], selections["occluder"], assume_unique=True).size:
-                raise ValueError(f"SASA run {request.key.run_id}: occluders must include every target atom")
-        elif request.key.estimator_id == "sasa_burial":
-            isolated, observed = request.dependencies
-            isolated_target, isolated_occluder = (selection.atom_indices for selection in by_key[isolated])
-            observed_target = by_key[observed][0].atom_indices
-            if not np.array_equal(isolated_target, observed_target):
-                raise ValueError(f"SASA run {request.key.run_id}: reference must select identical target atoms")
-            if not np.array_equal(isolated_target, isolated_occluder):
-                raise ValueError(f"SASA run {request.key.run_id}: isolated reference must occlude only target atoms")
+        selection_receipt = selections_by_key[request.key]
+        by_key[request.key] = BoundMeasurement(selection_receipt, _scientific_digest({
+            "request": asdict(request.key), "grouping": table.grouping_id,
+            "selections": [item.fingerprint for item in selection_receipt],
+            "dependency_selections": [[item.fingerprint for item in selections_by_key[dependency]]
+                                      for dependency in request.dependencies],
+        }))
     return table, by_key
