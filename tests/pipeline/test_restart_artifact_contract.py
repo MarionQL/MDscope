@@ -188,3 +188,137 @@ def test_specialized_task_readiness_follows_registered_products(tmp_path, monkey
     with pytest.raises(RuntimeError, match="residue"):
         runner.run_replicate(rep, cfg, root, state)
     assert len(calls) == 2 and output.read_bytes() == damaged
+
+
+def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import numpy as np
+    import pytest
+
+    from mdscope.config.runs import MeasurementRequest, SelectionInput
+    from mdscope.contracts.measurements import MeasurementKey, estimator_definition
+    from mdscope.contracts.outputs import (
+        EvidenceBatch, EvidenceBinding, FrameGrid, FrameRange, ObservationState as State,
+        PhysicalWindow, validate_evidence_batch,
+    )
+    from mdscope.core import evidence_io
+
+    request = MeasurementRequest(
+        MeasurementKey("contact_occupancy", "fixture", ""), (SelectionInput("left", "index 0", "source"),),
+        (), ("reference", "partner"), "source",
+    )
+    request = replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
+    binding = EvidenceBinding(request.key, "a" * 64, "b" * 64, "c" * 64, False, request.grouping)
+    replica = ("project", "system", "independent-replica")
+    grid = FrameGrid(replica, np.arange(5), np.array([2, 4, 6, 8, 10]),
+                     np.array([2., 3., 4., 7., 11.]), np.array([1, 1, 1, 0, 1], dtype=bool),
+                     "d" * 64, "source", "triclinic")
+    groups = (("chain-A:7", "lipid"), ("chain-B:7", "lipid"))
+    state = np.array([[0, 0], [0, 0], [State.ABSENT_POPULATION, 0],
+                      [State.MISSING_OBSERVATION, State.MISSING_OBSERVATION],
+                      [State.INVALID_DENOMINATOR, 0]], dtype=np.uint8)
+    eligibility = state == State.OBSERVED
+    presence = EvidenceBatch(binding, grid, "pair_presence", "indicator", groups,
+                             np.array([1], dtype=np.uint8), state, eligibility,
+                             np.array([[0, 0]]), True)
+    support = replace(presence, role="pair_eligibility", unit="eligibility", values=eligibility,
+                      sparse_indices=None, omitted_zero=False)
+    definition = estimator_definition(request.key.estimator_id)
+    with pytest.raises(ValueError, match="Duplicate sparse"):
+        validate_evidence_batch(replace(presence, sparse_indices=np.array([[0, 0], [0, 0]]),
+                                       values=np.ones(2, dtype=np.uint8)), definition)
+    with pytest.raises(ValueError, match="attested"):
+        validate_evidence_batch(replace(presence, omitted_zero=False), definition)
+    with pytest.raises(ValueError, match="attested"):
+        validate_evidence_batch(replace(presence, sparse_indices=np.array([[2, 0]])), definition)
+
+    for bad in (
+        replace(support, unit="fraction"),
+        replace(support, values=support.values.astype(np.float64)),
+        replace(support, values=np.zeros_like(support.values)),
+    ):
+        with pytest.raises(ValueError, match="'pair_eligibility' requires"):
+            validate_evidence_batch(bad, definition)
+    altered_state = support.state.copy()
+    altered_state[0, 0] = State.ABSENT_POPULATION
+    altered_eligible = support.eligible.copy()
+    altered_eligible[0, 0] = False
+    contradictory = replace(support, state=altered_state, eligible=altered_eligible,
+                            values=altered_eligible)
+    validate_evidence_batch(contradictory, definition)
+    for codec in ("npy", "parquet-snappy"):
+        target = tmp_path / ("contradiction-" + codec)
+        with pytest.raises(ValueError, match="Contradictory"):
+            evidence_io.write_evidence(target, iter((presence, contradictory)), request, encoding=codec)
+        assert not target.exists()
+    with pytest.raises(ValueError, match="budget"):
+        evidence_io.write_evidence(tmp_path / "small-budget", iter((presence, support)),
+                                   request, encoding="npy", admission_budget_bytes=100)
+    assert not (tmp_path / "small-budget").exists()
+    encode = evidence_io._encode
+
+    def lossy(rows, encoding):
+        altered = rows.copy()
+        altered.view(np.uint8)[-1] ^= 1
+        return encode(altered, encoding)
+
+    # Publication proves each encoded stripe decodes to its logical receipt.
+    for codec in ("npy", "parquet-zstd-1"):
+        with monkeypatch.context() as scoped:
+            scoped.setattr(evidence_io, "_encode", lossy)
+            with pytest.raises(ValueError, match="logical evidence receipt"):
+                evidence_io.write_evidence(tmp_path / "lossy", iter((presence, support)), request, encoding=codec)
+        assert not (tmp_path / "lossy").exists()
+    root = tmp_path / "source"
+    with pytest.raises(ValueError, match="Incomplete"):
+        evidence_io.write_evidence(root, iter((presence,)), request, encoding="npy")
+    assert not root.exists()
+    assert not list(tmp_path.glob(".evidence-*"))
+    manifest = evidence_io.write_evidence(root, iter((presence, support)), request, encoding="parquet-snappy")
+    sibling = (root / "manifest.json").read_bytes()
+
+    def interrupted(*_args, **_kwargs):
+        raise OSError("injected manifest commit failure")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(evidence_io, "atomic_json", interrupted)
+        with pytest.raises(OSError, match="injected"):
+            evidence_io.write_evidence(tmp_path / "interrupted", iter((presence, support)),
+                                       request, encoding="npy")
+    assert not (tmp_path / "interrupted").exists()
+    assert not list(tmp_path.glob(".evidence-*"))
+    assert (root / "manifest.json").read_bytes() == sibling
+    converted = evidence_io.convert_evidence(root, tmp_path / "new", request, encoding="npy",
+                                             budget_bytes=4 << 20)
+    assert manifest.scientific_id == converted.scientific_id
+    assert manifest.physical_id != converted.physical_id
+    assert (root / "manifest.json").is_file()
+    with pytest.raises(FileExistsError):
+        evidence_io.write_evidence(root, iter((presence, support)), request, encoding="npy")
+    args = dict(replica=replica, key=request.key, window=PhysicalWindow(2.5, 11.),
+                groups=groups[:1], roles=("pair_presence",), frames=FrameRange(1, 5), budget_bytes=4 << 20)
+    opened = []
+    original = evidence_io._read_rows
+
+    def record(root, part, dtype):
+        opened.append((part.role, part.group))
+        return original(root, part, dtype)
+
+    monkeypatch.setattr(evidence_io, "_read_rows", record)
+    with pytest.raises(ValueError, match="budget"):
+        list(evidence_io.iter_evidence(manifest, root, **{**args, "budget_bytes": 100}))
+    assert opened == []
+    with pytest.raises(ValueError, match="budget"):
+        evidence_io.verify_evidence(manifest, root, budget_bytes=100)
+    assert opened == []
+    projected, = evidence_io.iter_evidence(manifest, root, **args)
+    assert opened == [(None, None), ("pair_presence", groups[0])]
+    assert projected.grid.ordinals.tolist() == [1, 2, 3, 4]
+    assert projected.values[:, 0].tolist() == [0, None, None, None]
+    assert projected.state[:, 0].tolist() == [0, State.ABSENT_POPULATION,
+                                              State.MISSING_OBSERVATION, State.INVALID_DENOMINATOR]
+    part = next(item for item in manifest.parts if item.role == "pair_eligibility")
+    (root / part.path).unlink()
+    with pytest.raises(ValueError, match="Missing or corrupt"):
+        evidence_io.verify_evidence(manifest, root)
+    assert evidence_io.load_evidence_manifest(tmp_path / "new") == converted

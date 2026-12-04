@@ -2,12 +2,14 @@
 
 Producer implementations, execution planning and YAML authoring consume these stable
 paths and schemas. Config-dependent optional outputs are resolved by registry.
-No mdscope package imports belong in this layer.
+Numerical validation imports array tools only when called.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from enum import IntEnum
+from typing import Protocol, TYPE_CHECKING
 
 
 # One entry per output-producing analysis. Preserve historic path and ordering
@@ -441,3 +443,272 @@ def reuse_columns(entry, path):
     if Path(path) == entry.path:
         return MINIMUM_REUSE_COLUMNS.get(entry.name, ("time_ps",))
     return artifact_schema(entry, path)["columns"]
+
+
+# The temporal contract is independent of the legacy output-path descriptors.
+# Imports used for numerical validation are local so schema-only CLI stays light.
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
+    from .measurements import EstimatorDefinition, MeasurementKey
+
+
+ReplicaKey = tuple[str, str, str]
+GroupKey = tuple[str, ...]
+EvidenceRole = str
+
+
+class ObservationState(IntEnum):
+    """Logical status independent of numerical values and sparse presence."""
+
+    OBSERVED = 0
+    ABSENT_POPULATION = 1
+    MISSING_OBSERVATION = 2
+    INVALID_DENOMINATOR = 3
+
+
+@dataclass(frozen=True)
+class FrameRange:
+    """Half-open interval of original sample ordinals."""
+
+    start: int
+    stop: int
+
+    def __post_init__(self):
+        if type(self.start) is not int or type(self.stop) is not int or not 0 <= self.start < self.stop:
+            raise ValueError("Invalid sample ordinal range")
+
+
+@dataclass(frozen=True)
+class PhysicalWindow:
+    """Inclusive physical-time interval in ps."""
+
+    start_ps: float
+    stop_ps: float
+
+    def __post_init__(self):
+        from math import isfinite
+
+        if not all(map(isfinite, (self.start_ps, self.stop_ps))) or self.start_ps > self.stop_ps:
+            raise ValueError("Invalid physical time window")
+
+
+class EvidenceRequest(Protocol):
+    """Read-only portion of a configured measurement needed by evidence I/O."""
+
+    @property
+    def key(self) -> MeasurementKey: ...
+
+    @property
+    def grouping(self) -> tuple[str, ...]: ...
+
+    @property
+    def dependencies(self) -> tuple[MeasurementKey, ...]: ...
+
+    def scientific_fingerprint(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class EvidenceBinding:
+    """Exact configured request and topology-bound scientific membership receipt."""
+
+    key: MeasurementKey
+    topology_id: str
+    grouping_id: str
+    bound_scientific_id: str
+    bonded_population_bound: bool
+    grouping_axes: tuple[str, ...]
+
+    @property
+    def requires_bonded_population(self) -> bool:
+        """APL counts physical lipids; SASA depends on the declared grouping."""
+        return self.key.estimator_id == "area_per_lipid" or (
+            self.key.estimator_id in {"sasa", "sasa_burial"} and "molecular_type" in self.grouping_axes
+        )
+
+    @classmethod
+    def from_resolved(cls, request, table, receipts):
+        """Bind a #349 configured request to the matching preflight receipt."""
+        receipt = receipts[request.key]
+        if ((receipt.topology_id, receipt.grouping_id) != (table.topology_id, table.grouping_id)
+                or tuple(selection.selection for selection in receipt.selections) != request.selections
+                or any(selection.topology_id != table.topology_id for selection in receipt.selections)):
+            raise ValueError("Incompatible resolved measurement receipt")
+        return cls(request.key, table.topology_id, table.grouping_id, receipt.fingerprint,
+                   table.bonded_population_bound, request.grouping)
+
+
+@dataclass(frozen=True, eq=False)
+class FrameGrid:
+    """Ordered source ordinals and physical times for one replica and phase."""
+
+    replica: ReplicaKey
+    ordinals: NDArray
+    source_indices: NDArray
+    time_ps: NDArray
+    valid: NDArray
+    source_id: str
+    coordinate_role: str
+    box_provenance: str
+    fit_reference_id: str | None = None
+
+
+@dataclass(frozen=True, eq=False)
+class FrameContribution:
+    """Transient role payload for a single sample on its owning frame grid."""
+
+    binding: EvidenceBinding
+    ordinal: int
+    role: EvidenceRole
+    groups: tuple[GroupKey, ...]
+    values: NDArray
+    state: NDArray
+    eligible: NDArray
+
+
+@dataclass(frozen=True, eq=False)
+class EvidenceBatch:
+    """Time-first typed role data with explicit support for every cell.
+
+    Sparse rows address local coordinates. Omission means zero only with
+    producer attestation and an observed, eligible cell on a valid frame.
+    """
+
+    binding: EvidenceBinding
+    grid: FrameGrid
+    role: EvidenceRole
+    unit: str
+    groups: tuple[GroupKey, ...]
+    values: NDArray
+    state: NDArray
+    eligible: NDArray
+    sparse_indices: NDArray | None = None
+    omitted_zero: bool = False
+    intrinsic_axes: tuple[tuple[float | str, ...], ...] = ()
+
+
+@dataclass(frozen=True)
+class EvidencePart:
+    """Physical and logical receipts for one bounded grid or role stripe."""
+
+    path: str
+    encoding: str
+    frames: FrameRange
+    window: PhysicalWindow
+    nbytes: int
+    sha256: str
+    logical_sha256: str
+    decoded_bytes: int
+    role: EvidenceRole | None = None
+    group: GroupKey | None = None
+
+
+@dataclass(frozen=True)
+class EvidenceStream:
+    """Exact role/group schema and layout-independent data digest."""
+
+    role: EvidenceRole
+    group: GroupKey
+    unit: str
+    dtype: str
+    intrinsic_axes: tuple[tuple[float | str, ...], ...]
+    sha256: str
+
+
+@dataclass(frozen=True)
+class EvidenceManifest:
+    """Complete immutable generation; staging and checkpoints remain separate."""
+
+    version: int
+    complete: bool
+    binding: EvidenceBinding
+    replica: ReplicaKey
+    frames: FrameRange
+    window: PhysicalWindow
+    source_id: str
+    coordinate_role: str
+    box_provenance: str
+    fit_reference_id: str | None
+    dependencies: tuple[tuple[MeasurementKey, str], ...]
+    grid_sha256: str
+    streams: tuple[EvidenceStream, ...]
+    parts: tuple[EvidencePart, ...]
+    scientific_id: str
+    physical_id: str
+
+
+def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinition) -> None:
+    """Reject inconsistent identity, time, shapes, masks or scientific payload.
+
+    Role units, value types and domains come from the estimator's declared
+    frame contract (``EstimatorDefinition.evidence_role``), never from the
+    estimate's published units. Undeclared roles are rejected as unsupported.
+    """
+    import numpy as np
+
+    grid = batch.grid
+    if batch.binding.key.estimator_id != definition.id or grid.coordinate_role != definition.coordinate_role:
+        raise ValueError("Incompatible evidence definition or coordinate role")
+    if batch.binding.requires_bonded_population and not batch.binding.bonded_population_bound:
+        raise ValueError("Evidence requires a bound bonded population")
+    contract = definition.evidence_role(batch.role)
+    if (not batch.groups or len(set(batch.groups)) != len(batch.groups)
+            or any(len(group) != len(batch.binding.grouping_axes)
+                   or any(not isinstance(x, str) or not x for x in group) for group in batch.groups)
+            or any(axis not in definition.group_axes for axis in batch.binding.grouping_axes)):
+        raise ValueError("Invalid evidence scientific grouping")
+    if len(grid.replica) != 3 or any(not isinstance(part, str) or not part for part in grid.replica):
+        raise ValueError("Invalid replica identity")
+    n = grid.ordinals.size
+    for array, dtype in ((grid.ordinals, "int64"), (grid.source_indices, "int64"),
+                         (grid.time_ps, "float64"), (grid.valid, "bool")):
+        if array.dtype != dtype or array.shape != (n,) or not n:
+            raise ValueError("Invalid frame grid shape or dtype")
+    if (grid.ordinals[0] < 0 or np.any(np.diff(grid.ordinals) != 1)
+            or grid.source_indices[0] < 0 or np.any(grid.source_indices[1:] <= grid.source_indices[:-1])
+            or not np.isfinite(grid.time_ps).all() or np.any(grid.time_ps[1:] <= grid.time_ps[:-1])):
+        raise ValueError("Invalid ordinal, source index or time order")
+    if not grid.source_id or not grid.box_provenance or (grid.coordinate_role == "fitted" and not grid.fit_reference_id):
+        raise ValueError("Missing frame source, fit or box provenance")
+    shape = (n, len(batch.groups), *(len(axis) for axis in batch.intrinsic_axes))
+    if (batch.state.dtype != "uint8" or batch.eligible.dtype != "bool"
+            or batch.state.shape != shape or batch.eligible.shape != shape
+            or len(batch.intrinsic_axes) > len(definition.intrinsic_axes)
+            or any(not axis or len(set(axis)) != len(axis) for axis in batch.intrinsic_axes)):
+        raise ValueError("Invalid evidence axis or mask shape")
+    observed = batch.state == ObservationState.OBSERVED
+    valid = grid.valid.reshape((n,) + (1,) * (len(shape) - 1))
+    if (np.any(batch.state > max(ObservationState))
+            or np.any(observed & (~batch.eligible | ~valid))
+            or np.any(~valid & (batch.state != ObservationState.MISSING_OBSERVATION))
+            or np.any((batch.state == ObservationState.ABSENT_POPULATION) & batch.eligible)):
+        raise ValueError("Invalid validity, eligibility or observation state")
+    kind = batch.values.dtype.kind
+    if (batch.unit != contract.unit or kind not in contract.kinds or batch.values.dtype.itemsize > 8
+            or (kind == "f" and batch.values.dtype.itemsize < 4)):
+        raise ValueError(f"Evidence role {batch.role!r} requires {contract.kinds!r} values "
+                         f"in {contract.unit!r} units")
+    if batch.sparse_indices is None:
+        if batch.omitted_zero or batch.values.shape != shape:
+            raise ValueError("Invalid dense evidence shape or zero attestation")
+        values = batch.values[observed]
+    else:
+        index = batch.sparse_indices
+        if (index.dtype != "int64" or index.shape != (batch.values.size, len(shape))
+                or batch.values.ndim != 1 or np.any(index < 0) or np.any(index >= shape)):
+            raise ValueError("Invalid sparse coordinate shape or bounds")
+        coords = tuple(index.T)
+        if len(np.unique(np.ravel_multi_index(coords, shape))) != len(index):
+            raise ValueError("Duplicate sparse coordinates")
+        if not observed[coords].all() or (not batch.omitted_zero and observed.sum() != len(index)):
+            raise ValueError("Sparse rows require observed eligibility and attested omitted zeros")
+        if batch.omitted_zero and not contract.omitted_zero:
+            raise ValueError("Omitted zero is unsupported for this evidence role")
+        values = batch.values
+    if np.ma.is_masked(values) or not np.isfinite(values).all():
+        raise ValueError("Nonfinite observed evidence")
+    domain = contract.domain
+    if ((domain == "nonnegative" and np.any(values < 0)) or (domain == "positive" and np.any(values <= 0))
+            or (domain == "binary" and np.any((values != 0) & (values != 1)))
+            or (domain == "true" and not np.all(values))):
+        raise ValueError(f"Evidence role {batch.role!r} requires {contract.domain} observed values")

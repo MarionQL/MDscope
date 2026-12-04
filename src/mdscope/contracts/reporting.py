@@ -4,6 +4,16 @@ This module stays independent of plotting imports so config and YAML authoring c
 describe the accepted catalog without reading numerical or topology files.
 """
 
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .measurements import MeasurementKey
+    from .outputs import GroupKey
+
+
 
 
 # Each entry owns renderer, arguments, scientific kind, views and collection.
@@ -269,3 +279,19 @@ def saved_identity_stem(value):
     """Preserve the persisted table source-ID normalization used before cutover."""
     return "".join(ch if ch.isalnum() or ch in "-_." else "_"
                    for ch in str(value)).strip("_")
+
+
+@dataclass(frozen=True)
+class FigurePlan:
+    """Exact saved record keys and publication choices, without inference settings."""
+
+    id: str
+    family: Literal["scalar", "categorical", "profile", "pairwise"]
+    record_keys: tuple[tuple[MeasurementKey, GroupKey, tuple[float | str, ...]], ...]
+    system_order: tuple[tuple[str, str], ...]
+    axes: tuple[str, ...]
+    eligible: bool
+    eligibility_reason: str | None
+    scalar_composition: str | None = None
+    style: str | None = None
+    optional_diagnostic: str | None = None

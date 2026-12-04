@@ -105,6 +105,8 @@ The architecture map derives test imports, declarations and fixture requests fro
 | Supported option names | `config_schema.py` (defaults plus optional/dynamic keys) | unknown-key validation, editor view |
 | Editor primitive constraints | `config/options.py` (primitive metadata consumed by validators), `config/editor.py` (derived typed view) | generated Draft 7 schema; existing backend validators own runtime admission |
 | Persisted paths, companions, column/array schemas, producer constants | `contracts/outputs.py` | producers, registry, persisted-input checks |
+| Estimator definitions and frame evidence role contracts (role units, value types and domains, distinct from estimate units; support alignment of the declared roles) | `contracts/measurements.py` (`EstimatorDefinition.evidence_role`, `_EVIDENCE_ROLES`) | `contracts/outputs.validate_evidence_batch`, `core/evidence_io.py` |
+| Immutable temporal evidence generations, projected reads and budgeted admission | `core/evidence_io.py`, `pipeline/persisted_inputs.validate_saved_evidence` | downstream statistics (#300 cutover pending) |
 | Configuration-dependent outputs and required companions | `registry.py` (`analysis_output_plan`, `fused_output_plan`, `saved_output_plan`, `required_artifacts`) | runner, planning, CLI authoring |
 | Statistics families → output folders; figure families | `contracts/statistics.STATISTICS_FAMILIES`, `contracts/reporting.COMPOSITION_BINDINGS` | YAML validation, `statistics/dispatch.py`, planning |
 | CLI authoring workflow | `authoring.py` (drafts/discovery/inspection), `core/topology_inspection.py` (explicit topology metadata) | `init`, `describe`, `inspect` |
@@ -158,6 +160,8 @@ A **source-frame scalar** (shaped like `radius_of_gyration`):
 5. Add display metadata to `planning.ANALYSIS_METADATA`. Generic time-series statistics and plots then pick up the new column; custom statistics or figures are optional extensions.
 
 A **named-run profile** (shaped like `residue_membrane_distance`) additionally needs `MULTI_RUN_ANALYSES`, option schema and validator entries, a fused observer in `pipeline/fused_*.py`, a descriptor with companions in `contracts/outputs.py`, and run-scoped figure patterns. Test with two configured runs and one disabled run: exact run IDs and paths, no output for the disabled run, and replay of only the missing run after deleting one.
+
+To commit typed temporal evidence for an estimator (`core/evidence_io.py`), each of its `required_evidence_roles` needs one frame contract (unit, value kinds, domain) in `contracts/measurements.py::_EVIDENCE_ROLES`; validation, writing and admission need no other change. Undeclared roles are rejected with a message naming that table. The declared roles of one estimator must share frame support. A compound estimator whose roles differ in support records that when its contracts are added. The admission budget covers all roles of a group stripe together, a conservative bound for joint reduction; admission itself decodes one stripe at a time.
 
 No step should require copying a list that another module already owns; if it does, move the fact to its owner instead.
 

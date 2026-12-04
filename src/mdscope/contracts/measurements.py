@@ -22,6 +22,51 @@ class EstimatorDefinition:
     support_policy: str
     allowed_figure_families: tuple[str, ...]
 
+    def evidence_role(self, role: str) -> 'EvidenceRoleContract':
+        """Return the per-frame contract of one of this estimator's required roles.
+
+        ``units`` above describe the published estimate. Frame evidence keeps
+        its own role units and value types: a binary presence indicator becomes
+        a fraction only after reduction, and an eligible lipid count is not an
+        area. A required role without a declared frame contract is unsupported
+        for committed evidence until its producer adds one to
+        ``_EVIDENCE_ROLES`` below.
+
+        Every estimator whose roles are all declared today has aligned roles:
+        they share one frame grid, group keys, intrinsic axes, observation
+        state and eligibility, and committed evidence must agree on that
+        support (``core/evidence_io._require_aligned``). This is a property of
+        the declared contracts, not of every estimator. A compound estimator
+        whose roles legitimately differ in support must declare that when its
+        contracts are added (#360/#361/#363), rather than inherit this rule.
+        """
+        if role not in self.required_evidence_roles:
+            raise ValueError(f"Evidence role {role!r} is not required by {self.id}")
+        try:
+            return _EVIDENCE_ROLES[role]
+        except KeyError as exc:
+            raise ValueError(
+                f"Evidence role {role!r} has no declared frame contract; committed {self.id} evidence "
+                "is unsupported until its unit, value kinds and domain are added to "
+                "contracts/measurements.py::_EVIDENCE_ROLES"
+            ) from exc
+
+
+@dataclass(frozen=True)
+class EvidenceRoleContract:
+    """Intermediate frame evidence semantics, distinct from estimator output units.
+
+    ``kinds`` are accepted NumPy dtype kinds. ``domain`` constrains observed
+    values: ``real`` (finite), ``nonnegative``, ``positive``, ``binary`` (0 or 1)
+    or ``true``. ``omitted_zero`` allows attested sparse omission of observed
+    eligible zero cells.
+    """
+
+    unit: str
+    kinds: str
+    domain: Literal['real', 'nonnegative', 'positive', 'binary', 'true']
+    omitted_zero: bool = False
+
 
 @dataclass(frozen=True)
 class MeasurementKey:
@@ -330,6 +375,29 @@ _DEFINITIONS = (
     ),
 )
 _BY_ID = {definition.id: definition for definition in _DEFINITIONS}
+
+# Frame contracts for roles with fixed single-array semantics. To support a new
+# role, add one entry here; validation, writing and admission need no change.
+# Compound roles (for example vector_reduce or bin_count_exposure) are declared
+# by their producers; until then committed evidence for them is rejected.
+_EVIDENCE_ROLES = {
+    'projected_area': EvidenceRoleContract('Å²', 'f', 'positive'),
+    'eligible_lipid_count': EvidenceRoleContract('lipids', 'iu', 'positive'),
+    'pair_presence': EvidenceRoleContract('indicator', 'biu', 'binary', omitted_zero=True),
+    'pair_eligibility': EvidenceRoleContract('eligibility', 'b', 'true'),
+    'physical_pair_count': EvidenceRoleContract('pairs', 'iu', 'nonnegative'),
+    'atom_pair_count': EvidenceRoleContract('atom pairs', 'iu', 'nonnegative'),
+    'triplet_count': EvidenceRoleContract('triplets', 'iu', 'nonnegative'),
+    'unique_partner_count': EvidenceRoleContract('entities', 'iu', 'nonnegative'),
+    'residue_or_lipid_area': EvidenceRoleContract('nm²', 'f', 'nonnegative'),
+    'isolated_sasa': EvidenceRoleContract('nm²', 'f', 'nonnegative'),
+    'environment_sasa': EvidenceRoleContract('nm²', 'f', 'nonnegative'),
+    'complete_minimum': EvidenceRoleContract('Å', 'f', 'nonnegative'),
+    'aligned_rmsd': EvidenceRoleContract('Å', 'f', 'nonnegative'),
+    'separation': EvidenceRoleContract('Å', 'f', 'nonnegative'),
+    'signed_surface_distance': EvidenceRoleContract('Å', 'f', 'real'),
+    'circular_angle': EvidenceRoleContract('°', 'f', 'real'),
+}
 
 
 def estimator_definitions() -> tuple[EstimatorDefinition, ...]:
