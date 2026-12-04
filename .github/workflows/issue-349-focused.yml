@@ -1,0 +1,57 @@
+name: Issue 349 focused checks
+on:
+  push:
+    branches: [audit/349-review]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MPLBACKEND: Agg
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Select exact PR candidate
+        run: |
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/issue-349-focused.yml
+          git checkout --detach HEAD^
+          mkdir -p evidence
+          { git rev-parse HEAD; python -VV; cat /etc/os-release; } | tee evidence/revision.txt
+          python -m pip install -e '.[test]' freesasa
+          python -m pip freeze --exclude-editable > evidence/dependencies.txt
+      - name: Required scientific identity and configuration checks
+        run: |
+          python -m pytest -q -ra --junitxml=evidence/required.xml \
+            tests/contracts/test_editor_schema.py tests/contracts/test_registry_execution_boundary.py \
+            tests/interfaces/test_yaml_group_contracts.py | tee evidence/required.log
+      - name: Affected topology, planning and recovery checks
+        if: success() || failure()
+        run: |
+          python -m pytest -q -ra --junitxml=evidence/affected.xml \
+            tests/pipeline/test_analysis_plan.py tests/interfaces/test_topology_preflight.py \
+            tests/pipeline/test_stream_restart_equivalence.py tests/core/test_hs_topology.py \
+            tests/core/test_glycolipid_motifs.py tests/interfaces/test_yaml_authoring.py \
+            tests/integration/test_fused_sasa.py tests/interfaces/test_validation_failures.py | tee evidence/affected.log
+      - name: Architecture and maintained configuration plans
+        if: success() || failure()
+        run: |
+          python scripts/architecture_map.py --check-docs --check-links | tee evidence/architecture.log
+          python scripts/check_config_contracts.py --output evidence/plans | tee evidence/plans.log
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue-349-focused
+          path: evidence/
+          retention-days: 90
