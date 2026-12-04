@@ -148,7 +148,7 @@ Conditional means and occupancy are distinct outputs with joint valid support. R
 # statistics/windows.py
 def supported_window(coverage: Mapping[ReplicaKey, GridCoverage],
                      requested_ps: tuple[float, float] | None, *,
-                     paired_samples: tuple[SamplePair, ...] | None = None) -> WindowSupport: ...
+                     pairing: PairingReceipt | None = None) -> WindowSupport: ...
 # core/evidence_io.py
 def iter_evidence(manifest: EvidenceManifest, root: Path, *, replica: ReplicaKey,
                   key: MeasurementKey, window: PhysicalWindow, groups: tuple[GroupKey, ...],

@@ -3,7 +3,9 @@ EstimatorDefinition	contracts/measurements.py	contracts/measurements.py	config/r
 MeasurementRequest	config/runs.py	config/runs.py	config/validation.py;registry.py;pipeline/fused_all.py
 IdentityTable	core/molecules.py	core/molecules.py	pipeline/fused_all.py;analyses/contacts/pairs.py;analyses/structure/sasa.py
 FrameGrid	contracts/outputs.py	pipeline/streaming.py	pipeline/persisted_inputs.py;statistics/windows.py
-EvidenceBatch	contracts/outputs.py	analyses/contacts/pairs.py;analyses/structure/sasa.py;analyses/distributions/density.py;analyses/displacement.py	pipeline/streaming.py;statistics/dispatch.py
+FrameView	core/coordinate_contracts.py	pipeline/streaming.py	pipeline/fused_extensions.py;analyses/structure/sasa.py;analyses/contacts/pairs.py
+FrameContribution	contracts/outputs.py	analyses/contacts/pairs.py;analyses/structure/sasa.py;analyses/distributions/density.py	pipeline/fused_extensions.py;pipeline/streaming.py
+EvidenceBatch	contracts/outputs.py	pipeline/streaming.py;pipeline/replica_tasks.py	core/evidence_io.py;statistics/dispatch.py
 EvidenceManifest	contracts/outputs.py	pipeline/streaming.py	pipeline/persisted_inputs.py;statistics/dispatch.py
 ReducerInputs	contracts/outputs.py	analyses/contacts/pairs.py;analyses/structure/sasa.py;analyses/distributions/density.py;analyses/displacement.py;analyses/derived.py	statistics/dispatch.py
 StatisticalRecord	contracts/statistics.py	statistics/dispatch.py	statistics/manifest.py;reporting/prepare.py
