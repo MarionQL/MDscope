@@ -117,8 +117,7 @@ def build_observers(rep, cfg: dict, repout: Path, source: Callable[[], object], 
         observers.append(observer)
     if mechanisms:
         observers.extend(build_mechanism_observers(
-            universe, cfg, repout, names=mechanisms,
-            **({} if requested is None else {"cache_dir": staging("sdc4")})))
+            universe, cfg, repout, **options("sdc4", names=mechanisms)))
     return tuple(observers)
 
 
@@ -180,14 +179,13 @@ def run_fused_only(rep, cfg, repout, *, only=None, validate_summary_grid=False,
                 u.trajectory[0 if start is None else int(start)]
             return u
 
-        observers = build_observers(rep, cfg, repout, universe, pending=only,
-                                    staging=None if only is None else staging)
+        observers = build_observers(rep, cfg, repout, universe, pending=only, staging=staging)
         if not observers:
             return {}
         for observer in observers:
             observer.prune_from(0)
         tr = cfg["trajectory"]
-        frames = u.trajectory[slice(tr.get("start"), tr.get("stop"), int(tr["stride"]))]
+        frames = universe().trajectory[slice(tr.get("start"), tr.get("stop"), int(tr["stride"]))]
         expected = None
         if validate_summary_grid:
             summary = repout / "summary" / "timeseries.parquet"
