@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from typing import TYPE_CHECKING
 from zipfile import BadZipFile
 
 import MDAnalysis as mda
@@ -16,12 +17,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import GROUP_ANALYSES, analysis_groups, analysis_runs, profile_dir, time_ps
-from ..config.runs import (
-    distance_enabled_names,
-    extensions_enabled_names,
-    membrane_enabled_names,
-    structural_selection_requirements,
-)
+from ..config.runs import structural_selection_requirements
 from ..core.persistence import atomic_parquet, ensure_dir
 from ..core.alignment import _apply_transform, _fit_transform, _valid_box
 from ..core.checkpoints import (
@@ -44,17 +40,18 @@ from ..interactions import (
     residue_label,
     salt_bridge_events,
 )
-from ..mechanisms.fused import MechanismObservers
-from ..config.runs import mechanisms_enabled
 from ..observables.density_1d import DensityProfileAccumulator
 from ..observables.membrane import initialize_membrane, membrane_metrics
 from ..observables.msd import open_msd_universe
 from ..observables.radius_of_gyration import compute_rg
 from ..observables.rmsd import compute_rmsd
 from ..observables.rmsf import Welford
-from .fused_distance import FusedDistances
-from .fused_extensions import FusedExtensions
-from .fused_membrane import FusedMembrane
+from .fused_all import build_observers, finalize_observers, flush_observers, require_no_evidence
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from ..contracts.outputs import EvidenceBatch
 
 
 def complete_membrane_density(rep, cfg, repout, runs):
@@ -93,9 +90,10 @@ def complete_membrane_density(rep, cfg, repout, runs):
             profile_dir(stage, "density_1d", run_id).rename(destination)
 
 
-def _checkpoint_payload(path, processed, next_part, rmsf, groups, densities, membrane,
+def _checkpoint_payload(repout, processed, next_part, rmsf, groups, densities, membrane,
                         rep, artifacts):
-    artifacts.update(chunk_artifacts(path.parent.parent, next_part - 1))
+    """Accumulator state and the committed inventory after ``next_part`` chunks."""
+    artifacts.update(chunk_artifacts(repout, next_part - 1))
     payload = {
         "processed": np.asarray(processed),
         "next_part": np.asarray(next_part),
@@ -117,8 +115,26 @@ def _checkpoint_payload(path, processed, next_part, rmsf, groups, densities, mem
             "membrane_msd_displacements": membrane.msd_displacements,
             "membrane_msd_resindices": membrane.msd_resindices,
         })
+    return payload
+
+
+def commit_evidence_part(repout: Path, part: int, batches: tuple[EvidenceBatch, ...],
+                         *, checkpoint: Mapping[str, object]) -> None:
+    """Make chunk ``part`` durable; the primary stream's only commit point.
+
+    Every observer has already written this chunk's files, and ``checkpoint``
+    (from ``_checkpoint_payload``) lists them in its artifact inventory.
+    Handed-off evidence and the counters are checked before anything is
+    replaced. The checkpoint is replaced last and atomically, so any earlier
+    failure leaves the previous checkpoint committed. This chunk's files then
+    stay uncommitted, and the next resume prunes them and replays the chunk.
+    """
+    require_no_evidence(tuple(batches))
+    if int(checkpoint["next_part"]) != part + 1:
+        raise ValueError(f"Checkpoint for chunk {part} must commit {part + 1} parts")
+    path = Path(repout) / "cache" / "stream_checkpoint.npz"
     tmp = path.with_suffix(".tmp.npz")
-    np.savez_compressed(tmp, **payload)
+    np.savez_compressed(tmp, **checkpoint)
     tmp.replace(path)
 
 
@@ -324,10 +340,7 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
         )
         if msd_universe is not None:
             print(f"MSD original coordinate source: {rep.msd_trajectory}", flush=True)
-        fused = FusedMembrane(universe, cfg, repout) if membrane_enabled_names(cfg) else None
-        extensions = FusedExtensions(universe, cfg, repout) if extensions_enabled_names(cfg) else None
-        distances = FusedDistances(universe, cfg, repout) if distance_enabled_names(cfg) else None
-        mechanisms = MechanismObservers(universe, cfg, repout) if mechanisms_enabled(cfg) else None
+        observers = build_observers(rep, cfg, repout, lambda: universe)
 
         # Resolve metric-specific group filters once; grouping itself is shared.
         metric_groups = {}
@@ -403,14 +416,8 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
             source_space = CoordinateSpace.SOURCE
             require_coordinate_space("membrane observers", source_space, CoordinateSpace.SOURCE)
             # All raw observers run before fitted feature arrays are constructed.
-            if fused is not None:
-                profiler.call("fused_membrane_update", fused.update, ts, processed)
-            if extensions is not None:
-                profiler.call("fused_extensions_update", extensions.update, ts, processed)
-            if distances is not None:
-                profiler.call("fused_distances_update", distances.update, ts, processed)
-            if mechanisms is not None:
-                profiler.call("mechanisms_mechanisms_update", mechanisms.update, ts, processed)
+            for observer in observers:
+                profiler.call(f"{type(observer).__name__}_update", observer.update, ts, processed)
             for density in densities:
                 profiler.call("density_update", density.update, universe, tps)
             membrane_values = profiler.call(
@@ -546,27 +553,12 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
                 )
                 for density in densities:
                     density.flush_frames(repout, part)
-                if fused is not None:
-                    fused.flush(part)
-                if extensions is not None:
-                    extensions.flush(part)
-                if distances is not None:
-                    distances.flush(part)
-                if mechanisms is not None:
-                    mechanisms.flush(part)
+                batches = flush_observers(observers, part)
                 rows, group_rows, salt_rows, ligand_rows, coords, coord_times = [], [], [], [], [], []
                 part += 1
-                _checkpoint_payload(
-                    checkpoint,
-                    processed,
-                    part,
-                    rmsf_acc,
-                    groups,
-                    densities,
-                    membrane,
-                    rep,
-                    artifacts,
-                )
+                commit_evidence_part(repout, part - 1, batches, checkpoint=_checkpoint_payload(
+                    repout, processed, part, rmsf_acc, groups, densities, membrane, rep, artifacts,
+                ))
 
             if profiler.enabled:
                 measured_during = sum(profiler.seconds.values()) - measured_before
@@ -588,31 +580,13 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
             )
             for density in densities:
                 density.flush_frames(repout, part)
-            if fused is not None:
-                fused.flush(part)
-            if extensions is not None:
-                extensions.flush(part)
-            if distances is not None:
-                distances.flush(part)
-            if mechanisms is not None:
-                mechanisms.flush(part)
+            batches = flush_observers(observers, part)
             part += 1
-            _checkpoint_payload(
-                checkpoint,
-                processed,
-                part,
-                rmsf_acc,
-                groups,
-                densities,
-                membrane,
-                rep,
-                artifacts,
-            )
+            commit_evidence_part(repout, part - 1, batches, checkpoint=_checkpoint_payload(
+                repout, processed, part, rmsf_acc, groups, densities, membrane, rep, artifacts,
+            ))
 
-        fused_results = fused.finalize() if fused is not None else {}
-        extension_results = extensions.finalize() if extensions is not None else {}
-        distance_results = distances.finalize(rep) if distances is not None else {}
-        mechanisms_results = mechanisms.finalize() if mechanisms is not None else {}
+        observer_results = finalize_observers(observers)
 
         if cfg["cache"].get("aligned_coordinates", True):
             atomic_parquet(
@@ -713,10 +687,7 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
             "protein_atoms": len(protein),
             "feature_atoms": len(features),
             "alignment_atoms": len(alignment_atoms),
-            "fused_membrane": fused_results,
-            "fused_extensions": extension_results,
-            "fused_distances": distance_results,
-            "mechanisms_mechanisms": mechanisms_results,
+            "observers": observer_results,
         }
     finally:
         universe.trajectory.close()

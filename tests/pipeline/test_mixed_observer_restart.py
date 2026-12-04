@@ -447,3 +447,180 @@ def test_streaming_pass_closes_its_reader_on_success_and_failure(tmp_path, monke
         streaming.run_streaming_pass(rep, cfg, tmp_path / "failed")
     assert closed == [True, True]
     rep.trajectory.unlink()  # not locked, even on Windows
+
+
+def _products(repout):
+    """Published observer products: everything outside chunk caches, raw parts and timings."""
+    return {p.relative_to(repout).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in repout.rglob("*") if p.is_file()
+            and not {"cache", "raw"} & set(p.relative_to(repout).parts)
+            and not p.name.endswith(("timings.json", "phase_profile.json"))}
+
+
+def _committed(repout):
+    with np.load(repout / "cache/stream_checkpoint.npz", allow_pickle=False) as cp:
+        import json
+        return int(cp["processed"]), int(cp["next_part"]), json.loads(str(cp["artifact_inventory"]))
+
+
+def test_partial_observer_flush_keeps_checkpoint_and_resumes_only_uncommitted_frames(tmp_path, monkeypatch):
+    """Earlier observers wrote chunk 1; a later one failed before the commit."""
+    from mdscope.pipeline import fused_all
+
+    rep, cfg = make_project(tmp_path, 1)
+    clean, resumed = tmp_path / "clean", tmp_path / "resumed"
+    streaming.run_streaming_pass(rep, cfg, clean)
+    seen = []
+    update = fused_all.FusedMembrane.update
+    monkeypatch.setattr(fused_all.FusedMembrane, "update",
+                        lambda self, ts, frame: (seen.append(frame), update(self, ts, frame))[1])
+    flush = fused_all.FusedDistances.flush
+
+    def failing(self, part):
+        if part == 1:
+            raise RuntimeError("injected partial flush")
+        return flush(self, part)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fused_all.FusedDistances, "flush", failing)
+        with pytest.raises(RuntimeError, match="injected partial flush"):
+            streaming.run_streaming_pass(rep, cfg, resumed)
+    repout = resumed / "test/rep1"
+    processed, next_part, inventory = _committed(repout)
+    assert (processed, next_part) == (1, 1)
+    # Membrane and extension chunk 1 exist on disk but were never committed.
+    orphans = {path.relative_to(repout).as_posix() for path, part in streaming.numbered_artifacts(repout)
+               if part == 1}
+    assert any("fused_membrane" in path for path in orphans)
+    assert not orphans & set(inventory)
+    assert seen == [0, 1]
+
+    # A half-written temporary chunk that the resumed run will not rewrite.
+    torn = next(repout.glob("cache/fused_membrane/**/part-000001.*")).with_suffix(".tmp.parquet")
+    torn.write_bytes(b"torn uncommitted chunk")
+
+    seen.clear()
+    streaming.run_streaming_pass(rep, cfg, resumed)
+    assert seen == [1, 2, 3], "only frames after the committed checkpoint are replayed"
+    assert not torn.exists(), "uncommitted chunks are pruned before the resume writes"
+    assert streaming.validate_stream_inventory(rep, repout, completed=True)
+    assert _products(repout) == _products(clean / "test/rep1")
+
+
+class _Probe:
+    """A new observer family that exists only in the factory, not in either frame loop."""
+
+    def __init__(self, repout, cache):
+        self.repout, self.cache, self.frames, self.positions = repout, cache, [], []
+        self.cache.mkdir(parents=True, exist_ok=True)
+
+    def update(self, ts, frame_index):
+        self.frames.append(frame_index)
+        self.positions.append(ts.positions[:12, 0].copy())  # never keep the borrowed buffer
+
+    def flush(self, part):
+        np.savez(self.cache / f"part-{part:06d}.npz", frames=np.asarray(self.frames, int),
+                 x=np.asarray(self.positions).reshape(len(self.frames), 12))
+        self.frames, self.positions = [], []
+
+    def prune_from(self, next_part):
+        for path in self.cache.glob("part-*.npz"):
+            if int(path.stem.rsplit("-", 1)[1]) >= next_part:
+                path.unlink()
+
+    def finalize(self):
+        parts = [np.load(path) for path in sorted(self.cache.glob("part-*.npz"))]
+        out = self.repout / "extensions/probe"
+        out.mkdir(parents=True, exist_ok=True)
+        np.save(out / "frames.npy", np.concatenate([part["frames"] for part in parts]))
+        np.save(out / "x.npy", np.concatenate([part["x"] for part in parts]))
+        return {"frames": sum(len(part["frames"]) for part in parts)}
+
+
+def test_new_observer_family_checkpoints_and_replays_without_engine_changes(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from mdscope.pipeline import fused_all
+    from mdscope.registry import fused_output
+
+    rep, cfg = make_project(tmp_path, 2)
+    original = fused_all.build_observers
+
+    def with_probe(rep, cfg, repout, source, *, pending=None, staging=None):
+        """What one new entry in build_observers would add; nothing else changes."""
+        observers = original(rep, cfg, repout, source, pending=pending, staging=staging)
+        if pending is None or "probe" in pending:
+            source()  # a real entry builds from the shared source Universe
+            cache = Path(repout) / "cache/probe" if staging is None else staging("probe")
+            observers = (*observers, _Probe(Path(repout), cache))
+        return observers
+
+    monkeypatch.setattr(streaming, "build_observers", with_probe)
+    monkeypatch.setattr(fused_all, "build_observers", with_probe)
+    calls = 0
+    metrics = streaming.membrane_metrics
+
+    def crash(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 3:  # chunk 0 (frames 0, 1) committed; frame 2 not
+            raise RuntimeError("injected stream crash")
+        return metrics(*args, **kwargs)
+
+    root = tmp_path / "results"
+    with monkeypatch.context() as patch:
+        patch.setattr(streaming, "membrane_metrics", crash)
+        with pytest.raises(RuntimeError, match="injected stream crash"):
+            streaming.run_streaming_pass(rep, cfg, root)
+    repout = root / "test/rep1"
+    assert set(_committed(repout)[2]) >= {"cache/probe/part-000000.npz"}
+    result = streaming.run_streaming_pass(rep, cfg, root)
+    assert result["observers"]["_Probe"] == {"frames": 4}
+    np.testing.assert_array_equal(np.load(repout / "extensions/probe/frames.npy"), [0, 1, 2, 3])
+    source = mda.Universe(str(rep.topology), str(rep.trajectory))
+    expected = np.stack([source.atoms.positions[:12, 0].copy() for _ in source.trajectory[0:8:2]])
+    np.testing.assert_array_equal(np.load(repout / "extensions/probe/x.npy"), expected)
+
+    # Replay only the probe: the completed products and chunk caches stay untouched.
+    stream_x = (repout / "extensions/probe/x.npy").read_bytes()
+    (repout / "extensions/probe/x.npy").unlink()
+    (repout / "extensions/probe/frames.npy").unlink()
+    before = _bytes_snapshot(repout)
+    fused_all.run_fused_only(rep, cfg, repout, only=("probe",))
+    after = _bytes_snapshot(repout)
+    assert {key: value for key, value in after.items() if not key.startswith("extensions/probe/")} == before
+    assert (repout / "extensions/probe/x.npy").read_bytes() == stream_x
+    assert not list(repout.glob(".fused-only-*"))
+    assert fused_output(repout, "bilayer_normal").path.is_file()
+
+
+def test_source_observers_update_before_each_protein_fit(tmp_path, monkeypatch):
+    from mdscope.pipeline import fused_all
+
+    rep, cfg = make_project(tmp_path, 2)
+    assert cfg["analyses"]["alignment"]["enabled"]
+    events = []
+    original = fused_all.build_observers
+
+    def recording(*args, **kwargs):
+        observers = original(*args, **kwargs)
+        for observer in observers:
+            update = observer.update
+            observer.update = lambda ts, frame, update=update, name=type(observer).__name__: (
+                events.append(("update", name, frame, ts.positions.copy())), update(ts, frame))[1]
+        return observers
+
+    fit = streaming._fit_transform
+    monkeypatch.setattr(streaming, "build_observers", recording)
+    monkeypatch.setattr(streaming, "_fit_transform", lambda *a: (events.append(("fit",)), fit(*a))[1])
+    streaming.run_streaming_pass(rep, cfg, tmp_path / "results")
+    families = {event[1] for event in events if event[0] == "update"}
+    assert {"FusedMembrane", "FusedExtensions", "FusedDistances", "FusedMechanisms"} <= families
+    per_frame = len([event for event in events if event[0] == "update" and event[2] == 0])
+    source = mda.Universe(str(rep.topology), str(rep.trajectory))
+    for frame, ts in enumerate(source.trajectory[0:8:2]):
+        block = events[frame * (per_frame + 1):(frame + 1) * (per_frame + 1)]
+        assert [event[0] for event in block] == ["update"] * per_frame + ["fit"]
+        assert {event[2] for event in block[:-1]} == {frame}
+        for event in block[:-1]:
+            np.testing.assert_array_equal(event[3], ts.positions)  # unfitted source coordinates

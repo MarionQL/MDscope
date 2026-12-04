@@ -136,3 +136,68 @@ def test_checkpoint_missing_committed_part_preserves_remaining(tmp_path):
     with pytest.raises(RuntimeError, match="missing committed timeseries parts"):
         streaming.run_streaming_pass(rep, cfg, root)
     assert survivor.read_bytes() == before
+
+
+def _apl_batch():
+    """One stripe of the accepted #359 APL evidence fixture."""
+    from mdscope.config.runs import measurement_requests
+    from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid
+
+    request, = measurement_requests({"analyses": {"membrane": {
+        "enabled": True, "headgroup_selection": "name P"}}})
+    binding = EvidenceBinding(request.key, "a" * 64, "b" * 64, "c" * 64, True, request.grouping)
+    ordinals = np.arange(3, dtype=np.int64)
+    grid = FrameGrid(("synthetic-project", "condition", "replica"), ordinals, ordinals,
+                     ordinals * 2.0, np.ones(3, bool), "d" * 64, "source", "orthorhombic")
+    return EvidenceBatch(binding, grid, "projected_area", "Å²", (("lower",),),
+                         np.full((3, 1), 24.0), np.zeros((3, 1), "u1"), np.ones((3, 1), bool))
+
+
+@pytest.mark.parametrize("failure", ["evidence_handoff", "torn_checkpoint_write"])
+def test_failed_part_commit_keeps_previous_checkpoint_and_resumes_equal(tmp_path, monkeypatch, failure):
+    rep, cfg = _system(tmp_path)
+    reference, interrupted = tmp_path / "reference", tmp_path / "interrupted"
+    streaming.run_streaming_pass(rep, cfg, reference)
+    checkpoint = interrupted / "test/rep1/cache/stream_checkpoint.npz"
+    committed = {}
+    commit = streaming.commit_evidence_part
+
+    def second_commit_fails(repout, part, batches, *, checkpoint):
+        if part == 0:
+            commit(repout, part, batches, checkpoint=checkpoint)
+            committed["bytes"] = (repout / "cache/stream_checkpoint.npz").read_bytes()
+            return
+        if failure == "evidence_handoff":
+            return commit(repout, part, (_apl_batch(),), checkpoint=checkpoint)
+        with monkeypatch.context() as patch:
+            def torn(path, **payload):
+                path.write_bytes(b"partial checkpoint")
+                raise OSError("injected torn checkpoint write")
+            patch.setattr(streaming.np, "savez_compressed", torn)
+            commit(repout, part, batches, checkpoint=checkpoint)
+
+    monkeypatch.setattr(streaming, "commit_evidence_part", second_commit_fails)
+    expected = ("no per-part evidence stage" if failure == "evidence_handoff"
+                else "injected torn checkpoint write")
+    with pytest.raises((ValueError, OSError), match=expected) as error:
+        streaming.run_streaming_pass(rep, cfg, interrupted)
+    if failure == "evidence_handoff":
+        assert "area_per_lipid" in str(error.value) and "core.evidence_io" in str(error.value)
+    assert checkpoint.read_bytes() == committed["bytes"]
+    with np.load(checkpoint) as cp:
+        assert (int(cp["processed"]), int(cp["next_part"])) == (3, 1)
+    # Chunk 1 is on disk but uncommitted; the resume prunes and rewrites it.
+    assert (interrupted / "test/rep1/raw/timeseries-part-000001.parquet").is_file()
+    monkeypatch.setattr(streaming, "commit_evidence_part", commit)
+    streaming.run_streaming_pass(rep, cfg, interrupted)
+    actual_t, actual_r = _snapshot(interrupted)
+    expected_t, expected_r = _snapshot(reference)
+    pd.testing.assert_frame_equal(actual_t, expected_t, check_exact=False, rtol=1e-10, atol=1e-10)
+    pd.testing.assert_frame_equal(actual_r, expected_r, check_exact=False, rtol=1e-10, atol=1e-10)
+
+
+def test_commit_rejects_a_checkpoint_for_another_part(tmp_path):
+    (tmp_path / "cache").mkdir()
+    with pytest.raises(ValueError, match="chunk 2 must commit 3 parts"):
+        streaming.commit_evidence_part(tmp_path, 2, (), checkpoint={"next_part": np.asarray(2)})
+    assert not list((tmp_path / "cache").iterdir())
