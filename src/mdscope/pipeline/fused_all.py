@@ -1,0 +1,211 @@
+"""Replica preflight and frame-observer construction for canonical measurements.
+
+``plan_replica`` binds exact ``MeasurementRequest`` identities to one validated
+topology and classifies each measurement's published evidence as ready,
+missing or invalid before anything is written. ``build_observers`` constructs
+the observers for the pending measurements only. ``streaming.run_replica``
+then drives every observer through one shared frame loop.
+
+Scheduling is by ``MeasurementKey`` and coordinate phase. The eight approved
+scientific families (geometry, structure, membrane, contacts, hydrogen bonds,
+distributions, displacement, derived) own numerical kernels, not scheduling.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, Protocol
+
+import numpy as np
+from numpy.typing import NDArray
+
+from ..config.runs import bind_measurement_selections
+from ..contracts.measurements import MeasurementKey, estimator_definition
+from ..contracts.outputs import EvidenceBinding
+from ..core.evidence_io import load_evidence_manifest
+from .persisted_inputs import validate_saved_evidence
+
+if TYPE_CHECKING:
+    import MDAnalysis as mda
+
+    from ..config.runs import BoundMeasurement, MeasurementRequest
+    from ..contracts.outputs import EvidenceBatch, FrameGrid, ReplicaKey
+    from ..core.coordinate_contracts import FrameView
+    from ..core.molecules import IdentityTable
+
+FRAME_PHASES = ("source", "fitted")
+
+
+class Observer(Protocol):
+    """A frame producer of evidence for one or more exact measurement keys.
+
+    ``update`` receives every sampled frame of the replica in ordinal order,
+    in the observer's ``coordinate_role``. Source observers see a frame before
+    any fitted observer does. The view is borrowed: copy or reduce what is
+    needed before returning, and record an invalid view as a missing
+    observation. ``flush`` receives the frame grid of the rows updated since
+    the previous flush and returns one time-first ``EvidenceBatch`` per role
+    for each key, then forgets those rows.
+
+    Observers write no files and keep no state across a flush: the pipeline
+    commits each chunk's batches, prunes uncommitted output and publishes the
+    complete generation. A resumed stream therefore rebuilds fresh observers
+    at the next uncommitted chunk and produces the same evidence as an
+    uninterrupted run.
+    """
+
+    keys: tuple[MeasurementKey, ...]
+    coordinate_role: Literal["source", "fitted"]
+
+    def update(self, frame: FrameView) -> None: ...
+
+    def flush(self, grid: FrameGrid) -> tuple[EvidenceBatch, ...]: ...
+
+
+@dataclass(frozen=True, eq=False)
+class FitReference:
+    """Reference coordinates (Å) of the atoms each frame is rigidly fitted onto.
+
+    Fitted observers receive every frame after an unweighted least-squares
+    superposition of ``atom_indices`` onto ``positions``.
+    """
+
+    atom_indices: NDArray[np.int64]
+    positions: NDArray[np.float64]
+
+    def __post_init__(self):
+        indices = np.array(self.atom_indices, dtype=np.int64)
+        positions = np.array(self.positions, dtype=np.float64)
+        if (indices.ndim != 1 or len(indices) < 3 or np.any(indices[1:] <= indices[:-1]) or indices[0] < 0
+                or positions.shape != (len(indices), 3) or not np.isfinite(positions).all()):
+            raise ValueError("A fit reference needs at least three ordered unique atoms with finite [atom, 3] Å "
+                             "reference coordinates")
+        indices.flags.writeable = positions.flags.writeable = False
+        object.__setattr__(self, "atom_indices", indices)
+        object.__setattr__(self, "positions", positions)
+
+
+@dataclass(frozen=True, eq=False)
+class ReplicaPlan:
+    """Topology-bound frame requests of one replica and their classification.
+
+    ``source_id`` identifies the sampled frames: the caller's trajectory
+    identity together with ``frames`` (start, stop, step). ``fit_reference_id``
+    identifies the fit reference on this topology when fitted measurements are
+    configured. ``ready`` measurements have complete published evidence for
+    exactly these inputs; ``pending`` ones have none.
+    """
+
+    replica: ReplicaKey
+    requests: Mapping[MeasurementKey, MeasurementRequest]
+    table: IdentityTable
+    bound: Mapping[MeasurementKey, BoundMeasurement]
+    bindings: Mapping[MeasurementKey, EvidenceBinding]
+    frames: tuple[int, int | None, int]
+    source_id: str
+    fit: FitReference | None
+    fit_reference_id: str | None
+    ready: frozenset[MeasurementKey]
+    pending: frozenset[MeasurementKey]
+
+
+def evidence_root(repout: Path, key: MeasurementKey) -> Path:
+    """Directory of a measurement's published evidence generation in a replica."""
+    return Path(repout) / "evidence" / key.estimator_id / key.run_id
+
+
+def _digest(identity) -> str:
+    return sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _frame_selection(frames: slice) -> tuple[int, int | None, int]:
+    start, stop, step = frames.start or 0, frames.stop, frames.step or 1
+    if (any(type(value) is not int for value in (start, step)) or start < 0 or step < 1
+            or stop is not None and (type(stop) is not int or stop <= start)):
+        raise ValueError(f"Frames must be a forward slice of nonnegative source indices, got {frames}")
+    return start, stop, step
+
+
+def _unschedulable(request) -> str | None:
+    if request.coordinate_role not in FRAME_PHASES:
+        return (f"needs {request.coordinate_role} coordinates; the frame stream provides only source "
+                "and fitted coordinates")
+    if request.dependencies:
+        return "depends on other measurements, whose evidence receipts the frame stream does not resolve"
+    return None
+
+
+def plan_replica(
+    requests: tuple[MeasurementRequest, ...], topology: mda.Universe, repout: Path, *,
+    replica: ReplicaKey, trajectory_id: str, frames: slice = slice(None),
+    fit: FitReference | None = None, species_anchors: Mapping[str, NDArray[np.int64]] | None = None,
+) -> ReplicaPlan:
+    """Bind frame measurements to ``topology`` and classify their published evidence.
+
+    Frame measurements are those in the source or fitted coordinate phase;
+    measurements derived from saved evidence are not planned here. Required
+    selections, bonded populations (``species_anchors``) and the fit
+    reference are resolved without reading coordinates. Published evidence
+    is ready only if it validates completely for the exact request, binding,
+    replica, sampled frames and fit reference. Invalid evidence stops the
+    plan, naming each measurement, before anything is written: it is never
+    replaced or reinterpreted.
+    """
+    frame_requests = tuple(request for request in requests if request.coordinate_role != "saved")
+    refused = [f"{request.key.estimator_id}/{request.key.run_id} {reason}"
+               for request in frame_requests if (reason := _unschedulable(request))]
+    if refused:
+        raise ValueError("; ".join(refused))
+    table, bound = bind_measurement_selections(topology, frame_requests, species_anchors=species_anchors)
+    bindings = {request.key: EvidenceBinding.from_resolved(request, table, bound) for request in frame_requests}
+    selection = _frame_selection(frames)
+    source_id = _digest({"trajectory": trajectory_id, "frames": selection})
+    fit_reference_id = None
+    if any(request.coordinate_role == "fitted" for request in frame_requests):
+        if fit is None:
+            raise ValueError("Fitted measurements need a fit reference")
+        if fit.atom_indices[-1] >= len(table.atom_index):
+            raise ValueError("Fit reference atoms are outside the topology")
+        fit_reference_id = _digest({"topology": table.topology_id, "atoms": fit.atom_indices.tolist(),
+                                    "positions": fit.positions.tolist()})
+    ready, invalid = set(), {}
+    for request in frame_requests:
+        root = evidence_root(repout, request.key)
+        if not root.exists():
+            continue
+        expected_fit = fit_reference_id if request.coordinate_role == "fitted" else None
+        try:
+            manifest = load_evidence_manifest(root)
+            if (manifest.replica, manifest.source_id, manifest.fit_reference_id) != (
+                    tuple(replica), source_id, expected_fit):
+                raise ValueError("it was computed from different frames, replica or fit reference")
+            validate_saved_evidence(manifest, request, root, binding=bindings[request.key])
+        except (OSError, ValueError) as exc:
+            invalid[root] = str(exc)
+            continue
+        ready.add(request.key)
+    if invalid:
+        raise ValueError("Published evidence is invalid for the configured measurements and was left unchanged; "
+                         "move it aside to recompute it: "
+                         + "; ".join(f"{root}: {reason}" for root, reason in invalid.items()))
+    keys = frozenset(bindings)
+    return ReplicaPlan(tuple(replica), {request.key: request for request in frame_requests}, table, bound,
+                       bindings, selection, source_id, fit, fit_reference_id, frozenset(ready), keys - ready)
+
+
+def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
+    """Construct the observers for the plan's pending measurements only.
+
+    Producers are added here as their family modules land, one direct call
+    per family, for example ``observers += membrane.observers(requests, plan)``
+    in ``analyses/membrane.py`` for whole-leaflet APL. No family producer
+    exists yet, so any pending measurement is refused with its family.
+    """
+    if not plan.pending:
+        return ()
+    missing = sorted(f"{key.estimator_id}/{key.run_id} ({estimator_definition(key.estimator_id).family})"
+                     for key in plan.pending)
+    raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))

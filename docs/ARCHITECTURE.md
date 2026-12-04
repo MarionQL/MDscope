@@ -1,444 +1,179 @@
 # Architecture and implementation
 
-## Architecture
+This branch is the clean rebuild of MDscope toward the approved
+[scientific specification](MEASUREMENTS.md) and the pinned
+[implementation blueprint](https://github.com/MarionQL/MDscope/blob/9ea9a266f2b7737616a0be13663090772f3b4563/docs/SCIENTIFIC_REFACTOR_BLUEPRINT.md).
+It keeps the accepted canonical contracts and evidence infrastructure (#349,
+#359) and builds the approved architecture directly. It has no compatibility
+obligation to legacy YAML, CLI, saved-data formats, execution paths, output
+layouts or internal APIs. The legacy implementation remains on `main` and at
+integration revision [`3d98d42`](https://github.com/MarionQL/MDscope/tree/3d98d426f6a51fb5f762f79f36e4a3a71dc6f699),
+from which validated numerical functions and reference tests are extracted
+selectively as each producer is rebuilt. Research data and history are not
+touched.
 
-How `src/mdscope/` is organized, why, and where each decision lives. Design criteria and the rejected alternatives are recorded in [ADR-0002](#architectural-decision). **Internal module aliases are not retained**: CLI commands, YAML keys, `mdscope plan --format json` and persisted outputs are the public contracts.
-
-### Data flow
-
-```mermaid
-flowchart TD
-    A["YAML + TPR/XTC"] --> B["config: resolve + validate"]
-    B --> C["pipeline.preflight: topology and selections"]
-    C --> D["pipeline.runner: per replica"]
-    D --> E["One shared source-frame pass (pipeline.streaming)"]
-    E --> F["Fused observers: membrane, extensions, distances, independent mechanisms"]
-    D --> G["One selected replay for missing fused outputs (pipeline.fused_all)"]
-    D --> H["Specialized tasks: DSSP/SASA profiles, potassium audit, multi-origin MSD"]
-    F --> I["Per-replica raw / cache / summary / profiles / extensions"]
-    G --> I
-    H --> I
-    I --> J["Offline statistics (saved products only)"]
-    J --> K["Findings and optional figures"]
-```
-
-Trajectories are read only inside `pipeline/` and by the specialized tasks it schedules. Statistics, reporting, planning and CLI authoring work from YAML and saved products and never open an XTC. Membrane observers consume **source coordinates before protein fitting**; never rotate or recenter the shared frames ([Coordinate provenance and periodic geometry](MEASUREMENTS.md#coordinate-provenance-and-periodic-geometry)).
-
-### Packages and dependency direction
-
-Packages are grouped by role. Lower layers never import higher ones; `tests/contracts/test_import_layering.py` enforces this, including function-level imports.
+## Packages and dependency direction
 
 ```text
-contracts/      dependency-free: output descriptors, statistics/figure family lists, option schemas
-config/         YAML loading, defaults, named runs, enabled-analysis predicates, ordered validators
-core/           geometry/PBC, selections, sequence and glycan identity, persistence, checkpoints
-observables/    physical measurements (structure, membrane, lipid, SASA, DSSP, MSD, density, hydration)
-interactions/   chemically distinct contact detectors (H bonds, salt bridges, ligand/lipid contacts)
-mechanisms/     generic derived mechanisms (local environment, motif residence, occlusion, states)
-systems/sdc4/   SDC4-specific potassium-bridge audit; selections and sequences are configuration presets
-statistics/     replica-aware inference from saved products
-reporting/      findings, tables and figures from saved results
-pipeline/       when and how analyses run: streaming, replay, tasks, restart, finalization
-cli.py          user entry point; authoring.py read-only configuration inspection; planning.py, registry.py, config_schema.py are read-only views
+contracts/   estimator definitions and measurement keys, evidence and frame contracts (no mdscope imports)
+config/      YAML loading and validation; MeasurementRequest expansion and topology binding (config/runs.py)
+core/        topology identity, evidence generations (evidence_io.py), frame view, rigid fit, persistence
+pipeline/    replica preflight, observer construction and the shared frame stream
 ```
 
-Allowed direction: `contracts` ← `config`/`core` ← `observables`/`interactions` ← `mechanisms` ← `systems` ← `statistics`/`reporting` ← `pipeline` ← `cli`. `contracts/` imports nothing from `mdscope`, which keeps planning, validation and CLI authoring import-light; `config/` may import only `core` and `contracts`. Generic sampled contact episodes live in `core/residence.py`, below both solvation and motif residence.
-
-The diagram below is generated from the source, so it cannot drift: an arrow means the upper unit imports the lower one (dashed: only inside functions), and an import already implied by a longer path is not drawn. `tests/contracts/test_architecture_map.py` fails when it is stale; regenerate it with `python scripts/architecture_map.py --write-docs`.
+Lower layers never import higher ones (`tests/contracts/test_import_layering.py`).
+Scientific producers will live in `analyses/<family>` for the eight approved
+families (geometry, structure, membrane, contacts, hydrogen bonds,
+distributions, displacement, derived). A family owns numerical kernels, not
+scheduling. Saved-evidence inference and figure publication are rebuilt in
+`statistics/` and `reporting/` by their owning issues.
 
 <!-- BEGIN GENERATED package dependencies; regenerate with: python scripts/architecture_map.py --write-docs -->
 ```mermaid
 flowchart TD
-    authoring["authoring.py"]
-    cli["cli.py"]
     config_config_schema["config/ + config_schema.py"]
     contracts["contracts/"]
     core["core/"]
     errors["errors.py"]
-    interactions["interactions/"]
-    mechanisms["mechanisms/"]
-    observables["observables/"]
     pipeline["pipeline/"]
-    planning["planning.py"]
-    registry["registry.py"]
-    reporting["reporting/"]
-    statistics["statistics/"]
-    systems["systems/"]
-    authoring -.-> pipeline
-    authoring -.-> planning
-    cli -.-> authoring
     config_config_schema --> core
     config_config_schema --> errors
     core --> contracts
-    interactions --> core
-    mechanisms --> interactions
-    mechanisms --> observables
-    observables --> config_config_schema
-    pipeline -.-> reporting
-    pipeline --> systems
-    planning -.-> statistics
-    registry --> config_config_schema
-    reporting --> statistics
-    statistics --> mechanisms
-    statistics --> registry
-    systems --> observables
+    pipeline --> config_config_schema
 ```
 
 - `config/ + config_schema.py` import each other and are drawn as one node.
 <!-- END GENERATED package dependencies -->
 
-Design rationale: [ADR-0002](#architectural-decision). Keep role-based packages, one owner per fact, system-specific science above generic kernels, and scheduling separate from measurement.
+`config/` and `contracts/` still carry the legacy YAML schema, output
+descriptors and publisher declarations that the accepted
+`measurement_requests` expansion depends on. They are replaced with the YAML
+migration (#372) and the reporting rebuild (#357), not here.
 
-### Test architecture
+## Replica execution and recovery
 
-Test modules live under `tests/` by primary responsibility: `core`, `observables`, `interactions`, `mechanisms`, `statistics`, `pipeline`, `reporting`, `interfaces`, `contracts`, `integration`, `benchmarks` and `real_data`. Cross-cutting fixtures remain at the test root, pinned assets under `tests/data/`; responsibility-specific builders live beside their consumers in non-test support modules. Split oversized modules when their contracts differ, not by line count. YAML authoring, topology inspection and saved results, planning (general/figures/statistics), persisted-input validation/reuse/recovery, and scientific mechanism/order references have separate owners. Integration and independent scientific oracles may cross production layers; location is not a claim about execution cost or coverage. Retain independent references and recovery boundaries even when tests share a fixture.
+One replica is executed in three explicit steps; nothing else schedules frames.
 
-The architecture map derives test imports, declarations and fixture requests from source syntax, traverses production and test dependencies in reverse, and adds conservative rules at dynamic execution, configuration, persisted-schema and scientific boundaries. It is not a second analysis registry or a coverage guarantee. See [affected-test selection](VALIDATION.md#affected-test-selection) for commands and escalation policy.
-
-### One owner per fact
-
-| Fact | Owner | Consumers |
-|---|---|---|
-| YAML defaults, named runs, group-filter and multi-run capabilities (`GROUP_ANALYSES`, `MULTI_RUN_ANALYSES`) | `config/defaults.py` | validators, option schema, streaming, planning, CLI authoring |
-| Whether an analysis or family is enabled | `config/runs.py` | registry, pipeline, `systems/sdc4` |
-| Validation order and messages | `config/validation.py` dispatching to `config/validators/` | `mdscope validate`, CLI authoring |
-| Supported option names | `config_schema.py` (defaults plus optional/dynamic keys) | unknown-key validation, editor view |
-| Editor primitive constraints | `config/options.py` (primitive metadata consumed by validators), `config/editor.py` (derived typed view) | generated Draft 7 schema; existing backend validators own runtime admission |
-| Persisted paths, companions, column/array schemas, producer constants | `contracts/outputs.py` | producers, registry, persisted-input checks |
-| Estimator definitions and frame evidence role contracts (role units, value types and domains, distinct from estimate units; support alignment of the declared roles) | `contracts/measurements.py` (`EstimatorDefinition.evidence_role`, `_EVIDENCE_ROLES`) | `contracts/outputs.validate_evidence_batch`, `core/evidence_io.py` |
-| Immutable temporal evidence generations, projected reads and budgeted admission | `core/evidence_io.py`, `pipeline/persisted_inputs.validate_saved_evidence` | downstream statistics (#300 cutover pending) |
-| Configuration-dependent outputs and required companions | `registry.py` (`analysis_output_plan`, `fused_output_plan`, `saved_output_plan`, `required_artifacts`) | runner, planning, CLI authoring |
-| Statistics families → output folders; figure families | `contracts/statistics.STATISTICS_FAMILIES`, `contracts/reporting.COMPOSITION_BINDINGS` | YAML validation, `statistics/dispatch.py`, planning |
-| CLI authoring workflow | `authoring.py` (drafts/discovery/inspection), `core/topology_inspection.py` (explicit topology metadata) | `init`, `describe`, `inspect` |
-| Saved statistics catalog and analysis display metadata | `contracts/statistics.py` (statistics metadata), `planning.py` (`ANALYSIS_METADATA`, `authoring_catalog`) | `mdscope plan`, CLI authoring |
-| Figure IDs and renderer destinations | `contracts/reporting.py` (exact compositions, ownership and selection), `reporting/catalog.py` (derived renderer bindings) | plotting, inventory, planning |
-| Validity of existing outputs (schema, time grid, provenance) | `pipeline/persisted_inputs.py` | runner, CLI authoring, finalization |
-| Atomic writes, archiving, checkpoint inventory | `core/persistence.py`, `core/checkpoints.py` | all producers (kernels never write files directly) |
-| Covalent glycan chains; sequence motifs | `core/glycans.py`; `core/motifs.py` + `core/sequence.py` | Independent mechanisms, hydration, solvation, K-bridge audit, CLI authoring |
-
-Tests pin the single-owner rules that have regressed before: every statistics and figure family is configurable and catalogued, the group-filter and named-run capability sets match the schema, and analysis metadata names only contract-owned families.
-
-Static statistics schemas, identities, estimator capabilities and candidate filenames live together in `contracts/statistics.py`; planning and runtime selection consume that owner directly.
-
-### Replica execution and recovery
-
-`pipeline/runner.run_replicate` makes one registry-derived decision per replica:
-
-1. **Preflight** validates every existing output and companion (`persisted_inputs`); an invalid committed product fails before anything is rewritten.
-2. **Primary stream** (`streaming.run_streaming_pass`) runs when core per-frame products are missing. It drives core measurements and every enabled fused observer from the same frames, with chunked, checkpointed commits.
-3. **Fused replay** (`fused_all.run_fused_only`) recomputes exactly the pending `(analysis, run ID)` outputs in **one** source-frame pass, whatever families they belong to. Completed siblings are never recomputed or rewritten. This is the only fused replay loop.
-4. **Specialized tasks** (`replica_tasks.specialized_tasks`) run work that cannot share the stream (DSSP/SASA profiles, potassium-bridge audit). Each `AnalysisTask` declares the registered outputs it `produces` and runs only when one of them is absent, the same readiness rule as fused outputs; a missing marker alone does not force recomputation.
-5. **Summary** consolidates saved chunks; `finalize_project` runs statistics from saved products.
-
-The primary stream and fused replay close their readers; MDAnalysis keeps Universes reachable, and an open reader locks the file on Windows. Measured on real data, deleting three products from a completed project and resuming decodes 44 frames in one pass instead of 126 frames in four passes, with identical outputs ([#279](https://github.com/MarionQL/MDscope/issues/279)).
-
-### Failure boundaries
-
-- Invalid existing primary/companion artifacts fail before replacement; absence can schedule missing work.
-- Completed checkpoints must pass inventory validation. Incomplete lipid footprints without a commit reference can be rebuilt; SDC4 residue occlusion supports companion-only completion.
-- Replay checks the saved frame grid when available, stages scratch chunks separately and removes them after successful publication. Completed sibling runs remain untouched.
-- Topology preflight reads no XTC; statistics and plotting read saved products.
-
-| Boundary | Condition | What to inspect / safe next action |
-|---|---|---|
-| `validate`, `plan --check-topology`, `replicate` | Unreadable topology or invalid/empty MDAnalysis selection | Check the reported topology path, system and selection; correct the YAML/topology before running |
-| `replicate` resume | Corrupt checkpoint or committed chunk inventory | Inspect the reported replica checkpoint and committed artifacts; archive the affected replica before any clean restart rather than deleting chunks to bypass validation |
-| `statistics` / `finalize` | Missing, invalid or nonmonotonic saved replica summary/required companion | Finish or inspect the named replica and file; never interpret missing data as zero or silently overwrite earlier results |
-| `plotting` | Selected statistical figure lacks completed statistics | Complete statistics first, or select a descriptive-only figure supported by the saved replicas; plotting does not infer missing CIs |
-| `report CONFIG --results-dir RESULTS` | Unavailable composition or incomplete/stale saved products | Inspect the named source and eligibility reason; complete statistics or correct the selection; preserve the published generation |
-
-See the [target analysis organization](MEASUREMENTS.md#target-analysis-organization-approved-design-implementation-pending) for scientific ownership and reuse boundaries, the [measurement inventory](MEASUREMENTS.md#3-measurement-inventory) for approved definitions, and the [implementation crosswalk](MEASUREMENTS.md#9-temporary-implementation-crosswalk) for current products.
-
-### Adding an analysis
-
-A **source-frame scalar** (shaped like `radius_of_gyration`):
-
-1. Default and enabled flag in `config/defaults.py`; a validator in `config/validators/` only if it has parameters.
-2. The kernel in the package that matches its science (`observables/`, `interactions/`, …), free of file I/O.
-3. Bind it to the shared pass in `pipeline/streaming.py`.
-4. Declare its saved identity, units and summary storage in `registry.py` / `contracts/outputs.py`.
-5. Add display metadata to `planning.ANALYSIS_METADATA`. Generic time-series statistics and plots then pick up the new column; custom statistics or figures are optional extensions.
-
-A **named-run profile** (shaped like `residue_membrane_distance`) additionally needs `MULTI_RUN_ANALYSES`, option schema and validator entries, a fused observer in `pipeline/fused_*.py`, a descriptor with companions in `contracts/outputs.py`, and run-scoped figure patterns. Test with two configured runs and one disabled run: exact run IDs and paths, no output for the disabled run, and replay of only the missing run after deleting one.
-
-To commit typed temporal evidence for an estimator (`core/evidence_io.py`), each of its `required_evidence_roles` needs one frame contract (unit, value kinds, domain) in `contracts/measurements.py::_EVIDENCE_ROLES`; validation, writing and admission need no other change. Undeclared roles are rejected with a message naming that table. The declared roles of one estimator must share frame support. A compound estimator whose roles differ in support records that when its contracts are added. The admission budget covers all roles of a group stripe together, a conservative bound for joint reduction; admission itself decodes one stripe at a time.
-
-No step should require copying a list that another module already owns; if it does, move the fact to its owner instead.
-
-### Files and lifecycle
-
-| `project.output` path | Purpose | Keep? |
-|---|---|---|
-| `resolved_config.yaml`, `run_metadata.json` | Reproducibility and provenance | Yes |
-| `.state/rep-*.json` | Completion markers and required-artifact inventory | While restarting |
-| `<system>/<replicate>/raw/` | Chunked primary frame series and events | Until finalized |
-| `<system>/<replicate>/cache/` | Stream checkpoint, fused chunks, optional aligned arrays | **Keep for restart** |
-| `<system>/<replicate>/summary/` | Consolidated scalar series, diffusion, per-replica statistics | Scientific output |
-| `<system>/<replicate>/profiles/` | SASA, DSSP, density, RMSF, membrane order, residue distances | Scientific output |
-| `<system>/<replicate>/interactions/` | Events, occupancy, lifetimes, presence | Scientific output |
-| `<system>/<replicate>/extensions/` | Lipid, HS, solvation, SDC4 and K⁺ measurements | Scientific output |
-| `project_summary/statistics/` | Comparisons, uncertainty, coverage, manifest | Regenerable from valid replicas |
-| `project_summary/shared_states/` | State model, assignments, populations | Derived output |
-| `project_summary/figures/` | Presentation | Regenerable |
-| `.archives/` | Previous numerical products moved aside on rerun | Audit for storage |
-
-A file's existence or a completion marker is not proof of validity: `registry.required_artifacts` names the companions and `persisted_inputs` checks identity, schema and sampling. Relative paths written into saved tables and manifests always use `/`, on every OS.
-
-### Statistics
-
-- Finalization builds inference, shared states, diffusion summaries and findings in a same-filesystem staging directory. Successful publication archives the previous `project_summary`; computation failures leave it intact.
-- `.state/finalization.json` tracks the latest attempt. An unfinished attempt keeps prior files recoverable but prevents readers from advertising them as current. Rerun finalization to complete publication.
-- Serialize finalization/plotting writers. Directory publication uses two renames with rollback through the completion-record commit, not a cross-process atomic swap.
-
-All inference reads saved replica products. Replicas, not frames, are the independent units. `statistics/__init__.py` imports nothing heavy; `statistics/dispatch.py` owns project inference and imports estimators only when a family runs. `statistics/manifest.py` is the read-only manifest reader: planning, plotting and findings require an explicitly `complete` manifest.
-
-The generated configuration reference and `mdscope plan --format json`
-expose registered family paths, candidates and schemas from
-`contracts.statistics`. `statistics/common.py` owns shared inference
-primitives; `statistics/shared_states.py` fits one saved-feature model across
-replicas. Contrast coverage is saved under `statistics/coverage/`.
-
-`statistics/evidence.py` normalizes completed saved estimates and ranks a
-separate review view; `statistics/patterns.py` derives exploratory patterns.
-Neither reruns inference nor reads trajectories. Family receipts support
-independent reuse, and cross-project integration verifies observable identities
-and provenance. See [Evidence synthesis](STATISTICS.md#deterministic-saved-data-evidence) and
-[Scientific contracts](MEASUREMENTS.md#1-general-scientific-contract).
-
-### Reporting and authoring
-
-The accepted composition identities, renderer bindings, scientific kinds, views and collections are owned by
-`contracts.reporting.COMPOSITION_BINDINGS`. The contract is independent of
-plotting and topology imports. `reporting.catalog` derives its callable bindings
-from that contract.
-The cutover publisher resolves one exact request and stages all configured
-condition comparisons under a project publication lock.
-
-The production catalog publishes selected exact-ID figure pages and
-analysis-owned statistical tables in one source-validated transaction. The
-table renderer is the existing `statistical_tables` collector and paginated
-layout inside the canonical publication transaction.
-Single-page vector PDFs form scientific/QC books without rasterizing figures;
-table-only selections are allowed and empty owners are recorded as unavailable
-without creating directories.
-
-Offline statistics owns the [figure input products](STATISTICS.md#numerical-inputs-for-scientific-figures).
-Its DSSP and protein H-bond reducers publish through statistics staging, with
-their own source and output receipts. The H-bond producer owns its protein axis
-and static role metadata; the reducer does not depend on DSSP. The optional density snapshot extractor
-has a separate entry point and opens only the explicitly requested source frame.
-
-- `contracts.reporting` owns exact composition IDs, bindings, subjects and the selection plan. Configuration, planning, CLI and CLI authoring consume that contract without importing plotting libraries.
-- `reporting.production` publishes configured comparisons as a project transaction. `reporting.catalog` derives renderer bindings and owns per-comparison publication, selective reuse, source verification and vector report assembly. `statistical_tables` retains the scientific collector and paginator; `table_reports` contains PDF/digest integrity helpers only.
-- Plain YAML and CLI discovery replace the retired GUI. `authoring.py` inspects settings and catalogs without running trajectories, inference or rendering. `planning.authoring_catalog` supplies the same composition metadata as execution. Numerical ownership and row schemas remain in the existing analysis/statistics contracts.
-- Legacy renderers, tier registries, authoring options and independent publication sessions were deleted. Frozen historical identity/disposition oracles live under `tests/oracles/`; production never imports them. Real-data acceptance and matched performance remain deferred to #325.
-
-## Change map
-
-| Editing | Check together | Target tests |
-|---|---|---|
-| Scalar/profile observable | Kernel, streaming binding, registry, summary, statistics family | `test_streaming_smoke.py`, `test_statistics_modes.py`, the numerical oracle |
-| Contacts/chemistry | Detector, interaction tables, identity fields, statistics | `test_interaction_statistics_reference.py` |
-| HS, lipid, solvation or SDC4 | Mechanism/observable, selections, YAML, companion plan | `test_sdc4_geometry_references.py`, `test_solvation.py`, `test_scientific_reference_oracles.py` |
-| Statistical estimator | Family, common kernels, coverage | `test_publication_references.py`, `test_statistics_controls.py` |
-| Restart and completeness | Checkpoints, runner, registry, persistence | `test_checkpoint_integrity.py`, `test_mixed_observer_restart.py`, `test_restart_artifact_contract.py` |
-| Figures, CLI, packaging | Reporting or CLI, scripts | `test_report.py`, `test_cli_end_to_end.py`, `test_package_contract.py` |
-
-Which checks a change needs before merge: [Check policy](VALIDATION.md#check-policy).
-
-### Inspecting the code graph
-
-```bash
-python scripts/architecture_map.py --output /tmp/mdscope-architecture   # modules, imports, calls, cycles
-python scripts/architecture_map.py --write-docs                         # regenerate the package diagram above
+```python
+plan = plan_replica(requests, topology, repout, replica=key, trajectory_id=tid,
+                    frames=slice(0, None, 10), fit=fit, species_anchors=anchors)
+manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
+                        chunk_frames=100, encoding="npy")
 ```
 
-CI publishes `mdscope-architecture-map`:
+1. **Preflight** (`pipeline/fused_all.plan_replica`). Validates the exact
+   `MeasurementRequest`s, binds their selections and bonded populations to the
+   topology (`config/runs.bind_measurement_selections`) and makes one
+   `EvidenceBinding` per request. Requests in the `saved` phase (derived
+   reducers) are not frame work and are skipped. Requests needing
+   `validated_msd_source` coordinates or dependency receipts are refused with
+   the reason. Each measurement's published generation is classified: ready
+   if it validates completely for the exact request, binding, replica, sampled
+   frames (`source_id`) and fit reference; missing if absent; anything else
+   stops the plan with every invalid path named, before any write. Invalid
+   evidence is never replaced or reinterpreted.
+2. **Observers** (`pipeline/fused_all.build_observers`). The only constructor
+   of frame observers, for pending keys only. An observer implements
+   `update(FrameView)` and `flush(FrameGrid) -> tuple[EvidenceBatch, ...]`,
+   declares its `keys` and `coordinate_role`, writes no files and keeps no
+   state across a flush.
+3. **Stream** (`pipeline/streaming.run_replica`). Opens the trajectory only if
+   frames remain and closes it afterwards. For each sampled frame, every
+   source observer receives a read-only view of the decoded coordinates and
+   cell; then, if fitted measurements are pending, the frame is rigidly fitted
+   (`core/alignment.py`) onto the fit reference and every fitted observer
+   receives the fitted copy without a cell. Non-finite coordinates mark the
+   frame invalid; observers record it as a missing observation. After each
+   chunk of `chunk_frames` frames every observer is flushed with the chunk's
+   frame grid and `commit_evidence_part` commits the batches.
 
-- `architecture.json`: revision, static dependencies/calls, source paths, signatures, line ranges and existing docstrings (null if missing).
-- `documentation_review.json`: advisory package counts and missing public declarations.
-- `documentation_index.json`, `documentation.dot`: heading ranges, local links and directed reference graph.
+### Files and commit
 
-Use `--docs-section FILE[#ANCHOR]` to list headings or retrieve a section, and `--check-links` to validate inline local links and heading anchors. External URLs, fenced examples, reference-style links and HTML anchors are excluded or unsupported. Static edges do not prove runtime execution; docstring counts do not measure scientific quality. Do not gate CI on counts or commit generated inventories.
-
-### Memory and integrity reuse
-
-- Persistence streams Parquet record batches and publishes NPZ archives atomically; H-bond tabulation processes one committed chunk at a time.
-- Large individual order profiles use disk-backed staging; normal profiles retain the batched fast path. Other scientific derivatives may still materialize tables.
-- Bootstrap weights preserve eight-key eviction and RNG scheduling, with a 128 MiB memory budget and disk-backed overflow. Batched reductions avoid whole-matrix float temporaries.
-
-- Preflight/final audit reuse successful integrity scans only within one invocation while device/inode, size, mtime and ctime match. Changed files are rescanned; schema/time/missing-product checks remain mandatory. No cache persists across runs.
-
-## Architectural decision
-
-**Status:** accepted (2026-11-22); implemented through [#269](https://github.com/MarionQL/MDscope/issues/269) and [#279](https://github.com/MarionQL/MDscope/issues/279). Supersedes ADR-0001's mandatory `analyses/` · `engine/` · `interfaces/` migration (removed; see git history). The current layout is described in [Architecture](#architecture).
-
-### Context
-
-- Repeated ownership required many edits to add one runnable, resumable, selectable and plottable analysis.
-- Independent scheduling paths reread trajectories; folder moves and forwarding layers did not reduce either cost.
-- Reject mandatory domain-folder migration: moving files alone does not reduce edit count or trajectory passes.
-
-### Decision
-
-Keep role-based packages and fix *ownership* instead:
-
-1. **One owner per fact.** Each scheduling decision, output identity, family list or capability set is defined once and imported elsewhere. A test pins every rule that has regressed.
-2. **Correct dependency direction.** Lower layers never import higher ones; `contracts/` is dependency-free; system-specific science sits above generic science and below `pipeline/`. `tests/contracts/test_import_layering.py` enforces it.
-3. **One execution decision per replica.** The runner derives pending work from registered outputs and replays compatible missing work in a single source-frame pass.
-4. **Move or split modules only on evidence**: a demonstrated independent reason to change, a forbidden dependency, or real duplication. Size alone is never a reason.
-
-### Hard gates for any architectural change
-
-- Preserve current CLI/YAML keys, defaults, plan contracts and persisted schemas. Deliberate retirements require migrating maintained configurations and consumers, documenting recalculation, and rejecting removed keys. The SDC4 monolithic interface is retired in the [implementation crosswalk](MEASUREMENTS.md#9-temporary-implementation-crosswalk); no permanent adapter or main-branch parity allowlist is required. Internal import paths are not public.
-- Preserve coordinate frames (membrane observers see source coordinates before protein fitting), PBC, units, identities, temporal order, replica independence and missing-versus-zero meaning.
-- Preserve restart safety: atomic publication, failure before mutation, no-op reruns that reread nothing, and no additional full trajectory traversal without measured justification.
-- Keep planning, validation and the CLI import-light.
-- Verify with config/plan parity on the maintained configurations, the Python 3.11–3.13 matrix, a built wheel/sdist, and real-data checks when execution changes ([Check policy](VALIDATION.md#check-policy)).
-
-### Design test before adding a module or abstraction
-
-Before adding a module or abstraction, identify:
-
-- Its owner and independent reason to change.
-- The duplication/dependency it removes and navigation cost it saves.
-- Any adapters it would require.
-
-Without specific benefits, keep the cohesive owner. All analyses ship together; plugin entry points, per-analysis base classes and extra registries have no demonstrated need.
-
-### Historical evidence
-
-See the [original decision and measured outcomes](https://github.com/MarionQL/MDscope/blob/dd7b1d57e63c6cac8f2d87faff29fe2c45f7d601/docs/developer/adr/0002-evidence-first-architecture.md).
-
-### Consequences
-
-- Adding an analysis still touches several owners (YAML, kernel, scheduling, output contract, metadata) because those change for different reasons, but no step copies a fact owned elsewhere ([Adding an analysis](#adding-an-analysis)).
-- A domain folder for one area remains possible later, if a measured change-map shows it would reduce the edit surface.
-
-## Figure organization and validation
-
-### Contract
-
-The accepted 69-composition catalog is the production authority. Selection uses exact IDs or scientific subjects, independent analysis-table owners and PDF report settings. Empty lists remain authoritative. Both plotting and report CLI commands enter `finalize_project(..., phase="plotting")`, which returns before replica preflight or statistics and delegates saved-data publication. Slurm plotting jobs use that same CLI.
-
-### Reproduce visual review
-
-```bash
-MDSCOPE_CAPTURE_PRODUCTION_FIXTURES=/tmp/production-fixtures pytest tests/reporting
-python scripts/production_reporting_review.py /tmp/production-fixtures
+```text
+<repout>/evidence/<estimator>/<run>/                 published generation (core.evidence_io)
+<repout>/stream/checkpoint.json                      restart state; replaced last per chunk
+<repout>/stream/parts/<estimator>/<run>/part-NNNNNN/ one committed generation per chunk and measurement
 ```
 
-Accepted deterministic fixture tests retain independent numerical identities, reversed contrasts, missingness, uncertainty, symmetry, scales and pagination checks. The production review seals explicit synthetic saved-data receipts and replays every captured composition through the actual CLI with normal provenance validation. Artifacts are synthetic examples, never MD results. Figure-review CI retains composition pages, numerical exports, table PDFs and production receipts.
+`commit_evidence_part` requires the next part number, a batch for exactly
+every key of the stream and the chunk's first ordinal. It writes one immutable
+`write_evidence` generation per measurement, then replaces the checkpoint
+atomically with their physical IDs. When every chunk is committed the parts
+are re-read stripe by stripe, written as one published generation per
+measurement, and `stream/` is removed. The writer encoding is an explicit
+argument; no storage default is selected.
 
-### Evidence
+### Recovery contract
 
-See [PR #301](https://github.com/MarionQL/MDscope/pull/301) and [PR #303](https://github.com/MarionQL/MDscope/pull/303) for historical measurements and visual reviews. Use the current generated `preview_manifest.json` and CI review artifact for exact figure counts, timings and coverage.
+Recovery is central: observers never prune or restore anything.
 
-### Scalar contrast product audit — #302
-
-All eligible differences are copied as saved `system_2 − system_1`; time-series
-uses `mean_difference_*`, the other products use `difference_*`. Only the saved
-mean contrast is selected, never the additional time-series median contrast.
-`contracts.statistics.CONTRAST_SOURCES` owns exact keys/paths (coverage reuses it); `contracts.statistics` owns product
-eligibility; `registry.statistical_variable_owner` supplies analysis and units.
-The forest is independent of #298 report selection/publication.
-
-| Product (under statistics/) | Exact row identity, plus condition pair | Estimand / units / ownership | Native view and eligibility |
-|---|---|---|---|
-| time_series/system_comparisons | group, metric | Saved mean contrast; registered physical units and analysis; unknown namespaces isolated | Existing forest extended; scalar summaries eligible, bilayer QC excluded |
-| interactions/system_interaction_comparisons | interaction_type, interaction, metric | Replica interaction summary; occupancy fraction, event rate 1/ns, lifetimes ps; kind owner | Native occupancy/lifetime views do not display these contrast CIs; eligible, metric estimands separated |
-| diffusion/common_lag_comparisons | metric | Mean common-lag diffusion coefficient contrast, nm²/ns; membrane | Native diffusion figure has condition values, not contrast uncertainty; eligible |
-| solvation/rdf_shell_comparisons | solvent, target_class, site_class, normalization, shell_cutoff_A | Shell-volume-weighted mean RDF contrast; dimensionless; solvation | Native radial curves are descriptive mean/SD, not shell contrast CIs; eligible |
-| coupling/system_comparisons | mechanism, x, y | Mean block Pearson r contrast; dimensionless association; coupling_screen | No equivalent native CI plot; eligible, exploratory not causal |
-| profiles/system_comparisons | profile, aligned position | Position-dependent estimand/units; registered owner | Native position/residue CI curves/screens; excluded |
-| lipid_contacts/system_comparisons | level, leaflet, species_a, species_b, metric | Pair matrices with normalization-dependent units | Native CI-aware difference matrices; excluded; independently produced scalar time-series totals remain distinct |
-| matched_time_series/system_comparisons | group, metric | Alternate matched-window mean/median estimand | Excluded from full-window primary forests; retains its existing saved coverage |
-| ../shared_states | state, condition, replicate | State population summaries | No independent saved condition-contrast CI product; excluded |
-
-`ci_level`, `ci_method`, `ci_status`, nullable tests and replica coverage are retained
-verbatim in figure coverage. Generic replicate contrasts save `replicate_percentile`;
-time-series/interaction producers do not currently save a per-row method, so the
-figure says **method not saved**, rather than inventing one. Invalid/reversed or
-nonfinite intervals and producer-unavailable statuses draw no interval or diamond.
-Unknown ownership and entirely unavailable groups are audited, not manufactured.
-Legacy missing manifests remain explicitly unverified under the existing reader
-policy; the plotting entry point requires completed publication. Source fingerprints
-(including the statistics manifest) invalidate rerendered forests when inputs change.
-
-The expanded synthetic preview includes every eligible product and the four exact
-bilayer example intervals from #302. Before/after counts must use this same fixture
-script on both revisions; these counts differ from the historical #171 fixture above.
-Full production cardinality, trajectory convergence and six-replica science remain
-separate validation obligations. No new inference or trajectory read is introduced.
-
-### Compact statistics-table PDFs
-
-`plots.tables` selects analysis owners. The canonical collector joins exact saved condition and contrast identities, preserves full precision and unavailable values, and paginates native vector tables. The catalog publisher assembles scientific/QC books from source PDFs without rerendering tables. Every selected table records source IDs, page counts and byte digests; the historical 158-ID oracle is independent of production selection. There is one table assembly and publication workflow.
-
-
-## Contributing
-
-### Branches and issues
-
-- Use GitHub Flow: branch from current `main`, open a focused PR, review and squash-merge after relevant checks. Delete merged branches.
-- Example branches: `feat/statistics-metric-selection-179`, `fix/resume-cache-123`. Resolve conflicts by checking both behaviors and rerunning affected tests.
-- Issue title: `[P0-P3][Area] Imperative, testable outcome`.
-- Priority: P0 = correctness/data-loss blocker; P1 = important defect/required capability; P2 = routine improvement; P3 = polish.
-- One issue per observable outcome: goal, current behavior, acceptance criteria, scope/non-goals, dependencies and reproducer where applicable.
-- Reuse established labels. Issues/PRs own status; use Projects only with an actively maintained board and milestones for actual releases.
-- Use `Closes #N` only when every acceptance criterion is met; otherwise use `Refs #N` and name the remaining work.
-
-### Cohesion and scope
-
-Keep related behavior together; split only for distinct ownership, dependencies, invariants or change lifecycles. Measure navigation, imports, cycles and edit surfaces before refactoring. Add abstractions/dependencies only for demonstrated value; inline trivial wrappers.
-
-Migrate callers and remove superseded paths unless public compatibility or a tracked migration requires them. Reuse equivalent algorithms, not distinct estimands or independent oracles. Validate at boundaries; report actionable failures instead of silent fallbacks. Keep scientific choices in [validated YAML](USAGE.md#yaml-contract-for-generalization). Follow [agent delivery rules](../AGENTS.md#delivery).
-
-### Figures
-
-- Same observable and units: shared y limits after drawing series and uncertainty bands. Missing text-only panels inherit limits without determining them.
-- Center signed contrast/autocorrelation axes symmetrically where applicable. Different observables/units keep separate scales.
-- Same-quantity heatmaps share color limits and a colorbar. Reuse the catalog preparation and `prototype_draw` interval/evidence primitives for comparable panels.
-- Dense categorical figures: aggregate each replica independently, keep region order, use one external legend, short display names and full source-table identities.
-- Put repeated categorical labels on the final row and use a shared y title.
-- Keep zeros in numerical outputs. Record omitted zero-only series; if all region series are zero, omit the figure and archive stale PNGs.
-- Test high-cardinality cases through the production renderer.
-
-#### Visual review
-
-```bash
-python scripts/production_reporting_review.py /tmp/production-fixtures
-```
-
-- Inspect PNGs in `/tmp/mdscope-preview/project_summary/figures` for labels, legends, axes, units and clipping.
-- Previews use production renderers and deterministic saved fixtures; no trajectories or inference. Each image is labeled **SYNTHETIC EXAMPLE — NOT MD RESULTS**.
-- Extend these fixtures for new renderers; do not build substitute plotting functions.
-- Dispatch `MDscope figure review` for plotting PRs. The default comparison is the merge base with `main`; `base_ref` selects another revision.
-
-| Path in `mdscope-figure-review` artifact | Purpose |
+| Interruption | On the next run |
 |---|---|
-| `index.html` | Updated-code gallery organized by biological condition |
-| `review/index.html` | Code-revision comparison |
-| `review/selection/index.html` | One-plot comparison |
-| `current/table_previews/table_inventory.csv` | Synthetic Parquet inputs; adjacent `*.columns.csv` and `*.sample.csv` give schema and ≤5 rows |
-| `review/previous`, `current`, `review/previous-selected`, `review/updated-selected` | Code-review inputs, not biological conditions |
+| Before the first checkpoint | `stream/` holds nothing committed and is removed |
+| During update or flush, or before the checkpoint replacement | The previous checkpoint stands; unrecorded parts and writer staging are pruned; the stream resumes at the first uncommitted chunk with fresh observers |
+| After a part was committed | Every recorded part must load with its recorded physical ID and pass `verify_evidence`; a changed or missing part refuses the restart before anything is pruned |
+| During publication | Published measurements are ready; the rest are published from the verified parts without reading the trajectory |
+| Inputs changed | A different replica, topology, grouping, sampled frames, fit reference, measurement set, `chunk_frames` or encoding refuses the restart unchanged; remove `stream/` to start again |
 
-Visual review does not certify scientific validity.
+Ready measurements are never scheduled, read or rewritten, so a missing-only
+replay draws one pass for all pending siblings and leaves completed siblings
+byte-identical. With nothing pending and no interrupted stream, no reader is
+opened. One writer per replica output directory is assumed; there is no lock.
 
-## Restart, completeness and verification
+## Adding a measurement producer
 
-`registry.required_artifacts` describes companion files for configured analyses, not all possible outputs. Required products are checked before resume/finalization: primary columns and Parquet metadata, JSON objects, NPY shapes, NPZ CRC and relevant time/identity agreement. Disabled/optional products are not required.
+A frame producer needs its approved `EstimatorDefinition` (already declared),
+frame contracts for its evidence roles in `contracts/measurements.py`
+(`_EVIDENCE_ROLES`), and request expansion in `config/runs.py` if the YAML
+does not produce it yet. The code is one observer class in its family module,
+`analyses/<family>.py`, and one direct call in `build_observers`:
 
-- A *readable* artifact may still be scientifically stale. Compatible legacy results are reusable without hash-based gating; changed scientific definitions require deliberate regeneration.
-- Missing/corrupt required companions must produce safe failure or reconstruction **without destroying valid outputs**.
-- Checkpoint fingerprints use metadata, not a cryptographic content guarantee. Parquet footer integrity is not proof every data page or chemical selection is correct.
-- Streaming contact-episode extraction is bounded; **other** finalization stages may still materialize tables. Do not infer production memory from toy tests.
+```python
+if family == "membrane":
+    observers.extend(membrane.observers(requests, plan))
+```
 
-The replacement catalog shares receipt-checked readers, profile interval/evidence
-primitives and a bounded 64 MiB table cache scoped to one catalog render. Each
-composition exports its original scientific identities. The catalog receipt
-records physical reads and cache hits. `catalog_audit` generates owner coverage
-and explicit legacy retention/consolidation records from existing planning and
-registry contracts.
+The frame loop, commit, recovery, replay and publication need no change. The
+two synthetic observers in `tests/pipeline/test_replica_stream.py` (about 40
+lines each, for whole-leaflet APL roles and aligned RMSD) show the complete
+contract. A producer that needs state across chunks (multi-origin
+displacement, episodes) must add checkpointed state explicitly when it lands.
 
-The staged figure-and-table publisher uses a single exclusive lock per output directory, acquired before reading any inputs or reusing previously published products. Concurrent publishers fail without touching a committed generation. A normal exception releases the lock and preserves the last committed catalog; recovery from an OS kill can leave a stale lock requiring explicit inspection, and an interrupted multi-rename swap still requires an external recovery policy rather than an automatic deletion of archives.
+## Retained and removed components
+
+| Retained | Why |
+|---|---|
+| `contracts/measurements.py`, `contracts/outputs.py` evidence types, `config/runs.py` requests and binding, `config/validation.py`, `core/molecules.py` | Accepted #349 identity contracts |
+| `core/evidence_io.py`, `pipeline/persisted_inputs.validate_saved_evidence` | Accepted #359 evidence generations and admission; the persisted-input module keeps only this function |
+| `core/alignment.fit_transform`, `apply_transform` | Validated Kabsch fit, extracted for the fitted phase |
+| `core/glycans.py`, `core/sequence.py`, `core/motifs.py`, `core/persistence.py`, `core/provenance.py`, `config/` | Imported by the retained contracts and topology binding |
+
+Removed from this branch: the legacy CLI and authoring, planning and
+registry, all legacy observers (`observables/`, `interactions/`,
+`mechanisms/`, `systems/`), legacy statistics and reporting, the fused
+pipeline (`fused_*`, `runner`, `replica_tasks`, `preflight`), chunk-file
+checkpoints, the SDC4 YAML and SLURM scripts, and every test of removed
+behavior. Retained accepted tests moved to `tests/contracts/test_measurement_contracts.py`
+and `tests/core/test_evidence_io.py`.
+
+## Blueprint deviations
+
+| Blueprint | Implemented | Reason |
+|---|---|---|
+| `build_observers(requests, topology, repout, *, pending)` | `build_observers(plan)` | The plan carries requests, bindings, pending keys and the fit; observers write nothing, so they need no output path |
+| Observer `update / flush / prune_from / finalize` | `update / flush(grid)` | The pipeline owns pruning, commit and publication; per-observer pruning and finalization have no remaining responsibility |
+| `commit_evidence_part(repout, part, batches, *, checkpoint) -> None` | adds `requests`; returns the new checkpoint | `write_evidence` needs each request's fingerprint and dependencies, which a batch does not carry; the stream carries the returned state forward |
+| Separate `run_streaming_pass` and `run_fused_only` | One `run_replica` | Missing-only replay is the same stream over the pending keys; a second loop would duplicate it |
+
+## Validation
+
+```bash
+python -m pytest -q tests
+ruff check src tests scripts
+python scripts/architecture_map.py --check-docs --check-links
+```
+
+`tests/pipeline/test_replica_stream.py` compares the stream with independent
+analytic references and injects flush, checkpoint, part-writer and
+publication failures, damaged and missing committed parts, changed inputs,
+invalid published evidence and unschedulable requests.
