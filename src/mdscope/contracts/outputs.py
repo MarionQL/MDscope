@@ -679,7 +679,8 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
             or np.any(~valid & (batch.state != ObservationState.MISSING_OBSERVATION))
             or np.any((batch.state == ObservationState.ABSENT_POPULATION) & batch.eligible)):
         raise ValueError("Invalid validity, eligibility or observation state")
-    if batch.values.dtype.kind not in "biuf" or (batch.values.dtype.kind == "f" and batch.values.dtype.itemsize < 4):
+    if (batch.values.dtype.kind not in "biuf" or batch.values.dtype.itemsize > 8
+            or (batch.values.dtype.kind == "f" and batch.values.dtype.itemsize < 4)):
         raise ValueError("Invalid evidence value dtype")
     if batch.sparse_indices is None:
         if batch.omitted_zero or batch.values.shape != shape:
@@ -702,8 +703,40 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
         raise ValueError("Nonfinite observed evidence")
     if batch.role == "pair_presence" and (np.any((values != 0) & (values != 1)) or batch.unit != "fraction"):
         raise ValueError("Pair presence must be binary with fraction units")
+    if batch.role == "pair_eligibility":
+        if batch.unit != "eligibility" or batch.values.dtype.kind != "b" or not np.all(values):
+            raise ValueError("Pair eligibility requires boolean true observed values and eligibility units")
     if definition.id == "area_per_lipid":
         counts = batch.role == "eligible_lipid_count"
         unit = "lipids" if counts else "Å²"
-        if batch.unit != unit or (counts and batch.values.dtype.kind not in "iu") or np.any(values <= 0):
-            raise ValueError("APL evidence requires positive area and exact integer eligible counts")
+        if (batch.unit != unit or batch.values.dtype.kind not in ("iu" if counts else "f")
+                or np.any(values <= 0)):
+            raise ValueError("APL evidence requires positive floating area and exact integer eligible counts")
+    if batch.role in {"physical_pair_count", "atom_pair_count", "triplet_count", "unique_partner_count"}:
+        if batch.unit != definition.units or batch.values.dtype.kind not in "iu" or np.any(values < 0):
+            raise ValueError("Count evidence requires nonnegative integers in definition units")
+    if batch.role in {"residue_or_lipid_area", "isolated_sasa", "environment_sasa",
+                      "complete_minimum", "aligned_rmsd", "separation"}:
+        if batch.unit != definition.units or batch.values.dtype.kind != "f" or np.any(values < 0):
+            raise ValueError("Evidence requires nonnegative floating values in definition units")
+    if batch.role in {"signed_surface_distance", "circular_angle"}:
+        if batch.unit != definition.units or batch.values.dtype.kind != "f":
+            raise ValueError("Signed evidence requires floating values in definition units")
+
+
+def validate_related_evidence(left: EvidenceBatch, right: EvidenceBatch) -> None:
+    """Validate shared support for aligned role stripes without altering either receipt."""
+    import numpy as np
+
+    roles = {left.role, right.role}
+    if roles not in ({"pair_presence", "pair_eligibility"},
+                     {"projected_area", "eligible_lipid_count"},
+                     {"isolated_sasa", "environment_sasa"}):
+        return
+    if (left.binding != right.binding or left.groups != right.groups
+            or left.intrinsic_axes != right.intrinsic_axes
+            or not np.array_equal(left.grid.ordinals, right.grid.ordinals)
+            or not np.array_equal(left.grid.time_ps, right.grid.time_ps)
+            or not np.array_equal(left.state, right.state)
+            or not np.array_equal(left.eligible, right.eligible)):
+        raise ValueError("Contradictory aligned evidence support")
