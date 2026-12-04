@@ -20,7 +20,7 @@ from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import (
     EvidenceBatch, EvidenceBinding, EvidenceManifest, EvidencePart, EvidenceRole,
     EvidenceRequest, EvidenceStream, FrameGrid, FrameRange, GroupKey, ObservationState, PhysicalWindow,
-    ReplicaKey, validate_evidence_batch,
+    ReplicaKey, validate_evidence_batch, validate_related_evidence,
 )
 from .persistence import atomic_json, ensure_dir
 from .provenance import file_digest
@@ -118,6 +118,7 @@ def write_evidence(
     destination: Path, batches: Iterable[EvidenceBatch], request: EvidenceRequest, *,
     encoding: str, dependencies: tuple[tuple[MeasurementKey, str], ...] = (),
     max_part_bytes: int = _DEFAULT_MAX_PART_BYTES, expected_scientific_id: str | None = None,
+    validation_budget_bytes: int = 16 << 20,
 ) -> EvidenceManifest:
     """Publish a complete new generation in one same-filesystem rename.
 
@@ -190,7 +191,7 @@ def write_evidence(
             tuple(parts), "", "",
         )
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
-        _inventory(manifest)
+        verify_evidence(manifest, root, budget_bytes=validation_budget_bytes)
         if expected_scientific_id is not None and manifest.scientific_id != expected_scientific_id:
             raise ValueError("Lossless conversion changed scientific evidence identity")
         atomic_json(root / "manifest.json", asdict(manifest))
@@ -410,29 +411,49 @@ def iter_evidence(
 
 
 def verify_evidence(manifest: EvidenceManifest, root: Path, *, budget_bytes: int = 16 << 20) -> None:
-    """Validate all committed parts before reuse without retaining their payloads."""
+    """Admit complete evidence with bounded, jointly validated aligned role stripes."""
     streams, grids, inventory = _inventory(manifest)
     root = Path(root).resolve()
     definition = estimator_definition(manifest.binding.key.estimator_id)
+    if type(budget_bytes) is not int or budget_bytes <= 0:
+        raise ValueError("Invalid evidence validation budget")
     grid_digest = sha256()
     stream_digests = {key: sha256() for key in inventory}
-    for parts in inventory.values():
-        for part in parts:
-            _require_read_budget(part, grids[part.frames.start], budget_bytes)
+    sections = sorted((p.frames.start, key[1], key[0], p)
+                      for key, parts in inventory.items() for p in parts)
+    # Admit every group/stripe before opening any payload. Account for all
+    # simultaneously held roles, decoder buffers, masks and shared grid.
+    for (start, _), entries in groupby(sections, key=lambda entry: entry[:2]):
+        shared = grids[start]
+        parts = [entry[3] for entry in entries]
+        needed = (_READ_OVERHEAD + 65536 * len(parts)
+                  + 6 * (shared.decoded_bytes + sum(p.decoded_bytes for p in parts))
+                  + shared.nbytes + sum(p.nbytes for p in parts))
+        if needed > budget_bytes:
+            raise ValueError("Aligned evidence stripe exceeds validation budget")
     previous_source = -1
-    # Physical paths are already validated by _inventory. Open each grid once.
-    sections = sorted((p.frames.start, key, p) for key, parts in inventory.items() for p in parts)
     for start, entries in groupby(sections, key=lambda entry: entry[0]):
         grid = _read_grid(root, grids[start])
         if grid["source"][0] <= previous_source:
             raise ValueError("Out-of-order source indices across evidence stripes")
         previous_source = int(grid["source"][-1])
         grid_digest.update(_bytes(grid))
-        for _, key, part in entries:
-            stream = streams[key]
-            rows = _read_rows(root, part, _row_dtype(stream.dtype, stream.intrinsic_axes))
-            validate_evidence_batch(_batch(manifest, stream, grid, rows), definition)
-            stream_digests[key].update(_bytes(rows))
+        for group, aligned in groupby(entries, key=lambda entry: entry[1]):
+            batches = []
+            for _, _, role, part in aligned:
+                key = (role, group)
+                stream = streams[key]
+                rows = _read_rows(root, part, _row_dtype(stream.dtype, stream.intrinsic_axes))
+                batch = _batch(manifest, stream, grid, rows)
+                validate_evidence_batch(batch, definition)
+                stream_digests[key].update(_bytes(rows))
+                for previous in batches:
+                    validate_related_evidence(previous, batch)
+                batches.append(batch)
+                del rows, batch
+            del batches
+            if 'previous' in locals():
+                del previous
     if (grid_digest.hexdigest() != manifest.grid_sha256
             or any(digest.hexdigest() != streams[key].sha256 for key, digest in stream_digests.items())):
         raise ValueError("Inconsistent logical evidence manifest")
