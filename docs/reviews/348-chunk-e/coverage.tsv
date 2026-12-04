@@ -1,0 +1,50 @@
+approved_row	family	estimator	reference_or_baseline_evidence	remaining_validation	owning_assignment
+01	Membrane	Bilayer normal	portable validation fixture	Local flat surface and invalid support. Canonical normal identity and tilted coverage remain with #353.	353
+02	Geometry	Orientation relative to reference	SDC4 geometry references	Known tilt and degeneracy. Generalized coordinate roles and vector sign policy remain open.	352
+03	Geometry	Signed axis crossing angle	SDC4 geometry references	Explicit nonzero crossing and degeneracy. General signed identity remains open.	352
+04	Membrane	Thickness	portable validation fixture	Independent 32 Å local thickness fixture. Does not qualify whole-leaflet support.	353
+05	Membrane	Area per lipid	APL supplemental hand oracle	Skewed planar cell and unequal fixed leaflet counts. Bonded identity, support and saved inference remain with #349/#360/#356.	360
+06	Membrane	Lipid order	lipid order reference	Analytic same-profile naming variants. Target lipid mapping and same-frame evidence remain open.	353
+07	Displacement	Diffusion coefficient	scientific reference oracles; multi-origin MSD	Linear conversion and fit-support screens. Production diffusive regime remains unqualified.	354
+08	Displacement	Single-origin MSD	dual MSD trajectory	Known translating path. Target physical identity and drift provenance remain open.	354
+09	Displacement	Multi-origin MSD	multi-origin MSD	Direct independent sums, deterministic translation. Target origin/replica support remains open.	354
+10	Distributions	1D density	portable validation fixture; density profile grid	Hand-built 1D bins, midplane and PBC. Target weighting and complete support remain open.	367
+11	Distributions	2D density	scientific reference oracles	Projected area grid and periodic slab component. Target 2D temporal evidence and full 2D estimator fixture remain open.	367
+12	Distributions	3D density	static current evidence	Current grid owner identified in B. Independent full 3D voxel/count and cell Jacobian reference still needed.	367
+13	Distributions	RDF	scientific reference oracles	Analytic excluded volume and cell density. General radial exposures remain open.	367
+14	Geometry	Minimum-distance proximity	SDC4 geometry references; PBC oracle	Known proximity and exact periodic metric components. General complete-nearest search still needs coverage.	352
+15	Membrane	Signed surface distance	portable validation fixture; SDC4 geometry references	Known positive height and sparse surface missingness. Signed owner/reference on both sides remains open.	353
+16	Contacts	Composition enrichment	scientific reference oracles	Two species, matched denominator and mismatched population detection. Target near-footprint populations remain open.	365
+17	Contacts	Contact count	scientific reference oracles; SDC4 geometry references	Periodic contact and expected pair counts. General deduplication and exclusions remain open.	350
+18	Contacts	Atom-pair contact count	scientific reference oracles	Geometric contact primitive only. Independent atom-pair multiplicity and grouped deduplication fixture still needed.	350
+19	Contacts	Contact neighbors per entity	static current evidence	Existing incidence/population kernel. Independent disjoint, identical and overlapping set cases still needed.	350
+20	Contacts	Contact-pair enrichment	scientific reference oracles	Matched composition denominator component. Full matched pair-enrichment oracle still needed.	365
+21	Contacts	Contact occupancy	interaction statistics references	Known present/missing/zero and screening boundary. Canonical eligible-pair evidence remains open in #350/#366.	350
+22	Hydrogen Bonds	Hydrogen-bond occupancy	lipid H-bond integration; figure-input and interaction references	Bonded chemistry, absence support and screening components. Canonical same-realization/direct contrast remains #366.	351
+23	Hydrogen Bonds	Hydrogen-bond count	lipid H-bond integration; figure-input references	Triplet multiplicity and chemistry. General identity and grouping remain open.	351
+24	Hydrogen Bonds	Unique H-bonded partner count	figure-input references	Triplet evidence component. Independent distinct partner vs triplet and union-vs-mean fixture still needed.	351
+25	Hydrogen Bonds	H-bonds per reference entity	figure-input references	Count component. Independent identical/disjoint directional population fixture still needed.	351
+26	Hydrogen Bonds	H-bonded neighbors per entity	figure-input references	Presence component. Independent same-type factor and duplicate physical edge fixture still needed.	351
+27	Contacts	Connected partner fraction	static current evidence	Unique-neighbor prerequisites exist. Independent eligible-partner denominator and explicit union-vs-population fixture still needed.	365
+28	Contacts	Residue occlusion	mixed recovery; SDC4 geometry references	Current occlusion/identity artifacts and integration reuse. Independent atom-eligibility and union reference still needed.	365
+29	Contacts	Coordination count	solvation postprocess	Coordination distinct grouping and equal targets component. Validate selected-site chemistry and exact bonded partners.	365
+30	Contacts	Normalized coordination count	static current evidence	Current normalization path. Independent heterogeneous site-denominator case still needed.	365
+31	Contacts	Coordination occupancy	solvation postprocess	Known eligible zero versus absence component. Direct target-level occupancy and population-mean fixture still needed.	365
+32	Contacts	Shared-entity bridge occupancy	solvation postprocess	Eligible never-observed pairs; same-partner evidence path. Additional chemistry-qualified split-identity fixture remains due.	365
+33	Structure	Radius of gyration	portable validation and mixed recovery	Existing output and replay parity. Independent weighting and periodic reconstruction oracle remains due.	362
+34	Structure	RMSD	portable validation and mixed recovery	Existing alignment chronology and replay parity. Independent distinct fit/measure and atom-correspondence oracle remains due.	362
+35	Structure	RMSF	static current evidence	Existing coordinate parts and reducer. Independent multichain sugar/protein nonlinear resample parity still needed.	363
+36	Structure	DSSP	figure-input references	Known residue/frame coverage, state fractions and equal-replica weights. Independent backend state-assignment fixture remains due.	362
+37	Structure	SASA	scientific reference oracles	Analytic FreeSASA sphere and periodic occlusion. Protein/sugar and bonded-lipid weighting remain downstream.	361
+38	Structure	SASA burial	scientific reference oracles	Known exact frame/target subtraction and spherical cap. Extending coverage to sugar identity remains downstream.	361
+39	Geometry	Endpoint distance	SDC4 geometry references	Known geometry and distance components. General COM/COG/atom support remains downstream.	352
+40	Geometry	Projected endpoint displacement	static current evidence	Current vector primitives. Signed axial versus planar magnitude fixture still needed.	352
+41	Geometry	Spatial span	static current evidence	Current geometry shapes. Independent reconstructed span across box edge still needed.	352
+42	Geometry	Relative position	SDC4 geometry references	Known relative vertical positions. Independent named origins and incompatible reference rejection remain due.	352
+43	Structure	Shape anisotropy	static current evidence	Current shape path only. Hand-eigenvalue ellipsoid and degenerate tensor reference still needed.	362
+44	Geometry	Dihedral angle	static current evidence	Current geometry path. Independent signed branch and PBC fixture still needed.	352
+45	Geometry	Conformational categories	static current evidence	Current motif/category paths. Independent canonical boundaries and unassigned support fixture still needed.	352
+46	Derived	Restricted mean episode duration	unsupported target	Legacy event timing is exercised; approved RMST on replica-averaged KM and common supported horizon is absent.	355
+47	Derived	Event survival function	solvation postprocess; scientific reference oracles	Hand KM risk sets with tied/censored events and onset. Target common-horizon replica aggregation still needed.	355
+48	Derived	State-conditioned mean	static current evidence	Legacy state summaries. Independent explicit state mask and unsupported-state handling still needed.	368
+49	Derived	Correlations	static current evidence	Existing correlations are not canonical raw pair contract; independent timestamp, pairing and missingness fixture still needed.	368
