@@ -204,8 +204,10 @@ for item in legacy:
         "decision": "D10" if disposition == "Unresolved" else "",
     })
 check("Each previous declaration links to a reviewed ownership group", [], unrouted)
-check("Previous declaration keys preserved exactly", len(legacy),
-      len({(row["kind"], row["identity"]) for row in declarations}))
+previous_keys = {(row["kind"], row["identity"]) for row in legacy}
+reconciled_keys = {(row["kind"], row["identity"]) for row in declarations}
+check("Previous declaration keys preserved exactly", [], sorted(previous_keys ^ reconciled_keys))
+check("Every reconciled declaration occurs exactly once", len(legacy), len(declarations))
 check("Any unresolved ownership is traceable to a decision", [], [
     row["identity"] for row in declarations
     if row["disposition"] == "Unresolved" and row["decision"] not in review_ids
