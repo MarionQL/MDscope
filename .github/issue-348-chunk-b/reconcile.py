@@ -207,6 +207,42 @@ for family, dirname in stats['STATISTICS_FAMILIES'].items():
             stat_targets[family], 'Defer' if family == 'coupling' else 'Unresolved',
             'Descriptive only' if family == 'coupling' else 'Unknown', 'contracts/statistics.py::STATISTICS_CANDIDATES', note)
 
+# Supplement the generated plan with conditional writers inspected in source.
+writer_products = (
+    ('observables/solvation.py', 'SolvationObserver.finalize', 'extensions/solvation',
+     'solvation', ('13', '29', '32', '47'), 'Unresolved', 'Unknown',
+     ('events.parquet', 'bridges.parquet', 'water_hbond_bridges.parquet',
+      'aqueous_reference.parquet', 'target_atoms.parquet')),
+    ('observables/solvation.py', 'SolvationObserver.finalize', 'extensions/solvation',
+     'solvation', ('12',), 'Extend', 'Descriptive only', ('water_density_3d.parquet',)),
+    ('observables/solvation_postprocess.py', 'write_solvation_derivatives', 'extensions/solvation',
+     'solvation', ('13', '29', '32', '37', '47'), 'Unresolved', 'Unknown',
+     ('shell_stability.parquet', 'survival.parquet', 'bridge_residence.parquet',
+      'bridge_residence_intermittent.parquet', 'hydration_sasa.parquet')),
+    ('statistics/residue_correlations.py', 'write_raw_residue_correlations',
+     'project_summary/statistics/residue_correlations', 'residue_correlations',
+     ('49',), 'Extend', 'Descriptive only', ('replicate_correlations.parquet',)),
+    ('statistics/ceramide_scaffold.py', 'write_scaffold_condition_summary',
+     'project_summary/statistics/ceramide_scaffold', 'molecular_contacts',
+     ('16', '27'), 'Unresolved', 'Descriptive only',
+     ('replicate_means.parquet', 'condition_comparisons.parquet')),
+    ('statistics/coverage.py', 'write_contrast_coverage', 'project_summary/statistics/coverage',
+     'coverage', (), 'Retain', 'Unknown', ('contrast_coverage.parquet',)),
+    ('statistics/evidence.py', 'write_evidence', 'project_summary/statistics/evidence',
+     'patterns', (), 'Defer', 'Descriptive only', ('patterns.parquet', 'ranked_findings.parquet')),
+)
+for path, symbol, directory, owner, targets, disposition, compatibility, files in writer_products:
+    assert symbol in names_in_source(source / path)
+    kind = 'statistics artifact' if path.startswith('statistics/') else 'replica artifact'
+    for filename in files:
+        put(kind, f'{directory}/{filename}', [owner], targets, disposition, compatibility,
+            f'{path}:{symbol}', 'Conditional product. Inspect producer coverage and exact prerequisite evidence.')
+for name in ('residue_response', 'residue_correlations'):
+    assert name in config['DEFAULTS']['statistics']
+    put('statistical control', name, [name], ['49'] if name == 'residue_correlations' else [],
+        'Extend' if name == 'residue_correlations' else 'Defer', 'Unknown',
+        'config/defaults.py::DEFAULTS', 'Keep exploratory semantics explicit.')
+
 for name, binding in reporting['COMPOSITION_BINDINGS'].items():
     module, symbol, _, kind, views, collection = binding
     path = module.removeprefix('mdscope.').replace('.', '/') + '.py'
