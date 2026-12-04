@@ -22,7 +22,7 @@ flowchart TD
     J --> K["Findings and optional figures"]
 ```
 
-Trajectories are read only inside `pipeline/` and by the specialized tasks it schedules. Statistics, reporting, planning and CLI authoring work from YAML and saved products and never open an XTC. Membrane observers consume **source coordinates before protein fitting**; never rotate or recenter the shared frames ([Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts)).
+Trajectories are read only inside `pipeline/` and by the specialized tasks it schedules. Statistics, reporting, planning and CLI authoring work from YAML and saved products and never open an XTC. Membrane observers consume **source coordinates before protein fitting**; never rotate or recenter the shared frames ([Coordinate provenance and periodic geometry](MEASUREMENTS.md#coordinate-provenance-and-periodic-geometry)).
 
 ### Packages and dependency direction
 
@@ -145,8 +145,7 @@ The primary stream and fused replay close their readers; MDAnalysis keeps Univer
 | `plotting` | Selected statistical figure lacks completed statistics | Complete statistics first, or select a descriptive-only figure supported by the saved replicas; plotting does not infer missing CIs |
 | `report CONFIG --results-dir RESULTS` | Unavailable composition or incomplete/stale saved products | Inspect the named source and eligibility reason; complete statistics or correct the selection; preserve the published generation |
 
-Independent mechanism ownership, complete measurement inventory and numerical
-reuse boundaries: [Mechanism decomposition](MEASUREMENTS.md#independent-molecular-mechanism-measurements).
+See the [target analysis organization](MEASUREMENTS.md#target-analysis-organization-approved-design-implementation-pending) for scientific ownership and reuse boundaries, the [measurement inventory](MEASUREMENTS.md#3-measurement-inventory) for approved definitions, and the [implementation crosswalk](MEASUREMENTS.md#9-temporary-implementation-crosswalk) for current products.
 
 ### Adding an analysis
 
@@ -200,7 +199,7 @@ separate review view; `statistics/patterns.py` derives exploratory patterns.
 Neither reruns inference nor reads trajectories. Family receipts support
 independent reuse, and cross-project integration verifies observable identities
 and provenance. See [Evidence synthesis](STATISTICS.md#deterministic-saved-data-evidence) and
-[Scientific contracts](MEASUREMENTS.md#scientific-and-numerical-contracts).
+[Scientific contracts](MEASUREMENTS.md#1-general-scientific-contract).
 
 ### Reporting and authoring
 
@@ -287,7 +286,7 @@ Keep role-based packages and fix *ownership* instead:
 
 ### Hard gates for any architectural change
 
-- Preserve current CLI/YAML keys, defaults, plan contracts and persisted schemas. Deliberate retirements require migrating maintained configurations and consumers, documenting recalculation, and rejecting removed keys. The SDC4 monolithic interface is retired in the [mechanism decomposition](MEASUREMENTS.md#independent-molecular-mechanism-measurements); no permanent adapter or main-branch parity allowlist is required. Internal import paths are not public.
+- Preserve current CLI/YAML keys, defaults, plan contracts and persisted schemas. Deliberate retirements require migrating maintained configurations and consumers, documenting recalculation, and rejecting removed keys. The SDC4 monolithic interface is retired in the [implementation crosswalk](MEASUREMENTS.md#9-temporary-implementation-crosswalk); no permanent adapter or main-branch parity allowlist is required. Internal import paths are not public.
 - Preserve coordinate frames (membrane observers see source coordinates before protein fitting), PBC, units, identities, temporal order, replica independence and missing-versus-zero meaning.
 - Preserve restart safety: atomic publication, failure before mutation, no-op reruns that reread nothing, and no additional full trajectory traversal without measured justification.
 - Keep planning, validation and the CLI import-light.

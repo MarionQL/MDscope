@@ -4,7 +4,7 @@ Read only relevant sections, then inspect implementation and tests. Expand readi
 
 | Task | Start here |
 |---|---|
-| Add/refactor a measurement | [Adding an analysis](docs/ARCHITECTURE.md#adding-an-analysis), [estimators](docs/MEASUREMENTS.md#choose-an-observable) |
+| Add/refactor a measurement | [Adding an analysis](docs/ARCHITECTURE.md#adding-an-analysis), [estimators](docs/MEASUREMENTS.md#3-measurement-inventory) |
 | Fix execution/restart | [Replica execution and recovery](docs/ARCHITECTURE.md#replica-execution-and-recovery) |
 | Change figures/authoring | [Reporting and authoring](docs/ARCHITECTURE.md#reporting-and-authoring) |
 | Change YAML/CLI/HPC | [Configuration](docs/USAGE.md#configuration), [workflows](docs/USAGE.md#workflows-and-saved-results) |
