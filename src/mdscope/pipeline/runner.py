@@ -20,7 +20,6 @@ import yaml
 
 from .. import __version__
 from ..config import analysis_enabled, iter_replicates, load_config, project_root
-from ..contracts.outputs import EXTENSION_ANALYSES, MEMBRANE_ANALYSES
 from ..core.persistence import (
     atomic_json,
     atomic_parquet,
@@ -390,9 +389,7 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
     pending_set = set(pending)
     pending_names = {entry.name for entry in pending}
     published = set()
-    membrane_recovered = bool(pending_names.intersection(MEMBRANE_ANALYSES))
-    extension_recovered = bool(pending_names.intersection((*EXTENSION_ANALYSES, "hydration")))
-    distance_recovered = "residue_membrane_distance" in pending_names
+    replay_stage = "fused-recovery" if streaming_required else "fused-only"
 
     def mark_fused(entry):
         if not entry.path.is_file():
@@ -403,17 +400,9 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
             _validate_analysis_output(entry, cfg,                                       verified=verified_artifacts)
         key = prefix + "-" + entry.checkpoint_key
         if not state.complete(key):
-            if entry.name in MEMBRANE_ANALYSES:
-                source = ("streaming" if streaming_required and not membrane_recovered
-                          else "fused-membrane-fallback")
-            elif entry.name in (*EXTENSION_ANALYSES, "hydration"):
-                source = ("streaming" if streaming_required and not extension_recovered
-                          else "fused-extensions-fallback")
-            elif entry.name == "residue_membrane_distance":
-                source = ("streaming" if streaming_required and not distance_recovered
-                          else "fused-distances-fallback")
-            else:
-                source = "streaming" if streaming_required else "fused-only"
+            # Record the pass that produced this output, whatever its family.
+            source = (replay_stage if entry in pending_set
+                      else "streaming" if streaming_required else "fused-only")
             state.mark(key, {"fused_into": source})
         if entry in pending_set:
             published.add(entry)
@@ -431,10 +420,7 @@ def run_replicate(rep, cfg: dict, root: Path, state: RunState):
             validate_summary_grid=streaming_required,
             on_finalized=mark_finalized_observer,
         )
-        stage_timings.append({
-            "stage": "fused-recovery" if streaming_required else "fused-only",
-            "seconds": perf_counter() - t0,
-        })
+        stage_timings.append({"stage": replay_stage, "seconds": perf_counter() - t0})
 
     for entry in expected:
         mark_fused(entry)

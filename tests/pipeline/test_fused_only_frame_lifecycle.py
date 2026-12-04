@@ -1,6 +1,8 @@
 """Fused-only scheduler must decode each frame once for all observers."""
 from types import SimpleNamespace
 
+import pytest
+
 from mdscope.pipeline import fused_all
 
 
@@ -172,3 +174,97 @@ def test_only_lipid_footprint_is_a_valid_observer_only_recovery(tmp_path, monkey
     assert selected == [("lipid_enrichment",)]
     assert len(opened) == 1
     assert made[0].trajectory.closed  # released, not left for the GC
+
+
+def _no_families(monkeypatch, membrane=()):
+    monkeypatch.setattr(fused_all, "membrane_enabled", lambda cfg: membrane)
+    monkeypatch.setattr(fused_all, "extension_enabled", lambda cfg: ())
+    monkeypatch.setattr(fused_all, "distance_enabled", lambda cfg: ())
+    monkeypatch.setattr(fused_all, "mechanism_names", lambda cfg: ())
+
+
+def test_factory_opens_no_source_when_nothing_is_pending(tmp_path, monkeypatch):
+    _no_families(monkeypatch, membrane=("bilayer_normal",))
+
+    def forbidden():
+        raise AssertionError("opened a reader with nothing pending")
+
+    assert fused_all.build_observers(None, {}, tmp_path, forbidden,
+                                     pending=("solvation",), staging=lambda name: tmp_path) == ()
+    monkeypatch.setattr(fused_all.mda, "Universe", lambda *a: forbidden())
+    rep = SimpleNamespace(topology="t", trajectory="x", system="s", label="r")
+    assert fused_all.run_fused_only(rep, {"trajectory": {}}, tmp_path, only=("solvation",)) == {}
+    assert not list(tmp_path.iterdir())
+
+
+def test_factory_refuses_selected_replay_into_canonical_caches(tmp_path, monkeypatch):
+    _no_families(monkeypatch, membrane=("bilayer_normal",))
+    with pytest.raises(ValueError, match="staging cache"):
+        fused_all.build_observers(None, {}, tmp_path, lambda: None, pending=("bilayer_normal",))
+
+
+def test_pending_canonical_key_without_a_family_producer_is_actionable(tmp_path, monkeypatch):
+    from mdscope.config.runs import measurement_requests
+
+    _no_families(monkeypatch)
+    request, = measurement_requests({"analyses": {"membrane": {
+        "enabled": True, "headgroup_selection": "name P"}}})
+
+    def forbidden():
+        raise AssertionError("opened a reader for an unbuildable request")
+
+    # The stream leaves it to its legacy producer until the family module exists.
+    assert fused_all.build_observers(None, {}, tmp_path, forbidden, requests=(request,)) == ()
+    with pytest.raises(ValueError, match=r"area_per_lipid has no canonical frame producer: "
+                                         r"add observers\(requests, universe\) to mdscope\.analyses\.membrane"):
+        fused_all.build_observers(None, {}, tmp_path, forbidden, requests=(request,),
+                                  pending=(request.key,), staging=lambda name: tmp_path)
+    with pytest.raises(ValueError, match="Pending measurements are not configured.*area_per_lipid"):
+        fused_all.build_observers(None, {}, tmp_path, forbidden, requests=(),
+                                  pending=(request.key,), staging=lambda name: tmp_path)
+
+
+def test_replay_refuses_handed_off_evidence_before_any_publication(tmp_path, monkeypatch):
+    """Replay has no checkpoint or approved saved location for canonical evidence (#360)."""
+    finalized = []
+    key = SimpleNamespace(estimator_id="area_per_lipid", run_id="default")
+
+    class Membrane:
+        def __init__(self, *args, **options):
+            pass
+        def prune_from(self, part): pass
+        def update(self, ts, frame): pass
+        def flush(self, part):
+            return (SimpleNamespace(binding=SimpleNamespace(key=key)),)
+        def finalize(self):
+            finalized.append(True)
+            return {}
+
+    _no_families(monkeypatch, membrane=("bilayer_normal",))
+    monkeypatch.setattr(fused_all, "FusedMembrane", Membrane)
+    monkeypatch.setattr(fused_all.mda, "Universe", _Universe)
+    rep = SimpleNamespace(topology="t", trajectory="x", system="s", label="r")
+    cfg = {"trajectory": {"start": None, "stop": None, "stride": 1, "chunk_frames": 3},
+           "progress": {"enabled": False}}
+    with pytest.raises(ValueError, match=r"Missing-only replay cannot publish.*area_per_lipid.*#360"):
+        fused_all.run_fused_only(rep, cfg, tmp_path, only=("bilayer_normal",))
+    assert finalized == []
+    assert not list(tmp_path.glob(".fused-only-*"))
+
+
+def test_finalize_records_each_success_before_a_later_failure():
+    order = []
+
+    class Done:
+        def finalize(self):
+            order.append("done")
+            return {"ok": 1}
+
+    class Broken:
+        def finalize(self):
+            raise RuntimeError("injected publication failure")
+
+    with pytest.raises(RuntimeError, match="injected publication"):
+        fused_all.finalize_observers((Done(), Broken(), Done()), lambda: order.append("marked"))
+    assert order == ["done", "marked"]
+    assert fused_all.finalize_observers((Done(), Done())) == {"Done": {"ok": 1}, "Done-1": {"ok": 1}}

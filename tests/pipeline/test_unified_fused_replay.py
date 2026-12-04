@@ -329,9 +329,7 @@ def test_interrupted_shared_publication_preserves_siblings_and_recovers(
     assert membrane.path.is_file()
     assert not solvation.path.exists()
     assert not solvation_marker.exists()
-    assert json.loads(membrane_marker.read_text())["fused_into"] == (
-        "fused-membrane-fallback"
-    )
+    assert json.loads(membrane_marker.read_text())["fused_into"] == "fused-recovery"
     assert sibling.read_bytes() == sibling_bytes
     assert (repout / "stage_timings.json").read_bytes() == original_stages
     assert not list(repout.glob(".fused-only-*"))
@@ -346,12 +344,77 @@ def test_interrupted_shared_publication_preserves_siblings_and_recovers(
     assert sibling.read_bytes() == sibling_bytes
     pd.testing.assert_frame_equal(pd.read_parquet(membrane.path), original_membrane)
     pd.testing.assert_frame_equal(pd.read_parquet(solvation.path), original_solvation)
-    assert json.loads(membrane_marker.read_text())["fused_into"] == (
-        "fused-membrane-fallback"
-    )
-    assert json.loads(solvation_marker.read_text())["fused_into"] == (
-        "fused-extensions-fallback"
-    )
+    assert json.loads(membrane_marker.read_text())["fused_into"] == "fused-recovery"
+    assert json.loads(solvation_marker.read_text())["fused_into"] == "fused-recovery"
     stages = json.loads((repout / "stage_timings.json").read_text())["stages"]
     assert [entry["stage"] for entry in stages] == ["fused-recovery", "summary"]
     assert all(entry["seconds"] >= 0 for entry in stages)
+
+
+def test_replay_flush_failure_leaves_completed_project_and_recovers_in_one_pass(tmp_path, monkeypatch):
+    """A partial replay flush writes nothing outside its staging and replays only pending keys."""
+    import hashlib
+
+    rep, cfg, root, state, repout = _completed(tmp_path)
+    targets = (
+        fused_output(repout, "bilayer_normal"),
+        fused_output(repout, "solvation"),
+        fused_output(repout, "residue_membrane_distance", run_id="B"),
+    )
+    saved = {entry: pd.read_parquet(entry.path) if entry.path.suffix == ".parquet"
+             else np.load(entry.path) for entry in targets}
+    prefix = runner._replicate_state_prefix(rep)
+    for entry in targets:
+        entry.path.unlink()
+        state.marker(prefix + "-" + entry.checkpoint_key).unlink()
+
+    def snapshot():
+        return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in root.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    flush = fused_all.FusedExtensions.flush
+
+    def partial(self, part):
+        if part == 1:
+            raise RuntimeError("injected replay flush")
+        return flush(self, part)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fused_all.FusedExtensions, "flush", partial)
+        with pytest.raises(RuntimeError, match="injected replay flush"):
+            runner.run_replicate(rep, cfg, root, state)
+    assert snapshot() == before, "a failed replay must not publish, mark or touch completed files"
+    assert not list(repout.glob(".fused-only-*"))
+
+    opened, decoded, replayed = [], [], []
+    original, track, replay = fused_all.mda.Universe, fused_all.track, runner.run_fused_only
+    monkeypatch.setattr(fused_all.mda, "Universe", lambda *a, **k: (opened.append(a), original(*a, **k))[1])
+
+    def counting(frames, *args, **kwargs):
+        for ts in track(frames, *args, **kwargs):
+            decoded.append(int(ts.frame))
+            yield ts
+
+    def capture(*args, **kwargs):
+        replayed.extend(kwargs["only"])
+        return replay(*args, **kwargs)
+
+    monkeypatch.setattr(fused_all, "track", counting)
+    monkeypatch.setattr(runner, "run_fused_only", capture)
+    runner.run_replicate(rep, cfg, root, state)
+    assert set(replayed) == set(targets)
+    assert (len(opened), decoded) == (1, [0, 2, 4, 6])
+    for entry, value in saved.items():
+        if isinstance(value, pd.DataFrame):
+            pd.testing.assert_frame_equal(pd.read_parquet(entry.path), value, check_exact=False,
+                                          rtol=1e-12, atol=1e-12)
+        else:
+            np.testing.assert_array_equal(np.load(entry.path), value)
+        assert json.loads(state.marker(prefix + "-" + entry.checkpoint_key).read_text())[
+            "fused_into"] == "fused-recovery"
+    after = snapshot()
+    # Replayed observers rewrite their timing diagnostics and append the replay time grid.
+    unchanged = {key for key in before if not key.endswith(("timings.json", "numerical_provenance.json"))}
+    assert {key: after[key] for key in unchanged} == {key: before[key] for key in unchanged}
+    assert not list(repout.glob(".fused-only-*"))
