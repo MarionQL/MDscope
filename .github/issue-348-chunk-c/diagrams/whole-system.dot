@@ -1,7 +1,7 @@
 digraph MDscope {
   graph [rankdir=TB, bgcolor="#FAF9F7", pad=0.34, nodesep=0.48, ranksep=0.57,
          fontname="DejaVu Sans", labelloc=t, labeljust=l,
-         label=<<FONT POINT-SIZE="24"><B>MDscope · Whole-system blueprint</B></FONT><BR ALIGN="LEFT"/><FONT POINT-SIZE="11">Chunk C  |  Proposed architecture  |  Arrows show execution and data flow</FONT><BR ALIGN="LEFT"/><BR/>];
+         label=<<FONT POINT-SIZE="24"><B>MDscope · Whole-system blueprint</B></FONT><BR ALIGN="LEFT"/><FONT POINT-SIZE="11">Chunk C  |  Proposed architecture  |  Arrows show execution and data flow</FONT><BR ALIGN="LEFT"/><BR/>>];
   node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=11, margin="0.17,0.11", penwidth=1.2];
   edge [fontname="DejaVu Sans", fontsize=9, color="#465966", fontcolor="#465966", arrowsize=.7, penwidth=1.2];
 
@@ -35,11 +35,11 @@ digraph MDscope {
   {rank=same; topo; runner; recovery;}
   {rank=same; evidence; opts;}
   {rank=same; reports; diag;}
-  yaml -> contract -> runner -> families -> evidence -> infer -> stats -> reports -> publish;
-  topo -> runner;
-  runner -> recovery [dir=both, style=dashed, color="#006971", label="restart"];
-  evidence -> diag [style=dashed, color="#AA4B26", label="saved evidence"];
-  opts -> diag [style=dashed, color="#AA4B26"];
-  stats -> diag [style=dashed, color="#AA4B26", label="source receipts"];
-  diag -> publish [style=dashed, color="#AA4B26"];
+  "yaml" -> "contract" -> "runner" -> "families" -> "evidence" -> "infer" -> "stats" -> "reports" -> "publish";
+  "topo" -> "runner";
+  "runner" -> "recovery" [dir=both, style=dashed, color="#006971", label="restart"];
+  "evidence" -> "diag" [style=dashed, color="#AA4B26", label="saved evidence"];
+  "opts" -> "diag" [style=dashed, color="#AA4B26"];
+  "stats" -> "diag" [style=dashed, color="#AA4B26", label="source receipts"];
+  "diag" -> "publish" [style=dashed, color="#AA4B26"];
 }
