@@ -1,0 +1,75 @@
+name: Chunk E focused baseline
+on:
+  push:
+    branches: [audit/348-chunk-e]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Verify scoped baseline and install dependencies
+        run: |
+          mkdir -p evidence
+          base=3ae46b28322f420200ebf3546be07ba1a8fb24b1
+          git fetch --depth=1 origin "$base"
+          test "$(git diff --name-only "$base" HEAD)" = .github/workflows/chunk-e-baseline.yml
+          python -m pip install -e '.[test]' freesasa
+          {
+            git rev-parse HEAD
+            echo "Baseline: $base"
+            python -VV
+            cat /etc/os-release
+            lscpu
+            free -m
+            df -h .
+            cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max
+            python -m pip freeze --exclude-editable
+            sha256sum tests/data/* tests/validation_fixture.py tests/benchmarks/workflow_workloads.py
+          } | tee evidence/environment.txt
+      - name: Scientific identity and numerical references
+        run: |
+          python -m pytest -vv -ra --junitxml=evidence/science.xml \
+            tests/core/test_topology_contracts.py tests/core/test_topology_identity_hash.py \
+            tests/core/test_hs_topology.py tests/core/test_pbc_invariance_oracle.py \
+            tests/integration/test_validation_fixture.py tests/integration/test_scientific_reference_oracles.py \
+            tests/observables/test_lipid_order_reference.py tests/observables/test_aqueous_reference.py \
+            tests/observables/test_multi_origin_msd.py tests/mechanisms/test_sdc4_geometry_references.py \
+            tests/statistics/test_interaction_statistics_reference.py \
+            tests/statistics/test_figure_inputs_reference.py \
+            2>&1 | tee evidence/science.log
+      - name: Recovery and publication
+        if: success() || failure()
+        run: |
+          python -m pytest -vv -ra --junitxml=evidence/recovery.xml \
+            tests/core/test_checkpoint_integrity.py tests/pipeline/test_mixed_observer_restart.py \
+            tests/pipeline/test_stream_restart_equivalence.py tests/pipeline/test_finalization_recovery.py \
+            tests/reporting/test_catalog_table_publication.py::test_table_source_change_or_bad_pdf_writer_rolls_back \
+            2>&1 | tee evidence/recovery.log
+      - name: Bounded matched workflow benchmark
+        if: success() || failure()
+        run: |
+          python scripts/benchmark_workflow.py --audit /tmp/mdscope-e-audit \
+            --workloads initialization portable saved reporting --frames 64 --replicas 2 \
+            --observables 4 --interactions 2 --draws 64 --seed 2026 --repeat 3 --workers 1 --instrument \
+            2>&1 | tee evidence/benchmark.log
+      - name: Upload baseline evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mdscope-348-e-baseline
+          path: |
+            evidence/
+            /tmp/mdscope-e-audit/
+          retention-days: 90
