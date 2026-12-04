@@ -232,6 +232,29 @@ def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, mon
     with pytest.raises(ValueError, match="attested"):
         validate_evidence_batch(replace(presence, sparse_indices=np.array([[2, 0]])), definition)
 
+    for bad in (
+        replace(support, unit="fraction"),
+        replace(support, values=support.values.astype(np.float64)),
+        replace(support, values=np.zeros_like(support.values)),
+    ):
+        with pytest.raises(ValueError, match="Pair eligibility"):
+            validate_evidence_batch(bad, definition)
+    altered_state = support.state.copy()
+    altered_state[0, 0] = State.ABSENT_POPULATION
+    altered_eligible = support.eligible.copy()
+    altered_eligible[0, 0] = False
+    contradictory = replace(support, state=altered_state, eligible=altered_eligible,
+                            values=altered_eligible)
+    validate_evidence_batch(contradictory, definition)
+    for codec in ("npy", "parquet-snappy"):
+        target = tmp_path / ("contradiction-" + codec)
+        with pytest.raises(ValueError, match="Contradictory"):
+            evidence_io.write_evidence(target, iter((presence, contradictory)), request, encoding=codec)
+        assert not target.exists()
+    with pytest.raises(ValueError, match="budget"):
+        evidence_io.write_evidence(tmp_path / "small-budget", iter((presence, support)),
+                                   request, encoding="npy", validation_budget_bytes=100)
+    assert not (tmp_path / "small-budget").exists()
     root = tmp_path / "source"
     with pytest.raises(ValueError, match="Incomplete"):
         evidence_io.write_evidence(root, iter((presence,)), request, encoding="npy")
@@ -270,6 +293,9 @@ def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, mon
     monkeypatch.setattr(evidence_io, "_read_rows", record)
     with pytest.raises(ValueError, match="budget"):
         list(evidence_io.iter_evidence(manifest, root, **{**args, "budget_bytes": 100}))
+    assert opened == []
+    with pytest.raises(ValueError, match="budget"):
+        evidence_io.verify_evidence(manifest, root, budget_bytes=100)
     assert opened == []
     projected, = evidence_io.iter_evidence(manifest, root, **args)
     assert opened == [(None, None), ("pair_presence", groups[0])]
