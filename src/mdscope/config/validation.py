@@ -1,5 +1,11 @@
 """Resolved YAML validation, dispatched in the established rule order."""
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .runs import MeasurementRequest
 
 from .validators.inputs import validate_inputs
 from .validators.structure import validate_structure
@@ -26,3 +32,57 @@ def validate_config(cfg: dict, base: Path = Path("."), *, check_paths: bool = Tr
     validate_shared_states(cfg)
     validate_plots(cfg)
     validate_statistics(cfg)
+    from .runs import measurement_requests
+
+    measurement_requests(cfg)
+
+
+def validate_measurement_requests(requests: tuple[MeasurementRequest, ...]) -> None:
+    """Reject incompatible scientific roles, scope and dependency identities."""
+    from ..contracts.measurements import estimator_definition
+    from .runs import _validate_path_component
+
+    seen = set()
+    by_key = {request.key: request for request in requests}
+    for request in requests:
+        key = request.key
+        definition = estimator_definition(key.estimator_id)
+        slot = (key.estimator_id, _validate_path_component(key.run_id, "Measurement run ID"))
+        if slot in seen:
+            raise ValueError(f"Duplicate measurement run {slot}")
+        seen.add(slot)
+        if request.coordinate_role != definition.coordinate_role:
+            raise ValueError(f"{slot}: incompatible coordinate role {request.coordinate_role!r}")
+        if (not request.grouping or len(set(request.grouping)) != len(request.grouping)
+                or any(axis not in definition.group_axes for axis in request.grouping)):
+            raise ValueError(f"{slot}: incompatible grouping {request.grouping}")
+        selection_ids = set()
+        for selection in request.selections:
+            if selection.id in selection_ids:
+                raise ValueError(f"{slot}: duplicate selection role {selection.id!r}")
+            selection_ids.add(selection.id)
+            if selection.coordinate_role != request.coordinate_role:
+                raise ValueError(f"{slot}: crossed selection coordinate role {selection.id!r}")
+            if not isinstance(selection.expression, str) or not selection.expression.strip():
+                raise ValueError(f"{slot}: selection {selection.id!r} requires an atom expression")
+        required = {
+            "projected_leaflet": {"headgroups"},
+            "surface": {"target", "occluder"},
+            "matched_surface": {"target", "occluder"},
+        }.get(definition.criterion, set())
+        if not required <= {item.id for item in request.selections if item.required}:
+            raise ValueError(f"{slot}: missing required selection roles {sorted(required)}")
+        criterion = dict(request.criterion_values)
+        if definition.criterion == "projected_leaflet" and (
+            request.grouping != ("leaflet",) or criterion.get("axis") not in {'"x"', '"y"', '"z"'}
+        ):
+            raise ValueError(f"{slot}: APL requires a source axis and whole-leaflet grouping")
+        if len(set(request.dependencies)) != len(request.dependencies) or any(
+            dependency not in by_key or dependency == key for dependency in request.dependencies
+        ):
+            raise ValueError(f"{slot}: invalid measurement dependency")
+        if definition.criterion == "matched_surface":
+            if (len(request.dependencies) != 2
+                    or any(dependency.estimator_id != "sasa" for dependency in request.dependencies)
+                    or request.dependencies[1].run_id != key.run_id):
+                raise ValueError(f"{slot}: burial requires ordered isolated and environment SASA runs")

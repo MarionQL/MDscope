@@ -1,0 +1,345 @@
+"""Declarative scientific measurement identities, independent of execution."""
+from dataclasses import dataclass
+from typing import Literal
+
+
+CoordinateRole = Literal["source", "fitted", "validated_msd_source", "saved"]
+
+
+@dataclass(frozen=True)
+class EstimatorDefinition:
+    """Approved estimator, evidence and publication capabilities."""
+
+    id: str
+    family: str
+    group_axes: tuple[str, ...]
+    intrinsic_axes: tuple[str, ...]
+    units: str
+    coordinate_role: CoordinateRole
+    criterion: str
+    reduction: str
+    required_evidence_roles: tuple[str, ...]
+    support_policy: str
+    allowed_figure_families: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class MeasurementKey:
+    """A named scientific request, independent of display and execution settings."""
+
+    estimator_id: str
+    run_id: str
+    scientific_id: str
+
+
+# In approved MEASUREMENTS.md row order. Definitions carry no implementation routes.
+_DEFINITIONS = (
+    EstimatorDefinition(
+        'bilayer_normal', 'membrane', ('leaflet',), (),
+        '°', 'source', 'configured',
+        'Mean local angular deviation from global normal; comparable one-per-lipid anchors.',
+        ('angle_and_support',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'orientation_relative_to_reference', 'geometry', ('selection',), (),
+        '° or dimensionless', 'source', 'configured',
+        'Mean angle to reference (default); explicit axial or directed convention; cosine selectable.',
+        ('vector_reduce',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'signed_axis_crossing_angle', 'geometry', ('selection_pair',), (),
+        '°', 'source', 'configured',
+        'Mean signed crossing angle using ordered axes and documented handedness.',
+        ('circular_angle',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'thickness', 'membrane', ('bilayer',), (),
+        'Å', 'source', 'configured',
+        'Mean upper–lower leaflet separation using comparable anchors.',
+        ('separation',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'area_per_lipid', 'membrane', ('leaflet',), (),
+        'Å²', 'source', 'projected_leaflet',
+        'Projected area / eligible lipid population per leaflet.',
+        ('projected_area', 'eligible_lipid_count'), 'positive_eligible_count', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'lipid_order', 'membrane', ('molecular_type', 'leaflet'), (),
+        'Dimensionless', 'source', 'configured',
+        'Mean signed −S_CH; equal sites within molecule, then equal molecules within type.',
+        ('signed_order_counts',), 'valid_eligible_observations', ('categorical',),
+    ),
+    EstimatorDefinition(
+        'diffusion_coefficient', 'displacement', ('molecular_type', 'leaflet'), (),
+        'nm²/ns', 'validated_msd_source', 'configured',
+        'Per-replica lateral MSD slope over configured fit interval, then system aggregation.',
+        ('lag_fit_support',), 'valid_eligible_observations', ('scalar', 'categorical'),
+    ),
+    EstimatorDefinition(
+        'single_origin_msd', 'displacement', ('molecular_type', 'leaflet'), ('lag_ps',),
+        'Å²', 'validated_msd_source', 'configured',
+        'Mean squared lateral displacement from fixed initial origin; trajectory diagnostic.',
+        ('origin_history',), 'valid_eligible_observations', ('profile',),
+    ),
+    EstimatorDefinition(
+        'multi_origin_msd', 'displacement', ('molecular_type', 'leaflet'), ('lag_ps',),
+        'Å²', 'validated_msd_source', 'configured',
+        'Mean squared lateral displacement over valid origins within each replica.',
+        ('ordered_origin_lags',), 'valid_eligible_observations', ('profile',),
+    ),
+    EstimatorDefinition(
+        'density_1d', 'distributions', ('selection',), ('position',),
+        'nm⁻³ or mass/nm³', 'source', 'configured',
+        'Mean number density per bin (default) or mass density with explicit weighting.',
+        ('bin_count_exposure',), 'valid_eligible_observations', ('profile',),
+    ),
+    EstimatorDefinition(
+        'density_2d', 'distributions', ('selection',), ('x', 'y'),
+        'nm⁻² or mass/nm²', 'source', 'configured',
+        'Mean projected number density (default) or mass density per area.',
+        ('bin_count_exposure',), 'valid_eligible_observations', ('profile',),
+    ),
+    EstimatorDefinition(
+        'density_3d', 'distributions', ('selection',), ('x', 'y', 'z'),
+        'nm⁻³ or mass/nm³', 'source', 'configured',
+        'Mean number density (default) or mass density per volume.',
+        ('bin_count_exposure',), 'valid_eligible_observations', ('profile',),
+    ),
+    EstimatorDefinition(
+        'rdf', 'distributions', ('reference', 'partner'), ('radius',),
+        'Dimensionless', 'source', 'radial_exposure',
+        'Radial pair density normalized by explicitly configured reference number density.',
+        ('radial_count_exposure',), 'positive_exposure', ('profile',),
+    ),
+    EstimatorDefinition(
+        'minimum_distance_proximity', 'geometry', ('residue', 'partner'), (),
+        'Å', 'source', 'contact',
+        'Mean nearest eligible partner distance per target entity, then aggregate.',
+        ('complete_minimum',), 'valid_eligible_observations', ('scalar', 'categorical', 'profile'),
+    ),
+    EstimatorDefinition(
+        'signed_surface_distance', 'membrane', ('residue', 'surface'), (),
+        'Å', 'source', 'configured',
+        'Mean signed distance to configured reference surface with consistently oriented normal.',
+        ('signed_surface_distance',), 'valid_eligible_observations', ('scalar', 'profile'),
+    ),
+    EstimatorDefinition(
+        'composition_enrichment', 'contacts', ('molecular_type', 'region', 'leaflet'), (),
+        'Fold', 'source', 'contact',
+        'Local mole fraction / explicitly matched local or global reference mole fraction.',
+        ('matched_composition_counts',), 'matched_available_population', ('categorical',),
+    ),
+    EstimatorDefinition(
+        'contact_count', 'contacts', ('reference', 'partner'), (),
+        'Pairs', 'source', 'contact',
+        'Mean distinct eligible physical entity pairs per frame; binary individual-pair mean equals occupancy.',
+        ('physical_pair_count',), 'valid_eligible_observations', ('pairwise',),
+    ),
+    EstimatorDefinition(
+        'atom_pair_contact_count', 'contacts', ('reference', 'partner'), (),
+        'Atom pairs', 'source', 'contact',
+        'Mean count of distinct qualifying atom pairs grouped by requested identity pair; not physical entity-pair count.',
+        ('atom_pair_count',), 'valid_eligible_observations', ('pairwise',),
+    ),
+    EstimatorDefinition(
+        'contact_neighbors_per_entity', 'contacts', ('reference_type', 'partner_type'), (),
+        'Entities/entity', 'source', 'contact',
+        'Mean per-frame contacting neighbors per eligible reference entity; C_AB / N_A for disjoint types, 2*C_AA / N_A for identical types.',
+        ('incidence_population',), 'positive_reference_population', ('categorical', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'contact_pair_enrichment', 'contacts', ('reference_type', 'partner_type'), (),
+        'Fold', 'source', 'contact',
+        'Observed contact share / possible-pair share.',
+        ('observed_possible_pairs',), 'matched_pair_population', ('pairwise',),
+    ),
+    EstimatorDefinition(
+        'contact_occupancy', 'contacts', ('reference', 'partner'), (),
+        'Fraction', 'source', 'contact',
+        'Fraction of eligible sampled frames with any qualifying contact; individual-pair binary mean equals occupancy.',
+        ('pair_presence', 'pair_eligibility'), 'eligible_pair_frames', ('pairwise',),
+    ),
+    EstimatorDefinition(
+        'hydrogen_bond_occupancy', 'hydrogen_bonds', ('reference', 'partner'), (),
+        'Fraction', 'source', 'hydrogen_bond',
+        'Fraction of eligible frames with any qualifying H-bond.',
+        ('pair_presence', 'pair_eligibility'), 'eligible_pair_frames', ('pairwise',),
+    ),
+    EstimatorDefinition(
+        'hydrogen_bond_count', 'hydrogen_bonds', ('reference', 'partner'), (),
+        'Bonds', 'source', 'hydrogen_bond',
+        'Mean distinct qualifying triplets per frame for requested grouping; count each triplet once within a group or pair.',
+        ('triplet_count',), 'valid_eligible_observations', ('scalar', 'categorical', 'profile', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'unique_hbonded_partner_count', 'hydrogen_bonds', ('reference', 'partner'), (),
+        'Entities', 'source', 'hydrogen_bond',
+        'Mean unique H-bonded partner entities per target or union; explicit per-entity mean for population grouping.',
+        ('unique_partner_count',), 'valid_eligible_observations', ('scalar', 'categorical', 'profile', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'hbonds_per_reference_entity', 'hydrogen_bonds', ('reference_type', 'partner_type'), (),
+        'Bonds/entity', 'source', 'hydrogen_bond',
+        'Mean per-frame H_AB / N_A for disjoint types; 2*H_AA / N_A for identical intermolecular types.',
+        ('triplet_population',), 'positive_reference_population', ('scalar', 'categorical', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'hbonded_neighbors_per_entity', 'hydrogen_bonds', ('reference_type', 'partner_type'), (),
+        'Entities/entity', 'source', 'hydrogen_bond',
+        'Mean number of distinct H-bonded neighbors per reference entity.',
+        ('incidence_population',), 'positive_reference_population', ('scalar', 'categorical', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'connected_partner_fraction', 'contacts', ('reference', 'partner'), (),
+        'Fraction', 'source', 'contact',
+        'Mean per-frame fraction of eligible partners connected by selected contact criterion.',
+        ('connected_population',), 'positive_partner_population', ('scalar', 'categorical', 'profile', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'residue_occlusion', 'contacts', ('residue', 'partner'), (),
+        'Fraction', 'source', 'contact',
+        'Mean unique contacted target atoms / eligible selected target atoms.',
+        ('touched_eligible_sites',), 'positive_site_population', ('profile', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'coordination_count', 'contacts', ('target', 'molecular_type'), (),
+        'Entities', 'source', 'contact',
+        'Mean distinct contacting partner entities within specified cutoff per target or union.',
+        ('unique_partner_count',), 'valid_eligible_observations', ('scalar', 'categorical', 'profile', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'normalized_coordination_count', 'contacts', ('target', 'molecular_type'), (),
+        'Entities/site', 'source', 'contact',
+        'Mean per-frame unique partner count / eligible selected target-site count.',
+        ('partner_site_count',), 'positive_site_population', ('scalar', 'categorical', 'profile'),
+    ),
+    EstimatorDefinition(
+        'coordination_occupancy', 'contacts', ('target', 'molecular_type'), (),
+        'Fraction', 'source', 'contact',
+        'Fraction of eligible frames with any partner per target; explicit mean of target occupancies for population grouping.',
+        ('eligible_presence',), 'valid_eligible_observations', ('scalar', 'categorical', 'profile'),
+    ),
+    EstimatorDefinition(
+        'shared_entity_bridge_occupancy', 'contacts', ('reference', 'partner', 'bridge_type'), (),
+        'Fraction', 'source', 'contact',
+        'Fraction of eligible frames with same partner entity contacting both targets; optional chemical qualification.',
+        ('eligible_shared_presence',), 'valid_eligible_observations', ('pairwise',),
+    ),
+    EstimatorDefinition(
+        'radius_of_gyration', 'structure', ('selection',), (),
+        'Å', 'source', 'configured',
+        'Mean Rg; mass-weighted default, equal-site weighting selectable.',
+        ('weighted_tensor_reduction',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'rmsd', 'structure', ('selection',), (),
+        'Å', 'fitted', 'configured',
+        'Mean RMSD using explicit fit selection, reference and measurement selection.',
+        ('aligned_rmsd',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'rmsf', 'structure', ('chain', 'residue'), (),
+        'Å', 'fitted', 'configured',
+        'Residue-level RMS fluctuation with explicit fit/reference; Cα for conventional protein backbone.',
+        ('aligned_positional_evidence',), 'valid_aligned_membership', ('profile',),
+    ),
+    EstimatorDefinition(
+        'dssp', 'structure', ('chain', 'residue', 'state'), (),
+        'Fraction', 'source', 'configured',
+        'Fraction of frames per assigned secondary structure state; configurable grouping of full states.',
+        ('residue_state',), 'assigned_residue_frames', ('profile',),
+    ),
+    EstimatorDefinition(
+        'sasa', 'structure', ('chain', 'residue', 'molecular_type'), (),
+        'nm²', 'source', 'surface',
+        'Mean solvent-accessible area with documented radii and configurable probe.',
+        ('residue_or_lipid_area',), 'valid_eligible_observations', ('categorical', 'profile'),
+    ),
+    EstimatorDefinition(
+        'sasa_burial', 'structure', ('chain', 'residue', 'molecular_type'), (),
+        'nm²', 'source', 'matched_surface',
+        'Mean matched isolated minus environment SASA.',
+        ('isolated_sasa', 'environment_sasa'), 'exact_matched_frames', ('categorical', 'profile'),
+    ),
+    EstimatorDefinition(
+        'endpoint_distance', 'geometry', ('endpoint_pair',), (),
+        'Å', 'source', 'configured',
+        'Mean distance between explicit atom, COM or COG endpoints.',
+        ('vector_reduce',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'projected_endpoint_displacement', 'geometry', ('endpoint_pair',), ('component',),
+        'Å', 'source', 'configured',
+        'Mean signed axial projection or planar displacement magnitude.',
+        ('vector_reduce',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'spatial_span', 'geometry', ('selection',), ('component',),
+        'Å', 'source', 'configured',
+        'Mean maximum minus minimum coordinate along selected axis after periodic reconstruction.',
+        ('vector_reduce',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'relative_position', 'geometry', ('selection', 'reference'), ('component',),
+        'Å', 'source', 'configured',
+        'Mean relative displacement component in explicit reference frame.',
+        ('vector_reduce',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'shape_anisotropy', 'structure', ('selection',), (),
+        'Dimensionless', 'source', 'configured',
+        'Mean relative shape anisotropy using same weighting conventions as Rg.',
+        ('weighted_tensor_reduction',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'dihedral_angle', 'geometry', ('selection',), (),
+        '°', 'source', 'configured',
+        'Circular mean angle when meaningful; circular uncertainty.',
+        ('circular_angle',), 'valid_eligible_observations', ('scalar',),
+    ),
+    EstimatorDefinition(
+        'conformational_categories', 'geometry', ('selection', 'state'), (),
+        'Fraction', 'source', 'state_bins',
+        'Fraction of eligible frames in each configured documented state bin.',
+        ('eligible_state',), 'valid_eligible_observations', ('categorical',),
+    ),
+    EstimatorDefinition(
+        'restricted_mean_episode_duration', 'derived', ('reference', 'partner'), (),
+        'ps', 'saved', 'configured',
+        'Integral of replica-averaged Kaplan–Meier survival to common supported horizon τ.',
+        ('replica_risk_curve',), 'common_supported_horizon', ('scalar', 'categorical', 'profile', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'event_survival_function', 'derived', ('reference', 'partner'), ('duration_ps',),
+        'Fraction', 'saved', 'configured',
+        'Equal-replica mean of supported Kaplan–Meier survival curves on common duration grid.',
+        ('replica_risk_curve',), 'at_risk_replica_support', ('profile',),
+    ),
+    EstimatorDefinition(
+        'state_conditioned_mean', 'derived', ('selection', 'state'), (),
+        'Underlying units', 'saved', 'configured',
+        'Equal-replica mean of supported within-replica conditional means; report state occupancy separately.',
+        ('paired_state_outcome',), 'supported_state', ('scalar', 'categorical', 'profile', 'pairwise'),
+    ),
+    EstimatorDefinition(
+        'correlations', 'derived', ('feature_pair',), (),
+        'Dimensionless', 'saved', 'configured',
+        'Equal-replica mean of within-replica Pearson (default) or Spearman coefficients.',
+        ('paired_observables',), 'validated_sample_pairs', ('pairwise',),
+    ),
+)
+_BY_ID = {definition.id: definition for definition in _DEFINITIONS}
+
+
+def estimator_definitions() -> tuple[EstimatorDefinition, ...]:
+    """Return the approved definitions in inventory order."""
+    return _DEFINITIONS
+
+
+def estimator_definition(estimator_id: str) -> EstimatorDefinition:
+    """Resolve an exact estimator ID."""
+    try:
+        return _BY_ID[estimator_id]
+    except KeyError as exc:
+        raise ValueError(f"Unknown estimator {estimator_id!r}") from exc

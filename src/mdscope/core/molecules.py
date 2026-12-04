@@ -5,8 +5,18 @@ selection can restrict contact sites without splitting molecular identity.
 Species come from explicit anchor selections; single-residue lipids also have
 an unambiguous residue name. Multi-residue species need explicit configuration.
 """
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+
 import MDAnalysis as mda
 import numpy as np
+from numpy.typing import NDArray
+
+from .sequence import chain_label
 
 
 def lipid_ownership(universe, atoms, species_selections=None):
@@ -17,21 +27,25 @@ def lipid_ownership(universe, atoms, species_selections=None):
     map. Each fragment needs exactly one species label; missing bonds or
     ambiguous species fail rather than guessing molecular identities.
     """
-    owners = np.full(len(universe.atoms), -1, dtype=np.int64)
-    species = np.full(len(universe.atoms), "", dtype=object)
     anchor_species = {}
     for label, selection in (species_selections or {}).items():
         for atom in universe.select_atoms(selection):
             if atom.index in anchor_species and anchor_species[atom.index] != label:
                 raise ValueError("Lipid species anchor selections overlap")
             anchor_species[atom.index] = str(label)
+    return _bonded_ownership(universe, atoms, anchor_species, explicit=bool(species_selections))
+
+
+def _bonded_ownership(universe, atoms, anchor_species, *, explicit):
+    owners = np.full(len(universe.atoms), -1, dtype=np.int64)
+    species = np.full(len(universe.atoms), "", dtype=object)
     try:
         fragments = atoms.fragments
     except (AttributeError, mda.exceptions.NoDataError) as exc:
         raise ValueError("Lipid molecule identification requires topology bonds") from exc
     for fragment in fragments:
         labels = {anchor_species[int(ix)] for ix in fragment.indices if int(ix) in anchor_species}
-        if not species_selections:
+        if not explicit:
             # Existing CHARMM-GUI public naming preset. Explicit anchor maps
             # take precedence; no chain label is used as a molecular ID.
             try:
@@ -69,3 +83,89 @@ def lipid_anchor_map(universe, atoms, anchor_resindices):
     if len(seen) != len(anchor_resindices):
         raise ValueError("Lipid contact selection does not cover every anchor molecule")
     return atom_map
+
+
+@dataclass(frozen=True, eq=False)
+class IdentityTable:
+    """Immutable topology-indexed membership. Labels never serve as join keys."""
+
+    topology_id: str
+    atom_index: NDArray[np.int64]
+    residue_index: NDArray[np.int64]
+    chain_id: NDArray[np.str_]
+    molecule_id: NDArray[np.int64]
+    molecule_type: NDArray[np.str_]
+    site_roles: tuple[tuple[str, ...], ...]
+    absent_species: tuple[str, ...]
+
+
+def _atom_indices(indices, size, label):
+    indices = np.asarray(indices)
+    if indices.ndim != 1 or not np.issubdtype(indices.dtype, np.integer):
+        raise ValueError(f"{label}: expected a one-dimensional integer atom-index array")
+    if (np.any(indices < 0) or np.any(indices >= size)
+            or np.any(indices[1:] <= indices[:-1])):
+        raise ValueError(f"{label}: atom indices must be unique, ordered and in range")
+    return indices.astype(np.int64, copy=False)
+
+
+def build_identity_table(
+    universe: mda.Universe,
+    atom_selections: Mapping[str, NDArray[np.int64]],
+    *,
+    species_anchors: Mapping[str, NDArray[np.int64]],
+) -> IdentityTable:
+    """Bind exact role memberships and bonded lipid owners without coordinates."""
+    atoms = universe.atoms
+    size = len(atoms)
+    memberships = [[] for _ in atoms]
+    for role, indices in sorted(atom_selections.items()):
+        if not isinstance(role, str) or not role.strip():
+            raise ValueError("A site role must be a nonempty name")
+        for index in _atom_indices(indices, size, role):
+            memberships[index].append(role)
+
+    anchors = {}
+    absent = []
+    for species, indices in sorted(species_anchors.items()):
+        if not isinstance(species, str) or not species.strip():
+            raise ValueError("A lipid species must be a nonempty name")
+        indices = _atom_indices(indices, size, species)
+        if not indices.size:
+            absent.append(species)
+        for index in indices:
+            if index in anchors:
+                raise ValueError("A lipid anchor must identify one species")
+            anchors[index] = species
+    if anchors:
+        indices = np.asarray(sorted(anchors), dtype=np.int64)
+        molecule_id, molecule_type = _bonded_ownership(
+            universe, atoms[indices], anchors, explicit=True,
+        )
+        if np.unique(molecule_id[indices]).size != len(indices):
+            raise ValueError("A bonded lipid must have exactly one species anchor")
+    else:
+        molecule_id = np.full(size, -1, dtype=np.int64)
+        molecule_type = np.full(size, "", dtype=str)
+
+    rows = np.arange(size, dtype=np.int64)
+    residues = np.asarray(atoms.resindices, dtype=np.int64)
+    chains = np.asarray([chain_label(atom) for atom in atoms], dtype=str)
+    try:
+        bonds = sorted(tuple(sorted(map(int, pair))) for pair in universe.bonds.indices)
+    except mda.exceptions.NoDataError:
+        bonds = None
+    topology = {
+        "residue_index": residues.tolist(),
+        "segment_index": atoms.segindices.tolist(),
+        "chain": chains.tolist(),
+        "bonds": bonds,
+        "atom": {field: getattr(atoms, field, np.empty(0)).tolist() for field in (
+            "names", "resnames", "resids", "icodes", "elements", "types", "masses", "charges",
+        )},
+    }
+    topology_id = sha256(json.dumps(topology, sort_keys=True).encode()).hexdigest()
+    for array in (rows, residues, chains, molecule_id, molecule_type):
+        array.flags.writeable = False
+    return IdentityTable(topology_id, rows, residues, chains, molecule_id,
+                         molecule_type, tuple(map(tuple, memberships)), tuple(absent))

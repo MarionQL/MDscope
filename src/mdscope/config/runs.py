@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
+
+from ..contracts.measurements import CoordinateRole, MeasurementKey, estimator_definition
 
 from ..contracts.outputs import EXTENSION_ANALYSES, MEMBRANE_ANALYSES
 from .defaults import DEFAULT_INSTANCE_ID, MULTI_RUN_ANALYSES, merge
@@ -69,11 +74,15 @@ def analysis_runs(cfg: dict, name: str) -> list[AnalysisRun]:
         raise ValueError(f"analyses.{name}.runs must be a non-empty mapping")
     enabled = bool(base.get("enabled", True))
     out = []
+    seen = set()
     for run_id, run_spec in runs.items():
         run_id = _validate_path_component(
             str(run_id),
             f"analyses.{name}.runs run ID",
         )
+        if run_id in seen:
+            raise ValueError(f"Duplicate analyses.{name}.runs ID {run_id!r}")
+        seen.add(run_id)
         if run_id == DEFAULT_INSTANCE_ID:
             raise ValueError(
                 f"{DEFAULT_INSTANCE_ID!r} is reserved and cannot be used as a "
@@ -252,3 +261,164 @@ def time_ps(ts, frame_index: int, cfg: dict) -> float:
     raise RuntimeError("Trajectory has no usable time. Set time.dt_ps in the YAML config.")
 
 
+
+
+@dataclass(frozen=True)
+class SelectionInput:
+    """A named atom selection and the coordinate role in which it is consumed."""
+
+    id: str
+    expression: str
+    coordinate_role: CoordinateRole
+    required: bool = True
+
+
+@dataclass(frozen=True)
+class ResolvedSelection:
+    """Exact membership of a selection in one topology's atom order."""
+
+    selection: SelectionInput
+    topology_id: str
+    atom_indices: NDArray[np.int64]
+    fingerprint: str
+
+    @property
+    def absent(self) -> bool:
+        return not len(self.atom_indices)
+
+
+@dataclass(frozen=True)
+class MeasurementRequest:
+    """Immutable scientific input to plan binding, before trajectory access."""
+
+    key: MeasurementKey
+    selections: tuple[SelectionInput, ...]
+    criterion_values: tuple[tuple[str, str], ...]
+    grouping: tuple[str, ...]
+    coordinate_role: CoordinateRole
+    dependencies: tuple[MeasurementKey, ...] = ()
+
+
+def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=()):
+    definition = estimator_definition(estimator_id)
+    criteria = tuple((key, json.dumps(value, sort_keys=True, allow_nan=False))
+                     for key, value in sorted(criterion.items()))
+    identity = {
+        "estimator": estimator_id, "units": definition.units,
+        "definition": definition.reduction, "support": definition.support_policy,
+        "evidence": definition.required_evidence_roles, "reduction": definition.reduction,
+        "role": definition.coordinate_role, "groups": grouping,
+        "selections": [asdict(selection) for selection in selections],
+        "criterion": criteria, "dependencies": [asdict(key) for key in dependencies],
+    }
+    key = MeasurementKey(estimator_id, run_id, _scientific_digest(identity))
+    return MeasurementRequest(key, selections, criteria, grouping,
+                              definition.coordinate_role, dependencies)
+
+
+def _scientific_digest(identity) -> str:
+    return sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def area_per_lipid_enabled(cfg: dict) -> bool:
+    """Whether the existing membrane request asks for whole-leaflet APL."""
+    membrane = analysis_spec(cfg, "membrane")
+    return bool(membrane.get("enabled") and membrane.get("area_per_lipid", {}).get("enabled", True))
+
+
+def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
+    """Expand checked APL and exact named SASA requests from the existing YAML."""
+    from ..contracts.sasa import SASA_DEFAULTS
+    from .validation import validate_measurement_requests
+
+    requests = []
+    spec = analysis_spec(cfg, "membrane")
+    # Partial in-memory plans may omit selectors. The YAML validator requires
+    # a headgroup selection before an enabled membrane job is runnable.
+    if area_per_lipid_enabled(cfg) and "headgroup_selection" in spec:
+        requests.append(_measurement_request(
+            "area_per_lipid", DEFAULT_INSTANCE_ID,
+            (SelectionInput("headgroups", spec.get("headgroup_selection"), "source"),),
+            {"axis": str(spec.get("axis", "z")).lower()}, ("leaflet",),
+        ))
+
+    sasa_runs = analysis_runs(cfg, "sasa")
+    surface = {}
+    for run in sasa_runs:
+        spec = run.spec
+        target = spec.get("target_selection") or spec.get("selection") or cfg.get("selections", {}).get("protein")
+        occluder = spec.get("occluder_selection") or target
+        selectors = (SelectionInput("target", target, "source"),
+                     SelectionInput("occluder", occluder, "source"))
+        criterion = {**SASA_DEFAULTS, **{name: spec[name] for name in (
+            "algorithm", "periodic", "probe_radius_A", "element_radii_A",
+            "n_points", "n_slices", "atom_sasa_expected_matches",
+        ) if spec.get(name) is not None}}
+        criterion["algorithm"] = str(criterion["algorithm"]).lower()
+        criterion["probe_radius_A"] = float(criterion["probe_radius_A"])
+        if "element_radii_A" in criterion:
+            criterion["element_radii_A"] = {str(k).upper(): float(v) for k, v in criterion["element_radii_A"].items()}
+        surface[run.run_id] = _measurement_request(
+            "sasa", run.run_id, selectors, criterion, ("chain", "residue"),
+        )
+    requests.extend(surface.values())
+    for run in sasa_runs:
+        reference = run.spec.get("reference_run")
+        if reference is None:
+            continue
+        if not isinstance(reference, str) or reference not in surface or reference == run.run_id:
+            raise ValueError(f"SASA run {run.run_id}: unknown/self reference_run {reference!r}")
+        observed = surface[run.run_id]
+        isolated = surface[reference]
+        requests.append(_measurement_request(
+            "sasa_burial", run.run_id, observed.selections, {}, observed.grouping,
+            (isolated.key, observed.key),
+        ))
+    result = tuple(requests)
+    validate_measurement_requests(result)
+    return result
+
+
+def bind_measurement_selections(universe, requests, *, species_anchors):
+    """Resolve atom memberships once, then bind each role to the topology identity."""
+    from ..core.molecules import build_identity_table
+
+    from .validation import validate_measurement_requests
+
+    validate_measurement_requests(requests)
+    selected = {}
+    for request in requests:
+        for selection in request.selections:
+            if selection not in selected:
+                atoms = universe.select_atoms(selection.expression).indices
+                if selection.required and not len(atoms):
+                    raise ValueError(f"Required selection {selection.id!r} matched zero atoms: {selection.expression}")
+                selected[selection] = atoms
+    roles = {}
+    for selection, atoms in selected.items():
+        roles[selection.id] = np.union1d(roles.get(selection.id, np.empty(0, np.int64)), atoms)
+    table = build_identity_table(universe, roles, species_anchors=species_anchors)
+    bound = {}
+    for selection, atoms in selected.items():
+        atoms.flags.writeable = False
+        bound[selection] = ResolvedSelection(
+            selection, table.topology_id, atoms, _scientific_digest({
+                "topology": table.topology_id, "selection": asdict(selection), "atoms": atoms.tolist(),
+            }),
+        )
+    by_key = {request.key: tuple(bound[item] for item in request.selections)
+              for request in requests}
+    for request in requests:
+        selections = {item.selection.id: item.atom_indices for item in by_key[request.key]}
+        if request.key.estimator_id == "sasa":
+            if np.setdiff1d(selections["target"], selections["occluder"], assume_unique=True).size:
+                raise ValueError(f"SASA run {request.key.run_id}: occluders must include every target atom")
+        elif request.key.estimator_id == "sasa_burial":
+            isolated, observed = request.dependencies
+            isolated_target, isolated_occluder = (selection.atom_indices for selection in by_key[isolated])
+            observed_target = by_key[observed][0].atom_indices
+            if not np.array_equal(isolated_target, observed_target):
+                raise ValueError(f"SASA run {request.key.run_id}: reference must select identical target atoms")
+            if not np.array_equal(isolated_target, isolated_occluder):
+                raise ValueError(f"SASA run {request.key.run_id}: isolated reference must occlude only target atoms")
+    return table, by_key

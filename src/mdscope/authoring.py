@@ -1,5 +1,6 @@
 """Read-only configuration discovery shared by CLI and scripted workflows."""
 from copy import deepcopy
+from dataclasses import asdict
 from pathlib import Path
 
 from .config import DEFAULTS, analysis_runs, iter_replicates, load_config, project_root
@@ -29,11 +30,14 @@ def initial_document(*, name=None, topology=None, trajectories=None, selection=N
 def describe_analysis(name=None):
     """Expose the existing analysis catalog and the full generated option reference."""
     from .config.editor import editor_schema
+    from .contracts.measurements import estimator_definitions
     from .planning import ANALYSIS_METADATA, REQUIRED_TOPOLOGY
     schema = editor_schema()
     if name is None:
         return {'analyses': {key: {'description': ANALYSIS_METADATA.get(key, (key, ()))[0]}
                              for key in option_schema(DEFAULTS)['analyses']},
+                'estimators': {definition.id: asdict(definition)
+                               for definition in estimator_definitions()},
                 'configuration': schema}
     if name not in schema['properties']['analyses']['properties']:
         raise ConfigError(f'Unknown analysis {name!r}; use mdscope describe to list supported analyses')

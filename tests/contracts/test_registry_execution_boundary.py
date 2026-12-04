@@ -282,3 +282,88 @@ def test_onboarding_scalar_and_named_profile_use_existing_contracts(project):
     assert [(entry.run_id, entry.path.as_posix()) for entry in profile] == [
         ("near", "__replica__/profiles/residue_membrane_distance/near/distance_matrix_A.npy"),
     ]
+
+
+def test_canonical_estimator_definitions_and_plan(project):
+    from dataclasses import replace
+
+    import pytest
+
+    from mdscope.config.runs import measurement_requests
+    from mdscope.config.validation import validate_measurement_requests
+    from mdscope.contracts.measurements import estimator_definition, estimator_definitions
+    from mdscope.planning import build_plan
+
+    path, _ = project("canonical_plan")
+    cfg = load_config(path)
+    cfg["analyses"]["membrane"].update(enabled=True, axis="Z", headgroup_selection="name P")
+    cfg["analyses"]["sasa"].update(enabled=True, runs={
+        "environment": {"target_selection": "protein"},
+        "disabled": {"enabled": False, "target_selection": "not a runnable selection"},
+    })
+    requests = measurement_requests(cfg)
+    apl = next(request for request in requests if request.key.estimator_id == "area_per_lipid")
+    assert apl.key.run_id == "default"
+    assert apl.grouping == ("leaflet",)
+    assert apl.selections[0].expression == "name P"
+    assert [r.key.run_id for r in requests if r.key.estimator_id == "sasa"] == ["environment"]
+    assert len(estimator_definitions()) == 49
+    assert estimator_definition("area_per_lipid").units == "Å²"
+    with pytest.raises(ValueError, match="Unknown estimator"):
+        estimator_definition("APL")
+    with pytest.raises(ValueError, match="Duplicate"):
+        validate_measurement_requests((apl, apl))
+    with pytest.raises(ValueError, match="coordinate role"):
+        validate_measurement_requests((replace(apl, coordinate_role="fitted"),))
+    with pytest.raises(ValueError, match="selection"):
+        validate_measurement_requests((replace(apl, selections=()),))
+    plan = build_plan(cfg, path)
+    assert next(row for row in plan["measurement_requests"]
+                if row["key"]["estimator_id"] == "area_per_lipid")["key"]["scientific_id"] == apl.key.scientific_id
+    assert any(entry.run_id == "environment" for entry in analysis_output_plan(cfg, Path("unused")))
+    assert not Path("unused").exists()
+    cfg["plots"]["enabled"] = not cfg["plots"]["enabled"]
+    cfg["analyses"]["sasa"]["runs"]["environment"]["label"] = "renamed for display"
+    assert requests == measurement_requests(cfg)
+    cfg["analyses"]["membrane"]["axis"] = "x"
+    changed = next(r for r in measurement_requests(cfg) if r.key.estimator_id == "area_per_lipid")
+    assert changed.key.scientific_id != apl.key.scientific_id
+
+
+def test_reject_normalized_named_run_collision():
+    import pytest
+
+    from mdscope.config.runs import analysis_runs
+
+    cfg = {"analyses": {"sasa": {"runs": {1: False, "1": {"target_selection": "protein"}}}}}
+    with pytest.raises(ValueError, match="Duplicate.*runs ID"):
+        analysis_runs(cfg, "sasa")
+
+
+def test_topology_aware_plan_binds_exact_request_without_writing(project):
+    import pytest
+    import yaml
+
+    from mdscope.authoring import inspect_configuration
+    from mdscope.errors import ConfigError
+
+    path, _ = project("request_topology")
+    raw = yaml.safe_load(path.read_text())
+    raw["analyses"]["membrane"] = {
+        "enabled": True, "headgroup_selection": "name CA", "thickness": {"enabled": False},
+    }
+    path.write_text(yaml.safe_dump(raw))
+    plan = inspect_configuration(path, check_topology=True)["plan"]
+    planned = plan["measurement_requests"][0]["key"]
+    topology = next(iter(plan["topology_counts"].values()))
+    bound = topology["measurement_requests"][0]
+    assert {key: bound[key] for key in planned} == planned
+    assert bound["selections"]["headgroups"]["atoms"] == topology["features"]
+    assert len(bound["selections"]["headgroups"]["fingerprint"]) == 64
+    assert not (path.parent / raw["project"]["output"]).exists()
+
+    raw["analyses"]["membrane"]["headgroup_selection"] = "name Impossible"
+    path.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match="Required selection 'headgroups' matched zero atoms"):
+        inspect_configuration(path, check_topology=True)
+    assert not (path.parent / raw["project"]["output"]).exists()

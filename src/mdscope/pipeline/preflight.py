@@ -129,6 +129,9 @@ def _validate_mechanism_topology(universe, cfg, system, emit, counts):
 
 
 def _validate_selections(cfg, base, *, systems, emit):
+    from ..config.runs import bind_measurement_selections, measurement_requests
+
+    requests = measurement_requests(cfg)
     emit = emit or (lambda _: None)
     require_optional_backends(cfg)
     base = Path(base)
@@ -224,6 +227,27 @@ def _validate_selections(cfg, base, *, systems, emit):
                     f"(matched {group['alignment_atoms']}) in {topology}. "
                     "Check the group's alignment_selection."
                 )
+        if requests:
+            try:
+                identities, bound = bind_measurement_selections(universe, requests, species_anchors={})
+            except ValueError as exc:
+                raise ValueError(f"System {system!r}: {exc}") from exc
+            counts["measurement_requests"] = [
+                {
+                    "estimator_id": key.estimator_id,
+                    "run_id": key.run_id,
+                    "scientific_id": key.scientific_id,
+                    "topology_id": identities.topology_id,
+                    "selections": {
+                        item.selection.id: {
+                            "atoms": int(item.atom_indices.size),
+                            "fingerprint": item.fingerprint,
+                        }
+                        for item in selections
+                    },
+                }
+                for key, selections in bound.items()
+            ]
         if cfg["analyses"].get("sasa", {}).get("enabled", False):
             sasa_instances(universe, cfg, validate_only=True)
         for run in analysis_runs(cfg, "density_1d"):
