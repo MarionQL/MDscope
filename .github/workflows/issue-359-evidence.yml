@@ -1,0 +1,82 @@
+name: Issue 359 evidence validation
+on:
+  push:
+    branches: [audit/359-corrections]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MPLBACKEND: Agg
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      # Matched baselines: original candidate (no publication check) and the
+      # reviewed revision whose writer reread the staged generation.
+      BASELINES: 08e7e57a674bd71b624ad00aced115d9cc2b2419 584c066804c52b9e1d35ba551f6bf6a8028db526
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Pin implementation and install
+        run: |
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/issue-359-evidence.yml' ':!.github/issue-359'
+          cp .github/issue-359/workload.py "$RUNNER_TEMP/evidence-workload.py"
+          cp .github/issue-359/summarize.py "$RUNNER_TEMP/evidence-summarize.py"
+          git checkout --detach HEAD^
+          mkdir evidence
+          git rev-parse HEAD | tee evidence/revision.txt
+          python -m pip install -e '.[test]'
+          { python -VV; uname -smr; nproc; python -m pip freeze --exclude-editable; } > evidence/environment.txt
+          for rev in $BASELINES; do git worktree add --detach "$RUNNER_TEMP/rev-$rev" "$rev"; done
+      - name: Required evidence and recovery checks
+        run: |
+          python -m pytest -q -ra --junitxml=evidence/required.xml \
+            tests/contracts/test_analysis_output_descriptors.py tests/pipeline/test_saved_input_validation.py \
+            tests/pipeline/test_restart_artifact_contract.py | tee evidence/required.log
+      - name: Affected checks
+        if: success() || failure()
+        run: |
+          python -m pytest -q -ra --junitxml=evidence/affected.xml \
+            tests/contracts/test_import_layering.py tests/contracts/test_lightweight_cli_imports.py \
+            tests/contracts/test_registry_execution_boundary.py tests/contracts/test_editor_schema.py \
+            tests/pipeline/test_stream_restart_equivalence.py tests/pipeline/test_mixed_observer_restart.py \
+            | tee evidence/affected.log
+          python scripts/architecture_map.py --check-docs --check-links | tee evidence/docs.log
+          python scripts/check_config_contracts.py --output evidence/plans | tee evidence/plans.log
+      - name: Run matched publication, admission and projection benchmarks
+        if: success() || failure()
+        run: |
+          bench() {  # label source-root codec frames [mode]
+            PYTHONPATH="$2" python scripts/benchmark_workflow.py --audit "evidence/bench/$1" \
+              --workloads command --repeat 3 --workers 1 --frames 64 --observables 4 \
+              --interactions 2 --draws 64 --command python "$RUNNER_TEMP/evidence-workload.py" '{output}' "$3" "$4" ${5:-}
+          }
+          for frames in 8192 65536; do
+            for codec in npy parquet-snappy parquet-zstd-1 parquet-zstd-3 parquet-zstd-6 npz-control; do
+              bench "candidate-$codec-$frames" "$PWD/src" "$codec" "$frames"
+            done
+            for codec in npy parquet-snappy parquet-zstd-3; do
+              bench "pricing-no-roundtrip-$codec-$frames" "$PWD/src" "$codec" "$frames" no-roundtrip
+              for rev in $BASELINES; do
+                bench "baseline-${rev:0:7}-$codec-$frames" "$RUNNER_TEMP/rev-$rev/src" "$codec" "$frames"
+              done
+            done
+          done
+          python "$RUNNER_TEMP/evidence-summarize.py" evidence/bench | tee evidence/bench-summary.md
+          find evidence/bench -type d -name 'generation-*' -prune -exec rm -rf {} +
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: issue-359-evidence
+          path: evidence/
+          retention-days: 90
