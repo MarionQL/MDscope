@@ -181,3 +181,86 @@ def test_saved_inventory_and_finalizer_share_companion_schema_verdict(tmp_path):
     with pytest.raises(RuntimeError, match="atom_sasa.parquet.*missing columns"):
         finalize_project(tmp_path / "analysis.yaml", cfg=cfg, results_dir=root)
     assert snapshot == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_typed_apl_evidence_projects_and_preserves_identity(tmp_path):
+    from dataclasses import replace
+
+    import MDAnalysis as mda
+
+    from mdscope.config.runs import bind_measurement_selections, measurement_requests
+    from mdscope.contracts.outputs import (
+        EvidenceBatch, EvidenceBinding, FrameGrid, FrameRange, ObservationState, PhysicalWindow,
+    )
+    from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, write_evidence
+    from mdscope.pipeline.persisted_inputs import validate_saved_evidence
+
+    request, = measurement_requests({"analyses": {"membrane": {
+        "enabled": True, "headgroup_selection": "name P",
+    }}})
+    replica = ("project", "condition", "replica")
+    topology = mda.Universe.empty(4, n_residues=2, atom_resindex=[0, 0, 1, 1])
+    topology.add_TopologyAttr("names", ["P", "C", "P", "C"])
+    topology.add_TopologyAttr("bonds", [(0, 1), (2, 3)])
+    identities, receipts = bind_measurement_selections(
+        topology, (request,), species_anchors={"lipid": np.array([0, 2])},
+    )
+    binding = EvidenceBinding.from_resolved(request, identities, receipts)
+    assert binding.bound_scientific_id == receipts[request.key].fingerprint
+    grid = FrameGrid(replica, np.array([4, 5, 6]), np.array([8, 10, 12]),
+                     np.array([2., 5., 9.]), np.array([True, True, False]),
+                     "d" * 64, "source", "periodic")
+    batches = []
+    for group, count in ((("upper",), 2), (("lower",), 3)):
+        for role, unit, values in (
+            ("projected_area", "Å²", np.array([[24.], [30.], [0.]])),
+            ("eligible_lipid_count", "lipids", np.array([[count], [count], [0]])),
+        ):
+            batches.append(EvidenceBatch(
+                binding, grid, role, unit, (group,), values,
+                np.array([[0], [0], [ObservationState.MISSING_OBSERVATION]], dtype=np.uint8),
+                np.array([[True], [True], [False]]),
+            ))
+    roots = [tmp_path / "npy", tmp_path / "parquet"]
+    manifests = [write_evidence(root, iter(batches), request, encoding=codec)
+                 for root, codec in zip(roots, ("npy", "parquet-zstd-3"))]
+    a, b = manifests
+    assert a.scientific_id == b.scientific_id
+    assert a.physical_id != b.physical_id
+    with pytest.raises(ValueError, match="bonded"):
+        write_evidence(tmp_path / "unbound",
+                       (replace(batch, binding=replace(binding, bonded_population_bound=False)) for batch in batches),
+                       request, encoding="npy")
+    kwargs = dict(replica=replica, key=request.key, window=PhysicalWindow(2., 9.),
+                  groups=(("upper",),), roles=("projected_area", "eligible_lipid_count"),
+                  frames=FrameRange(5, 7), budget_bytes=4194304)
+    for root, manifest in zip(roots, manifests):
+        assert load_evidence_manifest(root) == manifest
+        validate_saved_evidence(manifest, request, root, binding=binding)
+        parts = list(iter_evidence(manifest, root, **kwargs))
+        area, counts = {p.role: p for p in parts}.values()
+        assert area.grid.ordinals.tolist() == [5, 6]
+        assert area.grid.time_ps.tolist() == [5., 9.]
+        assert area.values[0, 0] / counts.values[0, 0] == 15.
+        assert area.state[:, 0].tolist() == [0, ObservationState.MISSING_OBSERVATION]
+        assert not area.values.flags.writeable and not area.values.mask.flags.writeable
+        assert not area.state.flags.writeable and not area.grid.time_ps.flags.writeable
+        with pytest.raises(ValueError, match="budget"):
+            list(iter_evidence(manifest, root, **{**kwargs, "budget_bytes": 1}))
+    resized = []
+    for batch in batches:
+        for section in (slice(0, 1), slice(1, 3)):
+            stripe = replace(grid, ordinals=grid.ordinals[section], source_indices=grid.source_indices[section],
+                             time_ps=grid.time_ps[section], valid=grid.valid[section])
+            resized.append(replace(batch, grid=stripe, values=batch.values[section],
+                                   state=batch.state[section], eligible=batch.eligible[section]))
+    changed = write_evidence(tmp_path / "rechunked", iter(resized), request, encoding="npy")
+    assert changed.scientific_id == a.scientific_id
+    assert changed.physical_id != a.physical_id
+    with pytest.raises(ValueError, match="binding"):
+        validate_saved_evidence(a, request, roots[0], binding=replace(binding, grouping_id="e" * 64))
+    piece = roots[0] / a.parts[0].path
+    payload = piece.read_bytes()
+    piece.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))
+    with pytest.raises(ValueError, match="receipt"):
+        validate_saved_evidence(a, request, roots[0])

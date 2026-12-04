@@ -84,7 +84,13 @@ def test_contract_module_is_dependency_free():
     path = Path(__file__).resolve().parents[2] / "src/mdscope/contracts/outputs.py"
     module = ast.parse(path.read_text(encoding="utf-8"))
     imports = [node for node in ast.walk(module) if isinstance(node, (ast.Import, ast.ImportFrom))]
-    assert not any(isinstance(node, ast.ImportFrom) and node.level for node in imports)
+    # Typed evidence refers to the peer estimator contract only for typing.
+    allowed_types = {node for block in module.body if isinstance(block, ast.If)
+                     and isinstance(block.test, ast.Name) and block.test.id == "TYPE_CHECKING"
+                     for node in block.body if isinstance(node, ast.ImportFrom)
+                     and node.level == 1 and node.module == "measurements"}
+    assert not any(isinstance(node, ast.ImportFrom) and node.level and node not in allowed_types
+                   for node in imports)
     assert not any(isinstance(node, ast.Import) and
                    any(alias.name.startswith(("mdscope", "MDAnalysis", "pyarrow"))
                        for alias in node.names) for node in imports)

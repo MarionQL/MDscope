@@ -1,4 +1,14 @@
 """Dependency-free statistics metric selection and eligible profile contracts."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .measurements import MeasurementKey
+    from .outputs import GroupKey, ObservationState, PhysicalWindow, ReplicaKey
+
 import re
 
 # Residue-resolved protein observables with comparable saved labels. Shared by
@@ -327,3 +337,36 @@ def saved_metric_unit(metric, declared):
 def verified_unit(unit):
     return isinstance(unit,str) and bool(unit) and unit != 'unspecified' and not any(
         marker in unit for marker in ('see ', 'producer-defined', 'endpoint-defined', ' or '))
+
+
+@dataclass(frozen=True)
+class StatisticalRecord:
+    """Exact saved numerical record exchanged with reporting, independent of layout."""
+
+    measurement: MeasurementKey
+    group: GroupKey
+    metric_coordinate: tuple[float | str, ...]
+    units: str
+    window: PhysicalWindow
+    record_kind: Literal["replica", "system", "contrast"]
+    system: tuple[str, str]
+    replica: ReplicaKey | None
+    reference_system: tuple[str, str] | None
+    value: float | None
+    observation_status: ObservationState
+    expected_replicas: tuple[ReplicaKey, ...]
+    contributing_replicas: tuple[ReplicaKey, ...]
+    eligible_count: int
+    replica_sd: float | None
+    confidence_interval: tuple[float, float] | None
+    confidence_level: float | None
+    interval_method: str | None
+    uncertainty_status: str
+    screening_status: str
+    design: str | None
+    seed: int | None
+    block_lengths: tuple[int, ...]
+    coverage_receipts: tuple[str, ...]
+    scientific_evidence_receipts: tuple[str, ...]
+    p_value: float | None = None
+    q_value: float | None = None

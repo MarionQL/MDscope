@@ -536,3 +536,26 @@ def results_coverage(inventory):
              else "unavailable")}
         for (analysis, run_id, condition), replicas in sorted(grouped.items())
     ]
+
+
+def validate_saved_evidence(manifest, request, root: Path, *, binding=None, dependency_receipts=None) -> None:
+    """Admit only complete evidence for the exact configured and bound request.
+
+    Readers with a known topology/cohort must supply its expected binding.
+    Saved-only validation checks the attested binding and every committed part.
+    """
+    from ..core.evidence_io import load_evidence_manifest, verify_evidence
+
+    if (request.key != manifest.binding.key
+            or request.key.scientific_id != request.scientific_fingerprint()
+            or request.coordinate_role != manifest.coordinate_role
+            or request.grouping != manifest.binding.grouping_axes
+            or tuple(key for key, _ in manifest.dependencies) != request.dependencies):
+        raise ValueError("Incompatible evidence request or dependency identity")
+    if binding is not None and manifest.binding != binding:
+        raise ValueError("Incompatible topology-bound evidence binding")
+    if dependency_receipts is not None and dependency_receipts != manifest.dependencies:
+        raise ValueError("Incompatible scientific dependency receipts")
+    if manifest != load_evidence_manifest(root):
+        raise ValueError("Stale or incomplete committed evidence manifest")
+    verify_evidence(manifest, root)
