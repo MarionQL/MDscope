@@ -538,11 +538,14 @@ def results_coverage(inventory):
     ]
 
 
-def validate_saved_evidence(manifest, request, root: Path, *, binding=None, dependency_receipts=None) -> None:
+def validate_saved_evidence(manifest, request, root: Path, *, binding=None, dependency_receipts=None,
+                            budget_bytes: int | None = None) -> None:
     """Admit only complete evidence for the exact configured and bound request.
 
     Readers with a known topology/cohort must supply its expected binding.
     Saved-only validation checks the attested binding and every committed part.
+    ``budget_bytes`` bounds each aligned group stripe (all required roles
+    together; default 16 MiB) and is enforced before any payload is decoded.
     """
     from ..core.evidence_io import load_evidence_manifest, verify_evidence
 
@@ -558,4 +561,4 @@ def validate_saved_evidence(manifest, request, root: Path, *, binding=None, depe
         raise ValueError("Incompatible scientific dependency receipts")
     if manifest != load_evidence_manifest(root):
         raise ValueError("Stale or incomplete committed evidence manifest")
-    verify_evidence(manifest, root)
+    verify_evidence(manifest, root, budget_bytes=budget_bytes)

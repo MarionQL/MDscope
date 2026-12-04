@@ -105,6 +105,8 @@ The architecture map derives test imports, declarations and fixture requests fro
 | Supported option names | `config_schema.py` (defaults plus optional/dynamic keys) | unknown-key validation, editor view |
 | Editor primitive constraints | `config/options.py` (primitive metadata consumed by validators), `config/editor.py` (derived typed view) | generated Draft 7 schema; existing backend validators own runtime admission |
 | Persisted paths, companions, column/array schemas, producer constants | `contracts/outputs.py` | producers, registry, persisted-input checks |
+| Estimator definitions and frame evidence role contracts (role units, value types and domains, distinct from estimate units; aligned role support) | `contracts/measurements.py` (`EstimatorDefinition.evidence_role`) | `contracts/outputs.validate_evidence_batch`, `core/evidence_io.py` |
+| Immutable temporal evidence generations, projected reads and budgeted admission | `core/evidence_io.py`, `pipeline/persisted_inputs.validate_saved_evidence` | downstream statistics (#300 cutover pending) |
 | Configuration-dependent outputs and required companions | `registry.py` (`analysis_output_plan`, `fused_output_plan`, `saved_output_plan`, `required_artifacts`) | runner, planning, CLI authoring |
 | Statistics families → output folders; figure families | `contracts/statistics.STATISTICS_FAMILIES`, `contracts/reporting.COMPOSITION_BINDINGS` | YAML validation, `statistics/dispatch.py`, planning |
 | CLI authoring workflow | `authoring.py` (drafts/discovery/inspection), `core/topology_inspection.py` (explicit topology metadata) | `init`, `describe`, `inspect` |

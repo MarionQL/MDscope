@@ -638,7 +638,12 @@ class EvidenceManifest:
 
 
 def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinition) -> None:
-    """Reject inconsistent identity, time, shapes, masks or scientific payload."""
+    """Reject inconsistent identity, time, shapes, masks or scientific payload.
+
+    Role units, value types and domains come from the estimator's declared
+    frame contract (``EstimatorDefinition.evidence_role``), never from the
+    estimate's published units. Undeclared roles are rejected as unsupported.
+    """
     import numpy as np
 
     grid = batch.grid
@@ -646,12 +651,12 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
         raise ValueError("Incompatible evidence definition or coordinate role")
     if batch.binding.requires_bonded_population and not batch.binding.bonded_population_bound:
         raise ValueError("Evidence requires a bound bonded population")
-    if (batch.role not in definition.required_evidence_roles or not batch.unit
-            or not batch.groups or len(set(batch.groups)) != len(batch.groups)
+    contract = definition.evidence_role(batch.role)
+    if (not batch.groups or len(set(batch.groups)) != len(batch.groups)
             or any(len(group) != len(batch.binding.grouping_axes)
                    or any(not isinstance(x, str) or not x for x in group) for group in batch.groups)
             or any(axis not in definition.group_axes for axis in batch.binding.grouping_axes)):
-        raise ValueError("Invalid evidence role, unit or scientific grouping")
+        raise ValueError("Invalid evidence scientific grouping")
     if len(grid.replica) != 3 or any(not isinstance(part, str) or not part for part in grid.replica):
         raise ValueError("Invalid replica identity")
     n = grid.ordinals.size
@@ -659,8 +664,7 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
                          (grid.time_ps, "float64"), (grid.valid, "bool")):
         if array.dtype != dtype or array.shape != (n,) or not n:
             raise ValueError("Invalid frame grid shape or dtype")
-    if (grid.ordinals[0] < 0 or np.any(grid.ordinals[1:] <= grid.ordinals[:-1])
-            or np.any(np.diff(grid.ordinals) != 1)
+    if (grid.ordinals[0] < 0 or np.any(np.diff(grid.ordinals) != 1)
             or grid.source_indices[0] < 0 or np.any(grid.source_indices[1:] <= grid.source_indices[:-1])
             or not np.isfinite(grid.time_ps).all() or np.any(grid.time_ps[1:] <= grid.time_ps[:-1])):
         raise ValueError("Invalid ordinal, source index or time order")
@@ -679,9 +683,11 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
             or np.any(~valid & (batch.state != ObservationState.MISSING_OBSERVATION))
             or np.any((batch.state == ObservationState.ABSENT_POPULATION) & batch.eligible)):
         raise ValueError("Invalid validity, eligibility or observation state")
-    if (batch.values.dtype.kind not in "biuf" or batch.values.dtype.itemsize > 8
-            or (batch.values.dtype.kind == "f" and batch.values.dtype.itemsize < 4)):
-        raise ValueError("Invalid evidence value dtype")
+    kind = batch.values.dtype.kind
+    if (batch.unit != contract.unit or kind not in contract.kinds or batch.values.dtype.itemsize > 8
+            or (kind == "f" and batch.values.dtype.itemsize < 4)):
+        raise ValueError(f"Evidence role {batch.role!r} requires {contract.kinds!r} values "
+                         f"in {contract.unit!r} units")
     if batch.sparse_indices is None:
         if batch.omitted_zero or batch.values.shape != shape:
             raise ValueError("Invalid dense evidence shape or zero attestation")
@@ -696,47 +702,13 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
             raise ValueError("Duplicate sparse coordinates")
         if not observed[coords].all() or (not batch.omitted_zero and observed.sum() != len(index)):
             raise ValueError("Sparse rows require observed eligibility and attested omitted zeros")
-        if batch.omitted_zero and batch.role != "pair_presence":
+        if batch.omitted_zero and not contract.omitted_zero:
             raise ValueError("Omitted zero is unsupported for this evidence role")
         values = batch.values
     if np.ma.is_masked(values) or not np.isfinite(values).all():
         raise ValueError("Nonfinite observed evidence")
-    if batch.role == "pair_presence" and (np.any((values != 0) & (values != 1)) or batch.unit != "fraction"):
-        raise ValueError("Pair presence must be binary with fraction units")
-    if batch.role == "pair_eligibility":
-        if batch.unit != "eligibility" or batch.values.dtype.kind != "b" or not np.all(values):
-            raise ValueError("Pair eligibility requires boolean true observed values and eligibility units")
-    if definition.id == "area_per_lipid":
-        counts = batch.role == "eligible_lipid_count"
-        unit = "lipids" if counts else "Å²"
-        if (batch.unit != unit or batch.values.dtype.kind not in ("iu" if counts else "f")
-                or np.any(values <= 0)):
-            raise ValueError("APL evidence requires positive floating area and exact integer eligible counts")
-    if batch.role in {"physical_pair_count", "atom_pair_count", "triplet_count", "unique_partner_count"}:
-        if batch.unit != definition.units or batch.values.dtype.kind not in "iu" or np.any(values < 0):
-            raise ValueError("Count evidence requires nonnegative integers in definition units")
-    if batch.role in {"residue_or_lipid_area", "isolated_sasa", "environment_sasa",
-                      "complete_minimum", "aligned_rmsd", "separation"}:
-        if batch.unit != definition.units or batch.values.dtype.kind != "f" or np.any(values < 0):
-            raise ValueError("Evidence requires nonnegative floating values in definition units")
-    if batch.role in {"signed_surface_distance", "circular_angle"}:
-        if batch.unit != definition.units or batch.values.dtype.kind != "f":
-            raise ValueError("Signed evidence requires floating values in definition units")
-
-
-def validate_related_evidence(left: EvidenceBatch, right: EvidenceBatch) -> None:
-    """Validate shared support for aligned role stripes without altering either receipt."""
-    import numpy as np
-
-    roles = {left.role, right.role}
-    if roles not in ({"pair_presence", "pair_eligibility"},
-                     {"projected_area", "eligible_lipid_count"},
-                     {"isolated_sasa", "environment_sasa"}):
-        return
-    if (left.binding != right.binding or left.groups != right.groups
-            or left.intrinsic_axes != right.intrinsic_axes
-            or not np.array_equal(left.grid.ordinals, right.grid.ordinals)
-            or not np.array_equal(left.grid.time_ps, right.grid.time_ps)
-            or not np.array_equal(left.state, right.state)
-            or not np.array_equal(left.eligible, right.eligible)):
-        raise ValueError("Contradictory aligned evidence support")
+    domain = contract.domain
+    if ((domain == "nonnegative" and np.any(values < 0)) or (domain == "positive" and np.any(values <= 0))
+            or (domain == "binary" and np.any((values != 0) & (values != 1)))
+            or (domain == "true" and not np.all(values))):
+        raise ValueError(f"Evidence role {batch.role!r} requires {contract.domain} observed values")

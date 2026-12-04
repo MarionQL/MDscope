@@ -218,7 +218,7 @@ def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, mon
                       [State.MISSING_OBSERVATION, State.MISSING_OBSERVATION],
                       [State.INVALID_DENOMINATOR, 0]], dtype=np.uint8)
     eligibility = state == State.OBSERVED
-    presence = EvidenceBatch(binding, grid, "pair_presence", "fraction", groups,
+    presence = EvidenceBatch(binding, grid, "pair_presence", "indicator", groups,
                              np.array([1], dtype=np.uint8), state, eligibility,
                              np.array([[0, 0]]), True)
     support = replace(presence, role="pair_eligibility", unit="eligibility", values=eligibility,
@@ -237,7 +237,7 @@ def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, mon
         replace(support, values=support.values.astype(np.float64)),
         replace(support, values=np.zeros_like(support.values)),
     ):
-        with pytest.raises(ValueError, match="Pair eligibility"):
+        with pytest.raises(ValueError, match="'pair_eligibility' requires"):
             validate_evidence_batch(bad, definition)
     altered_state = support.state.copy()
     altered_state[0, 0] = State.ABSENT_POPULATION
@@ -253,8 +253,22 @@ def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, mon
         assert not target.exists()
     with pytest.raises(ValueError, match="budget"):
         evidence_io.write_evidence(tmp_path / "small-budget", iter((presence, support)),
-                                   request, encoding="npy", validation_budget_bytes=100)
+                                   request, encoding="npy", admission_budget_bytes=100)
     assert not (tmp_path / "small-budget").exists()
+    encode = evidence_io._encode
+
+    def lossy(rows, encoding):
+        altered = rows.copy()
+        altered.view(np.uint8)[-1] ^= 1
+        return encode(altered, encoding)
+
+    # Publication proves each encoded stripe decodes to its logical receipt.
+    for codec in ("npy", "parquet-zstd-1"):
+        with monkeypatch.context() as scoped:
+            scoped.setattr(evidence_io, "_encode", lossy)
+            with pytest.raises(ValueError, match="logical evidence receipt"):
+                evidence_io.write_evidence(tmp_path / "lossy", iter((presence, support)), request, encoding=codec)
+        assert not (tmp_path / "lossy").exists()
     root = tmp_path / "source"
     with pytest.raises(ValueError, match="Incomplete"):
         evidence_io.write_evidence(root, iter((presence,)), request, encoding="npy")

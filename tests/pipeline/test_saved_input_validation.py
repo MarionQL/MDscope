@@ -273,3 +273,132 @@ def test_typed_apl_evidence_projects_and_preserves_identity(tmp_path):
     piece.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))
     with pytest.raises(ValueError, match="receipt"):
         validate_saved_evidence(a, request, roots[0])
+
+
+def _apl_generation(tmp_path, name, *, frames=96, stripe=32, encoding="npy"):
+    """Two-leaflet APL evidence in aligned stripes, written by the public writer."""
+    from mdscope.config.runs import measurement_requests
+    from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
+    from mdscope.core.evidence_io import write_evidence
+
+    request, = measurement_requests({"analyses": {"membrane": {
+        "enabled": True, "headgroup_selection": "name P",
+    }}})
+    binding = EvidenceBinding(request.key, "a" * 64, "b" * 64, "c" * 64, True, request.grouping)
+    ordinals = np.arange(frames)
+    valid = ordinals % 7 != 3
+    state = np.where(valid, 0, ObservationState.MISSING_OBSERVATION).astype(np.uint8)[:, None].repeat(2, 1)
+    area = np.linspace(55., 65., frames)[:, None].repeat(2, 1)
+    counts = np.array([[1, 1]]).repeat(frames, 0)
+
+    def batches():
+        for start in range(0, frames, stripe):
+            section = slice(start, start + stripe)
+            grid = FrameGrid(("project", "condition", "replica"), ordinals[section], 2 * ordinals[section],
+                             0.5 * ordinals[section], valid[section], "d" * 64, "source", "periodic")
+            for role, unit, values in (("projected_area", "Å²", area), ("eligible_lipid_count", "lipids", counts)):
+                yield EvidenceBatch(binding, grid, role, unit, (("lower",), ("upper",)), values[section],
+                                    state[section], state[section] == 0)
+
+    root = tmp_path / name
+    return request, root, batches, write_evidence(root, batches(), request, encoding=encoding)
+
+
+def test_admission_budget_covers_aligned_roles_before_payload_decode(tmp_path, monkeypatch):
+    from mdscope.core import evidence_io
+    from mdscope.pipeline.persisted_inputs import validate_saved_evidence
+
+    request, root, batches, manifest = _apl_generation(tmp_path, "aligned")
+    projection = dict(replica=manifest.replica, key=request.key, window=manifest.window)
+
+    def single_role_fits(budget):
+        try:
+            for group in (("lower",), ("upper",)):
+                for role in ("projected_area", "eligible_lipid_count"):
+                    for _ in evidence_io.iter_evidence(manifest, root, groups=(group,), roles=(role,),
+                                                       budget_bytes=budget, **projection):
+                        pass
+        except ValueError as exc:
+            assert "budget" in str(exc)
+            return False
+        return True
+
+    # Independently find the smallest budget at which every single stripe projects.
+    low, high = 1, 1 << 26
+    assert single_role_fits(high) and not single_role_fits(low)
+    while high - low > 1:
+        middle = (low + high) // 2
+        low, high = (low, middle) if single_role_fits(middle) else (middle, high)
+    opened = []
+    decode = evidence_io._decode
+    monkeypatch.setattr(evidence_io, "_decode", lambda *args: opened.append(args[1].path) or decode(*args))
+    for budget in (high, high + 1024):
+        with pytest.raises(ValueError, match="Aligned evidence stripe exceeds byte budget"):
+            validate_saved_evidence(manifest, request, root, budget_bytes=budget)
+        with pytest.raises(ValueError, match="Aligned evidence stripe exceeds byte budget"):
+            evidence_io.verify_evidence(manifest, root, budget_bytes=budget)
+    assert opened == []
+    target = tmp_path / "unadmissible"
+    with pytest.raises(ValueError, match="Aligned evidence stripe exceeds byte budget"):
+        evidence_io.write_evidence(target, batches(), request, encoding="npy", admission_budget_bytes=high)
+    assert not target.exists() and not list(tmp_path.glob(".evidence-*"))
+    opened.clear()
+    validate_saved_evidence(manifest, request, root, budget_bytes=2 * high)
+    assert sorted(opened) == sorted(part.path for part in manifest.parts)
+    with pytest.raises(ValueError, match="admission budget"):
+        validate_saved_evidence(manifest, request, root, budget_bytes=0)
+
+
+def test_admission_rejects_forged_contradictory_support_with_valid_receipts(tmp_path):
+    from dataclasses import asdict, replace
+    from hashlib import sha256
+    import json
+
+    from mdscope.contracts.outputs import ObservationState
+    from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence
+    from mdscope.pipeline.persisted_inputs import validate_saved_evidence
+
+    request, root, _, manifest = _apl_generation(tmp_path, "forged")
+    validate_saved_evidence(manifest, request, root)
+
+    def digest(data):
+        return sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+    # Forge the upper-leaflet count stripe 0: frame 0 becomes an absent population
+    # while the committed area still reports it observed. Each stripe stays valid alone.
+    target = next(p for p in manifest.parts if (p.role, p.group, p.frames.start)
+                  == ("eligible_lipid_count", ("upper",), 0))
+    rows = np.load(root / target.path).copy()
+    assert rows["state"][0] == ObservationState.OBSERVED
+    rows["state"][0], rows["eligible"][0], rows["value"][0] = ObservationState.ABSENT_POPULATION, False, 0
+    np.save(root / target.path, rows, allow_pickle=False)
+    payload = (root / target.path).read_bytes()
+    forged_part = replace(target, nbytes=len(payload), sha256=sha256(payload).hexdigest(),
+                          logical_sha256=sha256(rows.tobytes()).hexdigest())
+    parts = tuple(forged_part if p == target else p for p in manifest.parts)
+    stream_digest = sha256()
+    for part in sorted((p for p in parts if (p.role, p.group) == (target.role, target.group)),
+                       key=lambda p: p.frames.start):
+        stream_digest.update(np.load(root / part.path).tobytes())
+    streams = tuple(replace(s, sha256=stream_digest.hexdigest()) if (s.role, s.group) == (target.role, target.group)
+                    else s for s in manifest.streams)
+    forged = replace(manifest, streams=streams, parts=parts, scientific_id="", physical_id="")
+    logical = asdict(forged)
+    receipts = logical.pop("parts")
+    del logical["scientific_id"], logical["physical_id"]
+    scientific_id = digest(logical)
+    forged = replace(forged, scientific_id=scientific_id,
+                     physical_id=digest({"logical": scientific_id, "parts": receipts}))
+    (root / "manifest.json").write_text(json.dumps(asdict(forged)))
+
+    # Receipts and every individual stripe are admissible on their own.
+    assert load_evidence_manifest(root) == forged
+    assert forged.scientific_id != manifest.scientific_id
+    for role in ("projected_area", "eligible_lipid_count"):
+        batches = list(iter_evidence(forged, root, replica=forged.replica, key=request.key, window=forged.window,
+                                     groups=(("upper",),), roles=(role,), budget_bytes=4 << 20))
+        assert len(batches) == 3
+    with pytest.raises(ValueError, match="Contradictory aligned evidence support"):
+        validate_saved_evidence(forged, request, root)
+    with pytest.raises(ValueError, match="Contradictory aligned evidence support"):
+        verify_evidence(forged, root, budget_bytes=4 << 20)

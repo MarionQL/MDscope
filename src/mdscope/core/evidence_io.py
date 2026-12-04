@@ -3,12 +3,17 @@
 Each physical part holds one stream and one bounded ordinal stripe. Time is
 stored separately once per generation. Parquet and NPY are explicit layout
 candidates. No layout is selected by default.
+
+Publication validates each incoming batch once, checks cross-role support
+with one digest per stripe and group, and round-trips each encoded part in
+memory before writing it. It never rereads the staged generation. Every
+reader still verifies physical and logical receipts before using values.
 """
 from __future__ import annotations
 
 from dataclasses import asdict, replace
 from hashlib import sha256
-from itertools import groupby
+from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,7 +25,7 @@ from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import (
     EvidenceBatch, EvidenceBinding, EvidenceManifest, EvidencePart, EvidenceRole,
     EvidenceRequest, EvidenceStream, FrameGrid, FrameRange, GroupKey, ObservationState, PhysicalWindow,
-    ReplicaKey, validate_evidence_batch, validate_related_evidence,
+    ReplicaKey, validate_evidence_batch,
 )
 from .persistence import atomic_json, ensure_dir
 from .provenance import file_digest
@@ -29,13 +34,15 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
 
-
 _GRID = np.dtype([("ordinal", "<i8"), ("source", "<i8"), ("time", "<f8"), ("valid", "?")])
 _CODECS = {"npy": (None, None), "parquet-snappy": ("snappy", None),
            **{f"parquet-zstd-{level}": ("zstd", level) for level in (1, 3, 6)}}
 _DEFAULT_MAX_PART_BYTES = 1 << 20
+_DEFAULT_ADMISSION_BYTES = 16 << 20
 # Existing streaming file_digest reads in 1 MiB blocks. Two reads may coexist.
 _READ_OVERHEAD = 2 << 20
+# Parquet pages are capped at this size; the decoder may hold one per part.
+_PAGE_BYTES = 65536
 
 
 def _digest(data):
@@ -63,31 +70,41 @@ def _ids(manifest):
     return scientific_id, _digest({"logical": scientific_id, "parts": parts})
 
 
-def _write_rows(root, path, rows, encoding):
+def _encode(rows, encoding):
     if encoding == "npy":
-        np.save(root / path, rows, allow_pickle=False)
-    else:
-        import pyarrow as pa
-        import pyarrow.parquet as pq
+        stream = BytesIO()
+        np.save(stream, rows, allow_pickle=False)
+        return stream.getbuffer()
+    import pyarrow as pa
+    import pyarrow.parquet as pq
 
-        codec, level = _CODECS[encoding]
-        # Fixed-width rows retain int64 precision and arbitrary intrinsic axes.
-        # Each file is one bounded decoder stripe, with dictionary/page buffering disabled or capped.
-        array = pa.Array.from_buffers(pa.binary(rows.dtype.itemsize), len(rows), [None, pa.py_buffer(_bytes(rows))])
-        pq.write_table(pa.table({"rows": array}), root / path, compression=codec,
-                       compression_level=level, use_dictionary=False, write_statistics=False,
-                       row_group_size=len(rows), data_page_size=65536)
+    codec, level = _CODECS[encoding]
+    # Fixed-width rows retain int64 precision and arbitrary intrinsic axes.
+    # Each file is one bounded decoder stripe, with dictionary/page buffering disabled or capped.
+    array = pa.Array.from_buffers(pa.binary(rows.dtype.itemsize), len(rows), [None, pa.py_buffer(_bytes(rows))])
+    sink = pa.BufferOutputStream()
+    pq.write_table(pa.table({"rows": array}), sink, compression=codec,
+                   compression_level=level, use_dictionary=False, write_statistics=False,
+                   row_group_size=len(rows), data_page_size=_PAGE_BYTES)
+    return memoryview(sink.getvalue())
 
 
 def _write_part(root, parts, rows, grid, encoding, role=None, group=None):
-    path = f"part-{len(parts):06d}.{encoding.split('-')[0]}"
-    _write_rows(root, path, rows, encoding)
-    digest = sha256(_bytes(rows)).hexdigest()
-    parts.append(EvidencePart(
-        path, encoding, FrameRange(int(grid["ordinal"][0]), int(grid["ordinal"][-1]) + 1),
+    """Encode one stripe, prove it decodes to the logical receipt, then write it.
+
+    The round trip reads the in-memory encoding of this stripe only, so a
+    defective encoder cannot publish an undecodable immutable generation.
+    """
+    payload = _encode(rows, encoding)
+    part = EvidencePart(
+        f"part-{len(parts):06d}.{encoding.split('-')[0]}", encoding,
+        FrameRange(int(grid["ordinal"][0]), int(grid["ordinal"][-1]) + 1),
         PhysicalWindow(float(grid["time"][0]), float(grid["time"][-1])),
-        (root / path).stat().st_size, file_digest(root / path), digest, rows.nbytes, role, group,
-    ))
+        payload.nbytes, sha256(payload).hexdigest(), sha256(_bytes(rows)).hexdigest(), rows.nbytes, role, group,
+    )
+    _decode(payload, part, rows.dtype)
+    (root / part.path).write_bytes(payload)
+    parts.append(part)
 
 
 def _grid_rows(grid):
@@ -114,17 +131,37 @@ def _frame_metadata(grid):
     return (grid.replica, grid.source_id, grid.coordinate_role, grid.box_provenance, grid.fit_reference_id)
 
 
+def _support(rows, axes):
+    """Digest one group stripe's support: intrinsic axes, state and eligibility.
+
+    Required roles of one estimator are aligned (see
+    ``EstimatorDefinition.evidence_role``); equal digests on a shared grid
+    stripe prove equal support without holding several role payloads.
+    """
+    digest = sha256(json.dumps(axes, allow_nan=False).encode())
+    digest.update(rows["state"].tobytes())
+    digest.update(rows["eligible"].tobytes())
+    return digest.digest()
+
+
+def _require_aligned(supports, start, group, support):
+    if supports.setdefault((start, group), support) != support:
+        raise ValueError("Contradictory aligned evidence support")
+
+
 def write_evidence(
     destination: Path, batches: Iterable[EvidenceBatch], request: EvidenceRequest, *,
     encoding: str, dependencies: tuple[tuple[MeasurementKey, str], ...] = (),
     max_part_bytes: int = _DEFAULT_MAX_PART_BYTES, expected_scientific_id: str | None = None,
-    validation_budget_bytes: int = 16 << 20,
+    admission_budget_bytes: int = _DEFAULT_ADMISSION_BYTES,
 ) -> EvidenceManifest:
     """Publish a complete new generation in one same-filesystem rename.
 
     A caller retains its checkpoint and previous generations until its own
     transaction accepts the new receipt. This writer never replaces results.
     Incoming grids must arrive in ordinal order per stream, with aligned stripes.
+    Publication is refused unless ``verify_evidence`` could admit the result
+    within ``admission_budget_bytes``; that check uses receipts only.
     """
     if encoding not in _CODECS or type(max_part_bytes) is not int or max_part_bytes < _GRID.itemsize:
         raise ValueError("Unsupported evidence encoding or part size")
@@ -140,7 +177,7 @@ def write_evidence(
     with TemporaryDirectory(prefix=".evidence-", dir=destination.parent) as staging:
         root = Path(staging) / "generation"
         root.mkdir()
-        parts, grids, streams = [], {}, {}
+        parts, grids, streams, supports = [], {}, {}, {}
         grid_digest = sha256()
         first = None
         last_source = -1
@@ -176,6 +213,7 @@ def write_evidence(
                 if schema != old_schema or start != stop:
                     raise ValueError("Incompatible stream schema or repeated/missing ordinal coverage")
                 rows = _group_rows(batch, group_index)
+                _require_aligned(supports, start, group, _support(rows, batch.intrinsic_axes))
                 _write_part(root, parts, rows, grid, encoding, *stream)
                 digest.update(_bytes(rows))
                 streams[stream] = (digest, schema, start + size)
@@ -191,7 +229,7 @@ def write_evidence(
             tuple(parts), "", "",
         )
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
-        verify_evidence(manifest, root, budget_bytes=validation_budget_bytes)
+        _admission_plan(manifest, admission_budget_bytes)
         if expected_scientific_id is not None and manifest.scientific_id != expected_scientific_id:
             raise ValueError("Lossless conversion changed scientific evidence identity")
         atomic_json(root / "manifest.json", asdict(manifest))
@@ -268,6 +306,36 @@ def _inventory(manifest):
     return streams, grid, inventory
 
 
+def _require_budget(grid, parts, budget_bytes, scope):
+    # Allow for integrity streams, compressed pages, decoding, validation
+    # masks, intrinsic-axis rows and bounded returned leases together.
+    needed = (_READ_OVERHEAD + _PAGE_BYTES * len(parts)
+              + 6 * (grid.decoded_bytes + sum(p.decoded_bytes for p in parts))
+              + grid.nbytes + sum(p.nbytes for p in parts))
+    if needed > budget_bytes:
+        raise ValueError(f"{scope} exceeds byte budget ({needed} bytes); smaller stored stripes required")
+
+
+def _admission_plan(manifest, budget_bytes):
+    """Check receipts and the aligned admission budget before any payload opens.
+
+    The budget unit is every required role of one group on one grid stripe:
+    the set an estimator reduces jointly, such as APL area with its count.
+    """
+    if budget_bytes is None:
+        budget_bytes = _DEFAULT_ADMISSION_BYTES
+    if type(budget_bytes) is not int or budget_bytes <= 0:
+        raise ValueError("Invalid evidence admission budget")
+    streams, grids, inventory = _inventory(manifest)
+    aligned = {}
+    for (_, group), parts in inventory.items():
+        for part in parts:
+            aligned.setdefault((part.frames.start, group), []).append(part)
+    for (start, _), parts in aligned.items():
+        _require_budget(grids[start], parts, budget_bytes, "Aligned evidence stripe")
+    return streams, grids, inventory
+
+
 def load_evidence_manifest(root: Path) -> EvidenceManifest:
     """Load typed metadata only. Data are admitted separately from metadata."""
     try:
@@ -302,17 +370,25 @@ def _read_rows(root, part, dtype):
     if (path.parent != root or not path.is_file() or path.stat().st_size != part.nbytes
             or file_digest(path) != part.sha256):
         raise ValueError(f"Missing or corrupt evidence receipt: {part.path}")
+    return _decode(path, part, dtype)
+
+
+def _decode(source, part, dtype):
+    """Decode one stripe from a committed path or an in-memory encoding."""
     n = part.frames.stop - part.frames.start
+    in_memory = not isinstance(source, Path)
     if part.encoding == "npy":
-        rows = np.load(path, mmap_mode="r", allow_pickle=False)
+        rows = (np.load(BytesIO(source), allow_pickle=False) if in_memory
+                else np.load(source, mmap_mode="r", allow_pickle=False))
     else:
         import pyarrow as pa
         import pyarrow.parquet as pq
 
-        with pq.ParquetFile(path, memory_map=True, pre_buffer=False) as reader:
+        with pq.ParquetFile(pa.BufferReader(source) if in_memory else source,
+                            memory_map=not in_memory, pre_buffer=False) as reader:
             meta = reader.metadata
             if (meta.num_row_groups != 1 or meta.num_rows != n or meta.num_columns != 1
-                    or meta.row_group(0).total_byte_size > part.decoded_bytes + 65536
+                    or meta.row_group(0).total_byte_size > part.decoded_bytes + _PAGE_BYTES
                     or reader.schema_arrow.field(0).type != pa.binary(dtype.itemsize)):
                 raise ValueError("Incompatible or oversized projected Parquet stripe")
             table = reader.read_row_group(0, columns=["rows"], use_threads=False)
@@ -348,15 +424,6 @@ def _batch(manifest, stream, grid, rows):
         intrinsic_axes=stream.intrinsic_axes)
 
 
-def _require_read_budget(part, grid, budget_bytes):
-    # Allow for integrity streams, compressed pages, decoding, validation
-    # masks, intrinsic-axis rows and the bounded returned lease together.
-    needed = (_READ_OVERHEAD + 65536 + 6 * (part.decoded_bytes + grid.decoded_bytes)
-              + part.nbytes + grid.nbytes)
-    if needed > budget_bytes:
-        raise ValueError(f"Evidence stripe exceeds read budget ({needed} bytes); smaller stored stripes required")
-
-
 def iter_evidence(
     manifest: EvidenceManifest, root: Path, *, replica: ReplicaKey, key: MeasurementKey,
     window: PhysicalWindow, groups: tuple[GroupKey, ...], roles: tuple[EvidenceRole, ...],
@@ -389,8 +456,7 @@ def iter_evidence(
                 if (part.window.start_ps > window.stop_ps or part.window.stop_ps < window.start_ps
                         or frames and (part.frames.start >= frames.stop or part.frames.stop <= frames.start)):
                     continue
-                shared = grid[part.frames.start]
-                _require_read_budget(part, shared, budget_bytes)
+                _require_budget(grid[part.frames.start], (part,), budget_bytes, "Evidence stripe")
                 wanted.setdefault(part.frames.start, []).append((selector, part))
     for start, selected in sorted(wanted.items()):
         whole_grid = _read_grid(root, grid[start])
@@ -404,56 +470,49 @@ def iter_evidence(
         for selector, part in selected:
             stream = streams[selector]
             rows = _read_rows(root, part, _row_dtype(stream.dtype, stream.intrinsic_axes))
-            batch = _batch(manifest, stream, whole_grid, rows)
-            validate_evidence_batch(batch, definition)
+            validate_evidence_batch(_batch(manifest, stream, whole_grid, rows), definition)
             yield _batch(manifest, stream, whole_grid[lo:hi], rows[lo:hi])
-            del rows, batch
+            # Release this lease before the consumer's next stripe is decoded.
+            del rows
 
 
-def verify_evidence(manifest: EvidenceManifest, root: Path, *, budget_bytes: int = 16 << 20) -> None:
-    """Admit complete evidence with bounded, jointly validated aligned role stripes."""
-    streams, grids, inventory = _inventory(manifest)
+def _admit_stripe(root, manifest, definition, stream, part, grid, stream_digest):
+    """Verify, validate and digest one committed role stripe; return its support digest.
+
+    The decoded stripe lives only for this call, so admission holds one role
+    stripe and its grid at a time.
+    """
+    rows = _read_rows(root, part, _row_dtype(stream.dtype, stream.intrinsic_axes))
+    validate_evidence_batch(_batch(manifest, stream, grid, rows), definition)
+    stream_digest.update(_bytes(rows))
+    return _support(rows, stream.intrinsic_axes)
+
+
+def verify_evidence(manifest: EvidenceManifest, root: Path, *, budget_bytes: int | None = None) -> None:
+    """Admit complete committed evidence without trusting the writer.
+
+    Receipts and the aligned budget are checked before any payload opens.
+    Each stripe is then decoded, digest-verified and validated one at a time;
+    aligned roles are compared through their support digests.
+    ``budget_bytes`` defaults to 16 MiB.
+    """
+    streams, grids, inventory = _admission_plan(manifest, budget_bytes)
     root = Path(root).resolve()
     definition = estimator_definition(manifest.binding.key.estimator_id)
-    if type(budget_bytes) is not int or budget_bytes <= 0:
-        raise ValueError("Invalid evidence validation budget")
     grid_digest = sha256()
     stream_digests = {key: sha256() for key in inventory}
-    sections = sorted((p.frames.start, key[1], key[0], p)
-                      for key, parts in inventory.items() for p in parts)
-    # Admit every group/stripe before opening any payload. Account for all
-    # simultaneously held roles, decoder buffers, masks and shared grid.
-    for (start, _), entries in groupby(sections, key=lambda entry: entry[:2]):
-        shared = grids[start]
-        parts = [entry[3] for entry in entries]
-        needed = (_READ_OVERHEAD + 65536 * len(parts)
-                  + 6 * (shared.decoded_bytes + sum(p.decoded_bytes for p in parts))
-                  + shared.nbytes + sum(p.nbytes for p in parts))
-        if needed > budget_bytes:
-            raise ValueError("Aligned evidence stripe exceeds validation budget")
     previous_source = -1
-    for start, entries in groupby(sections, key=lambda entry: entry[0]):
-        grid = _read_grid(root, grids[start])
+    for index, (start, grid_part) in enumerate(sorted(grids.items())):
+        supports = {}
+        grid = _read_grid(root, grid_part)
         if grid["source"][0] <= previous_source:
             raise ValueError("Out-of-order source indices across evidence stripes")
         previous_source = int(grid["source"][-1])
         grid_digest.update(_bytes(grid))
-        for group, aligned in groupby(entries, key=lambda entry: entry[1]):
-            batches = []
-            for _, _, role, part in aligned:
-                key = (role, group)
-                stream = streams[key]
-                rows = _read_rows(root, part, _row_dtype(stream.dtype, stream.intrinsic_axes))
-                batch = _batch(manifest, stream, grid, rows)
-                validate_evidence_batch(batch, definition)
-                stream_digests[key].update(_bytes(rows))
-                for previous in batches:
-                    validate_related_evidence(previous, batch)
-                batches.append(batch)
-                del rows, batch
-            del batches
-            if 'previous' in locals():
-                del previous
+        for (role, group), parts in inventory.items():
+            support = _admit_stripe(root, manifest, definition, streams[role, group], parts[index], grid,
+                                    stream_digests[role, group])
+            _require_aligned(supports, start, group, support)
     if (grid_digest.hexdigest() != manifest.grid_sha256
             or any(digest.hexdigest() != streams[key].sha256 for key, digest in stream_digests.items())):
         raise ValueError("Inconsistent logical evidence manifest")
