@@ -66,7 +66,8 @@ check("Layer matrix covers each original row exactly once and in order", valid_i
       [item["row"] for item in layer_rows])
 check("Layer matrix has seven effect codes and complete scientific fields", [], [
     row["row"] for row in layer_rows
-    if len(row["effort"]) != 7 or set(row["effort"]) - set("ImSCN") or not all(row.values())
+    if len(row["effort"]) != 7 or set(row["effort"]) - set("ImSCN")
+    or row["bootstrap"] not in "BJMCDPOK" or not all(row.values())
 ])
 check("Valid dispositions and target rows on each ownership group", [], [
     item["group"] for item in groups if
@@ -248,6 +249,8 @@ layers = ("kernel", "config", "identity", "evidence", "inference", "reporting", 
 complete = []
 for row in forward:
     item = layer_by_id[row["row"]]
+    if item["bootstrap"] not in bootstrap or set(item["effort"]) - set(effort) or len(item["effort"]) != 7:
+        continue
     complete.append({
         "row": row["row"], "estimator": row["estimator"], "family": row["family"],
         "prior disposition": row["disposition"], "measurement resolution": item["resolution"],
@@ -257,6 +260,7 @@ for row in forward:
         "downstream": row["milestone"], "source-level changes": row["existing-behavior-and-gap"],
         **{k: effort[v] for k, v in zip(layers, item["effort"], strict=True)},
     })
+check("Every estimator has a rendered implementation record", 49, len(complete))
 check("Each estimator is covered by an inspected ownership group", [], sorted(
     set(valid_ids) - {i for g in groups for i in ids(g["rows"])}))
 check("Estimator diagnostics and inference keep distinct scope", ["D", "D", "O", "M", "K", "K"], [
