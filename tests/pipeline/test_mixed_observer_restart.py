@@ -503,15 +503,17 @@ def test_partial_observer_flush_keeps_checkpoint_and_resumes_only_uncommitted_fr
     streaming.run_streaming_pass(rep, cfg, resumed)
     assert seen == [1, 2, 3], "only frames after the committed checkpoint are replayed"
     assert not torn.exists(), "uncommitted chunks are pruned before the resume writes"
-    assert streaming.validate_stream_inventory(rep, repout, completed=True)
+    artifacts, evidence = streaming.validate_stream_inventory(rep, repout, completed=True)
+    assert artifacts and evidence == {}
     assert _products(repout) == _products(clean / "test/rep1")
 
 
 class _Probe:
     """A new observer family that exists only in the factory, not in either frame loop."""
 
-    def __init__(self, repout, cache):
+    def __init__(self, repout, cache, pruned):
         self.repout, self.cache, self.frames, self.positions = repout, cache, [], []
+        self.pruned = pruned
         self.cache.mkdir(parents=True, exist_ok=True)
 
     def update(self, ts, frame_index):
@@ -524,6 +526,7 @@ class _Probe:
         self.frames, self.positions = [], []
 
     def prune_from(self, next_part):
+        self.pruned.append(next_part)
         for path in self.cache.glob("part-*.npz"):
             if int(path.stem.rsplit("-", 1)[1]) >= next_part:
                 path.unlink()
@@ -546,13 +549,15 @@ def test_new_observer_family_checkpoints_and_replays_without_engine_changes(tmp_
     rep, cfg = make_project(tmp_path, 2)
     original = fused_all.build_observers
 
-    def with_probe(rep, cfg, repout, source, *, pending=None, staging=None):
+    pruned = []
+
+    def with_probe(rep, cfg, repout, source, *, pending=None, staging=None, **options):
         """What one new entry in build_observers would add; nothing else changes."""
-        observers = original(rep, cfg, repout, source, pending=pending, staging=staging)
+        observers = original(rep, cfg, repout, source, pending=pending, staging=staging, **options)
         if pending is None or "probe" in pending:
             source()  # a real entry builds from the shared source Universe
             cache = Path(repout) / "cache/probe" if staging is None else staging("probe")
-            observers = (*observers, _Probe(Path(repout), cache))
+            observers = (*observers, _Probe(Path(repout), cache, pruned))
         return observers
 
     monkeypatch.setattr(streaming, "build_observers", with_probe)
@@ -574,8 +579,13 @@ def test_new_observer_family_checkpoints_and_replays_without_engine_changes(tmp_
             streaming.run_streaming_pass(rep, cfg, root)
     repout = root / "test/rep1"
     assert set(_committed(repout)[2]) >= {"cache/probe/part-000000.npz"}
+    orphan = repout / "cache/probe/part-000001.npz"
+    np.savez(orphan, frames=np.asarray([2]), x=np.zeros((1, 12)))
     result = streaming.run_streaming_pass(rep, cfg, root)
     assert result["observers"]["_Probe"] == {"frames": 4}
+    # Central recovery: the stream pruned the uncommitted chunk by its
+    # numbered name and never called the observer's own prune_from.
+    assert pruned == []
     np.testing.assert_array_equal(np.load(repout / "extensions/probe/frames.npy"), [0, 1, 2, 3])
     source = mda.Universe(str(rep.topology), str(rep.trajectory))
     expected = np.stack([source.atoms.positions[:12, 0].copy() for _ in source.trajectory[0:8:2]])
@@ -587,6 +597,7 @@ def test_new_observer_family_checkpoints_and_replays_without_engine_changes(tmp_
     (repout / "extensions/probe/frames.npy").unlink()
     before = _bytes_snapshot(repout)
     fused_all.run_fused_only(rep, cfg, repout, only=("probe",))
+    assert pruned == [0], "replay has no checkpoint: it resets the observer's fresh staging"
     after = _bytes_snapshot(repout)
     assert {key: value for key, value in after.items() if not key.startswith("extensions/probe/")} == before
     assert (repout / "extensions/probe/x.npy").read_bytes() == stream_x

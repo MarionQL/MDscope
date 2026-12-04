@@ -6,6 +6,9 @@ include committed artifact inventory and replicate identity.
 from __future__ import annotations
 
 import json
+import re
+import shutil
+from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -17,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import GROUP_ANALYSES, analysis_groups, analysis_runs, profile_dir, time_ps
-from ..config.runs import structural_selection_requirements
+from ..config.runs import measurement_requests, structural_selection_requirements
 from ..core.persistence import atomic_parquet, ensure_dir
 from ..core.alignment import _apply_transform, _fit_transform, _valid_box
 from ..core.checkpoints import (
@@ -29,6 +32,7 @@ from ..core.checkpoints import (
     validate_progress,
 )
 from ..core.coordinate_contracts import CoordinateSpace, require_coordinate_space
+from ..core.evidence_io import load_evidence_manifest, verify_evidence, write_evidence
 from ..core.profiling import PhaseProfiler
 from ..core.progress import track
 from ..core.trajectory_sources import paired_frames
@@ -46,12 +50,18 @@ from ..observables.msd import open_msd_universe
 from ..observables.radius_of_gyration import compute_rg
 from ..observables.rmsd import compute_rmsd
 from ..observables.rmsf import Welford
-from .fused_all import build_observers, finalize_observers, flush_observers, require_no_evidence
+from .fused_all import build_observers, finalize_observers, flush_observers
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from ..config.runs import MeasurementRequest
     from ..contracts.outputs import EvidenceBatch
+
+# Committed per-chunk evidence generations: evidence/parts/<estimator>/<run>/part-NNNNNN.
+# Outside the numbered chunk roots, so core.checkpoints never sees their files.
+_EVIDENCE_PARTS = Path("evidence") / "parts"
+_EVIDENCE_PART = re.compile(r"part-(\d{6})")
 
 
 def complete_membrane_density(rep, cfg, repout, runs):
@@ -91,8 +101,12 @@ def complete_membrane_density(rep, cfg, repout, runs):
 
 
 def _checkpoint_payload(repout, processed, next_part, rmsf, groups, densities, membrane,
-                        rep, artifacts):
-    """Accumulator state and the committed inventory after ``next_part`` chunks."""
+                        rep, artifacts, evidence):
+    """Accumulator state and the committed inventories after ``next_part`` chunks.
+
+    ``evidence`` holds evidence parts committed before this chunk;
+    ``commit_evidence_part`` adds this chunk's own.
+    """
     artifacts.update(chunk_artifacts(repout, next_part - 1))
     payload = {
         "processed": np.asarray(processed),
@@ -100,6 +114,7 @@ def _checkpoint_payload(repout, processed, next_part, rmsf, groups, densities, m
         "w_n": np.asarray(rmsf.n), "w_mean": rmsf.mean, "w_M2": rmsf.M2,
         "artifact_inventory_version": np.asarray(1),
         "artifact_inventory": np.asarray(json.dumps(artifacts, sort_keys=True)),
+        "evidence_inventory": np.asarray(json.dumps(evidence, sort_keys=True)),
         "replicate_identity": np.asarray([rep.system, rep.label]),
     }
     for group_id, group in groups.items():
@@ -118,24 +133,79 @@ def _checkpoint_payload(repout, processed, next_part, rmsf, groups, densities, m
     return payload
 
 
-def commit_evidence_part(repout: Path, part: int, batches: tuple[EvidenceBatch, ...],
-                         *, checkpoint: Mapping[str, object]) -> None:
+def commit_evidence_part(repout: Path, part: int, batches: tuple[EvidenceBatch, ...], *,
+                         checkpoint: Mapping[str, object],
+                         requests: tuple[MeasurementRequest, ...]) -> dict[str, str]:
     """Make chunk ``part`` durable; the primary stream's only commit point.
 
-    Every observer has already written this chunk's files, and ``checkpoint``
-    (from ``_checkpoint_payload``) lists them in its artifact inventory.
-    Handed-off evidence and the counters are checked before anything is
-    replaced. The checkpoint is replaced last and atomically, so any earlier
-    failure leaves the previous checkpoint committed. This chunk's files then
-    stay uncommitted, and the next resume prunes them and replays the chunk.
+    Legacy observers have already written this chunk's files, and
+    ``checkpoint`` (from ``_checkpoint_payload``) lists them. Canonical
+    observers handed off ``batches``: each measurement's batches become one
+    immutable ``core.evidence_io`` generation at
+    ``evidence/parts/<estimator>/<run>/part-NNNNNN``, written with the
+    configured request that the batch binding names. The checkpoint, now also
+    recording each generation's physical ID, is replaced last and atomically,
+    so any earlier failure leaves the previous checkpoint committed and this
+    chunk uncommitted: the next resume prunes it and replays the chunk.
+    Returns this chunk's evidence records once they are committed.
     """
-    require_no_evidence(tuple(batches))
     if int(checkpoint["next_part"]) != part + 1:
         raise ValueError(f"Checkpoint for chunk {part} must commit {part + 1} parts")
+    configured = {request.key: request for request in requests}
+    grouped = defaultdict(list)
+    for batch in batches:
+        if batch.binding.key not in configured:
+            raise ValueError(f"Observer handed off evidence for unconfigured {batch.binding.key}")
+        grouped[batch.binding.key].append(batch)
+    records = {}
+    for key, items in grouped.items():
+        relative = (_EVIDENCE_PARTS / key.estimator_id / key.run_id / f"part-{part:06d}").as_posix()
+        manifest = write_evidence(Path(repout) / relative, items, configured[key], encoding="npy")
+        records[relative] = manifest.physical_id
+    committed = json.loads(str(np.asarray(checkpoint["evidence_inventory"]).item()))
     path = Path(repout) / "cache" / "stream_checkpoint.npz"
     tmp = path.with_suffix(".tmp.npz")
-    np.savez_compressed(tmp, **checkpoint)
+    np.savez_compressed(tmp, **{**checkpoint, "evidence_inventory": np.asarray(
+        json.dumps({**committed, **records}, sort_keys=True))})
     tmp.replace(path)
+    return records
+
+
+def _evidence_parts(repout: Path):
+    """Staged evidence entries and their chunk numbers; ``None`` for writer leftovers."""
+    root = Path(repout) / _EVIDENCE_PARTS
+    for entry in sorted(root.glob("*/*/*")):
+        match = _EVIDENCE_PART.fullmatch(entry.name)
+        yield entry, int(match.group(1)) if match else None
+
+
+def _validate_evidence_inventory(repout: Path, records: dict, next_part: int) -> None:
+    """Every committed evidence part verifies and is recorded; nothing else is committed."""
+    for relative, physical_id in records.items():
+        match = _EVIDENCE_PART.fullmatch(Path(relative).name)
+        root = Path(repout) / relative
+        if (match is None or int(match.group(1)) >= next_part or ".." in Path(relative).parts
+                or Path(relative).parent.parent.parent != _EVIDENCE_PARTS):
+            raise ValueError(f"Invalid committed evidence record: {relative}")
+        manifest = load_evidence_manifest(root)
+        if manifest.physical_id != physical_id:
+            raise ValueError(f"Changed committed evidence part: {relative}")
+        verify_evidence(manifest, root)
+    extra = {entry.relative_to(repout).as_posix() for entry, part in _evidence_parts(repout)
+             if part is not None and part < next_part} - set(records)
+    if extra:
+        raise ValueError("Unrecorded committed evidence part: " + ", ".join(sorted(extra)))
+
+
+def _prune_evidence_orphans(repout: Path, next_part: int) -> None:
+    """Remove uncommitted evidence parts and interrupted writer staging after validation."""
+    for entry, part in _evidence_parts(repout):
+        if part is not None and part < next_part:
+            continue
+        if entry.is_dir():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
 
 
 def _restore_checkpoint(checkpoint, rmsf, groups, densities, membrane):
@@ -173,8 +243,11 @@ def _restore_checkpoint(checkpoint, rmsf, groups, densities, membrane):
         return processed, int(cp["next_part"])
 
 
-def validate_stream_inventory(rep, repout: Path, *, completed=False) -> dict:
-    """Validate committed chunks without opening a topology or trajectory."""
+def validate_stream_inventory(rep, repout: Path, *, completed=False) -> tuple[dict, dict]:
+    """Validate committed chunks and evidence parts without opening a topology or trajectory.
+
+    Returns the chunk artifact and evidence part inventories.
+    """
     checkpoint = repout / "cache" / "stream_checkpoint.npz"
     try:
         with np.load(checkpoint, allow_pickle=False) as cp:
@@ -192,17 +265,22 @@ def validate_stream_inventory(rep, repout: Path, *, completed=False) -> dict:
                     if next_part > sum(1 for _ in raw.glob("timeseries-part-*.parquet")):
                         raise ValueError("Legacy checkpoint references missing committed timeseries parts")
                     validate_committed_parts(raw, next_part)
-                    return {}
+                    return {}, {}
                 raise ValueError("Legacy checkpoint has no committed artifact inventory; archive this replicate before rerunning")
             if int(cp["artifact_inventory_version"].item()) != 1:
                 raise ValueError("Unsupported committed artifact inventory version")
             if "replicate_identity" not in cp:
                 raise ValueError("Missing checkpoint replicate identity")
             artifacts = json.loads(str(cp["artifact_inventory"].item()))
-        if not isinstance(artifacts, dict) or next_part > len(artifacts):
+            # Checkpoints written before evidence parts existed committed none.
+            evidence = (json.loads(str(cp["evidence_inventory"].item()))
+                        if "evidence_inventory" in cp else {})
+        if (not isinstance(artifacts, dict) or next_part > len(artifacts)
+                or not isinstance(evidence, dict)):
             raise ValueError("Invalid committed artifact counters")
         validate_committed_parts(repout / "raw", next_part)
         validate_artifact_inventory(repout, artifacts, next_part)
+        _validate_evidence_inventory(repout, evidence, next_part)
     except (OSError, ValueError, KeyError, EOFError, TypeError, IndexError, BadZipFile) as exc:
         raise RuntimeError(
             f"Invalid streaming checkpoint {checkpoint} for "
@@ -210,7 +288,7 @@ def validate_stream_inventory(rep, repout: Path, *, completed=False) -> dict:
             "Existing output was preserved; inspect or archive the affected "
             "replica before rerunning. Do not delete committed chunks to bypass validation."
         ) from exc
-    return artifacts
+    return artifacts, evidence
 
 
 def run_streaming_pass(rep, cfg: dict, outroot: Path):
@@ -221,14 +299,14 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
     repout = ensure_dir(outroot / rep.system / rep.label)
     raw, cache = ensure_dir(repout / "raw"), ensure_dir(repout / "cache")
     checkpoint = cache / "stream_checkpoint.npz"
-    artifacts = {}
+    artifacts, evidence = {}, {}
     # Validate persisted file identity before constructors, output writes or
     # orphan pruning.
     if checkpoint.exists():
-        artifacts = validate_stream_inventory(rep, repout)
-    elif any(numbered_artifacts(repout)):
+        artifacts, evidence = validate_stream_inventory(rep, repout)
+    elif any(numbered_artifacts(repout)) or any(_evidence_parts(repout)):
         raise RuntimeError(
-            f"Unsafe streaming restart in {repout}: checkpoint is absent but numbered artifacts exist. "
+            f"Unsafe streaming restart in {repout}: checkpoint is absent but numbered artifacts or evidence parts exist. "
             "Existing output was preserved."
         )
     profiler = PhaseProfiler.from_environment()
@@ -340,7 +418,8 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
         )
         if msd_universe is not None:
             print(f"MSD original coordinate source: {rep.msd_trajectory}", flush=True)
-        observers = build_observers(rep, cfg, repout, lambda: universe)
+        requests = measurement_requests(cfg)
+        observers = build_observers(rep, cfg, repout, lambda: universe, requests=requests)
 
         # Resolve metric-specific group filters once; grouping itself is shared.
         metric_groups = {}
@@ -390,6 +469,7 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
         # Parts created after the last durable checkpoint are uncommitted.
         # Keep earlier parts intact so a resume never double-counts frames.
         prune_artifact_orphans(repout, part)
+        _prune_evidence_orphans(repout, part)
         atomic_parquet(
             raw / "protein_chains.parquet",
             pd.DataFrame({"chain": sorted({chain_label(atom) for atom in protein})})
@@ -556,9 +636,9 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
                 batches = flush_observers(observers, part)
                 rows, group_rows, salt_rows, ligand_rows, coords, coord_times = [], [], [], [], [], []
                 part += 1
-                commit_evidence_part(repout, part - 1, batches, checkpoint=_checkpoint_payload(
-                    repout, processed, part, rmsf_acc, groups, densities, membrane, rep, artifacts,
-                ))
+                evidence.update(commit_evidence_part(repout, part - 1, batches, requests=requests,
+                    checkpoint=_checkpoint_payload(repout, processed, part, rmsf_acc, groups,
+                                                   densities, membrane, rep, artifacts, evidence)))
 
             if profiler.enabled:
                 measured_during = sum(profiler.seconds.values()) - measured_before
@@ -582,9 +662,9 @@ def run_streaming_pass(rep, cfg: dict, outroot: Path):
                 density.flush_frames(repout, part)
             batches = flush_observers(observers, part)
             part += 1
-            commit_evidence_part(repout, part - 1, batches, checkpoint=_checkpoint_payload(
-                repout, processed, part, rmsf_acc, groups, densities, membrane, rep, artifacts,
-            ))
+            evidence.update(commit_evidence_part(repout, part - 1, batches, requests=requests,
+                checkpoint=_checkpoint_payload(repout, processed, part, rmsf_acc, groups,
+                                               densities, membrane, rep, artifacts, evidence)))
 
         observer_results = finalize_observers(observers)
 

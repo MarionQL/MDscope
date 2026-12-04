@@ -203,8 +203,29 @@ def test_factory_refuses_selected_replay_into_canonical_caches(tmp_path, monkeyp
         fused_all.build_observers(None, {}, tmp_path, lambda: None, pending=("bilayer_normal",))
 
 
-def test_handed_off_evidence_fails_before_any_publication(tmp_path, monkeypatch):
-    """An observer returning EvidenceBatch from flush() needs its family adapter first."""
+def test_pending_canonical_key_without_a_family_producer_is_actionable(tmp_path, monkeypatch):
+    from mdscope.config.runs import measurement_requests
+
+    _no_families(monkeypatch)
+    request, = measurement_requests({"analyses": {"membrane": {
+        "enabled": True, "headgroup_selection": "name P"}}})
+
+    def forbidden():
+        raise AssertionError("opened a reader for an unbuildable request")
+
+    # The stream leaves it to its legacy producer until the family module exists.
+    assert fused_all.build_observers(None, {}, tmp_path, forbidden, requests=(request,)) == ()
+    with pytest.raises(ValueError, match=r"area_per_lipid has no canonical frame producer: "
+                                         r"add observers\(requests, universe\) to mdscope\.analyses\.membrane"):
+        fused_all.build_observers(None, {}, tmp_path, forbidden, requests=(request,),
+                                  pending=(request.key,), staging=lambda name: tmp_path)
+    with pytest.raises(ValueError, match="Pending measurements are not configured.*area_per_lipid"):
+        fused_all.build_observers(None, {}, tmp_path, forbidden, requests=(),
+                                  pending=(request.key,), staging=lambda name: tmp_path)
+
+
+def test_replay_refuses_handed_off_evidence_before_any_publication(tmp_path, monkeypatch):
+    """Replay has no checkpoint or approved saved location for canonical evidence (#360)."""
     finalized = []
     key = SimpleNamespace(estimator_id="area_per_lipid", run_id="default")
 
@@ -225,7 +246,7 @@ def test_handed_off_evidence_fails_before_any_publication(tmp_path, monkeypatch)
     rep = SimpleNamespace(topology="t", trajectory="x", system="s", label="r")
     cfg = {"trajectory": {"start": None, "stop": None, "stride": 1, "chunk_frames": 3},
            "progress": {"enabled": False}}
-    with pytest.raises(ValueError, match=r"area_per_lipid.*no per-part evidence stage.*core\.evidence_io"):
+    with pytest.raises(ValueError, match=r"Missing-only replay cannot publish.*area_per_lipid.*#360"):
         fused_all.run_fused_only(rep, cfg, tmp_path, only=("bilayer_normal",))
     assert finalized == []
     assert not list(tmp_path.glob(".fused-only-*"))
