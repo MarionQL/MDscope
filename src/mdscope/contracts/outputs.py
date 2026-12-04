@@ -530,7 +530,8 @@ class EvidenceBinding:
     def from_resolved(cls, request, table, receipts):
         """Bind a #349 configured request to the matching preflight receipt."""
         receipt = receipts[request.key]
-        if (tuple(selection.selection for selection in receipt.selections) != request.selections
+        if ((receipt.topology_id, receipt.grouping_id) != (table.topology_id, table.grouping_id)
+                or tuple(selection.selection for selection in receipt.selections) != request.selections
                 or any(selection.topology_id != table.topology_id for selection in receipt.selections)):
             raise ValueError("Incompatible resolved measurement receipt")
         return cls(request.key, table.topology_id, table.grouping_id, receipt.fingerprint,
@@ -697,7 +698,7 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
         if batch.omitted_zero and batch.role != "pair_presence":
             raise ValueError("Omitted zero is unsupported for this evidence role")
         values = batch.values
-    if not np.isfinite(values).all():
+    if np.ma.is_masked(values) or not np.isfinite(values).all():
         raise ValueError("Nonfinite observed evidence")
     if batch.role == "pair_presence" and (np.any((values != 0) & (values != 1)) or batch.unit != "fraction"):
         raise ValueError("Pair presence must be binary with fraction units")

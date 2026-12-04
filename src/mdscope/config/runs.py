@@ -392,6 +392,8 @@ class BoundMeasurement:
 
     selections: tuple[ResolvedSelection, ...]
     fingerprint: str
+    topology_id: str
+    grouping_id: str
 
 
 def bind_measurement_selections(universe, requests, *, species_anchors=None):
@@ -439,5 +441,5 @@ def bind_measurement_selections(universe, requests, *, species_anchors=None):
             "selections": [item.fingerprint for item in selection_receipt],
             "dependency_selections": [[item.fingerprint for item in selections_by_key[dependency]]
                                       for dependency in request.dependencies],
-        }))
+        }), table.topology_id, table.grouping_id)
     return table, by_key

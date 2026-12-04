@@ -207,6 +207,12 @@ def test_typed_apl_evidence_projects_and_preserves_identity(tmp_path):
     )
     binding = EvidenceBinding.from_resolved(request, identities, receipts)
     assert binding.bound_scientific_id == receipts[request.key].fingerprint
+    changed_groups, _ = bind_measurement_selections(
+        topology, (request,), species_anchors={"other": np.array([0, 2])},
+    )
+    assert changed_groups.topology_id == identities.topology_id
+    with pytest.raises(ValueError, match="resolved measurement receipt"):
+        EvidenceBinding.from_resolved(request, changed_groups, receipts)
     grid = FrameGrid(replica, np.array([4, 5, 6]), np.array([8, 10, 12]),
                      np.array([2., 5., 9.]), np.array([True, True, False]),
                      "d" * 64, "source", "periodic")
@@ -221,6 +227,9 @@ def test_typed_apl_evidence_projects_and_preserves_identity(tmp_path):
                 np.array([[0], [0], [ObservationState.MISSING_OBSERVATION]], dtype=np.uint8),
                 np.array([[True], [True], [False]]),
             ))
+    hidden = replace(batches[0], values=np.ma.array(batches[0].values, mask=[[1], [0], [0]]))
+    with pytest.raises(ValueError, match="Nonfinite observed evidence"):
+        write_evidence(tmp_path / "hidden", iter((hidden, *batches[1:])), request, encoding="npy")
     roots = [tmp_path / "npy", tmp_path / "parquet"]
     manifests = [write_evidence(root, iter(batches), request, encoding=codec)
                  for root, codec in zip(roots, ("npy", "parquet-zstd-3"))]
