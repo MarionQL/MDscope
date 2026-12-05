@@ -298,7 +298,9 @@ class MeasurementRequest:
     grouping: tuple[str, ...]
     coordinate_role: CoordinateRole
     dependencies: tuple[MeasurementKey, ...] = ()
-
+    # Computational settings (scratch budgets). They bound execution, never
+    # change a result, and stay outside the scientific fingerprint.
+    resources: tuple[tuple[str, str], ...] = ()
 
     def scientific_fingerprint(self) -> str:
         """Derive the configured scientific identity from this request's inputs."""
@@ -318,13 +320,15 @@ PAIR_ESTIMATORS = frozenset({"contact_count", "atom_pair_contact_count", "contac
                              "contact_pair_enrichment", "contact_occupancy"})
 
 
-def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=()):
+def _encoded(values):
+    return tuple((key, json.dumps(value, sort_keys=True, allow_nan=False)) for key, value in sorted(values.items()))
+
+
+def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=(), resources=None):
     definition = estimator_definition(estimator_id)
-    criteria = tuple((key, json.dumps(value, sort_keys=True, allow_nan=False))
-                     for key, value in sorted(criterion.items()))
     request = MeasurementRequest(
-        MeasurementKey(estimator_id, run_id, ""), selections, criteria, grouping,
-        definition.coordinate_role, dependencies,
+        MeasurementKey(estimator_id, run_id, ""), selections, _encoded(criterion), grouping,
+        definition.coordinate_role, dependencies, _encoded(resources or {}),
     )
     return replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
 
@@ -375,9 +379,10 @@ def _geometry_requests(runs):
             modes = options.setdefault("endpoints", ["atom" if torsion else "cog"] * expected)
             if len(modes) != expected or set(modes) - ({"atom"} if torsion else {"atom", "cog", "com"}):
                 raise ValueError(f"{name}: invalid endpoint modes")
+        resources = {}
         if estimator == "minimum_distance_proximity":
-            budget = options.setdefault("budget_bytes", 1 << 20)
-            if type(budget) is not int or budget < 256:
+            resources["budget_bytes"] = options.pop("budget_bytes", 1 << 20)
+            if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 256:
                 raise ValueError(f"{name}: invalid nearest-distance scratch budget")
         if "axis" in _GEOMETRY_OPTIONS[estimator]:
             axis = np.asarray(options.setdefault("axis", [0, 0, 1]), dtype=float)
@@ -405,7 +410,7 @@ def _geometry_requests(runs):
         selections = tuple(SelectionInput(f"site_{index}", expr, "source",
                                          required=estimator != "minimum_distance_proximity")
                            for index, expr in enumerate(expressions))
-        yield _measurement_request(estimator, name, selections, options, definition.group_axes)
+        yield _measurement_request(estimator, name, selections, options, definition.group_axes, resources=resources)
 
 
 def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
@@ -502,8 +507,8 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             raise ValueError(f"{name}: use residue or bonded molecular-type axes")
         if estimator in {"contact_neighbors_per_entity", "contact_pair_enrichment"} and list(kinds) != ["molecular_type"] * 2:
             raise ValueError(f"{name}: the estimator requires two molecular-type axes")
-        budget = options.setdefault("budget_bytes", 1 << 20)
-        if type(budget) is not int or budget < 1024:
+        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 20)}
+        if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 1024:
             raise ValueError(f"{name}: pair scratch budget must be at least 1024 bytes")
         if options.setdefault("chemistry", "geometric") not in {"geometric", "salt_bridge"}:
             raise ValueError(f"{name}: unsupported pair chemistry")
@@ -513,7 +518,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
         selections = (SelectionInput("left", spec["left"], "source", required=False),
                       SelectionInput("right", spec["right"], "source", required=False))
         requests.append(_measurement_request(estimator, name, selections, options,
-                                             estimator_definition(estimator).group_axes))
+                                             estimator_definition(estimator).group_axes, resources=resources))
     result = tuple(requests)
     validate_measurement_requests(result)
     return result

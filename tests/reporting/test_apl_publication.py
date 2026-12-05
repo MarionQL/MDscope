@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from mdscope.config.runs import measurement_requests
+from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
 from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
@@ -20,7 +21,6 @@ from mdscope.reporting.prepare import plan_figures, prepare_figure
 from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
 from mdscope.reporting.render import interval_color
 from mdscope.statistics import dispatch
-from mdscope.statistics.dispatch import ReplicaEvidence
 from mdscope.statistics.manifest import write_statistics
 
 YAML = """
@@ -66,8 +66,8 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
                 return topology.copy().load_new(xyz, format=MemoryReader, dimensions=dimensions, dt=1.)
 
             run_replica(plan, build_observers(plan), open_trajectory, output, chunk_frames=16, encoding="npy")
-            saved[replica] = ReplicaEvidence(evidence_root(output, request.key), plan.bindings[request.key],
-                                             (("LIP", 5),), (("LIP", 5),), "fixture chemistry", system[1])
+            saved[replica] = ReplicaSource(evidence_root(output, request.key), plan.bindings[request.key],
+                                           SystemDefinition((("LIP", 5),), "fixture chemistry", system[1]))
 
     statistics_root = tmp_path / "statistics"
     records = list(dispatch.infer_measurement(request, saved, contrast=systems))

@@ -6,6 +6,12 @@ with the canonical minimum image and filtered exactly, so hits found at one
 cutoff can be filtered exactly to any smaller cutoff or either equality
 convention. ``PairReduction`` keeps atom-pair multiplicity, distinct physical
 entity pairs and possible-pair exposures apart on one topology-bound grouping.
+
+Scratch is bounded before allocation. ``candidate_bounds`` gives every left
+atom an upper bound on its grid candidates from a periodic bin census of the
+right atoms, and the search proceeds in chunks whose summed bound fits the
+search share (a quarter) of the budget. Reductions hold their groups and
+distinct pairs in half of it; a chunk's transient hits fit the remainder.
 """
 
 from collections import Counter
@@ -17,6 +23,7 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
+from ...core.molecules import residue_keys
 from ...core.periodic import PeriodicCell
 
 _NEGATIVE = {("ASP", "OD1"), ("ASP", "OD2"), ("GLU", "OE1"), ("GLU", "OE2")}
@@ -30,31 +37,70 @@ def _guard(cell, positions, cutoff):
     return cutoff * 1e-6 + 1e-3 + 1e-5 * scale
 
 
-def contact_pairs(cell, positions, left, right, *, cutoff, chunk, unordered=False):
+# Bytes held per grid candidate: FastNS pair indices and distance, the exact
+# float64 re-measurement and the reduction's transient copies.
+CANDIDATE_BYTES = 160
+
+
+def _widths(box):
+    return np.linalg.det(box) / np.linalg.norm(np.cross(box[[1, 2, 0]], box[[2, 0, 1]]), axis=1)
+
+
+def candidate_bounds(cell, positions, left, right, radius):
+    """Upper bound on each left atom's grid candidates within ``radius`` Å.
+
+    Right atoms are counted in a periodic fractional bin grid whose bins are
+    at least ``radius`` wide along every cell normal, so each neighbor of a
+    left atom lies in the 3×3×3 bin block around it. The census holds at
+    most ``max(len(right), 27)`` bins; coarser bins only loosen the bound.
+    """
+    bins = np.maximum(1, np.floor(_widths(cell.box) / radius)).astype(np.int64)
+    limit = max(len(right), 27)
+    while np.prod(bins) > limit:
+        bins[np.argmax(bins)] //= 2
+    fractional = positions @ np.linalg.inv(cell.box)
+    index = np.minimum(((fractional - np.floor(fractional)) * bins).astype(np.int64), bins - 1)
+    census = np.zeros(bins, dtype=np.int64)
+    np.add.at(census, tuple(index[right].T), 1)
+    for axis, size in enumerate(bins):
+        census = (np.repeat(census.sum(axis=axis, keepdims=True), size, axis=axis) if size < 3 else
+                  census + np.roll(census, 1, axis=axis) + np.roll(census, -1, axis=axis))
+    return census[tuple(index[left].T)]
+
+
+def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, unordered=False):
     """Yield every exact minimum-image hit of ``left`` × ``right`` within ``cutoff`` Å.
 
     ``left`` and ``right`` are ordered topology atom indices. Each yielded
     chunk is ``(li, ri, d2)``: int64 positions into ``left`` and ``right`` and
-    float64 squared minimum-image distances in Å², inclusive of ``cutoff``,
-    for at most ``chunk`` left atoms. An atom never pairs with itself;
-    ``unordered`` keeps each identical-set atom pair once. The search radius
-    must stay below half the narrowest cell width, where the minimum image is
-    unique. ``cell.box`` must be in the MDAnalysis standard orientation used
-    by trajectory readers.
+    float64 squared minimum-image distances in Å², inclusive of ``cutoff``.
+    Chunks are sized before the search so that their candidate bound fits
+    ``scratch_bytes``; a single atom whose bound exceeds it is refused. An
+    atom never pairs with itself; ``unordered`` keeps each identical-set atom
+    pair once. The search radius must stay below half the narrowest cell
+    width, where the minimum image is unique. ``cell.box`` must be in the
+    MDAnalysis standard orientation used by trajectory readers.
     """
     if not len(left) or not len(right):
         return
     radius = cutoff + _guard(cell, positions, cutoff)
-    widths = np.linalg.det(cell.box) / np.linalg.norm(np.cross(cell.box[[1, 2, 0]], cell.box[[2, 0, 1]]), axis=1)
-    if radius >= widths.min() / 2:
+    if radius >= _widths(cell.box).min() / 2:
         raise ValueError(f"A {cutoff} Å contact cutoff needs a periodic cell wider than {2 * radius:.3f} Å")
     dimensions = triclinic_box(*cell.box)
     if not np.allclose(triclinic_vectors(dimensions), cell.box, rtol=0, atol=1e-6 * float(np.abs(cell.box).max())):
         raise ValueError("Contact search requires the standard triclinic cell orientation")
+    capacity = scratch_bytes // CANDIDATE_BYTES
+    # The census radius adds the float32 slack of the grid's own distance test.
+    bounds = candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
+    if bounds.max() > capacity:
+        raise ValueError(f"A contact site has {int(bounds.max())} grid candidates; the contact scratch budget "
+                         f"allows {capacity}. Raise budget_bytes or narrow the selections")
     grid = FastNS(radius, positions[right].astype(np.float32), dimensions.astype(np.float32), pbc=True)
     square = cutoff ** 2
-    for start in range(0, len(left), chunk):
-        pairs = grid.search(positions[left[start:start + chunk]].astype(np.float32)).get_pairs()
+    start, total = 0, np.cumsum(bounds)
+    while start < len(left):
+        stop = int(np.searchsorted(total, (total[start - 1] if start else 0) + capacity, side="right"))
+        pairs = grid.search(positions[left[start:stop]].astype(np.float32)).get_pairs()
         li = pairs[:, 0].astype(np.int64) + start
         ri = pairs[:, 1].astype(np.int64)
         keep = left[li] < right[ri] if unordered else left[li] != right[ri]
@@ -63,6 +109,7 @@ def contact_pairs(cell, positions, left, right, *, cutoff, chunk, unordered=Fals
         d2 = np.einsum("ij,ij->i", vectors, vectors)
         keep = d2 <= square
         yield li[keep], ri[keep], d2[keep]
+        start = stop
 
 
 def _axis(table, atoms, kind, requested):
@@ -71,8 +118,11 @@ def _axis(table, atoms, kind, requested):
     identities = table.molecule_id[atoms] if molecular else table.residue_index[atoms]
     if np.any(identities < 0):
         raise ValueError("Contact molecular-type axes require bonded ownership")
-    labels = (table.molecule_type[atoms].astype(str) if molecular
-              else np.array([f"{table.chain_id[a] or '_'}:{table.residue_index[a]}" for a in atoms], dtype=str))
+    if molecular:
+        labels = table.molecule_type[atoms].astype(str)
+    else:
+        keys = residue_keys(table, identities)
+        labels = np.array([keys[int(r)] for r in identities], dtype=str)
     population = Counter(dict(zip(identities.tolist(), labels.tolist())).values())
     if len(set(requested)) != len(requested) or any(not isinstance(label, str) or not label for label in requested):
         raise ValueError("Contact group labels must be unique nonempty names")
@@ -94,8 +144,14 @@ class PairReduction:
     are excluded, each unordered pair counts once and a same-type pair has
     ``N(N-1)/2`` possible pairs. Otherwise the populations must be physically
     disjoint and pairs are ordered left × right with ``N_A N_B`` possible pairs.
-    ``exclude_neighbors`` removes same-chain residue pairs within that many
-    topology residues, from hits and from possible pairs alike.
+
+    A residue × molecular-type pair is a self pair when the residue belongs
+    to that bonded molecule. Self pairs are excluded from hits and possible
+    pairs alike, so each residue counts only other molecules of a type.
+
+    ``exclude_neighbors`` removes residue pairs of one labelled chain whose
+    biological resids differ by at most that many, from hits and possible
+    pairs alike. It needs unique resids without insertion codes per chain.
     """
 
     def __init__(self, table, left, right, kinds, requested, *, exclude_neighbors, budget_bytes):
@@ -112,12 +168,18 @@ class PairReduction:
         self.exclude = exclude_neighbors
         self.residue = {}
         if exclude_neighbors:
-            _, chain = np.unique(table.chain_id, return_inverse=True)
-            self.left_chain, self.right_chain = chain[left], chain[right]
-            for names, codes, chains, entities in ((left_names, self.left_code, self.left_chain, self.left_entity),
-                                                   (right_names, self.right_code, self.right_chain,
-                                                    self.right_entity)):
-                self.residue.update(zip((names[c] for c in codes), zip(chains.tolist(), entities.tolist())))
+            self.left_chain, self.left_number = _sequence(table, left, left_names, self.left_code, self.residue)
+            self.right_chain, self.right_number = _sequence(table, right, right_names, self.right_code, self.residue)
+            if len(set(self.residue.values())) != len(self.residue):
+                raise ValueError("Sequence-neighbor exclusions need one biological resid per residue in each chain")
+        self.self_pairs = Counter()
+        if not self.same_kind:
+            self.left_owner, self.right_owner = table.molecule_id[left], table.molecule_id[right]
+            owners = [_owners(owner, entity, codes, names) for owner, entity, codes, names in (
+                (self.left_owner, self.left_entity, self.left_code, left_names),
+                (self.right_owner, self.right_entity, self.right_code, right_names))]
+            for molecule in owners[0].keys() & owners[1].keys():
+                self.self_pairs.update((a, b) for a in owners[0][molecule] for b in owners[1][molecule])
         n_left, n_right = len(left_names), len(right_names)
         if (n_left * (n_left + 1) // 2 if self.unordered else n_left * n_right) * 128 > budget_bytes // 2:
             raise ValueError("Eligible pair groups exceed the frame budget")
@@ -138,7 +200,7 @@ class PairReduction:
             return n_a * (n_a - 1) // 2
         if self.exclude and n_a and n_b and self._excluded(*self.residue[a], *self.residue[b]):
             return 0
-        return n_a * n_b
+        return n_a * n_b - self.self_pairs[a, b]
 
     def _excluded(self, chain_a, a, chain_b, b):
         return (chain_a == chain_b) & (np.abs(a - b) <= self.exclude)
@@ -151,9 +213,14 @@ class PairReduction:
         """Accumulate one chunk of exact hits, given as positions into left and right."""
         a, b = self.left_entity[li], self.right_entity[ri]
         ga, gb = self.left_code[li], self.right_code[ri]
-        keep = a != b if self.same_kind else np.ones(len(a), dtype=bool)
+        if self.same_kind:
+            keep = a != b
+        else:
+            owner = self.left_owner[li]
+            keep = (owner < 0) | (owner != self.right_owner[ri])
         if self.exclude:
-            keep &= ~self._excluded(self.left_chain[li], a, self.right_chain[ri], b)
+            keep &= ~self._excluded(self.left_chain[li], self.left_number[li],
+                                    self.right_chain[ri], self.right_number[ri])
         a, b, ga, gb = a[keep], b[keep], ga[keep], gb[keep]
         if self.unordered:
             swap = a > b
@@ -169,6 +236,31 @@ class PairReduction:
     def counts(self, tally):
         """Atom-pair multiplicity and distinct physical pairs per group."""
         return tally[0], np.bincount(tally[2], minlength=len(self.groups))
+
+
+def _sequence(table, atoms, names, codes, residues):
+    """Per-atom chain and biological resid of a sequence-neighbor exclusion axis."""
+    keys = table.residue_key[atoms]
+    if any(key.startswith("?:") for key in keys):
+        raise ValueError("Sequence-neighbor exclusions need chain or segment labels on every residue")
+    numbers = table.residue_number[atoms]
+    if any(not key.rsplit(":", 1)[-1].lstrip("-").isdigit() for key in set(keys.tolist())):
+        raise ValueError("Sequence-neighbor exclusions need resids without insertion codes")
+    chains = table.chain_id[atoms]
+    for label, chain, number in zip((names[c] for c in codes), chains.tolist(), numbers.tolist()):
+        residues.setdefault(label, (chain, number))
+    return chains, numbers
+
+
+def _owners(owner, entity, codes, names):
+    """Labels of each bonded molecule's axis entities; an entity lies in one molecule."""
+    seen, owners = {}, {}
+    for molecule, item, code in zip(owner.tolist(), entity.tolist(), codes.tolist()):
+        if seen.setdefault(item, molecule) != molecule:
+            raise ValueError("A residue contact entity must lie within one bonded molecule")
+        if molecule >= 0:
+            owners.setdefault(molecule, {})[item] = names[code]
+    return {molecule: list(items.values()) for molecule, items in owners.items()}
 
 
 def _require_salt_bridge(table, left, right):
@@ -189,6 +281,8 @@ class ContactPairs:
 
     def __init__(self, entries, table):
         self.left, self.right = (selection.atom_indices for selection in entries[0][2].selections)
+        # One search serves every request, so it runs within the smallest declared budget.
+        self.budget = min(json.loads(dict(request.resources)["budget_bytes"]) for request, _, _ in entries)
         members = {}
         for entry in entries:
             members.setdefault(entry[0].criterion_values, []).append(entry)
@@ -199,12 +293,10 @@ class ContactPairs:
                 _require_salt_bridge(table, self.left, self.right)
             reduction = PairReduction(table, self.left, self.right, tuple(options["axis_kinds"]),
                                       options.get("axis_groups", ((), ())),
-                                      exclude_neighbors=options["exclude_neighbors"],
-                                      budget_bytes=options["budget_bytes"])
+                                      exclude_neighbors=options["exclude_neighbors"], budget_bytes=self.budget)
             self.reductions.append((options, reduction, grouped, []))
         self.keys = tuple(request.key for _, _, grouped, _ in self.reductions for request, _, _ in grouped)
         self.cutoff = max(options["cutoff_A"] for options, *_ in self.reductions)
-        self.chunk = max(1, min(options["budget_bytes"] for options, *_ in self.reductions) // 4096)
         self.unordered = np.array_equal(self.left, self.right)
 
     def update(self, frame):
@@ -221,7 +313,8 @@ class ContactPairs:
             return
         tallies = [reduction.tally() for _, reduction, _, _ in self.reductions]
         for li, ri, d2 in contact_pairs(cell, frame.positions, self.left, self.right,
-                                        cutoff=self.cutoff, chunk=self.chunk, unordered=self.unordered):
+                                        cutoff=self.cutoff, scratch_bytes=self.budget // 4,
+                                        unordered=self.unordered):
             for (options, reduction, _, _), tally in zip(self.reductions, tallies):
                 square = options["cutoff_A"] ** 2
                 keep = d2 <= square if options["inclusive"] else d2 < square

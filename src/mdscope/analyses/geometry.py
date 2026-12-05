@@ -6,6 +6,7 @@ import numpy as np
 
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import EvidenceBatch, ObservationState
+from ..core.molecules import residue_keys
 from ..core.periodic import PeriodicCell, SelectionImage
 
 
@@ -95,13 +96,15 @@ class Geometry:
         self.rows = []
         tag = request.key.run_id
         if self.estimator == "minimum_distance_proximity":
-            # Include chain and topology residue identity for each target.
+            # One group per target residue under its canonical cross-replica identity.
             target, partner = self.sites
             residues = table.residue_index[target]
+            keys = residue_keys(table, residues)
             self.targets = tuple(target[residues == index] for index in np.unique(residues)) or (target,)
             self.partner = partner
-            self.groups = tuple((f"{table.chain_id[atoms[0]]}:{table.residue_index[atoms[0]]}"
-                                 if atoms.size else "unavailable", tag) for atoms in self.targets)
+            self.groups = tuple((keys[int(table.residue_index[atoms[0]])] if atoms.size else "unavailable", tag)
+                                for atoms in self.targets)
+            self.budget = json.loads(dict(request.resources)["budget_bytes"])
             if np.intersect1d(target, partner).size:
                 raise ValueError("Nearest-distance target and partner selections must be disjoint")
         elif self.estimator == "conformational_categories":
@@ -131,7 +134,7 @@ class Geometry:
         if estimator == "minimum_distance_proximity":
             partner = positions[self.partner]
             return [nearest_distance(cell, positions[atoms], partner,
-                                     budget_bytes=self.options["budget_bytes"]) for atoms in self.targets]
+                                     budget_bytes=self.budget) for atoms in self.targets]
         if any(not sites.size for sites in self.sites):
             return [None] * len(self.groups)
         if estimator in {"dihedral_angle", "conformational_categories"}:
