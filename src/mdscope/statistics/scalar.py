@@ -155,11 +155,24 @@ def _draw_mean(prefix, block, rng, circular, nonlinear):
 
 
 def _with_interval(record, draws, policy, method):
+    """Attach a percentile interval only when every draw and both bounds are finite.
+
+    A draw without a defined estimate (a resample whose ratio denominator sums
+    to zero, or a circular mean without direction) has no value to rank.
+    Dropping it would condition the interval on defined resamples, so any such
+    draw leaves the record's uncertainty unsupported.
+    """
     if record.value is None:
+        return record
+    draws = np.asarray(draws, dtype=float)
+    if not np.isfinite(draws).all():
         return record
     if record.circular_period is not None:
         draws = circular_offsets(record.value, draws)
         if draws is None:
             return record
-    return replace(record, confidence_interval=interval(draws), confidence_level=.95, interval_method=method,
+    bounds = interval(draws)
+    if not np.isfinite(bounds).all():
+        return record
+    return replace(record, confidence_interval=bounds, confidence_level=.95, interval_method=method,
                    uncertainty_status="supported", bootstrap_draws=policy.draws)

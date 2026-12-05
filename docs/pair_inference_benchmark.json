@@ -1,0 +1,73 @@
+{
+  "command": "python scripts/pair_inference_benchmark.py --tile {256,16}",
+  "runs": [
+    {
+      "configuration": {
+        "groups": 1000,
+        "replicas": 4,
+        "frames": 2000,
+        "qualified": 0.05,
+        "draws": 200,
+        "budget_mib": 256,
+        "tile": 256,
+        "seed": 20261205,
+        "policy": {
+          "seed": 11,
+          "block_frames": 10,
+          "min_effective": 2,
+          "min_blocks": 2
+        }
+      },
+      "environment": {
+        "python": "3.11.18",
+        "numpy": "2.4.6",
+        "machine": "x86_64",
+        "processor_count": 4
+      },
+      "records": 11000,
+      "records_with_interval": 550,
+      "groups_by_screen": {
+        "qualified": 50,
+        "screened": 950
+      },
+      "fixture_write_s": 14.7,
+      "inference_s": 45.7,
+      "peak_rss_mib_before_inference": 160.9,
+      "peak_rss_mib_after_inference": 239.9
+    },
+    {
+      "configuration": {
+        "groups": 1000,
+        "replicas": 4,
+        "frames": 2000,
+        "qualified": 0.05,
+        "draws": 200,
+        "budget_mib": 256,
+        "tile": 16,
+        "seed": 20261205,
+        "policy": {
+          "seed": 11,
+          "block_frames": 10,
+          "min_effective": 2,
+          "min_blocks": 2
+        }
+      },
+      "environment": {
+        "python": "3.11.18",
+        "numpy": "2.4.6",
+        "machine": "x86_64",
+        "processor_count": 4
+      },
+      "records": 11000,
+      "records_with_interval": 550,
+      "groups_by_screen": {
+        "qualified": 50,
+        "screened": 950
+      },
+      "fixture_write_s": 14.8,
+      "inference_s": 159.2,
+      "peak_rss_mib_before_inference": 161.2,
+      "peak_rss_mib_after_inference": 199.2
+    }
+  ]
+}

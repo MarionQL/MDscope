@@ -10,16 +10,16 @@ tiling and reversal leave every record unchanged.
 """
 
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from fractions import Fraction
-from pathlib import Path
 
 import numpy as np
 
 from ..contracts.measurements import estimator_definition
-from ..contracts.outputs import EvidenceBinding, ObservationState, PhysicalWindow
+from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
-from ..core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence
+from ..core.evidence_io import iter_evidence
+from .common import admit_replicas, common_window, validate_policy
 from .scalar import infer_scalar
 from .selection import SCREEN_THRESHOLD, occupancy_union
 
@@ -44,37 +44,20 @@ PAIR_SCREENED_ESTIMATORS = frozenset(_TERMS)
 _RATIO_OF_SUMS = frozenset({"contact_pair_enrichment"})
 
 
-@dataclass(frozen=True)
-class PairSource:
-    """One replica's saved pair evidence and its system's configured scientific definition."""
+def _correspondence(manifests):
+    """Pair identities by system; every replica of one system must publish the same canonical identities.
 
-    root: Path
-    binding: EvidenceBinding
-    definition: str
-
-
-def _admit(request, sources, policy, read_budget):
-    if (request.key.estimator_id not in _TERMS or request.key.scientific_id != request.scientific_fingerprint()
-            or not sources):
-        raise ValueError("Pair inference requires an exact screened pair request and its evidence")
-    if (any(type(n) is not int or n < 1 for n in (policy.draws, policy.min_effective, policy.min_blocks))
-            or (policy.block_frames is not None and (type(policy.block_frames) is not int or policy.block_frames < 1))
-            or type(policy.seed) is not int or policy.seed < 0):
-        raise ValueError("Invalid pair resampling policy")
-    manifests, definitions, axes = {}, {}, set()
-    for replica, source in sorted(sources.items()):
-        manifest = load_evidence_manifest(source.root)
-        if (manifest.binding != source.binding or manifest.replica != replica or manifest.binding.key != request.key
-                or manifest.coordinate_role != "source" or manifest.dependencies):
-            raise ValueError(f"Incompatible saved pair evidence for {replica}")
-        if not source.definition or definitions.setdefault(replica[:2], source.definition) != source.definition:
-            raise ValueError(f"Incompatible scientific pair definitions within {replica[:2]}")
-        axes.add(manifest.binding.grouping_axes)
-        verify_evidence(manifest, source.root, budget_bytes=read_budget)
-        manifests[replica] = manifest
-    if len(axes) != 1:
-        raise ValueError("Compared pair evidence must share its grouping axes")
-    return manifests, definitions
+    Producers label residues ``chain:RESNAME:resid`` and bonded species by
+    type, and unordered pairs in label order, so equal identities across
+    replicas are the same biological pair whatever the topology order.
+    """
+    identities = {}
+    for replica, manifest in manifests.items():
+        groups = frozenset(stream.group for stream in manifest.streams)
+        if identities.setdefault(replica[:2], groups) != groups:
+            raise ValueError(f"Pair identities differ between replicas of {replica[:2]}; "
+                             f"{replica} does not correspond to its system")
+    return identities
 
 
 def _read_tile(manifest, root, replica, key, window, tile, roles, budget):
@@ -87,6 +70,9 @@ def _read_tile(manifest, root, replica, key, window, tile, roles, budget):
                                roles=roles, budget_bytes=budget):
         parts[batch.groups[0], batch.role].append((batch.grid.time_ps.copy(), batch.state[:, 0].copy(),
                                                    batch.values[:, 0].filled(0).astype(float)))
+    if not parts[probe[0], roles[0]]:
+        raise ValueError(f"Replica {replica} has no sampled frame in the inference window "
+                         f"[{window.start_ps}, {window.stop_ps}] ps")
     out = {}
     for group in tile:
         if group not in present:
@@ -151,36 +137,37 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
                    budget_bytes=64 << 20, tile_groups=256):
     """Yield every pair identity's unfiltered records, with inference only where the screen qualifies.
 
-    ``sources`` maps each replica to its ``PairSource``. Groups are the union
-    over all replicas; a replica without a group has an absent population
-    there. Records of each group carry its screen status: ``qualified``,
-    ``screened``, ``unresolved`` or ``unavailable``. ``tile_groups`` bounds
-    the groups decoded together and never changes a record.
+    ``sources`` maps each replica to its ``contracts.statistics.ReplicaSource``
+    and is admitted by ``common.admit_replicas``. Groups are the union over
+    systems of their canonical pair identities; a system without a group has
+    an absent population there. Records of each group carry its screen status:
+    ``qualified``, ``screened``, ``unresolved`` or ``unavailable``.
+    ``tile_groups`` bounds the groups decoded together and never changes a
+    record. A replica without a frame in the common window is refused.
     """
-    read_budget = budget_bytes // 2
-    manifests, definitions = _admit(request, sources, policy, read_budget)
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(definitions)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    if request.key.estimator_id not in _TERMS:
+        raise ValueError("Pair inference requires an exact screened pair request and its evidence")
+    validate_policy(policy)
     if type(tile_groups) is not int or tile_groups < 1:
         raise ValueError("Pair tiles need at least one group")
+    read_budget = budget_bytes // 2
+    manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
+    _correspondence(manifests)
+    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
+        raise ValueError("Choose two explicitly configured independent systems")
     definition = estimator_definition(request.key.estimator_id)
     terms = _TERMS[definition.id]
     ratio = definition.id in _RATIO_OF_SUMS
     roles = tuple(dict.fromkeys(("pair_presence", *terms[0], *terms[1])))
-    starts, stops = [m.window.start_ps for m in manifests.values()], [m.window.stop_ps for m in manifests.values()]
-    if policy.window_ps is not None:
-        requested = PhysicalWindow(*policy.window_ps)
-        starts.append(requested.start_ps)
-        stops.append(requested.stop_ps)
-    window = PhysicalWindow(max(starts), min(stops))
+    window = common_window(manifests, policy)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # Decoded roles, state, times and scalar per-frame scratch of one group across replicas.
-    per_group = frames * (17 * len(roles) + 64) + 32 * policy.draws * (len(manifests) + len(definitions) + 1)
+    per_group = frames * (17 * len(roles) + 64) + 32 * policy.draws * (len(manifests) + len(systems) + 1)
     if per_group > read_budget:
         raise ValueError("One pair group's evidence and draws exceed the inference budget")
     tile_groups = min(tile_groups, read_budget // per_group)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, definitions[r[:2]]) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
     groups = sorted({stream.group for m in manifests.values() for stream in m.streams})
     for start in range(0, len(groups), tile_groups):
         tile = tuple(groups[start:start + tile_groups])

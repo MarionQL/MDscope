@@ -9,13 +9,14 @@ import numpy as np
 import pytest
 
 from mdscope.config.runs import measurement_requests
+from mdscope.contracts.measurements import estimator_definition
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState, PhysicalWindow
-from mdscope.contracts.statistics import InferencePolicy
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
 from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, write_evidence
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.statistics.common import interval, moving_block_mean, selected_rng
-from mdscope.statistics.pairwise import PairSource, infer_pairwise
+from mdscope.statistics.pairwise import infer_pairwise
 from mdscope.statistics.scalar import ordered_contrast
 from mdscope.statistics.selection import occupancy_union
 
@@ -83,7 +84,11 @@ def _write(tmp_path, replica, column):
                              state, support, sparse_indices=sparse, omitted_zero=True),
                EvidenceBatch(binding, grid, "pair_eligibility", "eligibility", groups, support, state, support))
     write_evidence(root, batches, COUNT, encoding="npy")
-    return replica, PairSource(root, binding, f"fixture {replica[1]}")
+    return replica, ReplicaSource(root, binding, _system(replica))
+
+
+def _system(replica, chemistry="fixture"):
+    return SystemDefinition((("protein", 1),), chemistry, f"condition {replica[1]}")
 
 
 def _sources(tmp_path):
@@ -150,7 +155,7 @@ def test_tiles_and_reversal_reuse_canonical_draws_and_exact_percentiles(tmp_path
     replica = (*X, "1")
     manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
     identity = (asdict(COUNT.key), asdict(PhysicalWindow(0., N - 1.)), asdict(POLICY),
-                [(r, m.scientific_id, sources[r].definition) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
     record = next(r for r in reference if r.group == ("exact", "p") and r.replica == replica)
     series = _count_series(sources[replica])
     rng = selected_rng(POLICY.seed, identity, ("exact", "p"), replica, "temporal")
@@ -174,8 +179,8 @@ def test_budget_and_identity_refusals(tmp_path):
     with pytest.raises(ValueError, match="independent systems"):
         list(infer_pairwise(COUNT, sources, POLICY, contrast=(X, X)))
     key = (*X, "2")
-    sources[key] = replace(sources[key], definition="another chemistry")
-    with pytest.raises(ValueError, match="Incompatible scientific pair definitions"):
+    sources[key] = replace(sources[key], system=_system(key, "another chemistry"))
+    with pytest.raises(ValueError, match="Incompatible scientific replica definitions"):
         list(infer_pairwise(COUNT, sources, POLICY))
     occupancy, = measurement_requests({"analyses": {"contacts": {"runs": {
         "x": {"estimator": "coordination_count", "left": "all", "right": "all", "cutoff_A": 3.}}}}})
@@ -183,21 +188,30 @@ def test_budget_and_identity_refusals(tmp_path):
         list(infer_pairwise(occupancy, sources, POLICY))
 
 
-# Positive end-to-end fixture: one N-H donor residue and one O acceptor residue.
+# Positive end-to-end fixture: one N-H donor residue (SER 1) and one O acceptor residue (ALA 2).
 ON, OFF = [[0, 0, 0], [1, 0, 0], [2.9, 0, 0]], [[0, 0, 0], [1, 0, 0], [8, 0, 0]]
+PAIR = ("A:ALA:2", "A:SER:1")
 
 
-def _hbond_replica(tmp_path, replica, pattern):
-    topo = mda.Universe.empty(3, n_residues=2, atom_resindex=[0, 0, 1], trajectory=True)
-    topo.add_TopologyAttr("bonds", [(0, 1)])
-    topo.add_TopologyAttr("names", ["N", "H", "O"])
+def _hbond_replica(tmp_path, replica, pattern, *, acceptor_first=False, resids=(1, 2)):
+    # The same chemistry in either topology order: the acceptor residue may come first.
+    order = [2, 0, 1] if acceptor_first else [0, 1, 2]
+    names, elements, residue = (np.array(["N", "H", "O"])[order], np.array(["N", "H", "O"])[order],
+                                np.array([0, 0, 1])[order])
+    atom_resindex = residue if not acceptor_first else 1 - residue
+    topo = mda.Universe.empty(3, n_residues=2, atom_resindex=atom_resindex, trajectory=True)
+    topo.add_TopologyAttr("bonds", [(order.index(0), order.index(1))])
+    topo.add_TopologyAttr("names", names)
+    topo.add_TopologyAttr("elements", elements)
     topo.add_TopologyAttr("chainIDs", ["A"] * 3)
+    topo.add_TopologyAttr("resids", list(resids)[::-1] if acceptor_first else list(resids))
+    topo.add_TopologyAttr("resnames", ["ALA", "SER"] if acceptor_first else ["SER", "ALA"])
     requests = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {
         "occupancy": {"estimator": "hydrogen_bond_occupancy", **HBONDS},
         "count": {"estimator": "hydrogen_bond_count", **HBONDS}}}}})
     root = tmp_path / "-".join(replica)
     plan = plan_replica(requests, topo, root, replica=replica, trajectory_id="-".join(replica))
-    frames = np.array([ON if on else OFF for on in pattern], dtype=float)
+    frames = np.array([np.array(ON if on else OFF)[order] for on in pattern], dtype=float)
 
     def reader():
         return topo.copy().load_new(frames, format=MemoryReader,
@@ -205,26 +219,248 @@ def _hbond_replica(tmp_path, replica, pattern):
 
     manifests = streaming.run_replica(plan, build_observers(plan), reader, root, chunk_frames=4, encoding="npy")
     return {key.run_id: (requests[[r.key for r in requests].index(key)],
-                         PairSource(evidence_root(root, key), manifest.binding, "N-H/O fixture"))
+                         ReplicaSource(evidence_root(root, key), manifest.binding, _system(replica)))
             for key, manifest in manifests.items()}
 
 
+PATTERNS = {(*X, "1"): [1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1], (*X, "2"): [0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
+            (*Y, "1"): [0] * 12, (*Y, "2"): [0] * 11 + [1]}
+
+
 def test_hydrogen_bond_evidence_reaches_screened_pair_rows(tmp_path):
-    patterns = {(*X, "1"): [1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1], (*X, "2"): [0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0],
-                (*Y, "1"): [0] * 12, (*Y, "2"): [0] * 11 + [1]}
-    runs = {replica: _hbond_replica(tmp_path, replica, pattern) for replica, pattern in patterns.items()}
+    # System Y binds the same residues in the opposite topology order.
+    runs = {replica: _hbond_replica(tmp_path, replica, pattern, acceptor_first=replica[:2] == Y)
+            for replica, pattern in PATTERNS.items()}
     for run_id in ("occupancy", "count"):
         request = runs[(*X, "1")][run_id][0]
         sources = {replica: run[run_id][1] for replica, run in runs.items()}
         records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
-        pair = {(r.record_kind, r.system): r for r in records["A:0", "A:1"]}
-        assert {r.screening_status for r in records["A:0", "A:1"]} == {"qualified"}
+        pair = {(r.record_kind, r.system): r for r in records[PAIR]}
+        assert {r.screening_status for r in records[PAIR]} == {"qualified"}
         # One triplet per present frame, so the count equals the occupancy here.
         assert pair["system", X].value == pytest.approx((6 / 12 + 5 / 12) / 2)
         assert pair["system", Y].value == pytest.approx(1 / 24)
         assert pair["contrast", Y].value == pytest.approx(1 / 24 - 11 / 24)
         assert pair["system", X].confidence_interval is not None
         # Same-residue groups have no possible pair in any system: unavailable, never zero.
-        for group in (("A:0", "A:0"), ("A:1", "A:1")):
+        for group in (("A:ALA:2", "A:ALA:2"), ("A:SER:1", "A:SER:1")):
             assert {r.screening_status for r in records[group]} == {"unavailable"}
             assert {r.observation_status for r in records[group] if r.record_kind != "contrast"} == {ABSENT}
+
+
+def test_pair_correspondence_is_canonical_not_topology_local(tmp_path):
+    # Replica X2 numbers its residues differently: topology-local pair (0, 1) is not the same pair.
+    runs = {replica: _hbond_replica(tmp_path, replica, pattern, resids=(5, 6) if replica == (*X, "2") else (1, 2))
+            for replica, pattern in PATTERNS.items()}
+    request = runs[(*X, "1")]["count"][0]
+    sources = {replica: run["count"][1] for replica, run in runs.items()}
+    with pytest.raises(ValueError, match="Pair identities differ between replicas"):
+        list(infer_pairwise(request, sources, POLICY))
+    # Across systems, an identity one system lacks is an absent population there, not a mismatch.
+    del sources[(*X, "2")]
+    sources[(*X, "1")] = _hbond_replica(tmp_path / "renumbered", (*X, "1"), PATTERNS[(*X, "1")],
+                                        resids=(5, 6))["count"][1]
+    records = _by_group(infer_pairwise(request, sources, POLICY))
+    renumbered = {(r.record_kind, r.system): r for r in records["A:ALA:6", "A:SER:5"]}
+    assert renumbered["system", Y].observation_status == ABSENT
+    assert renumbered["system", X].value == pytest.approx(6 / 12)
+
+
+# Five waters, three SOL and two TIP. Bonded frames: W1→W2 (SOL–SOL), W2→W4 (SOL→TIP), W5→W3 (TIP→SOL).
+WATER_CENTERS = {"on": [[0, 0, 0], [2.9, 0, 0], [2.9, 10, 6], [5.8, 0, 0], [0, 10, 0]],
+                 "off": [[0, 0, 0], [2.9, 0, 8], [2.9, 10, 6], [5.8, 0, -8], [0, 10, 0]]}
+WATER_CENTERS["on"][2] = [2.9, 10, 0]
+WATERS = {"hydrogens": "name H1 H2", "acceptors": "name O"}
+WATER_SYSTEM = SystemDefinition((("SOL", 3), ("TIP", 2)), "fixture water", "water")
+
+
+def _water_replica(tmp_path, replica, pattern, runs):
+    topo = mda.Universe.empty(15, n_residues=5, atom_resindex=np.repeat(np.arange(5), 3), trajectory=True)
+    topo.add_TopologyAttr("bonds", [(3 * i, 3 * i + k) for i in range(5) for k in (1, 2)])
+    topo.add_TopologyAttr("names", ["O", "H1", "H2"] * 5)
+    topo.add_TopologyAttr("elements", ["O", "H", "H"] * 5)
+    topo.add_TopologyAttr("resnames", ["SOL"] * 3 + ["TIP"] * 2)
+    topo.add_TopologyAttr("resids", [1, 2, 3, 4, 5])
+    topo.add_TopologyAttr("chainIDs", ["W"] * 15)
+    requests = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": runs}}})
+    root = tmp_path / "-".join(replica)
+    plan = plan_replica(requests, topo, root, replica=replica, trajectory_id="-".join(replica),
+                        species_anchors={"SOL": np.array([0, 3, 6]), "TIP": np.array([9, 12])})
+    shape = np.array([[0, 0, 0], [.96, 0, 0], [0, .96, 0]])
+    frames = np.array([(np.array(WATER_CENTERS["on" if on else "off"])[:, None] + shape).reshape(15, 3)
+                       for on in pattern], dtype=float)
+
+    def reader():
+        return topo.copy().load_new(frames, format=MemoryReader,
+                                    dimensions=np.tile([20, 20, 20, 90, 90, 90], (len(frames), 1)))
+
+    manifests = streaming.run_replica(plan, build_observers(plan), reader, root, chunk_frames=5, encoding="npy")
+    return {key.run_id: (next(r for r in requests if r.key == key),
+                         ReplicaSource(evidence_root(root, key), manifest.binding,
+                                       replace(WATER_SYSTEM, condition=replica[1])))
+            for key, manifest in manifests.items()}
+
+
+def test_same_type_and_disjoint_directional_normalization_match_hand_references(tmp_path):
+    typed = {"axis_kinds": ["molecular_type", "molecular_type"]}
+    runs = {"same": {"estimator": "hbonds_per_reference_entity", "left": "resname SOL", "right": "resname SOL"},
+            "disjoint": {"estimator": "hbonds_per_reference_entity", "left": "resname SOL", "right": "resname TIP"},
+            "reverse": {"estimator": "hbonds_per_reference_entity", "left": "resname TIP", "right": "resname SOL"},
+            "mixed": {"estimator": "hbonds_per_reference_entity", "left": "all", "right": "all"},
+            "neighbors": {"estimator": "hbonded_neighbors_per_entity", "left": "all", "right": "all"}}
+    runs = {name: {**spec, **WATERS, **typed} for name, spec in runs.items()}
+    patterns = {(*X, "1"): [1, 1, 0, 1, 0, 1, 1, 0, 1, 1], (*X, "2"): [1, 0, 1, 1, 1, 0, 1, 1, 0, 1],
+                (*Y, "1"): [0, 0, 1, 0, 0, 0, 1, 0, 0, 0], (*Y, "2"): [0, 1, 0, 0, 0, 0, 0, 0, 1, 0]}
+    built = {replica: _water_replica(tmp_path, replica, pattern, runs) for replica, pattern in patterns.items()}
+    bonded = {replica: sum(pattern) / len(pattern) for replica, pattern in patterns.items()}
+    # Per bonded frame: H_SS = 1, H_ST = 2 (one donated each way), N_SOL = 3, N_TIP = 2.
+    per_frame = {("same", ("SOL", "SOL")): 2 * 1 / 3, ("disjoint", ("SOL", "TIP")): 2 / 3,
+                 ("reverse", ("TIP", "SOL")): 2 / 2, ("mixed", ("SOL", "SOL")): 2 * 1 / 3,
+                 ("mixed", ("SOL", "TIP")): 2 / 3, ("mixed", ("TIP", "SOL")): 2 / 2, ("mixed", ("TIP", "TIP")): 0.,
+                 ("neighbors", ("SOL", "SOL")): 2 * 1 / 3, ("neighbors", ("SOL", "TIP")): 2 / 3,
+                 ("neighbors", ("TIP", "SOL")): 2 / 2}
+    for run_id in runs:
+        request = built[(*X, "1")][run_id][0]
+        sources = {replica: run[run_id][1] for replica, run in built.items()}
+        records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y), threshold=0))
+        for (name, group), value in per_frame.items():
+            if name != run_id:
+                continue
+            rows = {(r.record_kind, r.replica or r.system): r for r in records[group]}
+            for replica in patterns:
+                assert rows["replica", replica].value == pytest.approx(bonded[replica] * value)
+            systems = {s: np.mean([bonded[r] * value for r in patterns if r[:2] == s]) for s in (X, Y)}
+            assert rows["system", X].value == pytest.approx(systems[X])
+            assert rows["contrast", Y].value == pytest.approx(systems[Y] - systems[X])
+
+
+def _enrichment_sources(tmp_path, counts, possible):
+    """Synthetic enrichment evidence: ``counts[replica]`` are per-frame C_ab over GROUPS, ``possible`` P_ab."""
+    request, = measurement_requests({"analyses": {"contacts": {"runs": {"e": {
+        "estimator": "contact_pair_enrichment", "left": "all", "right": "all", "cutoff_A": 3.,
+        "axis_kinds": ["molecular_type", "molecular_type"]}}}}})
+    definition = estimator_definition("contact_pair_enrichment")
+    sources = {}
+    for replica, frame_counts in counts.items():
+        n = len(frame_counts)
+        ident = f"{hash(replica) & (2 ** 64 - 1):064x}"
+        binding = EvidenceBinding(request.key, ident, ident, ident, False, request.grouping)
+        grid = FrameGrid(replica, np.arange(n), np.arange(n), np.arange(n, dtype=float), np.ones(n, bool),
+                         ident, "source", "trajectory")
+        state = np.full(frame_counts.shape, OBSERVED, dtype=np.uint8)
+        support = state == OBSERVED
+        payload = {"physical_pair_count": frame_counts,
+                   "contact_total": np.repeat(frame_counts.sum(axis=1)[:, None], len(GROUPS), axis=1),
+                   "observed_possible_pairs": np.broadcast_to(possible, frame_counts.shape),
+                   "possible_total": np.full(frame_counts.shape, possible.sum()), "pair_eligibility": support}
+        batches = []
+        for role in definition.required_evidence_roles:
+            unit = definition.evidence_role(role).unit
+            if role == "pair_presence":
+                sparse = np.argwhere(frame_counts > 0)
+                batches.append(EvidenceBatch(binding, grid, role, unit, GROUPS, np.ones(len(sparse), np.uint8),
+                                             state, support, sparse_indices=sparse, omitted_zero=True))
+            else:
+                batches.append(EvidenceBatch(binding, grid, role, unit, GROUPS, payload[role], state, support))
+        root = tmp_path / "-".join(replica)
+        write_evidence(root, batches, request, encoding="npy")
+        sources[replica] = ReplicaSource(root, binding, _system(replica))
+    return request, sources
+
+
+GROUPS = (("L", "L"), ("L", "W"), ("W", "W"))
+POSSIBLE = np.array([6, 12, 3])
+
+
+def _reference_ratio(rows):
+    """(Σ C_ab P_total) / (Σ C_total P_ab) for (C_ab, C_total) rows of one group."""
+    denominator = (rows[:, 1] * POSSIBLE[GROUP]).sum()
+    return (rows[:, 0] * POSSIBLE.sum()).sum() / denominator if denominator else np.nan
+
+
+GROUP = 1
+
+
+def _reference_blocks(n, block, rng):
+    # Independent statement of the moving-block recipe: full blocks, then one tail block.
+    full, tail = divmod(n, block)
+    starts = list(rng.integers(0, n - block + 1, size=full))
+    spans = [(int(s), int(s) + block) for s in starts]
+    if tail:
+        s = int(rng.integers(0, n - tail + 1))
+        spans.append((s, s + tail))
+    return spans
+
+
+def _reference_system_draws(rows_by_replica, identity, system):
+    rng = selected_rng(POLICY.seed, identity, GROUPS[GROUP], system, "hierarchical")
+    replicas = sorted(rows_by_replica)
+    draws = []
+    for _ in range(POLICY.draws):
+        chosen = rng.integers(len(replicas), size=len(replicas))
+        values = []
+        for index in chosen:
+            rows = rows_by_replica[replicas[index]]
+            spans = _reference_blocks(len(rows), POLICY.block_frames, rng)
+            values.append(_reference_ratio(np.concatenate([rows[a:b] for a, b in spans])))
+        draws.append(np.mean(values))
+    return np.array(draws)
+
+
+def test_pair_enrichment_ratio_of_sums_and_hierarchical_contrast_match_independent_reference(tmp_path):
+    rng = np.random.default_rng(7)
+    replicas = [(*X, "1"), (*X, "2"), (*X, "3"), (*Y, "1"), (*Y, "2"), (*Y, "3")]
+    counts = {r: rng.poisson([1.5, 2.5, .7] if r[:2] == X else [.8, 3.5, 1.2], size=(40, 3)) for r in replicas}
+    request, sources = _enrichment_sources(tmp_path, counts, POSSIBLE)
+    records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
+    rows = {r: np.column_stack([c[:, GROUP], c.sum(axis=1)]) for r, c in counts.items()}
+    got = {(r.record_kind, r.replica or r.system): r for r in records[GROUPS[GROUP]]}
+    points = {r: _reference_ratio(rows[r]) for r in replicas}
+    for replica in replicas:
+        assert got["replica", replica].value == pytest.approx(points[replica], rel=1e-12)
+    systems = {s: np.mean([points[r] for r in replicas if r[:2] == s]) for s in (X, Y)}
+    assert got["system", X].value == pytest.approx(systems[X], rel=1e-12)
+    assert got["contrast", Y].value == pytest.approx(systems[Y] - systems[X], rel=1e-12)
+    # Direct hierarchical contrast: replica occurrences and moving blocks resampled within each system.
+    manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
+    identity = (asdict(request.key), asdict(PhysicalWindow(0., 39.)), asdict(POLICY),
+                [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
+    draws = {s: _reference_system_draws({r: rows[r] for r in replicas if r[:2] == s}, identity, s) for s in (X, Y)}
+    assert got["system", X].confidence_interval == pytest.approx(interval(draws[X]), rel=1e-12)
+    assert got["contrast", Y].confidence_interval == pytest.approx(interval(draws[Y] - draws[X]), rel=1e-12)
+    assert got["contrast", Y].interval_method == "direct_hierarchical_moving_block"
+    reversed_ = {(r.record_kind, r.system): r for r in infer_pairwise(request, sources, POLICY, contrast=(Y, X))
+                 if r.group == GROUPS[GROUP]}
+    assert reversed_["contrast", X].confidence_interval == pytest.approx(
+        tuple(-x for x in interval(draws[Y] - draws[X])[::-1]), rel=1e-12)
+
+
+def test_undefined_enrichment_draws_make_the_interval_unsupported(tmp_path):
+    rng = np.random.default_rng(3)
+    replicas = [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]
+    counts = {r: rng.poisson([1.5, 2.5, .7], size=(40, 3)) for r in replicas}
+    # X1 contacts only in frame 0: most resamples miss it and have no defined enrichment.
+    counts[(*X, "1")][1:] = 0
+    request, sources = _enrichment_sources(tmp_path, counts, POSSIBLE)
+    got = {(r.record_kind, r.replica or r.system): r for r in infer_pairwise(request, sources, POLICY,
+                                                                              contrast=(X, Y))
+           if r.group == GROUPS[GROUP]}
+    first = counts[(*X, "1")][0]
+    # The point is defined; no draw with a zero summed denominator is dropped or ranked.
+    assert got["replica", (*X, "1")].value == pytest.approx(
+        first[GROUP] * POSSIBLE.sum() / (first.sum() * POSSIBLE[GROUP]))
+    for key in (("replica", (*X, "1")), ("system", X), ("contrast", Y)):
+        record = got[key]
+        assert (record.confidence_interval, record.uncertainty_status, record.bootstrap_draws) == (
+            None, "unsupported", 0)
+    assert got["system", Y].confidence_interval is not None
+    assert all(np.isfinite(got["system", Y].confidence_interval))
+
+
+def test_empty_window_projection_is_refused_explicitly(tmp_path):
+    sources = _sources(tmp_path)
+    # The common window lies between two sampled frames.
+    with pytest.raises(ValueError, match="no sampled frame in the inference window"):
+        list(infer_pairwise(COUNT, sources, replace(POLICY, window_ps=(2.25, 2.75))))
+    with pytest.raises(ValueError, match="share no physical coverage"):
+        list(infer_pairwise(COUNT, sources, replace(POLICY, window_ps=(N + 1., N + 2.))))
