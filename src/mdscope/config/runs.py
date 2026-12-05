@@ -315,9 +315,14 @@ class MeasurementRequest:
         })
 
 
-# Estimators reduced from one exact geometric pair search (analyses/contacts/pairs.py).
+# Estimators reduced from one exact geometric search of left × right atoms
+# (analyses/contacts): physical pairs, and target × partner coordination.
 PAIR_ESTIMATORS = frozenset({"contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
                              "contact_pair_enrichment", "contact_occupancy"})
+COORDINATION_ESTIMATORS = frozenset({"composition_enrichment", "connected_partner_fraction", "residue_occlusion",
+                                     "coordination_count", "normalized_coordination_count",
+                                     "coordination_occupancy"})
+CONTACT_ESTIMATORS = PAIR_ESTIMATORS | COORDINATION_ESTIMATORS | {"shared_entity_bridge_occupancy"}
 
 
 def _encoded(values):
@@ -413,6 +418,67 @@ def _geometry_requests(runs):
         yield _measurement_request(estimator, name, selections, options, definition.group_axes, resources=resources)
 
 
+def _contact_requests(runs):
+    """Expand named contact runs: ``left`` is the reference or target, ``right`` the partner.
+
+    Every contact run on identical ``left``/``right`` selections shares one
+    search; each exact criterion filters it once.
+    """
+    for name, spec in runs.items():
+        estimator = spec["estimator"]
+        if estimator not in CONTACT_ESTIMATORS:
+            raise ValueError(f"{name}: unsupported contact estimator")
+        options = {k: v for k, v in spec.items() if k not in {"estimator", "left", "right", "reference"}}
+        if set(options) - {"axis_kinds", "axis_groups", "chemistry", "exclude_neighbors", "cutoff_A", "inclusive",
+                           "budget_bytes"}:
+            raise ValueError(f"{name}: unknown contact criterion option")
+        cutoff = options.get("cutoff_A")
+        if type(cutoff) not in (int, float) or not 0 < cutoff < np.inf:
+            raise ValueError(f"{name}: contact detection requires a positive finite cutoff in Å")
+        if type(options.setdefault("inclusive", True)) is not bool:
+            raise ValueError(f"{name}: inclusive must be boolean")
+        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 20)}
+        if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 4096:
+            raise ValueError(f"{name}: contact scratch budget must be at least 4096 bytes")
+        if options.setdefault("chemistry", "geometric") not in {"geometric", "salt_bridge"}:
+            raise ValueError(f"{name}: unsupported contact chemistry")
+        grouping = estimator_definition(estimator).group_axes
+        if estimator in PAIR_ESTIMATORS:
+            kinds = options.setdefault("axis_kinds", ["residue", "residue"])
+            if len(kinds) != 2 or set(kinds) - {"residue", "molecular_type"}:
+                raise ValueError(f"{name}: use residue or bonded molecular-type axes")
+            if (estimator in {"contact_neighbors_per_entity", "contact_pair_enrichment"}
+                    and list(kinds) != ["molecular_type"] * 2):
+                raise ValueError(f"{name}: the estimator requires two molecular-type axes")
+            neighbors = options.setdefault("exclude_neighbors", 0)
+            if type(neighbors) is not int or neighbors < 0 or (neighbors and list(kinds) != ["residue"] * 2):
+                raise ValueError(f"{name}: exclude_neighbors is a nonnegative residue-axis sequence separation")
+        else:
+            # A bonded molecular-type target is a population: its normalized count is a per-entity mean.
+            targets = {"residue_occlusion": ("residue",), "composition_enrichment": ("union",),
+                       "shared_entity_bridge_occupancy": ("residue",),
+                       "normalized_coordination_count": ("union", "residue", "molecular_type"),
+                       }.get(estimator, ("union", "residue"))
+            partners = (("molecular_type", "union") if estimator in COORDINATION_ESTIMATORS
+                        and estimator != "composition_enrichment" else ("molecular_type",))
+            kinds = options.setdefault("axis_kinds", [targets[0], "molecular_type"])
+            if len(kinds) != 2 or kinds[0] not in targets or kinds[1] not in partners:
+                raise ValueError(f"{name}: invalid target or partner axis for {estimator}")
+            neighbors = options.setdefault("exclude_neighbors", None)
+            if neighbors is not None and (type(neighbors) is not int or neighbors < 0):
+                raise ValueError(f"{name}: exclude_neighbors is a nonnegative sequence separation")
+            if estimator == "composition_enrichment":
+                grouping = ("molecular_type", "region")
+        selections = (SelectionInput("left", spec["left"], "source", required=False),
+                      SelectionInput("right", spec["right"], "source", required=False))
+        if "reference" in spec:
+            # Matched local reference: the reference region's local composition is the availability.
+            if estimator != "composition_enrichment" or not isinstance(spec["reference"], str):
+                raise ValueError(f"{name}: only composition enrichment takes a matched local reference selection")
+            selections += (SelectionInput("reference", spec["reference"], "source"),)
+        yield _measurement_request(estimator, name, selections, options, grouping, resources=resources)
+
+
 def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
     """Expand checked APL and exact named SASA requests from the existing YAML."""
     from ..contracts.sasa import ELIGIBLE_ATOMS, SASA_DEFAULTS, sasa_algorithm
@@ -489,36 +555,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             selections = (SelectionInput("measurement", options["selection"], definition.coordinate_role),)
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
-    for name, spec in analysis_spec(cfg, "contacts").get("runs", {}).items():
-        estimator = spec["estimator"]
-        if estimator not in PAIR_ESTIMATORS:
-            raise ValueError(f"{name}: unsupported geometric pair estimator")
-        options = {k: v for k, v in spec.items() if k not in {"estimator", "left", "right"}}
-        if set(options) - {"axis_kinds", "axis_groups", "cutoff_A", "inclusive", "budget_bytes", "chemistry",
-                           "exclude_neighbors"}:
-            raise ValueError(f"{name}: unknown pair criterion option")
-        cutoff = options.get("cutoff_A")
-        if type(cutoff) not in (int, float) or not 0 < cutoff < np.inf:
-            raise ValueError(f"{name}: pair detection requires a positive finite cutoff in Å")
-        if type(options.setdefault("inclusive", True)) is not bool:
-            raise ValueError(f"{name}: inclusive must be boolean")
-        kinds = options.setdefault("axis_kinds", ["residue", "residue"])
-        if len(kinds) != 2 or set(kinds) - {"residue", "molecular_type"}:
-            raise ValueError(f"{name}: use residue or bonded molecular-type axes")
-        if estimator in {"contact_neighbors_per_entity", "contact_pair_enrichment"} and list(kinds) != ["molecular_type"] * 2:
-            raise ValueError(f"{name}: the estimator requires two molecular-type axes")
-        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 20)}
-        if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 1024:
-            raise ValueError(f"{name}: pair scratch budget must be at least 1024 bytes")
-        if options.setdefault("chemistry", "geometric") not in {"geometric", "salt_bridge"}:
-            raise ValueError(f"{name}: unsupported pair chemistry")
-        neighbors = options.setdefault("exclude_neighbors", 0)
-        if type(neighbors) is not int or neighbors < 0 or (neighbors and list(kinds) != ["residue"] * 2):
-            raise ValueError(f"{name}: exclude_neighbors is a nonnegative residue-axis sequence separation")
-        selections = (SelectionInput("left", spec["left"], "source", required=False),
-                      SelectionInput("right", spec["right"], "source", required=False))
-        requests.append(_measurement_request(estimator, name, selections, options,
-                                             estimator_definition(estimator).group_axes, resources=resources))
+    requests.extend(_contact_requests(analysis_spec(cfg, "contacts").get("runs", {})))
     result = tuple(requests)
     validate_measurement_requests(result)
     return result
