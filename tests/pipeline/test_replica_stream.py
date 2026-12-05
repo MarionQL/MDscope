@@ -7,6 +7,7 @@ observers are minimal synthetic producers, not scientific implementations.
 """
 from dataclasses import replace
 from hashlib import sha256
+import json
 import shutil
 
 import MDAnalysis as mda
@@ -17,9 +18,9 @@ import pytest
 from mdscope.config.runs import MeasurementRequest, SelectionInput, measurement_requests
 from mdscope.contracts.measurements import MeasurementKey
 from mdscope.contracts.outputs import EvidenceBatch, ObservationState
-from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest
+from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, write_evidence
 from mdscope.pipeline import streaming
-from mdscope.pipeline.fused_all import FitReference, build_observers, evidence_root, plan_replica
+from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import commit_evidence_part, run_replica
 
 FRAMES, CHUNK, INVALID, FLIP = 10, 4, 5, 7
@@ -341,14 +342,48 @@ def test_changed_inputs_refuse_an_interrupted_stream(tmp_path, change, reason):
 
 
 @pytest.mark.recovery
-def test_uncommitted_stream_without_checkpoint_is_discarded(tmp_path, reference):
-    orphan = tmp_path / "stream/parts/rmsd/backbone/part-000000"
-    orphan.mkdir(parents=True)
-    (orphan / "manifest.json").write_text("{}")
-    run(tmp_path)
-    assert not (tmp_path / "stream").exists()
-    for key, expected in reference[1].items():
-        assert load_evidence_manifest(evidence_root(tmp_path, key)).physical_id == expected.physical_id
+def test_missing_checkpoint_preserves_committed_stream(tmp_path):
+    with pytest.raises(RuntimeError):
+        run(tmp_path, fail_on_flush=1)
+    (tmp_path / "stream/checkpoint.json").unlink()
+    before = digest(tmp_path)
+    opened = []
+    with pytest.raises(ValueError, match="Missing checkpoint"):
+        run(tmp_path, opened=opened)
+    assert digest(tmp_path) == before and not opened
+
+
+@pytest.mark.recovery
+@pytest.mark.parametrize("field,value,reason", [
+    ("next_part", -1, "counters"),
+    ("next_part", True, "counters"),
+    ("n_frames", 7, "frame interval"),
+    ("n_parts", 4, "counters"),
+    ("last_time_ps", 12.0, "last time differs"),
+    ("keys", [["rmsd", "backbone", "bogus"]], "inventory keys"),
+    ("parts", {}, "inventory keys"),
+    ("extra_part", None, "part receipts"),
+])
+def test_checkpoint_corruption_is_refused_before_pruning(tmp_path, field, value, reason):
+    with pytest.raises(RuntimeError):
+        run(tmp_path, fail_on_flush=2)
+    path = tmp_path / "stream/checkpoint.json"
+    checkpoint = json.loads(path.read_text())
+    if field == "n_frames":
+        # Two committed chunks can still be present with a claimed shorter
+        # final chunk. Both counters are internally consistent.
+        checkpoint.update(n_frames=value, n_parts=2)
+    elif field == "extra_part":
+        checkpoint["parts"]["rmsd/backbone"].append("0" * 64)
+    else:
+        checkpoint[field] = value
+    path.write_text(json.dumps(checkpoint))
+    (tmp_path / "stream/parts/area_per_lipid/default/part-000002").mkdir()
+    before = digest(tmp_path)
+    opened = []
+    with pytest.raises(ValueError, match=reason):
+        run(tmp_path, opened=opened)
+    assert digest(tmp_path) == before and not opened
 
 
 def test_invalid_published_evidence_stops_planning_unchanged(tmp_path, reference):
@@ -403,11 +438,135 @@ def test_commit_accepts_only_the_next_complete_part(tmp_path, reference):
                   "next_part": 1, "chunk_frames": CHUNK, "encoding": ENCODING, "parts": {}}
     batch = EvidenceBatch(plan_for(tmp_path).bindings[APL.key], grid, "projected_area", "Å²", (("upper",),),
                           np.ones((FRAMES, 1)), np.zeros((FRAMES, 1), np.uint8), np.ones((FRAMES, 1), bool))
-    requests = {APL.key: APL, RMSD.key: RMSD}
+    plan = plan_for(tmp_path)
+    expected = {"source": grid}
     for part, reason in ((2, "cannot follow committed part 0"), (1, "missing.*rmsd/backbone")):
         with pytest.raises(ValueError, match=reason):
-            commit_evidence_part(tmp_path, part, (batch,), checkpoint=checkpoint, requests=requests)
-    with pytest.raises(ValueError, match="start at sample ordinal 4"):
-        commit_evidence_part(tmp_path, 1, (batch,), checkpoint={**checkpoint, "keys": checkpoint["keys"][:1]},
-                             requests=requests)
+            commit_evidence_part(tmp_path, part, (batch,), checkpoint=checkpoint, plan=plan, grids=expected)
+    with pytest.raises(ValueError, match=r"cover sample ordinals \[4, 8\)"):
+        commit_evidence_part(tmp_path, 1, (batch,), checkpoint={**checkpoint, "keys": checkpoint["keys"][:1],
+                                                               "n_frames": FRAMES}, plan=plan, grids=expected)
     assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("field,value", [
+    ("replica", ("other", "condition", "replica-1")),
+    ("ordinals", np.arange(CHUNK) + 1),
+    ("source_indices", np.arange(CHUNK) + 1),
+    ("time_ps", np.arange(CHUNK, dtype=float) * 2 + 1),
+    ("valid", np.array([True, True, False, True])),
+    ("source_id", "0" * 64),
+    ("coordinate_role", "source"),
+    ("box_provenance", "trajectory"),
+    ("fit_reference_id", "0" * 64),
+    ("bound_scientific_id", "0" * 64),
+    ("grouping_id", "0" * 64),
+    ("topology_id", "0" * 64),
+])
+def test_flush_cannot_substitute_grid_or_binding(tmp_path, monkeypatch, field, value):
+    flush = AlignedRmsd.flush
+
+    def incompatible(self, grid):
+        batch, = flush(self, grid)
+        if field in {"bound_scientific_id", "grouping_id", "topology_id"}:
+            return (replace(batch, binding=replace(batch.binding, **{field: value})),)
+        return (replace(batch, grid=replace(grid, **{field: value})),)
+
+    monkeypatch.setattr(AlignedRmsd, "flush", incompatible)
+    with pytest.raises(ValueError, match="expected chunk|bound measurement identity"):
+        run(tmp_path)
+    checkpoint = json.loads((tmp_path / "stream/checkpoint.json").read_text())
+    assert checkpoint["next_part"] == 0 and not (tmp_path / "stream/parts").exists()
+
+
+def test_committed_part_with_valid_receipt_but_wrong_source_indices_is_refused(tmp_path):
+    with pytest.raises(RuntimeError):
+        run(tmp_path, fail_on_flush=1)
+    root = tmp_path / "stream/parts/rmsd/backbone/part-000000"
+    manifest = load_evidence_manifest(root)
+    batches = iter_evidence(manifest, root, replica=REPLICA, key=RMSD.key, window=manifest.window,
+                            groups=(("backbone",),), roles=("aligned_rmsd",), budget_bytes=4 << 20)
+    alternate = write_evidence(root.with_name("alternate"),
+                               (replace(b, grid=replace(b.grid, source_indices=b.grid.source_indices + 1))
+                                for b in batches), RMSD, encoding=ENCODING)
+    shutil.rmtree(root)
+    root.with_name("alternate").rename(root)
+    path = tmp_path / "stream/checkpoint.json"
+    checkpoint = json.loads(path.read_text())
+    checkpoint["parts"]["rmsd/backbone"][0] = alternate.physical_id
+    path.write_text(json.dumps(checkpoint))
+    before = digest(tmp_path)
+    with pytest.raises(ValueError, match="source indices differ"):
+        run(tmp_path)
+    assert digest(tmp_path) == before
+
+
+def test_competing_writer_and_stale_plan_are_refused(tmp_path):
+    plan = plan_for(tmp_path)
+    opened = []
+
+    def first_reader():
+        with pytest.raises(ValueError, match="Another writer"):
+            run(tmp_path, opened=opened)
+        assert not opened and not (tmp_path / "stream").exists()
+        return opener(opened)()
+
+    run_replica(plan, observers_for(plan, []), first_reader, tmp_path, chunk_frames=CHUNK, encoding=ENCODING)
+    before = digest(tmp_path)
+    with pytest.raises(ValueError, match="changed since planning"):
+        run_replica(plan, observers_for(plan, []), opener(opened), tmp_path, chunk_frames=CHUNK, encoding=ENCODING)
+    assert opened == [True] and digest(tmp_path) == before
+
+
+def test_independent_replica_topology_files_atom_counts_order_and_stride(tmp_path):
+    for replica_number, layout in enumerate((("CA", "CA", "CA", "CA", "N"),
+                                             ("N", "O", "CA", "CA", "CA", "CA")), start=1):
+        replica = (*REPLICA[:2], f"replica-{replica_number}")
+        file = tmp_path / f"{replica[-1]}.pdb"
+        file.write_text("".join(
+            f"ATOM  {i:5d} {name:>4} ALA A{i:4d}    "
+            f"{0.:8.3f}{0.:8.3f}{0.:8.3f}{1.:6.2f}{0.:6.2f}          {'C' if name == 'CA' else name:>2}  \n"
+            for i, name in enumerate(layout, 1)) + "END\n")
+        atoms = np.flatnonzero(np.array(layout) == "CA")
+        fit = FitReference(atoms[:3], CA[:3])
+        repout = tmp_path / replica[-1]
+        plan = plan_replica((RMSD,), mda.Universe(file), repout, replica=replica,
+                            trajectory_id=replica[-1], frames=slice(1, 9, 2), fit=fit)
+        xyz = np.zeros((FRAMES, len(layout), 3), dtype=np.float32)
+        xyz[:, atoms, :] = np.stack([coordinates(f)[10:] for f in range(FRAMES)])
+
+        def reader():
+            return mda.Universe(file, xyz, format=MemoryReader, dt=2.)
+
+        result = run_replica(plan, (AlignedRmsd(plan, []),), reader, repout, chunk_frames=3, encoding=ENCODING)
+        manifest = result[RMSD.key]
+        rows = list(iter_evidence(manifest, evidence_root(repout, RMSD.key), replica=replica, key=RMSD.key,
+                                  window=manifest.window, groups=(("backbone",),), roles=("aligned_rmsd",),
+                                  budget_bytes=4 << 20))
+        assert manifest.binding.topology_id == plan.table.topology_id
+        assert np.concatenate([b.grid.source_indices for b in rows]).tolist() == [1, 3, 5, 7]
+        np.testing.assert_allclose(np.concatenate([b.values[:, 0] for b in rows]),
+                                   [0.25, 0.75, 1.25, 1.75], atol=2e-5)
+        if replica_number == 1:
+            first_topology = manifest.binding.topology_id
+        else:
+            assert first_topology != manifest.binding.topology_id
+
+
+def test_same_size_reordered_topology_refused_before_pruning(tmp_path):
+    with pytest.raises(RuntimeError):
+        run(tmp_path, fail_on_flush=1)
+    (tmp_path / "stream/parts/rmsd/backbone/part-000001").mkdir()
+    before = digest(tmp_path)
+    plan, opened = plan_for(tmp_path), []
+
+    def wrong_order():
+        universe = opener(opened)()
+        indices = np.arange(universe.atoms.n_atoms)
+        indices[[0, 1]] = indices[[1, 0]]
+        universe.atoms.names = universe.atoms.names[indices]
+        return universe
+
+    with pytest.raises(ValueError, match="planned topology identity or atom order"):
+        run_replica(plan, observers_for(plan, []), wrong_order, tmp_path, chunk_frames=CHUNK, encoding=ENCODING)
+    assert opened == [True] and digest(tmp_path) == before

@@ -9,8 +9,8 @@ Layout under a replica's output directory::
 Every chunk of sampled frames is committed as one immutable
 ``core.evidence_io`` generation per pending measurement, then recorded in the
 checkpoint, which is replaced atomically last. Anything in ``stream/`` that
-the checkpoint does not record is uncommitted and pruned on restart;
-anything it records is verified first. Once every chunk is committed, the
+a validated checkpoint does not record is uncommitted and pruned on restart;
+a nonempty stream without a checkpoint is refused. Once every chunk is committed, the
 parts are consolidated into one published generation per measurement and
 ``stream/`` is removed. Ready measurements are never scheduled, read or
 rewritten, and the trajectory is opened only when frames remain.
@@ -19,8 +19,11 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping
+from dataclasses import replace
+from fcntl import LOCK_EX, LOCK_NB, flock
 import json
-from math import ceil
+from math import isfinite
+import os
 from pathlib import Path
 import re
 import shutil
@@ -29,28 +32,26 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..contracts.measurements import MeasurementKey
-from ..contracts.outputs import FrameGrid
+from ..contracts.outputs import FrameGrid, FrameRange
 from ..core.alignment import apply_transform, fit_transform
 from ..core.coordinate_contracts import FrameView
 from ..core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence, write_evidence
+from ..core.molecules import topology_identity
 from ..core.persistence import atomic_json
-from .fused_all import FRAME_PHASES, evidence_root
+from .observers import FRAME_PHASES, evidence_root
 
 if TYPE_CHECKING:
     import MDAnalysis as mda
 
-    from ..config.runs import MeasurementRequest
     from ..contracts.outputs import EvidenceBatch, EvidenceManifest
-    from .fused_all import Observer, ReplicaPlan
+    from .observers import Observer, ReplicaPlan
 
-_PART = re.compile(r"part-(\d{6})")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_GRID_METADATA = ("replica", "source_id", "coordinate_role", "box_provenance", "fit_reference_id")
+_GRID_ARRAYS = ("ordinals", "source_indices", "time_ps", "valid")
 # Decoding budget for one committed stripe during consolidation; write_evidence
 # caps each stripe at 1 MiB by default.
 _READ_BUDGET = 32 << 20
-
-
-def _stream_root(repout: Path) -> Path:
-    return Path(repout) / "stream"
 
 
 def _label(key: MeasurementKey) -> str:
@@ -58,7 +59,7 @@ def _label(key: MeasurementKey) -> str:
 
 
 def _part_root(repout: Path, key: MeasurementKey, part: int) -> Path:
-    return _stream_root(repout) / "parts" / key.estimator_id / key.run_id / f"part-{part:06d}"
+    return (repout / "stream") / "parts" / key.estimator_id / key.run_id / f"part-{part:06d}"
 
 
 def run_replica(
@@ -78,33 +79,56 @@ def run_replica(
     _check_observers(plan, observers)
     if type(chunk_frames) is not int or chunk_frames < 1:
         raise ValueError("chunk_frames must be a positive integer")
+    if not repout.exists() and not plan.pending:
+        return {}
+    repout.mkdir(parents=True, exist_ok=True)
+    # Lock the directory inode, which remains in place through publication.
+    # Closing the descriptor also releases the lock on exceptions or exit.
+    fd = os.open(repout, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            flock(fd, LOCK_EX | LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError(f"Another writer is active for {repout}") from exc
+        return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding)
+    finally:
+        os.close(fd)
+
+
+def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding):
+    if any(evidence_root(repout, key).exists() != (key in plan.ready) for key in plan.requests):
+        raise ValueError("Published evidence changed since planning; rebuild the replica plan")
     header = {"version": 1, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
               "grouping_id": plan.table.grouping_id, "source_id": plan.source_id,
               "fit_reference_id": plan.fit_reference_id, "chunk_frames": chunk_frames, "encoding": encoding}
-    checkpoint = _restore(repout, header, plan)
+    root = repout / "stream"
+    checkpoint, committed = _restore(repout, header, plan)
     if checkpoint is None and not plan.pending:
         return {}
     if checkpoint is None or checkpoint["next_part"] < checkpoint["n_parts"]:
         universe = open_trajectory()
         try:
-            if universe.atoms.n_atoms != len(plan.table.atom_index):
-                raise ValueError("The trajectory does not match the planned topology")
-            start, stop, step = plan.frames
-            indices = np.arange(len(universe.trajectory), dtype=np.int64)[start:stop:step]
-            if not len(indices):
+            topology_id, _ = topology_identity(universe)
+            if topology_id != plan.table.topology_id:
+                raise ValueError("The trajectory does not match the planned topology identity or atom order")
+            indices = range(len(universe.trajectory))[slice(*plan.frames)]
+            if not indices:
                 raise ValueError("The frame selection contains no frames")
             if checkpoint is None:
                 checkpoint = {**header, "keys": sorted([[k.estimator_id, k.run_id, k.scientific_id]
                                                         for k in plan.pending]),
-                              "n_frames": len(indices), "n_parts": ceil(len(indices) / chunk_frames),
+                              "n_frames": len(indices), "n_parts": (len(indices) + chunk_frames - 1) // chunk_frames,
                               "next_part": 0, "last_time_ps": None,
                               "parts": {_label(key): [] for key in plan.pending}}
-                atomic_json(_stream_root(repout) / "checkpoint.json", checkpoint)
+                atomic_json(root / "checkpoint.json", checkpoint)
             elif checkpoint["n_frames"] != len(indices):
                 raise ValueError("The trajectory has a different number of sampled frames than its interrupted stream")
+            _prune_parts(root, committed)
             checkpoint = _stream(plan, observers, universe, indices, repout, checkpoint)
         finally:
             universe.trajectory.close()
+    else:
+        _prune_parts(root, committed)
     for key in plan.pending:
         # A killed publisher leaves its writer staging beside the generations.
         for stale in evidence_root(repout, key).parent.glob(".evidence-*"):
@@ -112,7 +136,7 @@ def run_replica(
     published = {key: write_evidence(evidence_root(repout, key), _committed_batches(repout, key, checkpoint),
                                      plan.requests[key], encoding=encoding)
                  for key in sorted(plan.pending, key=_label)}
-    shutil.rmtree(_stream_root(repout))
+    shutil.rmtree(root)
     return published
 
 
@@ -136,10 +160,14 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
     last_time = checkpoint["last_time_ps"]
     for part in range(checkpoint["next_part"], checkpoint["n_parts"]):
         ordinals = np.arange(part * chunk, min(len(indices), (part + 1) * chunk), dtype=np.int64)
-        sources = indices[ordinals]
+        sources = indices.start + ordinals * indices.step
         times = np.empty(len(ordinals))
         valid = np.empty(len(ordinals), dtype=bool)
+        read = 0
         for row, ts in enumerate(universe.trajectory[sources]):
+            if row >= len(sources) or ts.frame != sources[row]:
+                raise ValueError("The trajectory reader returned an unexpected source frame")
+            read += 1
             time = float(ts.time)
             if not np.isfinite(time) or (last_time is not None and time <= last_time):
                 raise ValueError(f"Frame {sources[row]} time {time} ps does not follow {last_time} ps")
@@ -162,20 +190,21 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
                 view = FrameView(view.ordinal, view.source_index, time, fitted, None, "fitted", view.valid)
                 for observer in phases["fitted"]:
                     observer.update(view)
-        for array in (ordinals, sources, times, valid):
-            array.flags.writeable = False
-        grids = {"source": FrameGrid(plan.replica, ordinals, sources, times, valid, plan.source_id,
-                                     "source", "trajectory"),
-                 "fitted": FrameGrid(plan.replica, ordinals, sources, times, valid, plan.source_id,
-                                     "fitted", "none", plan.fit_reference_id)}
+        if read != len(sources):
+            raise ValueError("The trajectory ended before the expected chunk coverage")
+        # Immutable backing prevents an observer from rewriting its own expected grid.
+        rows = tuple(np.frombuffer(array.tobytes(), dtype=array.dtype)
+                     for array in (ordinals, sources, times, valid))
+        grids = {"source": FrameGrid(plan.replica, *rows, plan.source_id, "source", "trajectory"),
+                 "fitted": FrameGrid(plan.replica, *rows, plan.source_id, "fitted", "none", plan.fit_reference_id)}
         batches = tuple(batch for observer in observers for batch in observer.flush(grids[observer.coordinate_role]))
-        checkpoint = commit_evidence_part(repout, part, batches, checkpoint=checkpoint, requests=plan.requests)
+        checkpoint = commit_evidence_part(repout, part, batches, checkpoint=checkpoint, plan=plan, grids=grids)
     return checkpoint
 
 
 def commit_evidence_part(
     repout: Path, part: int, batches: tuple[EvidenceBatch, ...], *,
-    checkpoint: Mapping[str, object], requests: Mapping[MeasurementKey, MeasurementRequest],
+    checkpoint: Mapping[str, object], plan: ReplicaPlan, grids: Mapping[str, FrameGrid],
 ) -> dict:
     """Commit one chunk of evidence for every key of ``checkpoint``, or nothing.
 
@@ -196,75 +225,132 @@ def commit_evidence_part(
         raise ValueError(f"Evidence part {part} must hold every pending measurement: missing "
                          f"{sorted(map(_label, keys - set(grouped)))}, unexpected "
                          f"{sorted(map(_label, set(grouped) - keys))}")
+    first_grid = grids["source"]
     start = part * checkpoint["chunk_frames"]
-    if any(int(batch.grid.ordinals[0]) != start for batch in batches):
-        raise ValueError(f"Evidence part {part} must start at sample ordinal {start}")
+    stop = min(start + checkpoint["chunk_frames"], checkpoint["n_frames"])
+    if not np.array_equal(first_grid.ordinals, np.arange(start, stop)):
+        raise ValueError(f"Evidence part {part} must cover sample ordinals [{start}, {stop})")
+    for key, key_batches in grouped.items():
+        expected = grids[plan.requests[key].coordinate_role]
+        for batch in key_batches:
+            if batch.binding != plan.bindings[key]:
+                raise ValueError(f"Incompatible bound measurement identity for {_label(key)}")
+            if (any(getattr(batch.grid, name) != getattr(expected, name) for name in _GRID_METADATA)
+                    or any(not np.array_equal(getattr(batch.grid, name), getattr(expected, name))
+                           for name in _GRID_ARRAYS)):
+                raise ValueError(f"Evidence frame grid differs from the expected chunk for {_label(key)}")
     parts = {label: list(ids) for label, ids in checkpoint["parts"].items()}
     for key in sorted(keys, key=_label):
-        manifest = write_evidence(_part_root(repout, key, part), grouped[key], requests[key],
+        manifest = write_evidence(_part_root(repout, key, part), grouped[key], plan.requests[key],
                                   encoding=checkpoint["encoding"])
         parts[_label(key)].append(manifest.physical_id)
     committed = {**checkpoint, "next_part": part + 1, "parts": parts,
-                 "last_time_ps": float(batches[0].grid.time_ps[-1])}
-    atomic_json(_stream_root(repout) / "checkpoint.json", committed)
+                 "last_time_ps": float(first_grid.time_ps[-1])}
+    atomic_json((repout / "stream") / "checkpoint.json", committed)
     return committed
 
 
 def _restore(repout, header, plan):
-    """Return the validated checkpoint of an interrupted stream, or ``None``.
-
-    Without a checkpoint nothing was committed, so the stream directory is
-    removed. Otherwise every recorded part must still have its committed
-    physical ID and verified content, and everything else is pruned.
-    """
-    root = _stream_root(repout)
+    """Validate the checkpoint and every committed part before permitting pruning."""
+    root = repout / "stream"
     path = root / "checkpoint.json"
     if not path.exists():
-        shutil.rmtree(root, ignore_errors=True)
-        return None
+        if root.exists() and any(root.iterdir()):
+            raise ValueError(f"Missing checkpoint for nonempty stream {root}; preserved for recovery")
+        return None, set()
     checkpoint = json.loads(path.read_text())
-    changed = sorted(name for name, value in header.items() if checkpoint.get(name) != value)
+    if not isinstance(checkpoint, dict):
+        raise ValueError(f"Invalid checkpoint in {root}")
+    changed = sorted(name for name, value in header.items()
+                     if type(checkpoint.get(name)) is not type(value) or checkpoint.get(name) != value)
     if changed:
-        raise ValueError(f"The interrupted stream in {root} was started with a different {', '.join(changed)}; "
-                         f"resume it with its original inputs or remove {root} to start again")
-    keys = {MeasurementKey(*key) for key in checkpoint["keys"]}
-    unpublished = keys - plan.ready if checkpoint["next_part"] == checkpoint["n_parts"] else keys
-    if unpublished != plan.pending:
+        raise ValueError(f"The interrupted stream in {root} was started with a different {', '.join(changed)}")
+    keys = _checkpoint_keys(checkpoint)
+    complete = checkpoint["next_part"] == checkpoint["n_parts"]
+    unpublished = keys - plan.ready if complete else keys
+    if keys - plan.requests.keys() or unpublished != plan.pending or (not complete and keys & plan.ready):
         raise ValueError(f"The interrupted stream in {root} was started for {sorted(map(_label, keys))}, not the "
-                         f"pending {sorted(map(_label, plan.pending))}; resume it with its original measurements "
-                         f"or remove {root} to start again")
-    _verify_and_prune_parts(root, checkpoint)
-    return checkpoint
+                         f"pending {sorted(map(_label, plan.pending))}")
+    return checkpoint, _verify_parts(repout, checkpoint, plan, keys)
 
 
-def _verify_and_prune_parts(root, checkpoint):
-    """Verify every part the checkpoint records, then remove every part it does not."""
-    recorded = checkpoint["parts"]
-    found = {label: set() for label in recorded}
-    uncommitted = []
-    for entry in sorted(root.glob("parts/*/*/*")):
-        label = f"{entry.parent.parent.name}/{entry.parent.name}"
-        match = _PART.fullmatch(entry.name)
-        if label in recorded and match and int(match.group(1)) < checkpoint["next_part"]:
-            index = int(match.group(1))
+def _checkpoint_keys(checkpoint):
+    """Admit exact inventory keys, counts and receipts before looking at disk parts."""
+    n_frames, n_parts, next_part = (checkpoint.get(name) for name in ("n_frames", "n_parts", "next_part"))
+    chunk = checkpoint["chunk_frames"]
+    if (any(type(n) is not int for n in (n_frames, n_parts, next_part))
+            or n_frames < 1 or n_parts != (n_frames + chunk - 1) // chunk or not 0 <= next_part <= n_parts):
+        raise ValueError("Invalid checkpoint part or frame counters")
+    last_time = checkpoint.get("last_time_ps")
+    if ("last_time_ps" not in checkpoint or (next_part == 0 and last_time is not None)
+            or (next_part > 0 and (type(last_time) is not float or not isfinite(last_time)))):
+        raise ValueError("Invalid checkpoint last time")
+    entries = checkpoint.get("keys")
+    if (not isinstance(entries, list) or not entries or any(
+            not isinstance(item, list) or len(item) != 3 or any(not isinstance(x, str) or not x for x in item)
+            for item in entries)):
+        raise ValueError("Invalid checkpoint measurement keys")
+    keys = {MeasurementKey(*entry) for entry in entries}
+    labels = {_label(key) for key in keys}
+    recorded = checkpoint.get("parts")
+    if len(labels) != len(entries) or not isinstance(recorded, dict) or set(recorded) != labels:
+        raise ValueError("Invalid checkpoint inventory keys")
+    for ids in recorded.values():
+        if not isinstance(ids, list) or len(ids) != next_part or any(
+                not isinstance(item, str) or not _DIGEST.fullmatch(item) for item in ids):
+            raise ValueError("Invalid checkpoint part receipts")
+    return keys
+
+
+def _verify_parts(repout, checkpoint, plan, keys):
+    """Verify recorded parts against the plan and reconcile their shared coverage."""
+    committed = set()
+    last_time = None
+    schemas = {}
+    chunk = checkpoint["chunk_frames"]
+    for part in range(checkpoint["next_part"]):
+        frames = FrameRange(part * chunk, min((part + 1) * chunk, checkpoint["n_frames"]))
+        grid = None
+        for key in sorted(keys, key=_label):
+            path = _part_root(repout, key, part)
             try:
-                manifest = load_evidence_manifest(entry)
-                if manifest.physical_id != recorded[label][index]:
-                    raise ValueError("it differs from the committed generation")
-                verify_evidence(manifest, entry)
+                manifest = load_evidence_manifest(path)
+                _verify_part(path, manifest, checkpoint["parts"][_label(key)][part], plan, key, frames)
+                coverage = (manifest.grid_sha256, manifest.window)
+                if (grid is not None and coverage != grid
+                        or last_time is not None and manifest.window.start_ps <= last_time):
+                    raise ValueError("Inconsistent committed frame coverage")
+                grid = coverage
+                schema = tuple(replace(stream, sha256="") for stream in manifest.streams)
+                if schemas.setdefault(key, schema) != schema:
+                    raise ValueError("Inconsistent committed role/group schema")
             except ValueError as exc:
-                raise ValueError(f"Committed evidence part {entry} is damaged: {exc}") from exc
-            found[label].add(index)
-        else:
-            uncommitted.append(entry)
-    for label, ids in recorded.items():
-        if len(ids) != checkpoint["next_part"] or found[label] != set(range(len(ids))):
-            raise ValueError(f"Committed evidence parts of {label} are missing from {root}")
-    for entry in uncommitted:
-        if entry.is_dir():
-            shutil.rmtree(entry)
-        else:
-            entry.unlink()
+                raise ValueError(f"Committed evidence part {path} is missing or damaged: {exc}") from exc
+            committed.add(path)
+        last_time = grid[1].stop_ps
+    if last_time != checkpoint["last_time_ps"]:
+        raise ValueError("Checkpoint last time differs from the last committed frame")
+    return committed
+
+
+def _verify_part(path, manifest, physical_id, plan, key, frames):
+    role = plan.requests[key].coordinate_role
+    box, fit = ("trajectory", None) if role == "source" else ("none", plan.fit_reference_id)
+    if (manifest.physical_id != physical_id or manifest.binding != plan.bindings[key]
+            or manifest.frames != frames or manifest.dependencies
+            or (manifest.replica, manifest.source_id, manifest.coordinate_role,
+                manifest.box_provenance, manifest.fit_reference_id) != (plan.replica, plan.source_id, role, box, fit)):
+        raise ValueError("Incompatible committed part identity or frame interval")
+    verify_evidence(manifest, path, source_start_step=(plan.frames[0], plan.frames[2]))
+
+
+def _prune_parts(root, committed):
+    for entry in sorted(root.glob("parts/*/*/*")):
+        if entry not in committed:
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
 
 
 def _committed_batches(repout, key, checkpoint):

@@ -2,7 +2,7 @@
 
 This branch is the clean rebuild of MDscope toward the approved
 [scientific specification](MEASUREMENTS.md) and the pinned
-[implementation blueprint](https://github.com/MarionQL/MDscope/blob/9ea9a266f2b7737616a0be13663090772f3b4563/docs/SCIENTIFIC_REFACTOR_BLUEPRINT.md).
+[implementation blueprint](SCIENTIFIC_REFACTOR_BLUEPRINT.md).
 It keeps the accepted canonical contracts and evidence infrastructure (#349,
 #359) and builds the approved architecture directly. It has no compatibility
 obligation to legacy YAML, CLI, saved-data formats, execution paths, output
@@ -61,7 +61,7 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
                         chunk_frames=100, encoding="npy")
 ```
 
-1. **Preflight** (`pipeline/fused_all.plan_replica`). Validates the exact
+1. **Preflight** (`pipeline/observers.plan_replica`). Validates the exact
    `MeasurementRequest`s, binds their selections and bonded populations to the
    topology (`config/runs.bind_measurement_selections`) and makes one
    `EvidenceBinding` per request. Requests in the `saved` phase (derived
@@ -72,13 +72,17 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
    frames (`source_id`) and fit reference; missing if absent; anything else
    stops the plan with every invalid path named, before any write. Invalid
    evidence is never replaced or reinterpreted.
-2. **Observers** (`pipeline/fused_all.build_observers`). The only constructor
+2. **Observers** (`pipeline/observers.build_observers`). The only constructor
    of frame observers, for pending keys only. An observer implements
    `update(FrameView)` and `flush(FrameGrid) -> tuple[EvidenceBatch, ...]`,
    declares its `keys` and `coordinate_role`, writes no files and keeps no
    state across a flush.
 3. **Stream** (`pipeline/streaming.run_replica`). Opens the trajectory only if
-   frames remain and closes it afterwards. For each sampled frame, every
+   frames remain and closes it afterwards. Open each replica with its own
+   topology file and atom ordering. The reader Universe must match the
+   ordered #349 topology identity that was bound in preflight. The stream
+   represents the source selection as a range and allocates indices one
+   chunk at a time. For each sampled frame, every
    source observer receives a read-only view of the decoded coordinates and
    cell; then, if fitted measurements are pending, the frame is rigidly fitted
    (`core/alignment.py`) onto the fit reference and every fitted observer
@@ -96,7 +100,10 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
 ```
 
 `commit_evidence_part` requires the next part number, a batch for exactly
-every key of the stream and the chunk's first ordinal. It writes one immutable
+every key of the stream, exact bound identities, and complete agreement with
+the pipeline's phase-specific grid (ordinal, source index, time, validity,
+replica and provenance). The evidence writer checks role schemas and support.
+The pipeline writes one immutable
 `write_evidence` generation per measurement, then replaces the checkpoint
 atomically with their physical IDs. When every chunk is committed the parts
 are re-read stripe by stripe, written as one published generation per
@@ -109,16 +116,25 @@ Recovery is central: observers never prune or restore anything.
 
 | Interruption | On the next run |
 |---|---|
-| Before the first checkpoint | `stream/` holds nothing committed and is removed |
+| Checkpoint missing | An empty or absent stream can start. A nonempty stream is preserved and refused. |
 | During update or flush, or before the checkpoint replacement | The previous checkpoint stands; unrecorded parts and writer staging are pruned; the stream resumes at the first uncommitted chunk with fresh observers |
-| After a part was committed | Every recorded part must load with its recorded physical ID and pass `verify_evidence`; a changed or missing part refuses the restart before anything is pruned |
+| After a part was committed | Validate inventory counters and exact keys, part receipts and bound identities, source selection, shared coverage across roles and phases, and checkpoint last time before pruning. |
 | During publication | Published measurements are ready; the rest are published from the verified parts without reading the trajectory |
 | Inputs changed | A different replica, topology, grouping, sampled frames, fit reference, measurement set, `chunk_frames` or encoding refuses the restart unchanged; remove `stream/` to start again |
 
 Ready measurements are never scheduled, read or rewritten, so a missing-only
 replay draws one pass for all pending siblings and leaves completed siblings
 byte-identical. With nothing pending and no interrupted stream, no reader is
-opened. One writer per replica output directory is assumed; there is no lock.
+opened. A nonblocking advisory lock on the replica output directory serializes
+writers through recovery and publication. A competing invocation must replan
+if publication changed after its preflight. The lock relies on the filesystem's
+support for POSIX directory `flock` and on writers using this entry point.
+
+The trajectory content receipt is caller-supplied via `trajectory_id`.
+Formats that store coordinates without atom identities, such as XTC, must be
+paired with their true ordered topology by the caller. The pipeline can verify
+the reader's attached topology and sampled indices. Coordinates alone cannot
+prove atom correspondence.
 
 ## Adding a measurement producer
 
@@ -162,8 +178,9 @@ and `tests/core/test_evidence_io.py`.
 |---|---|---|
 | `build_observers(requests, topology, repout, *, pending)` | `build_observers(plan)` | The plan carries requests, bindings, pending keys and the fit; observers write nothing, so they need no output path |
 | Observer `update / flush / prune_from / finalize` | `update / flush(grid)` | The pipeline owns pruning, commit and publication; per-observer pruning and finalization have no remaining responsibility |
-| `commit_evidence_part(repout, part, batches, *, checkpoint) -> None` | adds `requests`; returns the new checkpoint | `write_evidence` needs each request's fingerprint and dependencies, which a batch does not carry; the stream carries the returned state forward |
-| Separate `run_streaming_pass` and `run_fused_only` | One `run_replica` | Missing-only replay is the same stream over the pending keys; a second loop would duplicate it |
+| `commit_evidence_part(repout, part, batches, *, checkpoint) -> None` | takes the bound plan and pipeline grids, returns the new checkpoint | The plan supplies exact requests and bindings. Independent pipeline grids establish sample identity and coverage. |
+| Separate stream and replay entry points in the historical design | One `run_replica` | Missing-only replay uses the same stream over the pending keys |
+| Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 
 ## Validation
 
@@ -176,4 +193,9 @@ python scripts/architecture_map.py --check-docs --check-links
 `tests/pipeline/test_replica_stream.py` compares the stream with independent
 analytic references and injects flush, checkpoint, part-writer and
 publication failures, damaged and missing committed parts, changed inputs,
-invalid published evidence and unschedulable requests.
+invalid published evidence and unschedulable requests. It also verifies exact
+batch admission, matched and mismatched topology ordering, two replicas with
+independent PDB files and atom counts, non-unit sampling stride, exclusive
+writer behavior, and preservation of streams with corrupt or missing
+checkpoints. The fixtures exercise neither production trajectory decoding
+nor locks on distributed filesystems.

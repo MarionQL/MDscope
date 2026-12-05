@@ -122,20 +122,13 @@ def _digest(identity) -> str:
 
 
 def _frame_selection(frames: slice) -> tuple[int, int | None, int]:
-    start, stop, step = frames.start or 0, frames.stop, frames.step or 1
+    start = 0 if frames.start is None else frames.start
+    stop = frames.stop
+    step = 1 if frames.step is None else frames.step
     if (any(type(value) is not int for value in (start, step)) or start < 0 or step < 1
             or stop is not None and (type(stop) is not int or stop <= start)):
         raise ValueError(f"Frames must be a forward slice of nonnegative source indices, got {frames}")
     return start, stop, step
-
-
-def _unschedulable(request) -> str | None:
-    if request.coordinate_role not in FRAME_PHASES:
-        return (f"needs {request.coordinate_role} coordinates; the frame stream provides only source "
-                "and fitted coordinates")
-    if request.dependencies:
-        return "depends on other measurements, whose evidence receipts the frame stream does not resolve"
-    return None
 
 
 def plan_replica(
@@ -155,10 +148,14 @@ def plan_replica(
     replaced or reinterpreted.
     """
     frame_requests = tuple(request for request in requests if request.coordinate_role != "saved")
-    refused = [f"{request.key.estimator_id}/{request.key.run_id} {reason}"
-               for request in frame_requests if (reason := _unschedulable(request))]
-    if refused:
-        raise ValueError("; ".join(refused))
+    for request in frame_requests:
+        label = f"{request.key.estimator_id}/{request.key.run_id}"
+        if request.coordinate_role not in FRAME_PHASES:
+            raise ValueError(f"{label} needs {request.coordinate_role} coordinates; "
+                             "the frame stream provides only source and fitted coordinates")
+        if request.dependencies:
+            raise ValueError(f"{label} depends on other measurements, whose evidence receipts "
+                             "the frame stream does not resolve")
     table, bound = bind_measurement_selections(topology, frame_requests, species_anchors=species_anchors)
     bindings = {request.key: EvidenceBinding.from_resolved(request, table, bound) for request in frame_requests}
     selection = _frame_selection(frames)

@@ -111,6 +111,26 @@ def _atom_indices(indices, size, label):
     return indices.astype(np.int64, copy=False)
 
 
+def topology_identity(universe: mda.Universe) -> tuple[str, tuple[str, ...]]:
+    """Return the ordered topology identity and its chain labels without coordinates."""
+    atoms = universe.atoms
+    chains = tuple(chain_label(atom) for atom in atoms)
+    try:
+        bonds = sorted(tuple(sorted(map(int, pair))) for pair in universe.bonds.indices)
+    except mda.exceptions.NoDataError:
+        bonds = None
+    topology = {
+        "residue_index": atoms.resindices.tolist(),
+        "segment_index": atoms.segindices.tolist(),
+        "chain": chains,
+        "bonds": bonds,
+        "atom": {field: getattr(atoms, field, np.empty(0)).tolist() for field in (
+            "names", "resnames", "resids", "icodes", "elements", "types", "masses", "charges",
+        )},
+    }
+    return sha256(json.dumps(topology, sort_keys=True).encode()).hexdigest(), chains
+
+
 def build_identity_table(
     universe: mda.Universe,
     atom_selections: Mapping[str, NDArray[np.int64]],
@@ -152,21 +172,8 @@ def build_identity_table(
 
     rows = np.arange(size, dtype=np.int64)
     residues = np.asarray(atoms.resindices, dtype=np.int64)
-    chains = np.asarray([chain_label(atom) for atom in atoms], dtype=str)
-    try:
-        bonds = sorted(tuple(sorted(map(int, pair))) for pair in universe.bonds.indices)
-    except mda.exceptions.NoDataError:
-        bonds = None
-    topology = {
-        "residue_index": residues.tolist(),
-        "segment_index": atoms.segindices.tolist(),
-        "chain": chains.tolist(),
-        "bonds": bonds,
-        "atom": {field: getattr(atoms, field, np.empty(0)).tolist() for field in (
-            "names", "resnames", "resids", "icodes", "elements", "types", "masses", "charges",
-        )},
-    }
-    topology_id = sha256(json.dumps(topology, sort_keys=True).encode()).hexdigest()
+    topology_id, labels = topology_identity(universe)
+    chains = np.asarray(labels, dtype=str)
     # An unbound population is distinct from an explicit empty/absent cohort.
     # Hash only owned rows; residue/chain grouping is fixed by topology_id.
     owned = molecule_id >= 0

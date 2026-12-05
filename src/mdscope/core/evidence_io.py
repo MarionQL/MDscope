@@ -496,14 +496,18 @@ def _admit_stripe(root, manifest, definition, stream, part, grid, stream_digest)
     return _support(rows, stream.intrinsic_axes)
 
 
-def verify_evidence(manifest: EvidenceManifest, root: Path, *, budget_bytes: int | None = None) -> None:
+def verify_evidence(
+    manifest: EvidenceManifest, root: Path, *, budget_bytes: int | None = None,
+    source_start_step: tuple[int, int] | None = None,
+) -> None:
     """Admit complete committed evidence without trusting the writer.
 
     Receipts and the conservative combined-role budget (``_admission_plan``,
     default 16 MiB) are checked before any payload opens. Stripes are then
     decoded, digest-verified and validated sequentially, one grid stripe and
     one role stripe at a time; aligned roles are compared through their
-    support digests rather than held together.
+    support digests rather than held together. When the execution plan is
+    available, check each source index against its ordinal and sampling stride.
     """
     streams, grids, inventory = _admission_plan(manifest, budget_bytes)
     root = Path(root).resolve()
@@ -514,6 +518,10 @@ def verify_evidence(manifest: EvidenceManifest, root: Path, *, budget_bytes: int
     for index, (start, grid_part) in enumerate(sorted(grids.items())):
         supports = {}
         grid = _read_grid(root, grid_part)
+        if source_start_step is not None:
+            first, step = source_start_step
+            if not np.array_equal(grid["source"], first + step * grid["ordinal"]):
+                raise ValueError("Saved source indices differ from the planned frame selection")
         if grid["source"][0] <= previous_source:
             raise ValueError("Out-of-order source indices across evidence stripes")
         previous_source = int(grid["source"][-1])

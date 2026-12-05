@@ -1,7 +1,7 @@
 name: MDscope checks
 on:
   push:
-    branches: [main, rebuild/scientific-architecture]
+    branches: [main, rebuild/scientific-contract]
   pull_request:
   workflow_dispatch:
 
