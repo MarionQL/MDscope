@@ -20,8 +20,10 @@ def publish_burial(destination, request, parents, roots, table, bound, *, encodi
     selection binder. The transformation opens saved parents only.
     """
     isolated, environment = parents
-    if request.key.estimator_id != "sasa_burial" or request.dependencies != (isolated.key, environment.key):
-        raise ValueError("Burial requires its exact isolated and environment parents")
+    if (request.key.estimator_id != "sasa_burial" or request.dependencies != (isolated.key, environment.key)
+            or any(parent.key.estimator_id != "sasa" for parent in parents) or isolated.key == environment.key
+            or request.key.run_id != environment.key.run_id or request.selections != environment.selections):
+        raise ValueError("Burial requires its exact isolated and environment SASA parents")
     first, second = (bound[parent.key] for parent in parents)
     if (isolated.grouping != environment.grouping or environment.grouping != request.grouping
             or isolated.criterion_values != environment.criterion_values
@@ -36,6 +38,9 @@ def publish_burial(destination, request, parents, roots, table, bound, *, encodi
         binding = EvidenceBinding.from_resolved(parent, table, bound)
         if manifest.binding != binding or manifest.coordinate_role != "source" or manifest.dependencies:
             raise ValueError("Incompatible bound SASA parent identity")
+        if any((stream.role, stream.unit, stream.intrinsic_axes) != ("residue_or_lipid_area", "nm²", ())
+               for stream in manifest.streams):
+            raise ValueError("SASA parents may hold only per-group residue_or_lipid_area streams in nm²")
         verify_evidence(manifest, root, budget_bytes=budget_bytes // 2)
     if ((left.replica, left.source_id, left.frames, left.window, left.grid_sha256, left.box_provenance)
             != (right.replica, right.source_id, right.frames, right.window, right.grid_sha256,
@@ -71,8 +76,10 @@ def _join_stripes(binding, isolated, environment):
         grid = replace(a.grid, **{name: getattr(a.grid, name)[sa]
                                   for name in ("ordinals", "source_indices", "time_ps", "valid")})
         observed = (a.state[sa] == ObservationState.OBSERVED) & (b.state[sb] == ObservationState.OBSERVED)
-        states = np.where(observed, ObservationState.OBSERVED,
-                          ObservationState.MISSING_OBSERVATION).astype(np.uint8)
+        absent = ((a.state[sa] == ObservationState.ABSENT_POPULATION)
+                  & (b.state[sb] == ObservationState.ABSENT_POPULATION))
+        states = np.where(observed, ObservationState.OBSERVED, np.where(
+            absent, ObservationState.ABSENT_POPULATION, ObservationState.MISSING_OBSERVATION)).astype(np.uint8)
         for batch, selection, role in ((a, sa, "isolated_sasa"), (b, sb, "environment_sasa")):
             yield replace(batch, binding=binding, grid=grid, role=role,
                           values=batch.values[selection], state=states, eligible=observed)
