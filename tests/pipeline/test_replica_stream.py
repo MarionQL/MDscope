@@ -570,3 +570,76 @@ def test_same_size_reordered_topology_refused_before_pruning(tmp_path):
     with pytest.raises(ValueError, match="planned topology identity or atom order"):
         run_replica(plan, observers_for(plan, []), wrong_order, tmp_path, chunk_frames=CHUNK, encoding=ENCODING)
     assert opened == [True] and digest(tmp_path) == before
+
+
+@pytest.mark.recovery
+@pytest.mark.parametrize("change", ["group", "dtype"])
+def test_incompatible_chunk_schema_preserves_checkpoint_and_recovers(tmp_path, monkeypatch, reference, change):
+    with pytest.raises(RuntimeError, match="injected flush failure"):
+        run(tmp_path, fail_on_flush=1)
+    stream = tmp_path / "stream"
+    checkpoint = (stream / "checkpoint.json").read_bytes()
+    committed = digest(stream / "parts/rmsd/backbone/part-000000")
+    flush = AlignedRmsd.flush
+
+    def changed_schema(self, grid):
+        batch, = flush(self, grid)
+        return (replace(batch, groups=(("different",),)) if change == "group"
+                else replace(batch, values=batch.values.astype(np.float32)),)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AlignedRmsd, "flush", changed_schema)
+        with pytest.raises(ValueError, match="Inconsistent role/group schema"):
+            run(tmp_path)
+    assert (stream / "checkpoint.json").read_bytes() == checkpoint
+    assert digest(stream / "parts/rmsd/backbone/part-000000") == committed
+    assert not (tmp_path / "evidence").exists()
+
+    log = []
+    manifests = run(tmp_path, log=log)
+    assert [entry[1] for entry in log if entry[0] == "fitted"] == list(range(CHUNK, FRAMES))
+    assert manifests == reference[1]
+    assert not stream.exists()
+
+
+@pytest.mark.parametrize("change,reason", [
+    ("source", "source indices differ"),
+    ("ordinal", "ordinal coverage"),
+    ("past_stop", "ordinal coverage"),
+    ("sibling_time", "coverage differs between replica measurements"),
+])
+def test_published_evidence_must_match_available_frame_coverage(tmp_path, change, reason):
+    selection = slice(1, None, 2)
+    plan = plan_for(tmp_path, frames=selection)
+    result = run_replica(plan, observers_for(plan, []), opener([]), tmp_path,
+                         chunk_frames=CHUNK, encoding=ENCODING)
+    # First prove the exact non-unit selection admits both original siblings.
+    assert plan_for(tmp_path, frames=selection).ready == {APL.key, RMSD.key}
+    if change == "past_stop":
+        shutil.rmtree(evidence_root(tmp_path, APL.key))
+        selection = slice(1, 7, 2)
+        narrower = plan_replica((RMSD,), topology(), tmp_path / "empty", replica=REPLICA,
+                                trajectory_id=TRAJECTORY, frames=selection, fit=FIT)
+    root = evidence_root(tmp_path, RMSD.key)
+    manifest = result[RMSD.key]
+    batches = iter_evidence(manifest, root, replica=REPLICA, key=RMSD.key, window=manifest.window,
+                            groups=(("backbone",),), roles=("aligned_rmsd",), budget_bytes=4 << 20)
+
+    def changed_grid(grid):
+        if change == "source":
+            return replace(grid, source_indices=grid.source_indices + 1)
+        if change == "ordinal":
+            return replace(grid, ordinals=grid.ordinals + 1)
+        if change == "past_stop":
+            return replace(grid, source_id=narrower.source_id)
+        return replace(grid, time_ps=grid.time_ps + 0.25)
+
+    alternate = root.with_name("alternate")
+    write_evidence(alternate, (replace(b, grid=changed_grid(b.grid)) for b in batches),
+                   RMSD, encoding=ENCODING)
+    shutil.rmtree(root)
+    alternate.rename(root)
+    before = digest(tmp_path)
+    with pytest.raises(ValueError, match=reason):
+        plan_for(tmp_path, frames=selection)
+    assert digest(tmp_path) == before

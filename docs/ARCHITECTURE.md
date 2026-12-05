@@ -69,7 +69,11 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
    `validated_msd_source` coordinates or dependency receipts are refused with
    the reason. Each measurement's published generation is classified: ready
    if it validates completely for the exact request, binding, replica, sampled
-   frames (`source_id`) and fit reference; missing if absent; anything else
+   frames and fit reference. Admission verifies actual source indices, zero-based
+   ordinal coverage within any configured stop, and equal frame-grid digests
+   across available measurements of the replica. When the source length is
+   unknown, the configured stop provides an upper bound and the selection
+   may end earlier at EOF. Absent evidence is missing. Anything else
    stops the plan with every invalid path named, before any write. Invalid
    evidence is never replaced or reinterpreted.
 2. **Observers** (`pipeline/observers.build_observers`). The only constructor
@@ -104,7 +108,8 @@ every key of the stream, exact bound identities, and complete agreement with
 the pipeline's phase-specific grid (ordinal, source index, time, validity,
 replica and provenance). The evidence writer checks role schemas and support.
 The pipeline writes one immutable
-`write_evidence` generation per measurement, then replaces the checkpoint
+`write_evidence` generation per measurement, checks role/group schema continuity with the
+previous committed chunk, then replaces the checkpoint
 atomically with their physical IDs. When every chunk is committed the parts
 are re-read stripe by stripe, written as one published generation per
 measurement, and `stream/` is removed. The writer encoding is an explicit
@@ -135,6 +140,14 @@ Formats that store coordinates without atom identities, such as XTC, must be
 paired with their true ordered topology by the caller. The pipeline can verify
 the reader's attached topology and sampled indices. Coordinates alone cannot
 prove atom correspondence.
+
+Independent TPR files are expected to describe replicas of the same intended
+molecular composition, chemistry, and experimental condition within a system.
+Bind and validate each topology locally. Topology fingerprints and atom indices
+can differ between equivalent replicas. Before aggregation, configuration and
+inference must establish equivalence of the relevant molecular identities,
+eligible populations, and measurement definitions. A material change in system
+composition requires separate treatment from ordinary replica variation.
 
 ## Adding a measurement producer
 

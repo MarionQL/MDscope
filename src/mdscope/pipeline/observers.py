@@ -159,6 +159,8 @@ def plan_replica(
     table, bound = bind_measurement_selections(topology, frame_requests, species_anchors=species_anchors)
     bindings = {request.key: EvidenceBinding.from_resolved(request, table, bound) for request in frame_requests}
     selection = _frame_selection(frames)
+    start, stop, step = selection
+    max_samples = (stop - start + step - 1) // step if stop is not None else None
     source_id = _digest({"trajectory": trajectory_id, "frames": selection})
     fit_reference_id = None
     if any(request.coordinate_role == "fitted" for request in frame_requests):
@@ -169,6 +171,7 @@ def plan_replica(
         fit_reference_id = _digest({"topology": table.topology_id, "atoms": fit.atom_indices.tolist(),
                                     "positions": fit.positions.tolist()})
     ready, invalid = set(), {}
+    saved_grid = None
     for request in frame_requests:
         root = evidence_root(repout, request.key)
         if not root.exists():
@@ -179,7 +182,15 @@ def plan_replica(
             if (manifest.replica, manifest.source_id, manifest.fit_reference_id) != (
                     tuple(replica), source_id, expected_fit):
                 raise ValueError("it was computed from different frames, replica or fit reference")
-            validate_saved_evidence(manifest, request, root, binding=bindings[request.key])
+            if manifest.frames.start != 0 or (max_samples is not None and manifest.frames.stop > max_samples):
+                raise ValueError("published ordinal coverage is outside the planned frame selection")
+            validate_saved_evidence(manifest, request, root, binding=bindings[request.key],
+                                    source_start_step=(start, step))
+            # The digest covers ordinal, source index, physical time and validity,
+            # independent of phase and physical stripe layout.
+            if saved_grid is not None and manifest.grid_sha256 != saved_grid:
+                raise ValueError("published frame coverage differs between replica measurements")
+            saved_grid = manifest.grid_sha256
         except (OSError, ValueError) as exc:
             invalid[root] = str(exc)
             continue

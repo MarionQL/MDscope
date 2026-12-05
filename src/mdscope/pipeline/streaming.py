@@ -209,7 +209,7 @@ def commit_evidence_part(
     """Commit one chunk of evidence for every key of ``checkpoint``, or nothing.
 
     Each key's batches become one immutable evidence generation (written and
-    validated by ``write_evidence``). Only then is the checkpoint replaced,
+    validated by ``write_evidence``). After checking schema continuity, the checkpoint is replaced,
     atomically, with the generations' physical IDs and the next part number.
     A failure before that replacement leaves the previous checkpoint in force;
     the partial output is uncommitted and pruned on restart. Returns the new
@@ -243,6 +243,9 @@ def commit_evidence_part(
     for key in sorted(keys, key=_label):
         manifest = write_evidence(_part_root(repout, key, part), grouped[key], plan.requests[key],
                                   encoding=checkpoint["encoding"])
+        if part:
+            previous = load_evidence_manifest(_part_root(repout, key, part - 1))
+            _require_matching_schema(manifest, previous)
         parts[_label(key)].append(manifest.physical_id)
     committed = {**checkpoint, "next_part": part + 1, "parts": parts,
                  "last_time_ps": float(first_grid.time_ps[-1])}
@@ -306,7 +309,7 @@ def _verify_parts(repout, checkpoint, plan, keys):
     """Verify recorded parts against the plan and reconcile their shared coverage."""
     committed = set()
     last_time = None
-    schemas = {}
+    previous = {}
     chunk = checkpoint["chunk_frames"]
     for part in range(checkpoint["next_part"]):
         frames = FrameRange(part * chunk, min((part + 1) * chunk, checkpoint["n_frames"]))
@@ -321,9 +324,9 @@ def _verify_parts(repout, checkpoint, plan, keys):
                         or last_time is not None and manifest.window.start_ps <= last_time):
                     raise ValueError("Inconsistent committed frame coverage")
                 grid = coverage
-                schema = tuple(replace(stream, sha256="") for stream in manifest.streams)
-                if schemas.setdefault(key, schema) != schema:
-                    raise ValueError("Inconsistent committed role/group schema")
+                if part:
+                    _require_matching_schema(manifest, previous[key])
+                previous[key] = manifest
             except ValueError as exc:
                 raise ValueError(f"Committed evidence part {path} is missing or damaged: {exc}") from exc
             committed.add(path)
@@ -331,6 +334,13 @@ def _verify_parts(repout, checkpoint, plan, keys):
     if last_time != checkpoint["last_time_ps"]:
         raise ValueError("Checkpoint last time differs from the last committed frame")
     return committed
+
+
+def _require_matching_schema(current, previous):
+    # Per-part data digests differ even when role/group schemas match.
+    if (tuple(replace(stream, sha256="") for stream in current.streams)
+            != tuple(replace(stream, sha256="") for stream in previous.streams)):
+        raise ValueError(f"Inconsistent role/group schema for {_label(current.binding.key)}")
 
 
 def _verify_part(path, manifest, physical_id, plan, key, frames):
