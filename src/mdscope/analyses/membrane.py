@@ -5,6 +5,7 @@ import json
 import numpy as np
 
 from ..contracts.outputs import EvidenceBatch, ObservationState
+from ..core.membrane import leaflet_apl
 
 
 def projected_area(box, axis):
@@ -13,38 +14,28 @@ def projected_area(box, axis):
     return float(np.linalg.norm(np.cross(first, second)))
 
 
-def leaflet_apl(area_A2, eligible_counts):
-    """Return framewise Å²/lipid and explicit support for the two leaflets."""
-    positive = eligible_counts > 0
-    values = np.divide(area_A2, eligible_counts, where=positive,
-                       out=np.full(eligible_counts.shape, np.nan))
-    state = np.where(positive, ObservationState.OBSERVED, ObservationState.INVALID_DENOMINATOR)
-    return values, state.astype(np.uint8)
-
-
 def _periodic_upper(fractions):
-    """Classify circular height clusters and orient them across the shorter gap."""
-    angle = 2 * np.pi * (fractions % 1)
-    unit = np.column_stack((np.cos(angle), np.sin(angle)))
-    centers = np.stack((unit[0], unit[np.argmin(unit @ unit[0])]))
-    # Adapted from the circular partition in historical core/lipid_geometry.py.
-    for _ in range(30):
-        side = np.argmax(unit @ centers.T, axis=1)
-        if np.any(np.bincount(side, minlength=2) < 2):
-            return None
-        fresh = np.stack([unit[side == label].mean(axis=0) for label in (0, 1)])
-        norms = np.linalg.norm(fresh, axis=1)
-        if np.any(norms < 1e-8):
-            return None
-        fresh /= norms[:, None]
-        if np.allclose(fresh, centers, rtol=0, atol=1e-7):
-            angles = np.arctan2(fresh[:, 1], fresh[:, 0])
-            delta = (angles[1] - angles[0] + np.pi) % (2 * np.pi) - np.pi
-            if np.isclose(abs(delta), np.pi) or np.isclose(delta, 0):
-                return None
-            return side == (1 if delta > 0 else 0)
-        centers = fresh
-    return None
+    """Resolve two separated periodic bands, cutting first at the solvent gap."""
+    wrapped = fractions % 1
+    order = np.argsort(wrapped)
+    z = wrapped[order]
+    gaps = np.diff(z, append=z[0] + 1)
+    rank = np.argsort(gaps)
+    solvent, between = rank[-1], rank[-2]
+    if np.isclose(gaps[solvent], gaps[between]) or np.isclose(gaps[between], gaps[rank[-3]]):
+        return None
+    # Increasing normal from the solvent gap is lower -> upper. Each
+    # cluster must contain two markers and the band centers must be less than half a cell apart.
+    lower_count = (between - solvent) % len(z)
+    if not 2 <= lower_count <= len(z) - 2:
+        return None
+    ordered = np.roll(order, -(solvent + 1))
+    unwrapped = (wrapped[ordered] - wrapped[ordered[0]]) % 1
+    if unwrapped[lower_count:].mean() - unwrapped[:lower_count].mean() >= .5:
+        return None
+    upper = np.zeros(len(z), dtype=bool)
+    upper[ordered[lower_count:]] = True
+    return upper
 
 
 class WholeLeafletAPL:

@@ -37,7 +37,7 @@ flowchart TD
     core["core/"]
     errors["errors.py"]
     pipeline["pipeline/"]
-    analyses --> contracts
+    analyses --> core
     config_config_schema --> core
     config_config_schema --> errors
     core --> contracts
@@ -163,11 +163,15 @@ Enable `analyses.membrane` and supply `headgroup_selection` and the membrane
 `species_anchors` for each replica. Headgroups must select a subset of those
 markers. The marker coordinates measure the two leaflets each frame along
 the fractional coordinate normal to the periodic face. This supports skew
-cells and translation across periodic boundaries. The shorter periodic gap
-orients the two leaflets. Sparse or unresolved clusters produce missing
-observations. An empty eligible leaflet has an invalid denominator. Saved
-roles contain the face area in Å² and eligible lipid counts with aligned
-support. The APL unit is Å² per lipid.
+cells and translation across periodic boundaries. The largest resolved gap crosses solvent and the second separates the
+leaflets. Increasing normal from the solvent gap labels lower then upper.
+A tied gap or unresolved assignment yields missing observations.
+The jointly supported area and count roles both mark a resolved empty
+leaflet as an invalid denominator. The cell area remains available on a
+supported opposite leaflet. The writer masks numeric payloads in unsupported
+cells and retains their status. `core.membrane.leaflet_apl` owns the ratio
+and zero-denominator rule. Per-species marker and eligible counts come from
+the bound bonded anchor population. The APL unit is Å² per lipid.
 
 ## Adding a measurement producer
 
