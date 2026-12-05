@@ -196,6 +196,30 @@ with a manual override. A gap or inadequate support leaves intervals
 unavailable. Independent contrasts use direct draws and exact sign/bound
 reversal; pairing and optional hypothesis tests belong to later slices.
 
+## Pair occupancy screen and pair inference
+
+`statistics.pairwise.infer_pairwise` admits the saved evidence of one exact
+pair estimator from contacts or hydrogen bonds over every compared replica.
+It yields replica, equal-replica system and optional direct contrast records
+for every pair group of any replica, screened or not; a replica without a
+group has an absent population there. Before any draw, each group is screened
+by `statistics.selection.occupancy_union` on the same evidence's binary pair
+presence. The screen is exact: integer counts on complete observed support
+give `Fraction` occupancies, the replicas of a system weigh equally and the
+inclusive 0.20 threshold is exactly 1/5. One qualifying system keeps
+inference for every supported side, measured zeros included. A system without
+the population takes no part in the screen. Without a qualifier, unknown
+support is `unresolved` rather than a confirmed `screened` identity. Counts,
+neighbors and enrichment use the occupancy only as this prerequisite.
+Screening labels records and skips draws; points, states and support counts
+are identical to an unscreened run. Points and draws come from
+`infer_scalar`, extended with the screen gate: linear estimators average
+per-frame numerator/denominator, and pair enrichment uses the ratio of sums.
+Draws are keyed by identity, group and replica or system, never by tile or
+contrast orientation. `tile_groups` and the byte budget bound the groups
+decoded together without changing any record, and reversal is the canonical
+record transformation.
+
 ## Saved scalar publication
 
 Write a generation with `statistics.manifest.write_statistics` and pass that

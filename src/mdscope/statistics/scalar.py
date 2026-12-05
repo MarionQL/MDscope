@@ -26,12 +26,17 @@ def ordered_contrast(canonical, *, reference, target):
                    confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]))
 
 
-def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False, nonlinear=None, diagnostics=None, coordinate=()):
+def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False,
+                 nonlinear=None, diagnostics=None, coordinate=(), screen=None):
     """Infer records from ordered replica tuples of times, values, states and receipts.
 
     Adapters own evidence validation and the inclusive window projection.
     Missing values or irregular retained timestamps disable temporal draws.
+    A ``screen`` (``selection.ScreenState``) that is not ``qualified`` keeps
+    every point and skips all draws; its status labels every record.
     """
+    screening = "not_applicable" if screen is None else screen.status
+    draws_allowed = screen is None or screen.status == "qualified"
     if nonlinear is not None and (circular or diagnostics is None):
         raise ValueError("A nonlinear scalar needs dependence diagnostics and no circular convention")
     aggregate = circular_mean if circular else np.mean
@@ -53,20 +58,24 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
                          if all(item[1] is not None for item in support) else None)
         else:
             block, effective = temporal_support(times, values, policy)
-        if effective is not None and effective >= policy.min_effective and len(values) // block >= policy.min_blocks:
+        if (draws_allowed and effective is not None and effective >= policy.min_effective
+                and len(values) // block >= policy.min_blocks):
             prefixes[replica] = (values if nonlinear is not None else
                                  np.r_[0., np.cumsum(phasors if circular else values)])
             rng = selected_rng(policy.seed, identity, group, replica, "temporal")
             distributions[replica] = [_draw_mean(prefixes[replica], block, rng, circular, nonlinear)
                                       for _ in range(policy.draws)]
         point = float(estimate(values[valid])) if n else np.nan
-        state = (ObservationState.OBSERVED if np.isfinite(point) else ObservationState.INVALID_DENOMINATOR
-                 if states.size and np.all(states == ObservationState.INVALID_DENOMINATOR)
-                 else ObservationState.MISSING_OBSERVATION)
+        # A uniform unobserved state (absent, invalid or missing) is kept; observed
+        # frames without a defined estimate have an invalid denominator.
+        state = (ObservationState.OBSERVED if np.isfinite(point)
+                 else ObservationState(states[0]) if states.size and np.all(states == states[0])
+                 and states[0] != ObservationState.OBSERVED
+                 else ObservationState.INVALID_DENOMINATOR if n else ObservationState.MISSING_OBSERVATION)
         record = StatisticalRecord(
             measurement, group, coordinate, units, window, "replica", replica[:2], replica, None,
             point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
-            None, None, None, "unsupported", "not_applicable", None, policy.seed, (block,),
+            None, None, None, "unsupported", screening, None, policy.seed, (block,),
             (grid_receipt,), (evidence_receipt,), effective_observations=(effective,),
             dependence_method="initial positive autocorrelation; twice g or configured override",
             circular_period=360. if circular else None,
