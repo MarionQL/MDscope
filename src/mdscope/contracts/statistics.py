@@ -6,8 +6,10 @@ from dataclasses import dataclass
 from typing import Literal, TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from .measurements import MeasurementKey
-    from .outputs import GroupKey, ObservationState, PhysicalWindow, ReplicaKey
+    from .outputs import EvidenceBinding, GroupKey, ObservationState, PhysicalWindow, ReplicaKey
 
 import re
 
@@ -376,6 +378,45 @@ class StatisticalRecord:
     sample_windows_ps: tuple[tuple[float, float] | None, ...] = ()
     small_replica_warning: bool = False
     circular_period: float | None = None  # CI bounds are signed offsets from the point.
+
+
+@dataclass(frozen=True)
+class SystemDefinition:
+    """Configured scientific identity of one independent system.
+
+    ``composition`` names each molecular species with its count. ``chemistry``
+    and ``condition`` are explicit immutable identifiers of force field,
+    chemistry and experimental conditions. Every replica of one system must
+    carry an equal definition, and a bound molecular population must agree
+    with the declared composition.
+    """
+
+    composition: tuple[tuple[str, int], ...]
+    chemistry: str
+    condition: str
+
+    def __post_init__(self):
+        composition = tuple(sorted(self.composition))
+        if (not composition or len(dict(composition)) != len(composition)
+                or any(type(name) is not str or not name or type(n) is not int or n <= 0
+                       for name, n in composition)
+                or any(type(text) is not str or not text.strip() for text in (self.chemistry, self.condition))):
+            raise ValueError("A system definition needs positive species counts, chemistry and condition")
+        object.__setattr__(self, "composition", composition)
+
+
+@dataclass(frozen=True)
+class ReplicaSource:
+    """One replica's published evidence, its local binding receipt and its system.
+
+    Correspondence across replicas uses the canonical group identities the
+    producers publish (``chain:RESNAMEresid`` residues, molecular species), so
+    no caller-supplied mapping between topology-local labels is accepted.
+    """
+
+    root: Path
+    binding: EvidenceBinding
+    system: SystemDefinition
 
 
 @dataclass(frozen=True)

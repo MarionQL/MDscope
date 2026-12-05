@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from ...contracts.outputs import EvidenceBatch, ObservationState
+from ...core.molecules import residue_keys
 from ...core.periodic import PeriodicCell, SelectionImage
 
 # Saved state codes. "C" encodes the blank (loop) column; mkdssp emits only
@@ -69,12 +70,13 @@ class DSSP:
             raise ValueError(f"DSSP backend version differs from the configured receipt {expected}")
         atoms = bound.selections[0].atom_indices
         residues = table.residue_index[atoms]
+        keys = residue_keys(table, residues)
         groups, complete = [], []
         for residue in np.unique(residues):
             indices = atoms[residues == residue]
             first = indices[0]
-            chain = str(table.chain_id[first]) or "_"
-            groups.append((chain, str(residue)))
+            chain = str(table.chain_id[first])
+            groups.append((chain, keys[int(residue)]))
             sites = [indices[table.atom_name[indices] == name] for name in _BACKBONE]
             if all(len(match) == 1 for match in sites):
                 name = str(table.residue_name[first]).upper()
