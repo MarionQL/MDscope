@@ -518,6 +518,8 @@ class EvidenceBinding:
     bound_scientific_id: str
     bonded_population_bound: bool
     grouping_axes: tuple[str, ...]
+    marker_population: tuple[tuple[str, int], ...] = ()
+    eligible_population: tuple[tuple[str, int], ...] = ()
 
     @property
     def requires_bonded_population(self) -> bool:
@@ -534,8 +536,16 @@ class EvidenceBinding:
                 or tuple(selection.selection for selection in receipt.selections) != request.selections
                 or any(selection.topology_id != table.topology_id for selection in receipt.selections)):
             raise ValueError("Incompatible resolved measurement receipt")
+        populations = ()
+        if request.key.estimator_id == "area_per_lipid" and table.bonded_population_bound:
+            from collections import Counter
+
+            markers = set(table.anchor_indices)
+            selected = markers.intersection(receipt.selections[0].atom_indices)
+            populations = tuple(tuple(sorted(Counter(table.molecule_type[i] for i in indices).items()))
+                                for indices in (markers, selected))
         return cls(request.key, table.topology_id, table.grouping_id, receipt.fingerprint,
-                   table.bonded_population_bound, request.grouping)
+                   table.bonded_population_bound, request.grouping, *populations)
 
 
 @dataclass(frozen=True, eq=False)
@@ -705,6 +715,8 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
         if batch.omitted_zero and not contract.omitted_zero:
             raise ValueError("Omitted zero is unsupported for this evidence role")
         values = batch.values
+    if not values.size:
+        return
     if np.ma.is_masked(values) or not np.isfinite(values).all():
         raise ValueError("Nonfinite observed evidence")
     domain = contract.domain
