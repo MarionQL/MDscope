@@ -6,7 +6,11 @@ import numpy as np
 
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import EvidenceBatch, ObservationState
-from ..core.periodic import PeriodicCell
+from ..core.periodic import PeriodicCell, SelectionImage
+
+
+_RECONSTRUCTED = {"endpoint_distance", "projected_endpoint_displacement", "relative_position",
+                  "orientation_relative_to_reference", "signed_axis_crossing_angle", "spatial_span"}
 
 
 def signed_crossing(u, v, separation):
@@ -47,7 +51,11 @@ def nearest_distance(cell, target, partner, *, budget_bytes):
 
 def dihedral(cell, points):
     """Ordered periodic torsion in [-180, 180] degrees."""
-    u, axis, v = cell.minimum_image(np.diff(points, axis=0))
+    bonds = cell.minimum_image(np.diff(points, axis=0))
+    # A torsion bond vector is a unique image only below half the narrowest cell width.
+    if np.any(np.einsum("ij,ij->i", bonds, bonds) >= (cell.width / 2) ** 2):
+        return None
+    u, axis, v = bonds
     norm = np.linalg.norm(axis)
     if norm == 0:
         return None
@@ -57,10 +65,6 @@ def dihedral(cell, points):
     if min(np.linalg.norm(first), np.linalg.norm(last)) <= 1e-12:
         return None
     return float(np.degrees(np.arctan2(np.cross(axis, first) @ last, first @ last)))
-
-
-def _center(cell, positions, weights):
-    return np.average(cell.reconstruct(positions), axis=0, weights=weights)
 
 
 class Geometry:
@@ -77,6 +81,9 @@ class Geometry:
         self.axis = np.asarray(self.options.get("axis", (0., 0., 1.)), dtype=float)
         self.sites = tuple(selection.atom_indices for selection in bound.selections)
         self.weights = [None] * len(self.sites)
+        # Multi-site endpoints and spans follow the shared reconstruction policy.
+        self.images = ([SelectionImage(table.bonds, sites, table.atom_index.size) for sites in self.sites]
+                       if self.estimator in _RECONSTRUCTED else [])
         for i, mode in enumerate(self.options.get("endpoints", ())):
             if mode == "atom" and len(self.sites[i]) != 1:
                 raise ValueError("An atom endpoint must bind one site")
@@ -135,10 +142,13 @@ class Geometry:
                 return [None] * len(self.groups)
             angle = (angle + 180.) % 360. - 180.
             return [float(lo <= angle < hi) for _, lo, hi in self.options["bins"]]
+        placed = [image.place(cell, positions) for image in self.images]
+        if any(points is None for points in placed):
+            return [None] * len(self.groups)
         if estimator == "spatial_span":
-            points = cell.reconstruct(positions[self.sites[0]])
-            return [float(np.ptp(points @ (self.axis / np.linalg.norm(self.axis))))]
-        points = [_center(cell, positions[sites], weights) for sites, weights in zip(self.sites, self.weights)]
+            return [float(np.ptp(placed[0] @ (self.axis / np.linalg.norm(self.axis))))]
+        points = [np.average(sites, axis=0, weights=weights) for sites, weights in zip(placed, self.weights)]
+        # The estimand between reconstructed endpoint centers is their exact nearest image.
         delta = cell.minimum_image(points[1] - points[0])
         if estimator == "signed_axis_crossing_angle":
             return [signed_crossing(delta, cell.minimum_image(points[3] - points[2]),
@@ -146,6 +156,7 @@ class Geometry:
         if estimator == "endpoint_distance":
             return [float(np.linalg.norm(delta))]
         if estimator in {"projected_endpoint_displacement", "relative_position"}:
+            # One declared component per request: the signed axial or the planar component.
             return [projected_displacement(delta, self.axis, planar=self.options.get("planar", False))]
         norm = np.linalg.norm(delta) * np.linalg.norm(self.axis)
         if norm == 0:

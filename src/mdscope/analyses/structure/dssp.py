@@ -10,9 +10,12 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from ...core.periodic import PeriodicCell
+from ...core.periodic import PeriodicCell, SelectionImage
 
+# Saved state codes. "C" encodes the blank (loop) column; mkdssp emits only
+# the blank and the eight secondary-structure letters below.
 DSSP_STATES = "CHBEGITSP"
+_EMITTED = {" ": "C", **{code: code for code in "HBEGITSP"}}
 _BACKBONE = ("N", "CA", "C", "O")
 _CHAINS = string.ascii_uppercase + string.ascii_lowercase + string.digits
 
@@ -28,9 +31,9 @@ def parse_assignments(lines, identities):
         if len(line) < 17 or line[13] == "!":
             continue
         key = (line[11], int(line[5:10]))
-        code = line[16].strip() or "C"
-        if key not in identities or key in rows or code not in DSSP_STATES or line[10].strip():
-            raise ValueError(f"Unknown or repeated DSSP residue/state {key}: {code}")
+        code = _EMITTED.get(line[16])
+        if key not in identities or key in rows or code is None or line[10].strip():
+            raise ValueError(f"Unknown or repeated DSSP residue/state {key}: {line[16]!r}")
         rows[key] = DSSP_STATES.index(code)
     if not started:
         raise ValueError("DSSP output has no residue table")
@@ -81,18 +84,41 @@ class DSSP:
         self.groups, self.complete = tuple(groups), complete
         if len(complete) * 4 > 99999:
             raise ValueError("DSSP PDB atom-index limit exceeded")
+        # Consecutive residues of one chain form a backbone segment joined by
+        # peptide C-N bonds; within a residue N-CA, CA-C and C-O are bonded.
+        # Segments, and so chains, are placed relative to each other by the
+        # shared reconstruction policy before mkdssp sees any coordinates.
+        self.segment = np.zeros(len(complete), dtype=np.int64)
+        bonds = []
+        for index, (_, chain, residue, _, _) in enumerate(complete):
+            base = 4 * index
+            bonds += [(base, base + 1), (base + 1, base + 2), (base + 2, base + 3)]
+            if index:
+                previous = complete[index - 1]
+                joined = previous[1] == chain and previous[2] + 1 == residue
+                self.segment[index] = self.segment[index - 1] + (not joined)
+                if joined:
+                    bonds.append((base - 2, base))
+        if complete and self.segment[-1] >= len(_CHAINS):
+            raise ValueError("DSSP PDB chain-index limit exceeded")
+        self.sites = np.concatenate([item[4] for item in complete]) if complete else np.empty(0, np.int64)
+        self.image = SelectionImage(bonds, np.arange(len(self.sites)), len(self.sites))
         self.rows = []
 
     def update(self, frame):
         """Retain full assignments and missingness for every selected residue."""
         row = {}
         if frame.valid and self.complete:
+            points = frame.positions[self.sites].astype(float)
             try:
-                cell = PeriodicCell(frame.box) if frame.box is not None else None
+                if frame.box is not None:
+                    points = self.image.place(PeriodicCell(frame.box), points)
             except (ValueError, np.linalg.LinAlgError):
+                points = None
+            if points is None:
                 self.rows.append(row)
                 return
-            lines, identities = self._pdb(frame.positions, cell)
+            lines, identities = self._pdb(points)
             with TemporaryDirectory(prefix="mdscope-dssp-") as directory:
                 source = Path(directory) / "frame.pdb"
                 result = Path(directory) / "frame.dssp"
@@ -105,34 +131,22 @@ class DSSP:
                     row = parse_assignments(handle, identities)
         self.rows.append(row)
 
-    def _pdb(self, positions, cell):
+    def _pdb(self, points):
         lines = ["HEADER    MDSCOPE DSSP BACKBONE"]
         identities = {}
-        atom_id = residue_id = 0
-        segment = -1
-        previous_chain, previous_residue, previous_ca = None, -2, None
-        for row, chain, residue, name, sites in self.complete:
-            if chain != previous_chain or residue != previous_residue + 1:
-                if segment >= 0:
-                    lines.append("TER")
-                segment += 1
-                if segment >= len(_CHAINS):
-                    raise ValueError("DSSP PDB chain-index limit exceeded")
+        residue_id = 0
+        for index, (row, _, _, name, _) in enumerate(self.complete):
+            if index and self.segment[index] != self.segment[index - 1]:
+                lines.append("TER")
                 residue_id = 0
-                previous_ca = None
             residue_id += 1
             if residue_id > 9999:
                 raise ValueError("DSSP PDB residue-index limit exceeded")
-            chain_id = _CHAINS[segment]
+            chain_id = _CHAINS[self.segment[index]]
             identities[chain_id, residue_id] = row
-            points = positions[sites].astype(float)
-            if cell is not None:
-                anchor = points[1] if previous_ca is None else previous_ca + cell.minimum_image(points[1] - previous_ca)
-                points = anchor + cell.minimum_image(points - points[1])
-            previous_chain, previous_residue, previous_ca = chain, residue, points[1]
-            for site, (x, y, z) in zip(_BACKBONE, points):
-                atom_id += 1
-                lines.append(f"ATOM  {atom_id:5d} {site:>4} {name} {chain_id}{residue_id:4d}    "
+            for offset, site in enumerate(_BACKBONE):
+                x, y, z = points[4 * index + offset]
+                lines.append(f"ATOM  {4 * index + offset + 1:5d} {site:>4} {name} {chain_id}{residue_id:4d}    "
                              f"{x:8.3f}{y:8.3f}{z:8.3f}{1:6.2f}{0:6.2f}          {site[0]:>2}")
         return lines + ["TER", "END"], identities
 

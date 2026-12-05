@@ -5,7 +5,7 @@ import json
 import numpy as np
 
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from ...core.periodic import PeriodicCell
+from ...core.periodic import PeriodicCell, SelectionImage
 
 
 def weighted_tensor(positions, weights):
@@ -26,18 +26,21 @@ class Gyration:
         if np.any(self.weights <= 0) or not np.isfinite(self.weights).all():
             raise ValueError("A mass-weighted tensor requires positive topology masses")
         self.periodic = options["periodic"]
+        self.image = SelectionImage(table.bonds, self.atoms, len(table.atom_index)) if self.periodic else None
         self.anisotropy = request.key.estimator_id == "shape_anisotropy"
         self.rows = []
 
     def update(self, frame):
-        """Reduce compact periodic or explicitly nonperiodic coordinates."""
+        """Reduce reconstructed periodic or explicitly nonperiodic coordinates."""
         value = np.nan
         if frame.valid and (not self.periodic or frame.box is not None):
             points = frame.positions[self.atoms].astype(float)
             try:
                 if self.periodic:
-                    points = PeriodicCell(frame.box).reconstruct(points)
+                    points = self.image.place(PeriodicCell(frame.box), frame.positions)
             except (ValueError, np.linalg.LinAlgError):
+                points = None
+            if points is None:
                 self.rows.append(value)
                 return
             tensor = weighted_tensor(points, self.weights)

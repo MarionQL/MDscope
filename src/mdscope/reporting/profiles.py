@@ -9,6 +9,7 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 import numpy as np
 
+from ..contracts.outputs import ObservationState
 from ..contracts.reporting import FigurePlan, NEUTRAL_INTERVAL_COLOR
 from .render import interval_color, save_figure
 
@@ -116,7 +117,9 @@ def _category_panel(ax, rows, systems, categories, contrast):
             y = categories.index(row.group[0]) + offset
             bounds = row.confidence_interval
             if row.value is None:
-                ax.text(.97, y, "Missing", transform=ax.get_yaxis_transform(), fontsize=8, ha="right")
+                absent = row.observation_status == ObservationState.ABSENT_POPULATION
+                ax.text(.97, y, f"{label}: {'absent population' if absent else 'missing'}", color=color,
+                        transform=ax.get_yaxis_transform(), fontsize=8, ha="right", va="center")
                 continue
             edge, fill = (interval_color(bounds, color, systems[reference][1]) if contrast else
                           (color, color) if bounds else (NEUTRAL_INTERVAL_COLOR, "white"))
