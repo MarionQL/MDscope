@@ -38,7 +38,7 @@ class PeriodicCell:
         """Use exact bounded lattice enumeration when fractional rounding differs."""
         vectors = np.asarray(vectors, dtype=float)
         fractions = vectors @ self.inverse
-        reduced = (fractions - np.rint(fractions)) @ self.box
+        reduced = vectors - np.rint(fractions) @ self.box
         if self.orthogonal:
             return reduced
         for row in reduced.reshape(-1, 3):

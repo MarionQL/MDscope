@@ -403,6 +403,66 @@ requires at least four contiguous positions supported in the displayed
 series. DSSP state publication belongs to #369. Figures and exact exports
 are committed together as immutable generations.
 
+## Geometric pair evidence
+
+Named `analyses.contacts.runs` define exact left and right selections,
+residue or bonded molecular-type entity axes, a distance cutoff in Å,
+inclusive or strict equality, optional `exclude_neighbors` sequence separation for
+residue × residue axes and optional `salt_bridge` chemistry. Requests on the
+same left and right atoms share one source search per frame at their largest
+cutoff. `contact_pairs` takes MDAnalysis grid candidates with a guard band,
+re-measures each candidate with the canonical `PeriodicCell` minimum image
+in float64 and filters it exactly; each criterion then filters those hits at
+its own cutoff and equality, which equals a direct search. A cutoff must stay
+below half the narrowest cell width, where the minimum image is unique.
+
+The contact `budget_bytes` is a computational resource outside the
+scientific identity; one shared search uses the smallest declared budget.
+Before any grid search, `candidate_bounds` counts the right atoms in a
+periodic fractional bin grid whose bins are at least the search radius wide
+along every cell normal, so each left atom's 3×3×3 bin block bounds its
+candidates. Left atoms are chunked so the summed bound fits a quarter of the
+budget at `CANDIDATE_BYTES` per candidate; a single site whose bound exceeds
+it is refused. Groups and distinct physical pairs hold half of the budget,
+and one chunk's transient hits fit the remainder.
+
+MDAnalysis is pinned at ≥ 2.11. `scripts/fastns_triclinic_evidence.py`
+compares FastNS self-search pairs with exhaustive lattice minimum images for
+40 random cells (24–34 Å edges, 120 atoms, 5 Å cutoff) per angle set:
+
+| Cell angles | 2.10.0 missed pairs | 2.11.0 missed pairs |
+|---|---|---|
+| 90/90/90 | 0 | 0 |
+| 70/80/110 | 51 | 0 |
+| 60/60/90 | 0 | 0 |
+| 60/70/60 | 50 | 0 |
+| 110/100/70 | 10 | 0 |
+
+Neither version returned a pair beyond the cutoff. Missed candidates cannot
+be recovered by exact re-measurement, so 2.10 would silently drop contacts
+in skewed cells.
+
+`PairReduction` keeps atom-pair multiplicity, distinct physical pairs and
+possible-pair exposures apart. Residue entities carry canonical
+`chain:RESNAME:resid` labels. Physical self pairs and declared sequence
+neighbours are excluded from hits and possible pairs alike. Sequence
+neighbours are residues of one labelled chain whose biological resids differ
+by at most `exclude_neighbors`; the bound residues need chain or segment
+labels, one resid per residue in each chain and no insertion codes, so
+topology order is never taken as sequence separation. Identical populations
+use unordered pairs with `N(N-1)/2` same-type exposures and two directed
+incidences per same-type pair; other populations must be physically
+disjoint. A residue × molecular-type pair is a self pair when the residue
+belongs to that bonded molecule: the residue counts only other molecules of
+the type, in hits and exposures. Molecular-type axes require bonded
+ownership, so a multi-residue lipid is one molecular entity but several
+residue entities.
+Every pair estimator also saves matched sparse presence and eligibility for
+screening, including measured zeros on event-free supported frames; an
+invalid or cell-less frame is a missing observation. The writer expands
+sparse presence within bounded stripes. Salt bridges require verified
+opposite charged protein atom roles and exclude inorganic ions.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),
