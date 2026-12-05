@@ -1,15 +1,15 @@
 """Saved-only scalar inference from topology-attested APL evidence."""
 
-from collections import defaultdict
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
 
 from ..contracts.outputs import EvidenceBinding, ObservationState, PhysicalWindow
-from ..contracts.statistics import InferencePolicy, StatisticalRecord
+from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence
-from .common import interval, moving_block_mean, selected_rng, temporal_support
+from ..core.membrane import leaflet_apl
+from .scalar import infer_scalar
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,10 @@ def _admit(request, saved, budget_bytes):
                 or manifest.coordinate_role != "source" or manifest.dependencies
                 or {stream.group for stream in manifest.streams} != {("lower",), ("upper",)}):
             raise ValueError(f"Incompatible saved APL identity for {replica}")
+        if (not manifest.binding.marker_population or not manifest.binding.eligible_population
+                or signature[1] != manifest.binding.eligible_population
+                or any(n != dict(signature[0]).get(name) for name, n in manifest.binding.marker_population)):
+            raise ValueError(f"Declared APL populations differ from bound molecular populations for {replica}")
         verify_evidence(manifest, evidence.root, budget_bytes=budget_bytes)
         manifests[replica] = manifest
     return manifests, definitions
@@ -72,21 +76,10 @@ def _replica_series(replica, manifest, root, window, group, budget_bytes):
         stop = used + len(counts)
         times[used:stop] = batch.grid.time_ps
         states[used:stop] = batch.state[:, 0]
-        ratios[used:stop] = np.divide(area, counts, where=observed, out=np.full(len(counts), np.nan))
+        reduced, _ = leaflet_apl(area, counts)
+        ratios[used:stop] = np.where(observed, reduced, np.nan)
         used = stop
-    return times[:used], ratios[:used], states[:used]
-
-
-def ordered_contrast(canonical, *, reference, target):
-    """Project one canonical direct contrast into the requested order."""
-    if (reference, target) == (canonical.reference_system, canonical.system):
-        return canonical
-    if (reference, target) != (canonical.system, canonical.reference_system):
-        raise ValueError("Unknown contrast ordering")
-    bounds = canonical.confidence_interval
-    return replace(canonical, reference_system=reference, system=target,
-                   value=None if canonical.value is None else -canonical.value,
-                   confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]))
+    return replica, times[:used], ratios[:used], states[:used], manifest.grid_sha256, manifest.scientific_id
 
 
 def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=64 << 20, contrast=None):
@@ -124,87 +117,6 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     identity = (asdict(request.key), asdict(window), asdict(policy),
                 [(r, m.scientific_id, definitions[r[:2]]) for r, m in manifests.items()])
     for group in (("lower",), ("upper",)):
-        yield from _infer_group(request, saved, manifests, window, group, policy, read_budget, identity, contrast)
-
-
-def _infer_group(request, saved, manifests, window, group, policy, budget, identity, contrast):
-    by_system = defaultdict(list)
-    prefixes, distributions = {}, {}
-    for replica, manifest in manifests.items():
-        times, values, states = _replica_series(replica, manifest, saved[replica].root, window, group, budget)
-        valid = np.isfinite(values)
-        n = int(valid.sum())
-        block, effective = temporal_support(times, values, policy)
-        if effective is not None and effective >= policy.min_effective and len(values) // block >= policy.min_blocks:
-            prefixes[replica] = np.r_[0., np.cumsum(values)]
-            rng = selected_rng(policy.seed, identity, group, replica, "temporal")
-            distributions[replica] = [moving_block_mean(prefixes[replica], block, rng)
-                                      for _ in range(policy.draws)]
-        state = (ObservationState.OBSERVED if n else ObservationState.INVALID_DENOMINATOR
-                 if states.size and np.all(states == ObservationState.INVALID_DENOMINATOR)
-                 else ObservationState.MISSING_OBSERVATION)
-        record = StatisticalRecord(
-            request.key, group, (), "Å²/lipid", window, "replica", replica[:2], replica, None,
-            float(values[valid].mean()) if n else None, state, (replica,), (replica,) if n else (), n, None,
-            None, None, None, "unsupported", "not_applicable", None, policy.seed, (block,),
-            (manifest.grid_sha256,), (manifest.scientific_id,), effective_observations=(effective,),
-            dependence_method="initial positive autocorrelation; twice g or configured override",
-            sample_windows_ps=((float(times[0]), float(times[-1])) if times.size else None,),
-        )
-        if replica in distributions:
-            record = _with_interval(record, distributions.pop(replica), policy, "moving_block")
-        by_system[replica[:2]].append(record)
-        yield record
-
-    systems = {}
-    for system, records in by_system.items():
-        record = replace(_aggregate(records, "system"), small_replica_warning=len(records) < 5)
-        if len(records) >= 2 and all(r.replica in prefixes for r in records):
-            rng = selected_rng(policy.seed, identity, group, system, "hierarchical")
-            draws = np.empty(policy.draws)
-            for index in range(policy.draws):
-                chosen = rng.integers(len(records), size=len(records))
-                draws[index] = np.mean([moving_block_mean(prefixes[records[i].replica],
-                                                          records[i].block_lengths[0], rng) for i in chosen])
-            distributions[system] = draws
-            record = _with_interval(record, draws, policy, "hierarchical_moving_block")
-        systems[system] = record
-        yield record
-    if contrast is not None:
-        low, high = sorted(contrast)
-        left, right = systems[low], systems[high]
-        record = _aggregate((left, right), "contrast")
-        value = right.value - left.value if left.value is not None and right.value is not None else None
-        record = replace(record, system=high, reference_system=low, value=value, replica_sd=None,
-                         small_replica_warning=left.small_replica_warning or right.small_replica_warning,
-                         observation_status=ObservationState.OBSERVED if value is not None
-                         else ObservationState.MISSING_OBSERVATION, design="independent")
-        if low in distributions and high in distributions:
-            record = _with_interval(record, distributions[high] - distributions[low], policy,
-                                    "direct_hierarchical_moving_block")
-        yield ordered_contrast(record, reference=contrast[0], target=contrast[1])
-
-
-def _aggregate(records, kind):
-    values = [r.value for r in records if r.value is not None]
-    return replace(
-        records[0], record_kind=kind, replica=None, value=float(np.mean(values)) if values else None,
-        observation_status=(ObservationState.OBSERVED if values else records[0].observation_status
-                            if all(r.observation_status == records[0].observation_status for r in records)
-                            else ObservationState.MISSING_OBSERVATION),
-        expected_replicas=tuple(replica for r in records for replica in r.expected_replicas),
-        contributing_replicas=tuple(replica for r in records for replica in r.contributing_replicas),
-        eligible_count=sum(r.eligible_count for r in records),
-        replica_sd=float(np.std(values, ddof=1)) if len(values) > 1 else None,
-        confidence_interval=None, confidence_level=None, interval_method=None, uncertainty_status="unsupported",
-        coverage_receipts=tuple(x for r in records for x in r.coverage_receipts),
-        scientific_evidence_receipts=tuple(x for r in records for x in r.scientific_evidence_receipts),
-        block_lengths=tuple(x for r in records for x in r.block_lengths), bootstrap_draws=0,
-        effective_observations=tuple(x for r in records for x in r.effective_observations),
-        sample_windows_ps=tuple(x for r in records for x in r.sample_windows_ps),
-    )
-
-
-def _with_interval(record, draws, policy, method):
-    return replace(record, confidence_interval=interval(draws), confidence_level=.95, interval_method=method,
-                   uncertainty_status="supported", bootstrap_draws=policy.draws)
+        series = (_replica_series(replica, manifest, saved[replica].root, window, group, read_budget)
+                  for replica, manifest in manifests.items())
+        yield from infer_scalar(request.key, group, "Å²/lipid", window, series, policy, identity, contrast)
