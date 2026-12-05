@@ -6,6 +6,7 @@ import numpy as np
 
 from ...contracts.outputs import EvidenceBatch, ObservationState
 from ...core.alignment import has_fit_rank
+from ...core.molecules import residue_keys
 
 
 def residue_rmsf(coords, residue_index, *, weights=None):
@@ -51,10 +52,11 @@ class AlignedRMSF:
         mode = json.loads(dict(request.criterion_values)["sites"])
         selection = bound.selections[0].atom_indices
         residues = table.residue_index[selection]
+        keys = residue_keys(table, residues)
         self.groups = {}
         for residue in np.unique(residues):
             atoms = selection[residues == residue]
-            label = (str(table.chain_id[atoms[0]]) or "_", str(residue))
+            label = (str(table.chain_id[atoms[0]]), keys[int(residue)])
             if mode == "ca":
                 atoms = atoms[table.atom_name[atoms] == "CA"]
                 if len(atoms) != 1:

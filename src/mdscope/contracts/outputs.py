@@ -536,25 +536,28 @@ class EvidenceBinding:
                 or tuple(selection.selection for selection in receipt.selections) != request.selections
                 or any(selection.topology_id != table.topology_id for selection in receipt.selections)):
             raise ValueError("Incompatible resolved measurement receipt")
-        populations = ()
-        if request.key.estimator_id == "area_per_lipid" and table.bonded_population_bound:
-            from collections import Counter
+        from collections import Counter
 
-            markers = set(table.anchor_indices)
-            selected = markers.intersection(receipt.selections[0].atom_indices)
-            populations = tuple(tuple(sorted(Counter(table.molecule_type[i] for i in indices).items()))
-                                for indices in (markers, selected))
+        def census(indices):
+            return tuple(sorted(Counter(str(table.molecule_type[i]) for i in indices).items()))
+
+        # Every binding of a bonded population records the bound system
+        # composition, so inference can hold replicas to their declared system.
+        markers, eligible = set(table.anchor_indices.tolist()), ()
+        if request.key.estimator_id == "area_per_lipid" and table.bonded_population_bound:
+            eligible = census(markers.intersection(receipt.selections[0].atom_indices.tolist()))
         elif request.key.estimator_id in {"sasa", "sasa_burial"}:
-            populations = ((), _surface_population(table, receipt.selections[0].atom_indices, request.grouping))
+            eligible = _surface_population(table, receipt.selections[0].atom_indices, request.grouping)
         return cls(request.key, table.topology_id, table.grouping_id, receipt.fingerprint,
-                   table.bonded_population_bound, request.grouping, *populations)
+                   table.bonded_population_bound, request.grouping,
+                   census(markers) if table.bonded_population_bound else (), eligible)
 
 
 def _surface_population(table, target, grouping):
     """Topology-independent target chemistry of each surface group and its eligible count.
 
-    A residue entry is ``chain/residue=RESNAME:atom,...`` with its target
-    atom count; a bonded lipid entry is ``species=atom,...`` with the number
+    A residue entry is ``chain:RESNAME:resid=atom,...`` (its canonical
+    residue key) with its target atom count; a bonded lipid entry is ``species=atom,...`` with the number
     of target molecules carrying that per-molecule atom set. Declared absent
     species have an empty atom set and zero molecules.
     """
@@ -567,8 +570,7 @@ def _surface_population(table, target, grouping):
         atoms = target[owners == owner]
         names = ",".join(sorted(map(str, table.atom_name[atoms])))
         first = atoms[0]
-        name = (f"{table.molecule_type[first]}={names}" if lipid else
-                f"{table.chain_id[first] or '_'}/{owner}={table.residue_name[first]}:{names}")
+        name = f"{(table.molecule_type if lipid else table.residue_key)[first]}={names}"
         entries[name] = entries.get(name, 0) + (1 if lipid else len(atoms))
     if lipid:
         entries.update((f"{species}=", 0) for species in table.absent_species)

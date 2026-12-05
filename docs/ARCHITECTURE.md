@@ -180,13 +180,25 @@ the bound bonded anchor population. The APL unit is Å² per lipid.
 
 ## Saved scalar inference
 
-`statistics.dispatch.infer_measurement` admits exact saved APL evidence and a
-replica-local binding with explicitly configured composition, eligible
-population, chemistry and condition. Replicas of one system must agree on
-those declarations. Saved per-species bonded populations must agree with
-the configured marker composition and exact eligible population. Chemistry
-and conditions outside that topology-bound cohort remain explicit
-declarations. APL role reduction uses the shared core ratio and feeds the
+Every inference family admits saved evidence through one function,
+`statistics.common.admit_replicas`. Each replica supplies a
+`contracts.statistics.ReplicaSource`: its evidence root, its topology-local
+binding receipt and the configured `SystemDefinition` (species composition
+with counts, chemistry and experimental condition). Replicas of one system
+must declare equal definitions and bind equal marker and eligible molecular
+populations. A bound bonded population must equal the declared composition.
+`common_window` takes the inclusive physical intersection and refuses an
+empty one. Estimators add only their own evidence-shape checks.
+
+Cross-replica correspondence is equality of canonical group identities.
+Producers publish residues as `chain:RESNAME:resid[icode]`
+(`core.molecules.residue_keys`, chain labels as `core.sequence.chain_label`)
+and molecular species by name, never by topology index. Two bound residues
+with one canonical identity stop binding rather than merge. Computational
+settings such as scratch budgets are `MeasurementRequest.resources`: they
+bound execution and stay outside the scientific fingerprint.
+
+APL role reduction uses the shared core ratio and feeds the
 scalar engine, which accepts reduced series without a producer dependency.
 The inclusive physical intersection retains each
 replica’s sample phase. Framewise area/count is averaged within a replica,
@@ -241,7 +253,7 @@ frame unsupported, so first-site compact imaging of unbonded sites is
 certified rather than assumed. Requests with multi-site endpoints or spans
 record the policy as their `reconstruction` criterion. Endpoint
 displacements between reconstructed centers are their exact nearest image. Nearest distance considers all sites of each
-selected target residue against the explicit partner selection in
+canonically labelled target residue against the explicit partner selection in
 scratch-bounded tiles. Orthogonal cells use lattice rounding. Skew cells
 use an exact QR lattice search. Empty targets and failed geometry are
 unsupported observations. Torsion categories use explicit half-open bins
@@ -338,16 +350,19 @@ residue. Use `sites: selected` for explicitly declared multi-site
 populations. Aligned source chunks preserve each chain/residue's named
 Cartesian site evidence. The reader can project a single residue.
 
-`infer_rmsf` checks the following for the requested common chain/residue:
+`infer_rmsf` admits replicas through `admit_replicas` and then checks, for
+the requested canonical `(chain, chain:RESNAME:resid)` residue:
 
-- exact local bindings;
+- that every replica publishes that canonical residue (a substituted
+  residue is a different identity and is refused);
 - the configured site mode's required population (one `:CA` site in Cα
-  mode, distinct named sites otherwise);
-- exact site chemistry/name correspondence;
+  mode, distinct named sites otherwise) and exact site chemistry/name
+  correspondence;
 - one exact fit reference among replicas that share a topology.
 
-The caller attests cross-topology fit correspondence and system
-definitions. A frame supports a residue only when every required site is
+The caller names the configured fit (`fit_definition`); reference
+coordinates are topology-local, so cross-topology fit equivalence remains
+that declaration. A frame supports a residue only when every required site is
 observed. A frame missing any site is a missing observation. Each draw
 recomputes weighted site variance, takes site square roots and then
 averages sites. One replica can support a temporal interval; hierarchical
@@ -359,15 +374,17 @@ point estimates but no temporal confidence interval.
 
 Write exact structural statistical records and use `structural_publication`
 with the existing saved publication transaction. RMSF, SASA and matched
-burial are in scope. A residue profile declares a common sequence
-coordinate and a chain/residue key. A bonded-lipid result uses one
-category key. Group correspondence across independently numbered
-topologies is supplied at inference, but it must match the bound chemistry.
+burial are in scope. A residue profile uses the canonical
+`(chain, chain:RESNAME:resid)` group and is placed at its resid. A
+bonded-lipid result uses one category key. Correspondence across
+independently built topologies is equality of these canonical groups,
+admitted by `admit_replicas`; no caller mapping is accepted.
 
 Each SASA or burial binding records, per group, its target chemistry and
 eligible count (`EvidenceBinding.eligible_population`):
 
-- a residue records its name, its sorted target atom names and its atom count;
+- a residue records its canonical key, its sorted target atom names and its
+  atom count;
 - a bonded lipid type records its per-molecule atom set and its molecule
   count;
 - a declared absent species records an empty set and zero molecules.
