@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from ..config.runs import PAIR_ESTIMATORS, bind_measurement_selections
+from ..config.runs import CONTACT_ESTIMATORS, PAIR_ESTIMATORS, bind_measurement_selections
 from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import EvidenceBinding
 from ..core.evidence_io import load_evidence_manifest
@@ -224,7 +224,9 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     Select by exact estimator key. Producers receive their topology-local
     binding and write no files.
     """
-    from ..analyses.contacts.pairs import ContactPairs
+    from ..analyses.contacts.bridges import BridgeReduction
+    from ..analyses.contacts.coordination import CoordinationReduction
+    from ..analyses.contacts.pairs import ContactSearch, PairReduction
     from ..analyses.geometry import Geometry
     from ..analyses.membrane import WholeLeafletAPL
     from ..analyses.structure.alignment import RMSD
@@ -251,14 +253,16 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
             observers.append(AlignedRMSF(*args, plan.table, plan.fit))
         elif key.estimator_id == "dssp":
             observers.append(DSSP(*args, plan.table))
-        elif key.estimator_id in PAIR_ESTIMATORS:
+        elif key.estimator_id in CONTACT_ESTIMATORS:
             # One search per exact left/right atom population; criteria filter it exactly.
-            contacts.setdefault(tuple(s.fingerprint for s in args[2].selections), []).append(args)
+            reduction = (PairReduction if key.estimator_id in PAIR_ESTIMATORS else BridgeReduction
+                         if key.estimator_id == "shared_entity_bridge_occupancy" else CoordinationReduction)
+            contacts.setdefault(tuple(s.fingerprint for s in args[2].selections), []).append((*args, reduction))
         elif family == "geometry":
             observers.append(Geometry(*args, plan.table))
         else:
             missing.append(f"{key.estimator_id}/{key.run_id} ({family})")
     if missing:
         raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))
-    observers.extend(ContactPairs(entries, plan.table) for entries in contacts.values())
+    observers.extend(ContactSearch(entries, plan.table) for entries in contacts.values())
     return tuple(observers)

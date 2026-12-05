@@ -66,12 +66,18 @@ def contact_pairs(cell, positions, left, right, *, cutoff, chunk, unordered=Fals
 
 
 def _axis(table, atoms, kind, requested):
-    """Per-atom entity identity and label, and the entity population of each label."""
+    """Per-atom entity identity and label, and the entity population of each label.
+
+    ``residue`` entities are chain-aware topology residues; ``molecular_type``
+    entities are bonded molecules labelled by type; ``union`` is one label
+    over residue entities.
+    """
     molecular = kind == "molecular_type"
     identities = table.molecule_id[atoms] if molecular else table.residue_index[atoms]
     if np.any(identities < 0):
         raise ValueError("Contact molecular-type axes require bonded ownership")
     labels = (table.molecule_type[atoms].astype(str) if molecular
+              else np.full(len(atoms), "union") if kind == "union"
               else np.array([f"{table.chain_id[a] or '_'}:{table.residue_index[a]}" for a in atoms], dtype=str))
     population = Counter(dict(zip(identities.tolist(), labels.tolist())).values())
     if len(set(requested)) != len(requested) or any(not isinstance(label, str) or not label for label in requested):
@@ -98,7 +104,11 @@ class PairReduction:
     topology residues, from hits and from possible pairs alike.
     """
 
-    def __init__(self, table, left, right, kinds, requested, *, exclude_neighbors, budget_bytes):
+    def __init__(self, table, left, right, options):
+        kinds, requested = tuple(options["axis_kinds"]), options.get("axis_groups", ((), ()))
+        exclude_neighbors, budget_bytes = options["exclude_neighbors"], options["budget_bytes"]
+        if options["chemistry"] == "salt_bridge":
+            _require_salt_bridge(table, left, right)
         self.left_entity, self.left_code, left_names, self.left_counts = _axis(table, left, kinds[0], requested[0])
         self.right_entity, self.right_code, right_names, self.right_counts = _axis(
             table, right, kinds[1], requested[1])
@@ -170,6 +180,10 @@ class PairReduction:
         """Atom-pair multiplicity and distinct physical pairs per group."""
         return tally[0], np.bincount(tally[2], minlength=len(self.groups))
 
+    def batches(self, entries, rows, grid):
+        """Emit each pair estimator's roles on its shared eligible pair axes."""
+        return _batches(self, entries, rows, grid)
+
 
 def _require_salt_bridge(table, left, right):
     roles = [{(table.residue_name[i], table.atom_name[i]) for i in atoms} for atoms in (left, right)]
@@ -177,12 +191,17 @@ def _require_salt_bridge(table, left, right):
         raise ValueError("Salt-bridge roles require opposing validated charged protein atom selections")
 
 
-class ContactPairs:
-    """One exact source search shared by every request on the same left and right atoms.
+class ContactSearch:
+    """One exact source search per frame shared by every reduction on the same two atom populations.
 
-    Requests group by exact criterion; each criterion filters the shared
-    hits at its own cutoff and equality convention and reduces them once for
-    all of its estimators.
+    ``entries`` are ``(request, binding, bound, reduction)`` for requests on
+    identical left and right atoms; ``reduction`` is the bound reduction
+    class (``PairReduction``, ``coordination.CoordinationReduction`` or
+    ``bridges.BridgeReduction``). Each implements ``tally``, ``add``,
+    ``counts`` and ``batches``. One
+    reduction serves all requests with its exact criterion. Each filters the
+    shared hits, searched at the largest cutoff, at its own cutoff and
+    equality convention.
     """
 
     coordinate_role = "source"
@@ -190,18 +209,12 @@ class ContactPairs:
     def __init__(self, entries, table):
         self.left, self.right = (selection.atom_indices for selection in entries[0][2].selections)
         members = {}
-        for entry in entries:
-            members.setdefault(entry[0].criterion_values, []).append(entry)
+        for request, binding, bound, reduction in entries:
+            members.setdefault((request.criterion_values, reduction), []).append((request, binding, bound))
         self.reductions = []
-        for criterion, grouped in members.items():
+        for (criterion, reduction), grouped in members.items():
             options = {key: json.loads(value) for key, value in criterion}
-            if options["chemistry"] == "salt_bridge":
-                _require_salt_bridge(table, self.left, self.right)
-            reduction = PairReduction(table, self.left, self.right, tuple(options["axis_kinds"]),
-                                      options.get("axis_groups", ((), ())),
-                                      exclude_neighbors=options["exclude_neighbors"],
-                                      budget_bytes=options["budget_bytes"])
-            self.reductions.append((options, reduction, grouped, []))
+            self.reductions.append((options, reduction(table, self.left, self.right, options), grouped, []))
         self.keys = tuple(request.key for _, _, grouped, _ in self.reductions for request, _, _ in grouped)
         self.cutoff = max(options["cutoff_A"] for options, *_ in self.reductions)
         self.chunk = max(1, min(options["budget_bytes"] for options, *_ in self.reductions) // 4096)
@@ -230,9 +243,9 @@ class ContactPairs:
             rows.append(reduction.counts(tally))
 
     def flush(self, grid):
-        """Emit each estimator's roles on its shared eligible pair axes."""
+        """Emit every reduction's evidence for the rows since the last flush."""
         for _, reduction, grouped, rows in self.reductions:
-            yield from _batches(reduction, grouped, rows, grid)
+            yield from reduction.batches(grouped, rows, grid)
             rows.clear()
 
 

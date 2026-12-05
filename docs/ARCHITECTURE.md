@@ -340,6 +340,29 @@ invalid or cell-less frame is a missing observation. The writer expands
 sparse presence within bounded stripes. Salt bridges require verified
 opposite charged protein atom roles and exclude inorganic ions.
 
+## Coordination, occlusion, composition and bridges
+
+The same `analyses.contacts.runs` section expands coordination counts,
+site-normalized coordination, coordination occupancy, connected partner
+fractions, residue occlusion, composition enrichment and shared-entity bridge
+occupancy. `left` is the target and `right` the partner. Every contact run on
+identical `left`/`right` selections, pairs included, reduces the one shared
+search. `CoordinationReduction` counts distinct partner entities per target
+group, so a partner touching several sites counts once and a union is not a
+sum of residues. It also counts distinct touched target sites and keeps the
+site and partner populations. Targets group as a `union` or per `residue`.
+Partners are bonded molecular types or a `union`. Target/partner overlap
+requires `exclude_neighbors`, which drops same-chain residue hits within that
+separation. An absent or declared-but-missing partner species and an empty
+target are absent populations, never zeros. Composition enrichment saves the
+union target's local counts with the same population's available counts and
+both frame totals, so inference recomputes `(C_s/ΣC)/(A_s/ΣA)` from matched
+exposures. `BridgeReduction` joins exact (target residue, partner entity)
+contacts of one frame on an identical partner entity. It forms unordered
+target-residue pairs within the target selection and stores sparse shared
+presence per bridge type. Leaflet and distance-band regions are not yet
+supported.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),
