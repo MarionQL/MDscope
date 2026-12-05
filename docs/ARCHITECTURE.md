@@ -258,6 +258,27 @@ jointly supported parent roles and their receipts. Burial subtracts the
 environment role from the isolated role, with no unit conversion at this
 stage.
 
+## Aligned RMSD, gyration and secondary structure
+
+Configure named `rmsd`, `radius_of_gyration`, `shape_anisotropy`, and
+`dssp` runs with an explicit atom selection. RMSD binds the fit reference
+and the potentially separate measurement reference in each topology's
+order and reads the shared fitted phase. Collinear fit references are
+refused. Degenerate current fit geometry yields missing RMSD.
+
+Gyration uses compact source-image reconstruction, with positive topology
+masses by default or equal weights when configured. Use nonperiodic mode
+for a source already reconstructed into one explicit coherent image. Zero
+trace gives zero radius and unavailable relative anisotropy.
+
+DSSP uses full-state `mkdssp`, with its exact version declared in the run.
+Install the backend and its required chemical-component data. The temporary
+PDB mapping gives each complete backbone segment a separate chain identity
+and preserves topology-local chain and residue keys in saved evidence.
+Incomplete backbone or omitted assignments remain missing. Configurable
+state fractions are reduced from the full saved codes. The backend uses one
+temporary frame at a time and the classic DSSP/PDB numbering limits apply.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),

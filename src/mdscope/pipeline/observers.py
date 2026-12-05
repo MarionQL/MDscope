@@ -75,6 +75,7 @@ class FitReference:
 
     atom_indices: NDArray[np.int64]
     positions: NDArray[np.float64]
+    measurement_positions: NDArray[np.float64] | None = None
 
     def __post_init__(self):
         indices = np.array(self.atom_indices, dtype=np.int64)
@@ -83,6 +84,13 @@ class FitReference:
                 or positions.shape != (len(indices), 3) or not np.isfinite(positions).all()):
             raise ValueError("A fit reference needs at least three ordered unique atoms with finite [atom, 3] Å "
                              "reference coordinates")
+        if self.measurement_positions is not None:
+            reference = np.array(self.measurement_positions, dtype=np.float64)
+            if (reference.ndim != 2 or reference.shape[1] != 3 or len(reference) <= indices[-1]
+                    or not np.isfinite(reference).all() or not np.array_equal(reference[indices], positions)):
+                raise ValueError("Measurement reference must match the fitted reference at its fit sites")
+            reference.flags.writeable = False
+            object.__setattr__(self, "measurement_positions", reference)
         indices.flags.writeable = positions.flags.writeable = False
         object.__setattr__(self, "atom_indices", indices)
         object.__setattr__(self, "positions", positions)
@@ -169,8 +177,13 @@ def plan_replica(
             raise ValueError("Fitted measurements need a fit reference")
         if fit.atom_indices[-1] >= len(table.atom_index):
             raise ValueError("Fit reference atoms are outside the topology")
-        fit_reference_id = _digest({"topology": table.topology_id, "atoms": fit.atom_indices.tolist(),
-                                    "positions": fit.positions.tolist()})
+        fit_identity = {"topology": table.topology_id, "atoms": fit.atom_indices.tolist(),
+                        "positions": fit.positions.tolist()}
+        if fit.measurement_positions is not None:
+            if len(fit.measurement_positions) != len(table.atom_index):
+                raise ValueError("Measurement reference must cover the ordered replica topology")
+            fit_identity["measurement_positions"] = fit.measurement_positions.tolist()
+        fit_reference_id = _digest(fit_identity)
     ready, invalid = set(), {}
     saved_grid = None
     for request in frame_requests:
@@ -213,6 +226,9 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     """
     from ..analyses.geometry import Geometry
     from ..analyses.membrane import WholeLeafletAPL
+    from ..analyses.structure.alignment import RMSD
+    from ..analyses.structure.dssp import DSSP
+    from ..analyses.structure.gyration import Gyration
     from ..analyses.structure.sasa import SASA
 
     observers = []
@@ -224,6 +240,12 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
             observers.append(WholeLeafletAPL(*args, plan.table.anchor_indices))
         elif key.estimator_id == "sasa":
             observers.append(SASA(*args, plan.table))
+        elif key.estimator_id == "rmsd":
+            observers.append(RMSD(*args, plan.fit))
+        elif key.estimator_id in {"radius_of_gyration", "shape_anisotropy"}:
+            observers.append(Gyration(*args, plan.table))
+        elif key.estimator_id == "dssp":
+            observers.append(DSSP(*args, plan.table))
         elif family == "geometry":
             observers.append(Geometry(*args, plan.table))
         else:
