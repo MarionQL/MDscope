@@ -96,9 +96,10 @@ class IdentityTable:
     residue_index: NDArray[np.int64]
     chain_id: NDArray[np.str_]
     # Biological residue identity shared across independently built replica
-    # topologies: resid number and the canonical ``chain:RESNAMEresid[icode]``
-    # label that ``core.sequence.residue_label`` defines. Topology indices are
-    # local to one topology; these are the cross-replica correspondence keys.
+    # topologies: resid number and the canonical ``chain:RESNAME:resid[icode]``
+    # key (chain label as in ``core.sequence.chain_label``). Topology indices
+    # are local to one topology; these keys are the cross-replica
+    # correspondence. Separators keep a resname ending in a digit unambiguous.
     residue_number: NDArray[np.int64]
     residue_key: NDArray[np.str_]
     molecule_id: NDArray[np.int64]
@@ -156,9 +157,15 @@ def _residue_identity(atoms, chains):
         icodes = [str(code or "").strip() for code in atoms.icodes]
     except (AttributeError, mda.exceptions.NoDataError):
         icodes = [""] * size
-    keys = np.asarray([f"{chain}:{name}{number}{code}"
+    keys = np.asarray([f"{chain}:{name}:{number}{code}"
                        for chain, name, number, code in zip(chains, names, numbers, icodes)], dtype=str)
     return numbers, keys
+
+
+def residue_number(key: str) -> int:
+    """Biological resid of a canonical residue key (insertion code dropped)."""
+    number = key.rsplit(":", 1)[-1]
+    return int(number.rstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"))
 
 
 def residue_keys(table: IdentityTable, residues) -> dict[int, str]:
