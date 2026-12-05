@@ -110,6 +110,7 @@ class ReplicaPlan:
     fit_reference_id: str | None
     ready: frozenset[MeasurementKey]
     pending: frozenset[MeasurementKey]
+    ready_grid_sha256: str | None
 
 
 def evidence_root(repout: Path, key: MeasurementKey) -> Path:
@@ -201,7 +202,7 @@ def plan_replica(
                          + "; ".join(f"{root}: {reason}" for root, reason in invalid.items()))
     keys = frozenset(bindings)
     return ReplicaPlan(tuple(replica), {request.key: request for request in frame_requests}, table, bound,
-                       bindings, selection, source_id, fit, fit_reference_id, frozenset(ready), keys - ready)
+                       bindings, selection, source_id, fit, fit_reference_id, frozenset(ready), keys - ready, saved_grid)
 
 
 def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:

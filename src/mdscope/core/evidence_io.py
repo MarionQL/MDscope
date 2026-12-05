@@ -156,6 +156,7 @@ def write_evidence(
     encoding: str, dependencies: tuple[tuple[MeasurementKey, str], ...] = (),
     max_part_bytes: int = _DEFAULT_MAX_PART_BYTES, expected_scientific_id: str | None = None,
     admission_budget_bytes: int = _DEFAULT_ADMISSION_BYTES,
+    expected_grid_sha256: str | None = None,
 ) -> EvidenceManifest:
     """Publish a complete new generation in one same-filesystem rename.
 
@@ -233,6 +234,8 @@ def write_evidence(
         )
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
         _admission_plan(manifest, admission_budget_bytes)
+        if expected_grid_sha256 is not None and manifest.grid_sha256 != expected_grid_sha256:
+            raise ValueError("Evidence frame grid differs from the admitted ready sibling")
         if expected_scientific_id is not None and manifest.scientific_id != expected_scientific_id:
             raise ValueError("Lossless conversion changed scientific evidence identity")
         atomic_json(root / "manifest.json", asdict(manifest))

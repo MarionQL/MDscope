@@ -134,7 +134,8 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
         for stale in evidence_root(repout, key).parent.glob(".evidence-*"):
             shutil.rmtree(stale)
     published = {key: write_evidence(evidence_root(repout, key), _committed_batches(repout, key, checkpoint),
-                                     plan.requests[key], encoding=encoding)
+                                     plan.requests[key], encoding=encoding,
+                                     expected_grid_sha256=plan.ready_grid_sha256)
                  for key in sorted(plan.pending, key=_label)}
     shutil.rmtree(root)
     return published

@@ -127,6 +127,10 @@ Recovery is central: observers never prune or restore anything.
 | During publication | Published measurements are ready; the rest are published from the verified parts without reading the trajectory |
 | Inputs changed | A different replica, topology, grouping, sampled frames, fit reference, measurement set, `chunk_frames` or encoding refuses the restart unchanged; remove `stream/` to start again |
 
+On replay and publication recovery, the writer compares the completed grid
+with the admitted ready-sibling digest before renaming staged evidence.
+A mismatch preserves published evidence and committed parts.
+
 Ready measurements are never scheduled, read or rewritten, so a missing-only
 replay draws one pass for all pending siblings and leaves completed siblings
 byte-identical. With nothing pending and no interrupted stream, no reader is

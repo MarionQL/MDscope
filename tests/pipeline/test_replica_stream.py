@@ -643,3 +643,29 @@ def test_published_evidence_must_match_available_frame_coverage(tmp_path, change
     with pytest.raises(ValueError, match=reason):
         plan_for(tmp_path, frames=selection)
     assert digest(tmp_path) == before
+
+
+def test_replay_and_publication_resume_refuse_different_ready_grid(tmp_path, reference):
+    shutil.copytree(reference[0], tmp_path, dirs_exist_ok=True)
+    shutil.rmtree(evidence_root(tmp_path, RMSD.key))
+    sibling = digest(evidence_root(tmp_path, APL.key))
+    plan = plan_for(tmp_path)
+
+    def shifted_clock():
+        universe = opener([])()
+        universe.trajectory.ts.dt = 3.0
+        return universe
+
+    with pytest.raises(ValueError, match="admitted ready sibling"):
+        run_replica(plan, observers_for(plan, []), shifted_clock, tmp_path,
+                    chunk_frames=CHUNK, encoding=ENCODING)
+    checkpoint = tmp_path / "stream/checkpoint.json"
+    assert json.loads(checkpoint.read_bytes())["next_part"] == 3
+    staged = digest(tmp_path / "stream")
+    opened = []
+    with pytest.raises(ValueError, match="admitted ready sibling"):
+        run(tmp_path, opened=opened)
+    assert not opened
+    assert digest(tmp_path / "stream") == staged
+    assert digest(evidence_root(tmp_path, APL.key)) == sibling
+    assert not evidence_root(tmp_path, RMSD.key).exists()
