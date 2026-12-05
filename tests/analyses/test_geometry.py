@@ -13,6 +13,7 @@ from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState, PhysicalWindow
 from mdscope.contracts.statistics import InferencePolicy
 from mdscope.core.evidence_io import iter_evidence
+from mdscope.core.molecules import residue_number
 from mdscope.core.periodic import RECONSTRUCTION, PeriodicCell, SelectionImage
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
@@ -304,12 +305,13 @@ def test_resources_stay_outside_identity_and_groups_use_canonical_residues(tmp_p
         observer, = build_observers(plan)
         groups.append(observer.groups)
     # Independently built topologies with different local indices correspond by biological identity.
-    assert groups[0] == groups[1] == (("A:RES5", "near"),)
+    assert groups[0] == groups[1] == (("A:RES:5", "near"),)
+    assert (residue_number("A:RES:5"), residue_number("A:NA1:-2B")) == (5, -2)
     ambiguous = _labelled_topology(2)
     ambiguous.add_TopologyAttr("chainIDs", ["A"] * 4)
     ambiguous.add_TopologyAttr("resids", [5, 5, 5, 6])
     ambiguous.add_TopologyAttr("resnames", ["RES"] * 4)
     plan = plan_replica((small,), ambiguous, tmp_path / "ambiguous", replica=("fixture", "system", "x"),
                         trajectory_id="labels")
-    with pytest.raises(ValueError, match="Residue identity A:RES5 is not unique"):
+    with pytest.raises(ValueError, match="Residue identity A:RES:5 is not unique"):
         build_observers(plan)
