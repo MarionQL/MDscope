@@ -9,6 +9,7 @@ from ..analyses.structure.rmsf import residue_rmsf
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
+from ..core.molecules import residue_number
 from .common import admit_replicas, common_window, validate_policy
 from .scalar import infer_scalar
 
@@ -91,4 +92,5 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
         return (*coords.reshape(len(coords), 3 * len(site_axis)).T, *power.T)
 
     yield from infer_scalar(request.key, group, "Å", window, series(), policy, identity, contrast,
-                           nonlinear=estimate, diagnostics=diagnostics)
+                           nonlinear=estimate, diagnostics=diagnostics,
+                           coordinate=(residue_number(group[1]),))

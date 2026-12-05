@@ -1,0 +1,76 @@
+"""Saved SASA and matched burial reduction on one exact structural group."""
+
+from dataclasses import asdict
+
+import numpy as np
+
+from ..analyses.structure.burial import burial_difference
+from ..contracts.statistics import InferencePolicy
+from ..core.evidence_io import iter_evidence
+from ..core.molecules import residue_number
+from .common import admit_replicas, common_window, validate_policy
+from .scalar import infer_scalar
+
+
+def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast=None, budget_bytes=64 << 20):
+    """Yield canonical-group records from immutable SASA or matched burial roles.
+
+    ``sources`` map replicas to ``ReplicaSource`` and pass the shared
+    admission, which holds the replicas of one system to equal bound surface
+    populations. ``group`` is a canonical (chain, ``chain:RESNAME:resid``)
+    residue or a (species,) lipid type; residues are placed at their resid.
+    Every replica must publish the group with one compatible site chemistry.
+    """
+    burial = request.key.estimator_id == "sasa_burial"
+    if request.key.estimator_id not in {"sasa", "sasa_burial"} or len(group) not in (1, 2):
+        raise ValueError("Surface inference requires an exact SASA or burial request and canonical group")
+    validate_policy(policy)
+    roles = ("isolated_sasa", "environment_sasa") if burial else ("residue_or_lipid_area",)
+    read_budget = budget_bytes // 2
+    manifests, definitions = admit_replicas(request, sources, budget_bytes=read_budget)
+    chemistry = set()
+    for replica, manifest in manifests.items():
+        if not all(any(stream.group == group and stream.role == role for stream in manifest.streams)
+                   for role in roles):
+            raise ValueError(f"Replica {replica} publishes no surface evidence for canonical group {group}")
+        chemistry.update(sites for sites, count in _group_population(manifest.binding, group) if count)
+        if len(chemistry) > 1:
+            raise ValueError("Surface groups need exact compatible residue or site chemistry")
+    if (contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2
+                                  or set(contrast) != set(definitions))):
+        raise ValueError("Choose two independent systems for a surface contrast")
+    if (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
+            + 32 * policy.draws * (len(definitions) + 1) > read_budget):
+        raise ValueError("Structural inference exceeds its record and scratch budget")
+    window = common_window(manifests, policy)
+    coordinate = (residue_number(group[1]),) if len(group) == 2 else ()
+    identity = (asdict(request.key), group, asdict(window), asdict(policy),
+                [(r, m.scientific_id, asdict(definitions[r[:2]])) for r, m in manifests.items()])
+
+    def series():
+        for replica, manifest in manifests.items():
+            parts, values, states, times = {}, [], [], []
+            for batch in iter_evidence(manifest, sources[replica].root, replica=replica, key=request.key,
+                                       window=window, groups=(group,), roles=roles,
+                                       budget_bytes=read_budget):
+                parts[batch.role] = batch.values[:, 0].filled(np.nan)
+                if len(parts) == len(roles):
+                    values.append(burial_difference(*(parts[role] for role in roles)) if burial else parts[roles[0]])
+                    states.append(batch.state[:, 0])
+                    times.append(batch.grid.time_ps)
+                    parts.clear()
+            yield (replica, *(np.concatenate(items) if items else np.array([]) for items in (times, values, states)),
+                   manifest.grid_sha256, manifest.scientific_id)
+
+    yield from infer_scalar(request.key, group, "nm²", window, series(), policy, identity, contrast,
+                           coordinate=coordinate)
+
+
+def _group_population(binding, group):
+    """The bound chemistry and eligible count of one canonical surface group."""
+    prefix = f"{group[-1]}="
+    entries = tuple((name[len(prefix):], count) for name, count in binding.eligible_population
+                    if name.startswith(prefix))
+    if not entries or len(entries) > 1:
+        raise ValueError("A surface group needs one bound population with uniform site chemistry")
+    return entries

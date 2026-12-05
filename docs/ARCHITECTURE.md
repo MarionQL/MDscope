@@ -370,6 +370,39 @@ system and direct intervals reuse the common resampling machinery.
 Missing coordinate series or an irregular retained grid allow supported
 point estimates but no temporal confidence interval.
 
+## Structural publication
+
+Write exact structural statistical records and use `structural_publication`
+with the existing saved publication transaction. RMSF, SASA and matched
+burial are in scope. A residue profile uses the canonical
+`(chain, chain:RESNAME:resid)` group and is placed at its resid. A
+bonded-lipid result uses one category key. Correspondence across
+independently built topologies is equality of these canonical groups,
+admitted by `admit_replicas`; no caller mapping is accepted.
+
+Each SASA or burial binding records, per group, its target chemistry and
+eligible count (`EvidenceBinding.eligible_population`):
+
+- a residue records its canonical key, its sorted target atom names and its
+  atom count;
+- a bonded lipid type records its per-molecule atom set and its molecule
+  count;
+- a declared absent species records an empty set and zero molecules.
+
+`infer_surface` refuses a group with nonuniform site chemistry. It refuses
+chemistry that differs between any two contributing sources, and replicas of
+one system with different eligible populations. A lipid type that is absent
+in every frame stays an absent population through replica, system and
+direct-contrast records. The categorical figure labels it explicitly. The bounded scalar record inventory
+projects only the exact rows in each preflighted figure.
+
+Residue axes have separate coordinated chain panels and break at missing
+estimates or absent sequence positions. Intervals remain pointwise.
+Optional sequence annotations come from configuration. Region shading
+requires at least four contiguous positions supported in the displayed
+series. DSSP state publication belongs to #369. Figures and exact exports
+are committed together as immutable generations.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),

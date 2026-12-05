@@ -546,9 +546,35 @@ class EvidenceBinding:
         markers, eligible = set(table.anchor_indices.tolist()), ()
         if request.key.estimator_id == "area_per_lipid" and table.bonded_population_bound:
             eligible = census(markers.intersection(receipt.selections[0].atom_indices.tolist()))
+        elif request.key.estimator_id in {"sasa", "sasa_burial"}:
+            eligible = _surface_population(table, receipt.selections[0].atom_indices, request.grouping)
         return cls(request.key, table.topology_id, table.grouping_id, receipt.fingerprint,
                    table.bonded_population_bound, request.grouping,
                    census(markers) if table.bonded_population_bound else (), eligible)
+
+
+def _surface_population(table, target, grouping):
+    """Topology-independent target chemistry of each surface group and its eligible count.
+
+    A residue entry is ``chain:RESNAME:resid=atom,...`` (its canonical
+    residue key) with its target atom count; a bonded lipid entry is ``species=atom,...`` with the number
+    of target molecules carrying that per-molecule atom set. Declared absent
+    species have an empty atom set and zero molecules.
+    """
+    import numpy as np
+
+    lipid = tuple(grouping) == ("molecular_type",)
+    owners = (table.molecule_id if lipid else table.residue_index)[target]
+    entries = {}
+    for owner in np.unique(owners):
+        atoms = target[owners == owner]
+        names = ",".join(sorted(map(str, table.atom_name[atoms])))
+        first = atoms[0]
+        name = f"{(table.molecule_type if lipid else table.residue_key)[first]}={names}"
+        entries[name] = entries.get(name, 0) + (1 if lipid else len(atoms))
+    if lipid:
+        entries.update((f"{species}=", 0) for species in table.absent_species)
+    return tuple(sorted(entries.items()))
 
 
 @dataclass(frozen=True, eq=False)
