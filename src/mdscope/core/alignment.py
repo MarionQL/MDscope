@@ -43,3 +43,8 @@ def apply_transform(
     mobile_center, rotation, reference_center = transform
     coordinates = np.asarray(coordinates, dtype=np.float64)
     return (coordinates - mobile_center) @ rotation + reference_center
+
+
+def has_fit_rank(positions):
+    """A rigid orientation requires at least two independent centered axes."""
+    return np.linalg.matrix_rank(positions - positions.mean(axis=0)) >= 2

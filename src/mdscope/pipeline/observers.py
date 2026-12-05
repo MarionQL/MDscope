@@ -229,6 +229,7 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     from ..analyses.structure.alignment import RMSD
     from ..analyses.structure.dssp import DSSP
     from ..analyses.structure.gyration import Gyration
+    from ..analyses.structure.rmsf import AlignedRMSF
     from ..analyses.structure.sasa import SASA
 
     observers = []
@@ -244,6 +245,8 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
             observers.append(RMSD(*args, plan.fit))
         elif key.estimator_id in {"radius_of_gyration", "shape_anisotropy"}:
             observers.append(Gyration(*args, plan.table))
+        elif key.estimator_id == "rmsf":
+            observers.append(AlignedRMSF(*args, plan.table, plan.fit))
         elif key.estimator_id == "dssp":
             observers.append(DSSP(*args, plan.table))
         elif family == "geometry":

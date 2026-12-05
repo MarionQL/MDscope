@@ -434,7 +434,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             (isolated.key, observed.key),
         ))
     requests.extend(_geometry_requests(analysis_spec(cfg, "geometry").get("runs", {})))
-    for estimator in ("rmsd", "radius_of_gyration", "shape_anisotropy", "dssp"):
+    for estimator in ("rmsd", "radius_of_gyration", "shape_anisotropy", "dssp", "rmsf"):
         for name, options in analysis_spec(cfg, estimator).get("runs", {}).items():
             definition = estimator_definition(estimator)
             criteria = {key: value for key, value in options.items() if key != "selection"}
@@ -443,6 +443,8 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
                     raise ValueError(f"{name}: gyration weights must be mass or equal")
                 if type(criteria.setdefault("periodic", True)) is not bool:
                     raise ValueError(f"{name}: gyration periodic flag must be boolean")
+            elif estimator == "rmsf" and criteria.setdefault("sites", "ca") not in {"ca", "selected"}:
+                raise ValueError(f"{name}: RMSF sites must be ca or selected")
             elif estimator == "dssp" and not isinstance(criteria.get("backend_version"), str):
                 raise ValueError(f"{name}: DSSP needs its exact mkdssp backend_version")
             selections = (SelectionInput("measurement", options["selection"], definition.coordinate_role),)

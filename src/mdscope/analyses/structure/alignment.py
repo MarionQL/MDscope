@@ -3,6 +3,7 @@
 import numpy as np
 
 from ...contracts.outputs import EvidenceBatch, ObservationState
+from ...core.alignment import has_fit_rank
 
 
 class RMSD:
@@ -12,7 +13,7 @@ class RMSD:
         self.keys = (request.key,)
         self.binding = binding
         self.atoms = bound.selections[0].atom_indices
-        if np.linalg.matrix_rank(fit.positions - fit.positions.mean(axis=0)) < 2:
+        if not has_fit_rank(fit.positions):
             raise ValueError("RMSD requires a non-collinear fit reference")
         if fit.measurement_positions is None:
             if np.setdiff1d(self.atoms, fit.atom_indices).size:
@@ -28,7 +29,7 @@ class RMSD:
         value = np.nan
         if frame.valid:
             fit_points = frame.positions[self.fit_atoms]
-            if np.linalg.matrix_rank(fit_points - fit_points.mean(axis=0)) >= 2:
+            if has_fit_rank(fit_points):
                 delta = frame.positions[self.atoms] - self.reference
                 value = np.sqrt(np.sum(delta ** 2) / len(delta))
         self.rows.append(value)
