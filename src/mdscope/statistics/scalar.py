@@ -26,33 +26,40 @@ def ordered_contrast(canonical, *, reference, target):
                    confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]))
 
 
-def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False):
+def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False, nonlinear=None, diagnostics=None):
     """Infer records from ordered replica tuples of times, values, states and receipts.
 
     Adapters own evidence validation and the inclusive window projection.
     Missing values or irregular retained timestamps disable temporal draws.
     """
+    if nonlinear is not None and (circular or diagnostics is None):
+        raise ValueError("A nonlinear scalar needs dependence diagnostics and no circular convention")
     aggregate = circular_mean if circular else np.mean
+    estimate = nonlinear if nonlinear is not None else aggregate
     by_system = defaultdict(list)
     prefixes, distributions = {}, {}
     for replica, times, values, states, grid_receipt, evidence_receipt in series:
-        valid = np.isfinite(values)
+        valid = states == ObservationState.OBSERVED if nonlinear is not None else np.isfinite(values)
         n = int(valid.sum())
-        if circular:
-            phasors = np.exp(1j * np.deg2rad(values))
-            diagnostics = [temporal_support(times, component, policy)
-                           for component in (phasors.real, phasors.imag)]
-            block = max(item[0] for item in diagnostics)
-            effective = (min(item[1] for item in diagnostics)
-                         if all(item[1] is not None for item in diagnostics) else None)
+        if circular or nonlinear is not None:
+            if circular:
+                phasors = np.exp(1j * np.deg2rad(values))
+                components = (phasors.real, phasors.imag)
+            else:
+                components = diagnostics(values)
+            support = [temporal_support(times, component, policy) for component in components]
+            block = max(item[0] for item in support)
+            effective = (min(item[1] for item in support)
+                         if all(item[1] is not None for item in support) else None)
         else:
             block, effective = temporal_support(times, values, policy)
         if effective is not None and effective >= policy.min_effective and len(values) // block >= policy.min_blocks:
-            prefixes[replica] = np.r_[0., np.cumsum(phasors if circular else values)]
+            prefixes[replica] = (values if nonlinear is not None else
+                                 np.r_[0., np.cumsum(phasors if circular else values)])
             rng = selected_rng(policy.seed, identity, group, replica, "temporal")
-            distributions[replica] = [_draw_mean(prefixes[replica], block, rng, circular)
+            distributions[replica] = [_draw_mean(prefixes[replica], block, rng, circular, nonlinear)
                                       for _ in range(policy.draws)]
-        point = float(aggregate(values[valid])) if n else np.nan
+        point = float(estimate(values[valid])) if n else np.nan
         state = (ObservationState.OBSERVED if np.isfinite(point) else ObservationState.INVALID_DENOMINATOR
                  if states.size and np.all(states == ObservationState.INVALID_DENOMINATOR)
                  else ObservationState.MISSING_OBSERVATION)
@@ -77,7 +84,7 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
             rng = selected_rng(policy.seed, identity, group, system, "hierarchical")
             def sample_replica(index):
                 replica = records[index]
-                return _draw_mean(prefixes[replica.replica], replica.block_lengths[0], rng, circular)
+                return _draw_mean(prefixes[replica.replica], replica.block_lengths[0], rng, circular, nonlinear)
 
             draws = np.fromiter((hierarchical_mean(len(records), rng, sample_replica, reducer=aggregate)
                                  for _ in range(policy.draws)), dtype=float, count=policy.draws)
@@ -124,7 +131,10 @@ def _aggregate(records, kind):
     )
 
 
-def _draw_mean(prefix, block, rng, circular):
+def _draw_mean(prefix, block, rng, circular, nonlinear):
+    if nonlinear is not None:
+        starts, stops = moving_blocks(len(prefix), block, rng)
+        return float(nonlinear(np.concatenate([prefix[start:stop] for start, stop in zip(starts, stops)])))
     if not circular:
         return moving_block_mean(prefix, block, rng)
     n = len(prefix) - 1

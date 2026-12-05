@@ -686,9 +686,12 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
     shape = (n, len(batch.groups), *(len(axis) for axis in batch.intrinsic_axes))
     if (batch.state.dtype != "uint8" or batch.eligible.dtype != "bool"
             or batch.state.shape != shape or batch.eligible.shape != shape
-            or len(batch.intrinsic_axes) > len(definition.intrinsic_axes)
+            or (len(batch.intrinsic_axes) > len(definition.intrinsic_axes) if contract.intrinsic_rank is None
+                else len(batch.intrinsic_axes) != contract.intrinsic_rank)
             or any(not axis or len(set(axis)) != len(axis) for axis in batch.intrinsic_axes)):
         raise ValueError("Invalid evidence axis or mask shape")
+    if batch.role == "aligned_positional_evidence" and batch.intrinsic_axes[1] != ("x", "y", "z"):
+        raise ValueError("Aligned coordinates require ordered x, y, z axes")
     observed = batch.state == ObservationState.OBSERVED
     valid = grid.valid.reshape((n,) + (1,) * (len(shape) - 1))
     if (np.any(batch.state > max(ObservationState))

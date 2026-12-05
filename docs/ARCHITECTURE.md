@@ -46,7 +46,7 @@ flowchart TD
     pipeline -.-> analyses
     pipeline --> config_config_schema
     reporting --> config_config_schema
-    statistics --> core
+    statistics --> analyses
 ```
 
 - `config/ + config_schema.py` import each other and are drawn as one node.
@@ -341,6 +341,34 @@ leaves the frame unassigned. Only the blank loop column and the letters
 Incomplete backbone or omitted assignments remain missing. Configurable
 state fractions are reduced from the full saved codes. The backend uses one
 temporary frame at a time and the classic DSSP/PDB numbering limits apply.
+
+## Nonlinear residue RMSF
+
+Declare named `rmsf` runs with an explicit fit reference and residue
+selection. The default site mode takes one Cα per selected protein
+residue. Use `sites: selected` for explicitly declared multi-site
+populations. Aligned source chunks preserve each chain/residue's named
+Cartesian site evidence. The reader can project a single residue.
+
+`infer_rmsf` admits replicas through `admit_replicas` and then checks, for
+the requested canonical `(chain, chain:RESNAME:resid)` residue:
+
+- that every replica publishes that canonical residue (a substituted
+  residue is a different identity and is refused);
+- the configured site mode's required population (one `:CA` site in Cα
+  mode, distinct named sites otherwise) and exact site chemistry/name
+  correspondence;
+- one exact fit reference among replicas that share a topology.
+
+The caller names the configured fit (`fit_definition`); reference
+coordinates are topology-local, so cross-topology fit equivalence remains
+that declaration. A frame supports a residue only when every required site is
+observed. A frame missing any site is a missing observation. Each draw
+recomputes weighted site variance, takes site square roots and then
+averages sites. One replica can support a temporal interval; hierarchical
+system and direct intervals reuse the common resampling machinery.
+Missing coordinate series or an irregular retained grid allow supported
+point estimates but no temporal confidence interval.
 
 ## Adding a measurement producer
 
