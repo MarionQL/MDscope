@@ -12,7 +12,7 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import _axis, _require_salt_bridge, sequence_positions
+from .pairs import _ANY, FACING, _axis, _require_salt_bridge, sequence_positions
 
 REGION = "contact"
 
@@ -35,10 +35,12 @@ class CoordinationReduction:
     distinct target-entity × partner-entity pairs, so the site-normalized
     count is the explicit per-entity mean. With ``reference`` atoms (matched
     local-reference composition), targets form the ``contact`` and
-    ``reference`` regions.
+    ``reference`` regions. ``roles`` (per-atom bits of target and partner, as
+    for ``pairs.PairReduction``) restrict eligible atom pairs to a donor
+    facing an acceptor in either direction.
     """
 
-    def __init__(self, table, target, partner, options, *, budget_bytes, reference=None):
+    def __init__(self, table, target, partner, options, *, budget_bytes, reference=None, roles=None):
         target_kind, partner_kind = options["axis_kinds"]
         if options["chemistry"] == "salt_bridge":
             _require_salt_bridge(table, target, partner)
@@ -68,6 +70,9 @@ class CoordinationReduction:
         self.population = target_kind == "molecular_type"
         # A population target counts entity pairs; others count distinct partners per group.
         self.target_entity = target_entity if self.population else np.zeros(len(target), np.int64)
+        self.compatible = _ANY if roles is None else FACING
+        self.roles = roles if roles is not None else (np.zeros(len(target), np.int64),
+                                                      np.zeros(len(partner), np.int64))
         self.site_population, self.partner_population = self._eligible(
             table, target, partner, population, budget_bytes // 4)
         self.eligible = (self.site_population > 0) & (self.partner_population > 0)
@@ -79,9 +84,9 @@ class CoordinationReduction:
     def _eligible(self, table, target, partner, population, scratch):
         """Exact eligible site and partner-entity populations of every group after exclusions.
 
-        Exclusions depend only on each atom's group, own entity and sequence
-        position, so pairs are evaluated on those classes, in target row
-        chunks whose scratch is sized before allocation.
+        Exclusions depend only on each atom's group, own entity, sequence
+        position and role bits, so pairs are evaluated on those classes, in
+        target row chunks whose scratch is sized before allocation.
         """
         n_targets, n_partners = len(self.targets), len(self.partners)
         zeros = (np.zeros(len(target), np.int64), np.zeros(len(partner), np.int64))
@@ -92,10 +97,10 @@ class CoordinationReduction:
             p_seq = (np.array([chains[c] for c in pc.tolist()], np.int64), pr.astype(np.int64))
         else:
             t_seq, p_seq = (zeros[0], zeros[0]), (zeros[1], zeros[1])
-        t_rows, t_class = np.unique(np.column_stack([self.target_code, self.target_entity, self.target_self, *t_seq]),
-                                    axis=0, return_inverse=True)
+        t_rows, t_class = np.unique(np.column_stack([self.target_code, self.target_entity, self.target_self, *t_seq,
+                                                     self.roles[0]]), axis=0, return_inverse=True)
         t_count = np.bincount(t_class.ravel(), minlength=len(t_rows))
-        p_rows = np.unique(np.column_stack([self.partner_code, self.partner_entity, *p_seq]), axis=0)
+        p_rows = np.unique(np.column_stack([self.partner_code, self.partner_entity, *p_seq, self.roles[1]]), axis=0)
         # Partner classes are sorted by type, then entity, so both reductions are contiguous.
         entity_start = np.flatnonzero(np.r_[True, np.diff(p_rows[:, 1]) != 0])
         entity_type = p_rows[entity_start, 0]
@@ -110,7 +115,8 @@ class CoordinationReduction:
         chunk = max(1, scratch // width)
         for start in range(0, len(t_rows), chunk):
             rows = t_rows[start:start + chunk]
-            excluded = (rows[:, 2, None] >= 0) & (rows[:, 2, None] == p_rows[None, :, 1])
+            excluded = ((rows[:, 2, None] >= 0) & (rows[:, 2, None] == p_rows[None, :, 1])
+                        | ~self.compatible[rows[:, 5, None], p_rows[None, :, 4]])
             if self.exclude is not None:
                 excluded |= (rows[:, 3, None] == p_rows[None, :, 2]) & (
                     np.abs(rows[:, 4, None] - p_rows[None, :, 3]) <= self.exclude)

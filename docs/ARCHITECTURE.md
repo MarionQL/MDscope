@@ -518,6 +518,46 @@ Deferred variants of rows 16 and 27–32, with their dependencies:
 | Population mean of coordination occupancy | A per-entity occupancy evidence role, an amendment to the accepted #349 role contract under #347 |
 | Hydrogen-bond-qualified bridges | The accepted #351 triplet detector; the bridge join is reused unchanged |
 
+## Hydrogen-bond triplets
+
+`analyses.hydrogen_bonds.runs` expands H-bond occupancy, counts, unique
+H-bonded partners, bonds per reference entity and H-bonded neighbors per
+entity. Each run names `left`/`right` populations as contacts do, plus
+`hydrogens` and `acceptors` chemistry selections; only their atoms within the
+populations take part. Chemistry is validated from topology elements before
+any frame is read; atom names never stand in for a missing element. Each
+declared hydrogen must have element H and exactly one bond, to a donor of
+element N, O or S in its own population (`IdentityTable.bonds`); each
+acceptor must be N, O, S, F or Cl (`DONOR_ELEMENTS`, `ACCEPTOR_ELEMENTS`).
+
+`hydrogen_bond_triplets` reuses `contact_pairs` for exact donor–acceptor
+distances within the contact scratch budget and measures the D–H···A angle
+at the hydrogen from minimum-image vectors. `cutoff_A` (default 3.0 Å) and
+`angle_deg` (default 150°) share one `inclusive` convention. A D–H bond or
+candidate H···A arm of at most `ARM_TOLERANCE_A` (10⁻⁶ Å) has no direction:
+the detector raises `UndefinedGeometry` and the shared search leaves that
+frame a missing observation instead of assigning an angle.
+
+`HydrogenBondSearch` is the contact search with those triplets as hits: each
+triplet is one left × right row in whichever direction donates, so
+`PairReduction` counts triplet multiplicity apart from distinct physical
+pairs (pair presence) and `CoordinationReduction` counts distinct partners.
+Both reducers receive every atom's donor/acceptor role bits. An entity pair is
+possible only when one entity holds a donor facing an acceptor of the other,
+after the self, intramolecular and sequence exclusions of its axes; a group
+with no such pair is an absent population, distinct from an eligible
+event-free zero. Identical populations count each triplet once and normalize
+bonds per reference as `2 H_AA / N_A`, with `N_A` the bound type population.
+
+`hydrogen_bond_count` also takes a `union` partner axis. `["union", "union"]`
+is the selection-wide total, each triplet once. `["residue", "union"]` or
+`["molecular_type", "union"]` on identical populations is a participation
+profile: each triplet counts once for each distinct label it touches, so a
+bond between two reported residues counts for both and the profile is not
+summed to a total. On disjoint populations it counts each label's triplets
+with any partner. These are `PairReduction` groupings of the same triplets,
+not a separate detector.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),
@@ -562,6 +602,7 @@ and `tests/core/test_evidence_io.py`.
 | Observer `update / flush / prune_from / finalize` | `update / flush(grid)` | The pipeline owns pruning, commit and publication; per-observer pruning and finalization have no remaining responsibility |
 | `commit_evidence_part(repout, part, batches, *, checkpoint) -> None` | takes the bound plan and pipeline grids, returns the new checkpoint | The plan supplies exact requests and bindings. Independent pipeline grids establish sample identity and coverage. |
 | Separate stream and replay entry points in the historical design | One `run_replica` | Missing-only replay uses the same stream over the pending keys |
+| `hydrogen_bond_triplets(frame, selection, *, criterion) -> TripletHits` and `reduce_hydrogen_bonds` | `hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, scratch_bytes)` feeding `HydrogenBondSearch`, the contact search with triplet hits | Triplets reduce through the accepted pair and partner reducers instead of a parallel H-bond reducer; evidence for estimators 25/26 is `triplet_incidence` or `incidence_count` with `incidence_population` and pair presence/eligibility, not `triplet_population` alone |
 | Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 
 ## Validation
