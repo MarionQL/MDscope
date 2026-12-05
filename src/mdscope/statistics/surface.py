@@ -38,7 +38,7 @@ def infer_surface(request, sources, group, *, sequence_position=None, policy=Inf
             or type(policy.seed) is not int or policy.seed < 0):
         raise ValueError("Invalid surface resampling policy")
     roles = ("isolated_sasa", "environment_sasa") if burial else ("residue_or_lipid_area",)
-    manifests, definitions = {}, {}
+    manifests, definitions, chemistry, populations = {}, {}, set(), {}
     read_budget = budget_bytes // 2
     for replica, source in sorted(sources.items()):
         manifest = load_evidence_manifest(source.root)
@@ -50,6 +50,12 @@ def infer_surface(request, sources, group, *, sequence_position=None, policy=Inf
         definition = (source.system_definition, source.target_definition)
         if not all(definition) or definitions.setdefault(replica[:2], definition) != definition:
             raise ValueError("Each system needs equivalent surface populations and settings")
+        bound = _group_population(manifest.binding, source.local_group)
+        if populations.setdefault(replica[:2], bound) != bound:
+            raise ValueError("Replicas of one system need the same eligible surface population")
+        chemistry.update(sites for sites, count in bound if count)
+        if len(chemistry) > 1:
+            raise ValueError("Surface groups need exact compatible residue or site chemistry")
         verify_evidence(manifest, source.root, budget_bytes=read_budget)
         manifests[replica] = manifest
     if (contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2
@@ -86,3 +92,13 @@ def infer_surface(request, sources, group, *, sequence_position=None, policy=Inf
     coordinate = () if sequence_position is None else (sequence_position,)
     yield from infer_scalar(request.key, group, "nm²", window, series(), policy, identity, contrast,
                            coordinate=coordinate)
+
+
+def _group_population(binding, local_group):
+    """The bound chemistry and eligible count of one local surface group."""
+    prefix = (f"{local_group[0]}/{local_group[1]}=" if len(local_group) == 2 else f"{local_group[0]}=")
+    entries = tuple((name[len(prefix):], count) for name, count in binding.eligible_population
+                    if name.startswith(prefix))
+    if not entries or len(entries) > 1:
+        raise ValueError("A surface group needs one bound population with uniform site chemistry")
+    return entries

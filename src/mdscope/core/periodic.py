@@ -1,8 +1,22 @@
-"""Euclidean minimum images in a periodic lattice, including skew cells."""
+"""Euclidean minimum images in a periodic lattice, including skew cells, and the reconstruction policy.
+
+Reconstruction policy (``RECONSTRUCTION``): every bonded topology fragment
+holding a selected site is made whole along its topology bonds, each bond
+taken as its unique minimum image, and the fragments are assembled around
+the first fragment at the unique minimum image of their selected-site
+centers. An image is unique only below half the narrowest cell width; a
+bond or a fragment placement at or beyond it leaves the frame unsupported.
+Unbonded sites are single-site fragments, so a selection without bonds must
+be compact around its first site.
+"""
 
 from math import ceil, floor, sqrt
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import breadth_first_order, connected_components
+
+RECONSTRUCTION = "bonded-whole-fragments/compact-assembly"
 
 
 class PeriodicCell:
@@ -16,6 +30,9 @@ class PeriodicCell:
         self.q, self.r = np.linalg.qr(self.box.T)
         self.orthogonal = np.count_nonzero(self.box @ self.box.T
                                            - np.diag(np.sum(self.box ** 2, axis=1))) == 0
+        # Narrowest distance between opposite cell faces; below half of it an image is unique.
+        self.width = float(np.linalg.det(self.box)
+                           / np.linalg.norm(np.cross(self.box[[1, 2, 0]], self.box[[2, 0, 1]]), axis=1).max())
 
     def minimum_image(self, vectors):
         """Use exact bounded lattice enumeration when fractional rounding differs."""
@@ -57,6 +74,72 @@ class PeriodicCell:
         descend(2, 0.)
         return answer
 
-    def reconstruct(self, positions):
-        """Place a compact selection in the periodic image of its first site."""
-        return positions[0] + self.minimum_image(positions - positions[0])
+
+class SelectionImage:
+    """The reconstruction policy bound to one ordered site selection of one topology.
+
+    ``bonds`` are the topology's (atom, atom) bond rows. Within each bonded
+    fragment, only the breadth-first tree paths joining its selected sites
+    are traversed, from its first selected site, so each frame needs one
+    minimum-image call for those bonds and one vectorized step per depth.
+    """
+
+    def __init__(self, bonds, atoms, n_atoms):
+        self.atoms = np.asarray(atoms, dtype=np.int64)
+        bonds = np.asarray(bonds, dtype=np.int64).reshape(-1, 2)
+        graph = coo_matrix((np.ones(len(bonds)), (bonds[:, 0], bonds[:, 1])), shape=(n_atoms, n_atoms)).tocsr()
+        _, label = connected_components(graph, directed=False)
+        # Fragments in order of their first selected site, which is also their traversal root.
+        unique, first = np.unique(label[self.atoms], return_index=True)
+        rank = np.argsort(np.argsort(first))
+        self.fragment = rank[np.searchsorted(unique, label[self.atoms])]
+        self.n_fragments = len(unique)
+        keep = np.zeros(n_atoms, dtype=bool)
+        nodes, parents = [], []
+        for index, root in enumerate(self.atoms[np.sort(first)].tolist()):
+            members = self.atoms[self.fragment == index]
+            if len(members) == 1:
+                nodes.append(root)
+                parents.append(-1)
+                continue
+            order, predecessor = breadth_first_order(graph, root, directed=False, return_predecessors=True)
+            for atom in members.tolist():
+                while atom >= 0 and not keep[atom]:
+                    keep[atom] = True
+                    atom = int(predecessor[atom])
+            kept = order[keep[order]]
+            nodes.extend(kept.tolist())
+            parents.extend(np.where(kept == root, -1, predecessor[kept]).tolist())
+        self.nodes = np.asarray(nodes, dtype=np.int64)
+        local = np.full(n_atoms, -1, dtype=np.int64)
+        local[self.nodes] = np.arange(len(self.nodes))
+        parent = np.where(np.asarray(parents) >= 0, local[np.asarray(parents, dtype=np.int64)], -1)
+        depth = np.zeros(len(self.nodes), dtype=np.int64)
+        for child in np.flatnonzero(parent >= 0).tolist():  # parents precede children in traversal order
+            depth[child] = depth[parent[child]] + 1
+        edge = np.flatnonzero(parent >= 0)
+        edge = edge[np.argsort(depth[edge], kind="stable")]
+        self.child, self.parent = edge, parent[edge]
+        bounds = np.searchsorted(depth[edge], np.arange(1, depth.max(initial=0) + 2))
+        self.levels = [slice(a, b) for a, b in zip(bounds[:-1], bounds[1:])]
+        self.selected = local[self.atoms]
+
+    def place(self, cell, positions):
+        """The selection's float64 sites in one coherent image, or ``None`` when an image is ambiguous."""
+        whole = positions[self.nodes].astype(np.float64)
+        limit = (cell.width / 2) ** 2
+        bond = cell.minimum_image(whole[self.child] - whole[self.parent])
+        if np.any(np.einsum("ij,ij->i", bond, bond) >= limit):
+            return None
+        for level in self.levels:
+            whole[self.child[level]] = whole[self.parent[level]] + bond[level]
+        sites = whole[self.selected]
+        if self.n_fragments > 1:
+            counts = np.bincount(self.fragment, minlength=self.n_fragments)[:, None]
+            centers = np.stack([np.bincount(self.fragment, sites[:, k], self.n_fragments) for k in range(3)],
+                               axis=1) / counts
+            offsets = cell.minimum_image(centers - centers[0])
+            if np.any(np.einsum("ij,ij->i", offsets, offsets) >= limit):
+                return None
+            sites += (centers[0] + offsets - centers)[self.fragment]
+        return sites

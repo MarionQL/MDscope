@@ -27,6 +27,7 @@ from ..config.runs import (CONTACT_ESTIMATORS, HBOND_ESTIMATORS, HBOND_PAIR_ESTI
 from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import EvidenceBinding
 from ..core.evidence_io import load_evidence_manifest
+from ..core.periodic import RECONSTRUCTION
 from .persisted_inputs import validate_saved_evidence
 
 if TYPE_CHECKING:
@@ -179,7 +180,7 @@ def plan_replica(
         if fit.atom_indices[-1] >= len(table.atom_index):
             raise ValueError("Fit reference atoms are outside the topology")
         fit_identity = {"topology": table.topology_id, "atoms": fit.atom_indices.tolist(),
-                        "positions": fit.positions.tolist()}
+                        "positions": fit.positions.tolist(), "reconstruction": RECONSTRUCTION}
         if fit.measurement_positions is not None:
             if len(fit.measurement_positions) != len(table.atom_index):
                 raise ValueError("Measurement reference must cover the ordered replica topology")

@@ -60,9 +60,11 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
             distributions[replica] = [_draw_mean(prefixes[replica], block, rng, circular, nonlinear)
                                       for _ in range(policy.draws)]
         point = float(estimate(values[valid])) if n else np.nan
-        state = (ObservationState.OBSERVED if np.isfinite(point) else ObservationState.INVALID_DENOMINATOR
-                 if states.size and np.all(states == ObservationState.INVALID_DENOMINATOR)
-                 else ObservationState.MISSING_OBSERVATION)
+        # A population absent, or a denominator invalid, on every frame stays that state.
+        uniform = states.size and np.all(states == states.flat[0]) and states.flat[0] in (
+            ObservationState.ABSENT_POPULATION, ObservationState.INVALID_DENOMINATOR)
+        state = (ObservationState.OBSERVED if np.isfinite(point)
+                 else ObservationState(states.flat[0]) if uniform else ObservationState.MISSING_OBSERVATION)
         record = StatisticalRecord(
             measurement, group, coordinate, units, window, "replica", replica[:2], replica, None,
             point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
@@ -102,6 +104,8 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
         record = replace(record, system=high, reference_system=low, value=value, replica_sd=None,
                          small_replica_warning=left.small_replica_warning or right.small_replica_warning,
                          observation_status=ObservationState.OBSERVED if value is not None
+                         else ObservationState.ABSENT_POPULATION if ObservationState.ABSENT_POPULATION in (
+                             left.observation_status, right.observation_status)
                          else ObservationState.MISSING_OBSERVATION, design="independent")
         if low in distributions and high in distributions:
             record = _with_interval(record, distributions[high] - distributions[low], policy,

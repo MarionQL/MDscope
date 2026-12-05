@@ -95,7 +95,8 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
    represents the source selection as a range and allocates indices one
    chunk at a time. For each sampled frame, every
    source observer receives a read-only view of the decoded coordinates and
-   cell; then, if fitted measurements are pending, the frame is rigidly fitted
+   cell; then, if fitted measurements are pending, the fit and fitted sites
+   are placed in one reconstructed periodic image, the frame is rigidly fitted
    (`core/alignment.py`) onto the fit reference and every fitted observer
    receives the fitted copy without a cell. Non-finite coordinates mark the
    frame invalid; observers record it as a missing observation. After each
@@ -220,10 +221,26 @@ The exact numerical export is copied without decoding.
 ## Periodic geometry
 
 Named `analyses.geometry.runs` select an estimator and ordered MDAnalysis
-`sites`, with explicit atom, center-of-geometry or mass-weighted endpoints,
-a reference axis and angular convention where applicable. Compact groups
-are reconstructed in the periodic image of their first site. A source
-periodic cell is required. Nearest distance considers all sites of each
+`sites`. Each estimator accepts only the options it reads: atom,
+center-of-geometry or mass-weighted endpoints; an explicit source-frame
+`axis` for projection, span, relative position and orientation; `planar`;
+an angular `convention` and `output`. The molecular axis is the
+minimum-image vector between two ordered endpoint centers. Principal axes,
+fitted reference frames and surface normals are out of scope. Relative
+position is the signed component along the declared axis.
+
+A source periodic cell is required. `core.periodic.SelectionImage` owns the
+one declared reconstruction policy (`RECONSTRUCTION`). Each bonded topology
+fragment holding selected sites is made whole along the breadth-first tree
+paths joining those sites. Each tree bond is taken as its minimum image.
+Fragments, including unbonded single sites, are then placed around the
+first fragment at the minimum image of their selected-site centers. Each
+image is unique only below half the narrowest cell width (`PeriodicCell.width`).
+A bond, torsion step or fragment offset at or beyond that limit leaves the
+frame unsupported, so first-site compact imaging of unbonded sites is
+certified rather than assumed. Requests with multi-site endpoints or spans
+record the policy as their `reconstruction` criterion. Endpoint
+displacements between reconstructed centers are their exact nearest image. Nearest distance considers all sites of each
 selected target residue against the explicit partner selection in
 scratch-bounded tiles. Orthogonal cells use lattice rounding. Skew cells
 use an exact QR lattice search. Empty targets and failed geometry are
@@ -240,19 +257,38 @@ with a 360° period. Ambiguous arcs and unsupported grids have no interval.
 
 Enable the named SASA requests and install `mdscope[sasa]`. Bind and
 execute isolated and environment source requests on the shared stream.
-A residue area is the sum of the required topology sites. An incomplete
-residue stays unavailable. Bonded lipid-type areas sum full molecule
-surfaces before taking an equal-molecule mean. Results use nm².
+A residue area is the sum of its required topology sites. The
+`eligible_atoms` policy (`all` by default, or `heavy`) defines which atoms
+are required. Atoms the policy excludes never make a residue incomplete,
+and they cannot be targets. A target that omits a required atom is
+incomplete and stays unavailable. Bonded lipid-type areas sum full
+eligible molecule surfaces before taking an equal-molecule mean. Results
+use nm².
+
+An empty target selection is refused at binding. A declared lipid species
+with no molecules in the topology is a lipid-type group with an
+absent-population state on every valid frame.
 
 The FreeSASA evaluation checks each target against all relevant occluder
 sites and uses an analytic area for disjoint inflated spheres. Periodic
 evaluation accepts cells only when their heights safely permit a unique
-occluding image. Scratch is linear in the occluder count and the direct
-search costs one scan per target site. Production performance remains open.
+occluding image.
+
+Known limitation: scratch is linear in the occluder count, but each frame
+scans every occluder once per target site. That is O(targets × occluders)
+distance work plus one FreeSASA call per target, with no cell-list pruning.
+Production performance remains open.
 
 Bind the full request set with `bind_measurement_selections` for the saved
-`publish_burial` transform. It verifies the exact target, isolated reference,
-algorithm, radii, probe and frame receipts. Logical frame correspondence
+`publish_burial` transform. Before reading any parent, it verifies:
+
+- both parents are `sasa` requests, ordered isolated then environment;
+- the burial request carries the environment run and its selections;
+- every parent stream is one `residue_or_lipid_area` role in nm²;
+- the exact target, isolated reference, algorithm, eligible-atom policy,
+  radii, probe and frame receipts.
+
+Groups absent from both parents stay absent populations. Logical frame correspondence
 allows different physical stripe layouts. The derived evidence retains both
 jointly supported parent roles and their receipts. Burial subtracts the
 environment role from the isolated role, with no unit conversion at this
@@ -266,8 +302,16 @@ and the potentially separate measurement reference in each topology's
 order and reads the shared fitted phase. Collinear fit references are
 refused. Degenerate current fit geometry yields missing RMSD.
 
-Gyration uses compact source-image reconstruction, with positive topology
-masses by default or equal weights when configured. Use nonperiodic mode
+The fitted phase has one coordinate preparation. With a source cell, the
+fit sites and every planned fitted measurement site are first placed by the
+shared reconstruction policy (`SelectionImage`). Then the rigid fit is
+computed and applied. A frame whose image is ambiguous is invalid for every
+fitted observer. RMSD and RMSF therefore share one reconstruction, and the
+fit reference identity records the policy.
+
+Periodic gyration places its selection with the same policy and records it
+as the `reconstruction` criterion. It uses positive topology masses by
+default, or equal weights when configured. Use nonperiodic mode
 for a source already reconstructed into one explicit coherent image. Zero
 trace gives zero radius and unavailable relative anisotropy.
 
@@ -275,6 +319,13 @@ DSSP uses full-state `mkdssp`, with its exact version declared in the run.
 Install the backend and its required chemical-component data. The temporary
 PDB mapping gives each complete backbone segment a separate chain identity
 and preserves topology-local chain and residue keys in saved evidence.
+Before writing the PDB, the observer places the backbone sites with the shared
+reconstruction policy. Within a residue it binds N–CA, CA–C and C–O. It joins
+consecutive residues of one chain by the peptide C–N bond. Segments and
+chains are placed relative to each other at the minimum image of their
+centers, so interchain bridges see one coherent image. An ambiguous image
+leaves the frame unassigned. Only the blank loop column and the letters
+`HBEGITSP` are admitted from mkdssp. The saved code `C` encodes the blank.
 Incomplete backbone or omitted assignments remain missing. Configurable
 state fractions are reduced from the full saved codes. The backend uses one
 temporary frame at a time and the classic DSSP/PDB numbering limits apply.
@@ -287,9 +338,17 @@ residue. Use `sites: selected` for explicitly declared multi-site
 populations. Aligned source chunks preserve each chain/residue's named
 Cartesian site evidence. The reader can project a single residue.
 
-`infer_rmsf` validates exact local bindings and site chemistry/name
-correspondence for the requested common chain/residue. The caller supplies
-the scientific fit correspondence and system definition. Each draw
+`infer_rmsf` checks the following for the requested common chain/residue:
+
+- exact local bindings;
+- the configured site mode's required population (one `:CA` site in Cα
+  mode, distinct named sites otherwise);
+- exact site chemistry/name correspondence;
+- one exact fit reference among replicas that share a topology.
+
+The caller attests cross-topology fit correspondence and system
+definitions. A frame supports a residue only when every required site is
+observed. A frame missing any site is a missing observation. Each draw
 recomputes weighted site variance, takes site square roots and then
 averages sites. One replica can support a temporal interval; hierarchical
 system and direct intervals reuse the common resampling machinery.
@@ -303,7 +362,21 @@ with the existing saved publication transaction. RMSF, SASA and matched
 burial are in scope. A residue profile declares a common sequence
 coordinate and a chain/residue key. A bonded-lipid result uses one
 category key. Group correspondence across independently numbered
-topologies is supplied at inference. The bounded scalar record inventory
+topologies is supplied at inference, but it must match the bound chemistry.
+
+Each SASA or burial binding records, per group, its target chemistry and
+eligible count (`EvidenceBinding.eligible_population`):
+
+- a residue records its name, its sorted target atom names and its atom count;
+- a bonded lipid type records its per-molecule atom set and its molecule
+  count;
+- a declared absent species records an empty set and zero molecules.
+
+`infer_surface` refuses a group with nonuniform site chemistry. It refuses
+chemistry that differs between any two contributing sources, and replicas of
+one system with different eligible populations. A lipid type that is absent
+in every frame stays an absent population through replica, system and
+direct-contrast records. The categorical figure labels it explicitly. The bounded scalar record inventory
 projects only the exact rows in each preflighted figure.
 
 Residue axes have separate coordinated chain panels and break at missing
