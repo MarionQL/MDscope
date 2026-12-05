@@ -180,13 +180,25 @@ the bound bonded anchor population. The APL unit is Å² per lipid.
 
 ## Saved scalar inference
 
-`statistics.dispatch.infer_measurement` admits exact saved APL evidence and a
-replica-local binding with explicitly configured composition, eligible
-population, chemistry and condition. Replicas of one system must agree on
-those declarations. Saved per-species bonded populations must agree with
-the configured marker composition and exact eligible population. Chemistry
-and conditions outside that topology-bound cohort remain explicit
-declarations. APL role reduction uses the shared core ratio and feeds the
+Every inference family admits saved evidence through one function,
+`statistics.common.admit_replicas`. Each replica supplies a
+`contracts.statistics.ReplicaSource`: its evidence root, its topology-local
+binding receipt and the configured `SystemDefinition` (species composition
+with counts, chemistry and experimental condition). Replicas of one system
+must declare equal definitions and bind equal marker and eligible molecular
+populations. A bound bonded population must equal the declared composition.
+`common_window` takes the inclusive physical intersection and refuses an
+empty one. Estimators add only their own evidence-shape checks.
+
+Cross-replica correspondence is equality of canonical group identities.
+Producers publish residues as `chain:RESNAME:resid[icode]`
+(`core.molecules.residue_keys`, chain labels as `core.sequence.chain_label`)
+and molecular species by name, never by topology index. Two bound residues
+with one canonical identity stop binding rather than merge. Computational
+settings such as scratch budgets are `MeasurementRequest.resources`: they
+bound execution and stay outside the scientific fingerprint.
+
+APL role reduction uses the shared core ratio and feeds the
 scalar engine, which accepts reduced series without a producer dependency.
 The inclusive physical intersection retains each
 replica’s sample phase. Framewise area/count is averaged within a replica,
@@ -241,7 +253,7 @@ frame unsupported, so first-site compact imaging of unbonded sites is
 certified rather than assumed. Requests with multi-site endpoints or spans
 record the policy as their `reconstruction` criterion. Endpoint
 displacements between reconstructed centers are their exact nearest image. Nearest distance considers all sites of each
-selected target residue against the explicit partner selection in
+canonically labelled target residue against the explicit partner selection in
 scratch-bounded tiles. Orthogonal cells use lattice rounding. Skew cells
 use an exact QR lattice search. Empty targets and failed geometry are
 unsupported observations. Torsion categories use explicit half-open bins
@@ -338,16 +350,19 @@ residue. Use `sites: selected` for explicitly declared multi-site
 populations. Aligned source chunks preserve each chain/residue's named
 Cartesian site evidence. The reader can project a single residue.
 
-`infer_rmsf` checks the following for the requested common chain/residue:
+`infer_rmsf` admits replicas through `admit_replicas` and then checks, for
+the requested canonical `(chain, chain:RESNAME:resid)` residue:
 
-- exact local bindings;
+- that every replica publishes that canonical residue (a substituted
+  residue is a different identity and is refused);
 - the configured site mode's required population (one `:CA` site in Cα
-  mode, distinct named sites otherwise);
-- exact site chemistry/name correspondence;
+  mode, distinct named sites otherwise) and exact site chemistry/name
+  correspondence;
 - one exact fit reference among replicas that share a topology.
 
-The caller attests cross-topology fit correspondence and system
-definitions. A frame supports a residue only when every required site is
+The caller names the configured fit (`fit_definition`); reference
+coordinates are topology-local, so cross-topology fit equivalence remains
+that declaration. A frame supports a residue only when every required site is
 observed. A frame missing any site is a missing observation. Each draw
 recomputes weighted site variance, takes site square roots and then
 averages sites. One replica can support a temporal interval; hierarchical
@@ -359,15 +374,17 @@ point estimates but no temporal confidence interval.
 
 Write exact structural statistical records and use `structural_publication`
 with the existing saved publication transaction. RMSF, SASA and matched
-burial are in scope. A residue profile declares a common sequence
-coordinate and a chain/residue key. A bonded-lipid result uses one
-category key. Group correspondence across independently numbered
-topologies is supplied at inference, but it must match the bound chemistry.
+burial are in scope. A residue profile uses the canonical
+`(chain, chain:RESNAME:resid)` group and is placed at its resid. A
+bonded-lipid result uses one category key. Correspondence across
+independently built topologies is equality of these canonical groups,
+admitted by `admit_replicas`; no caller mapping is accepted.
 
 Each SASA or burial binding records, per group, its target chemistry and
 eligible count (`EvidenceBinding.eligible_population`):
 
-- a residue records its name, its sorted target atom names and its atom count;
+- a residue records its canonical key, its sorted target atom names and its
+  atom count;
 - a bonded lipid type records its per-molecule atom set and its molecule
   count;
 - a declared absent species records an empty set and zero molecules.
@@ -390,23 +407,56 @@ are committed together as immutable generations.
 
 Named `analyses.contacts.runs` define exact left and right selections,
 residue or bonded molecular-type entity axes, a distance cutoff in Å,
-inclusive or strict equality, optional same-chain `exclude_neighbors` for
+inclusive or strict equality, optional `exclude_neighbors` sequence separation for
 residue × residue axes and optional `salt_bridge` chemistry. Requests on the
 same left and right atoms share one source search per frame at their largest
-cutoff. `contact_pairs` takes MDAnalysis grid candidates (≥ 2.11, which fixes
-missed triclinic neighbours) with a guard band, re-measures each candidate
-with the canonical `PeriodicCell` minimum image in float64 and filters it
-exactly; each criterion then filters those hits at its own cutoff and
-equality, which equals a direct search. A cutoff must stay below half the
-narrowest cell width, where the minimum image is unique.
+cutoff. `contact_pairs` takes MDAnalysis grid candidates with a guard band,
+re-measures each candidate with the canonical `PeriodicCell` minimum image
+in float64 and filters it exactly; each criterion then filters those hits at
+its own cutoff and equality, which equals a direct search. A cutoff must stay
+below half the narrowest cell width, where the minimum image is unique.
+
+The contact `budget_bytes` is a computational resource outside the
+scientific identity; one shared search uses the smallest declared budget.
+Before any grid search, `candidate_bounds` counts the right atoms in a
+periodic fractional bin grid whose bins are at least the search radius wide
+along every cell normal, so each left atom's 3×3×3 bin block bounds its
+candidates. Left atoms are chunked so the summed bound fits a quarter of the
+budget at `CANDIDATE_BYTES` per candidate; a single site whose bound exceeds
+it is refused. Groups and distinct physical pairs hold half of the budget,
+and one chunk's transient hits fit the remainder.
+
+MDAnalysis is pinned at ≥ 2.11. `scripts/fastns_triclinic_evidence.py`
+compares FastNS self-search pairs with exhaustive lattice minimum images for
+40 random cells (24–34 Å edges, 120 atoms, 5 Å cutoff) per angle set:
+
+| Cell angles | 2.10.0 missed pairs | 2.11.0 missed pairs |
+|---|---|---|
+| 90/90/90 | 0 | 0 |
+| 70/80/110 | 51 | 0 |
+| 60/60/90 | 0 | 0 |
+| 60/70/60 | 50 | 0 |
+| 110/100/70 | 10 | 0 |
+
+Neither version returned a pair beyond the cutoff. Missed candidates cannot
+be recovered by exact re-measurement, so 2.10 would silently drop contacts
+in skewed cells.
 
 `PairReduction` keeps atom-pair multiplicity, distinct physical pairs and
-possible-pair exposures apart. Physical self pairs and declared sequence
-neighbours are excluded from hits and possible pairs alike. Identical
-populations use unordered pairs with `N(N-1)/2` same-type exposures and two
-directed incidences per same-type pair; other populations must be
-physically disjoint. Molecular-type axes require bonded ownership, so a
-multi-residue lipid is one molecular entity but several residue entities.
+possible-pair exposures apart. Residue entities carry canonical
+`chain:RESNAME:resid` labels. Physical self pairs and declared sequence
+neighbours are excluded from hits and possible pairs alike. Sequence
+neighbours are residues of one labelled chain whose biological resids differ
+by at most `exclude_neighbors`; the bound residues need chain or segment
+labels, one resid per residue in each chain and no insertion codes, so
+topology order is never taken as sequence separation. Identical populations
+use unordered pairs with `N(N-1)/2` same-type exposures and two directed
+incidences per same-type pair; other populations must be physically
+disjoint. A residue × molecular-type pair is a self pair when the residue
+belongs to that bonded molecule: the residue counts only other molecules of
+the type, in hits and exposures. Molecular-type axes require bonded
+ownership, so a multi-residue lipid is one molecular entity but several
+residue entities.
 Every pair estimator also saves matched sparse presence and eligibility for
 screening, including measured zeros on event-free supported frames; an
 invalid or cell-less frame is a missing observation. The writer expands
@@ -419,22 +469,54 @@ The same `analyses.contacts.runs` section expands coordination counts,
 site-normalized coordination, coordination occupancy, connected partner
 fractions, residue occlusion, composition enrichment and shared-entity bridge
 occupancy. `left` is the target and `right` the partner. Every contact run on
-identical `left`/`right` selections, pairs included, reduces the one shared
-search. `CoordinationReduction` counts distinct partner entities per target
-group, so a partner touching several sites counts once and a union is not a
-sum of residues. It also counts distinct touched target sites and keeps the
-site and partner populations. Targets group as a `union` or per `residue`.
-Partners are bonded molecular types or a `union`. Target/partner overlap
-requires `exclude_neighbors`, which drops same-chain residue hits within that
-separation. An absent or declared-but-missing partner species and an empty
-target are absent populations, never zeros. Composition enrichment saves the
-union target's local counts with the same population's available counts and
-both frame totals, so inference recomputes `(C_s/ΣC)/(A_s/ΣA)` from matched
-exposures. `BridgeReduction` joins exact (target residue, partner entity)
-contacts of one frame on an identical partner entity. It forms unordered
-target-residue pairs within the target selection and stores sparse shared
-presence per bridge type. Leaflet and distance-band regions are not yet
-supported.
+identical selections, pairs included, reduces the one shared search, within
+the smallest declared budget. `CoordinationReduction` counts distinct
+partner entities per target group, so a partner touching several sites
+counts once and a union is not a sum of residues. It also counts distinct
+touched target sites. Targets group as a `union`, per `residue` or, for the
+site-normalized count, as a bonded `molecular_type` population. Partners are
+bonded molecular types or a `union` of residues.
+
+A target atom never counts its own partner entity: its own molecule for
+molecular-type partners, its own residue for residue partners.
+`exclude_neighbors` also drops partner residues of one labelled chain within
+that biological resid separation, validated as for pairs. Target and partner
+atoms may overlap only with `exclude_neighbors`. Denominators are exact after
+these exclusions. A partner entity counts toward a group's partner
+population only if some pair of their atoms is not excluded, and a target
+site counts toward the site population only if some partner of that type can
+reach it. Eligibility is evaluated once at construction, on residue-level
+classes in row chunks sized to a quarter of the budget. A group with no
+eligible site or partner is an absent population, never a zero.
+
+A population target counts distinct target-entity × partner-entity pairs,
+and its site population is the number of target entities with an eligible
+partner. Its normalized count is therefore the explicit per-entity mean.
+
+Composition enrichment saves the union target's local counts and the
+matched availability, so inference recomputes `(C_s/ΣC)/(A_s/ΣA)` from
+matched exposures. The global reference is the eligible molecules of each
+type in the same population. With a `reference` selection (matched local
+reference) the target and reference regions are searched together and must
+be disjoint. Availability is then the distinct molecules of each type
+contacting the reference region in the same frame. A supported frame with a
+zero reference count or total is an invalid denominator.
+
+`BridgeReduction` joins exact (target residue, partner entity) contacts of
+one frame on an identical partner entity. It stores sparse shared presence
+per unordered target-residue pair and bridge type. The quadratic group grid
+is sized before it is built. Each frame's join expansion is the sum of the
+squared touching counts per bridge entity, and it is checked against a
+quarter of the budget before allocation.
+
+Deferred variants of rows 16 and 27–32, with their dependencies:
+
+| Variant | Dependency |
+|---|---|
+| Leaflet-resolved composition enrichment (`leaflet` axis) | Per-molecule leaflet assignment from membrane surface geometry, #353 |
+| Spatial (non-contact) composition regions | Region membership from density and radial evidence, #367 |
+| Population mean of coordination occupancy | A per-entity occupancy evidence role, an amendment to the accepted #349 role contract under #347 |
+| Hydrogen-bond-qualified bridges | The accepted #351 triplet detector; the bridge join is reused unchanged |
 
 ## Hydrogen-bond triplets
 
@@ -442,19 +524,39 @@ supported.
 H-bonded partners, bonds per reference entity and H-bonded neighbors per
 entity. Each run names `left`/`right` populations as contacts do, plus
 `hydrogens` and `acceptors` chemistry selections; only their atoms within the
-populations take part. Each hydrogen's donor is its single bonded heavy atom in
-the topology (`IdentityTable.bonds`); a hydrogen without exactly one bonded
-heavy donor in its own population, or a hydrogen acceptor, is refused before
-any frame is read. `hydrogen_bond_triplets` reuses `contact_pairs` for exact
-donor–acceptor distances and measures the D–H···A angle at the hydrogen from
-minimum-image vectors. `cutoff_A` (default 3.0 Å) and `angle_deg` (default
-150°) share one `inclusive` convention. `HydrogenBondSearch` is the contact
-search with those triplets as hits: each triplet is one left × right row in
-whichever direction donates, so `PairReduction` counts triplets apart from
-distinct physical pairs and `CoordinationReduction` counts distinct partners.
-Identical populations count each triplet once and normalize bonds per reference
-as `2 H_AA / N_A`. A group with no donor facing an acceptor in either direction
-is an absent population, distinct from an eligible event-free zero.
+populations take part. Chemistry is validated from topology elements before
+any frame is read; atom names never stand in for a missing element. Each
+declared hydrogen must have element H and exactly one bond, to a donor of
+element N, O or S in its own population (`IdentityTable.bonds`); each
+acceptor must be N, O, S, F or Cl (`DONOR_ELEMENTS`, `ACCEPTOR_ELEMENTS`).
+
+`hydrogen_bond_triplets` reuses `contact_pairs` for exact donor–acceptor
+distances within the contact scratch budget and measures the D–H···A angle
+at the hydrogen from minimum-image vectors. `cutoff_A` (default 3.0 Å) and
+`angle_deg` (default 150°) share one `inclusive` convention. A D–H bond or
+candidate H···A arm of at most `ARM_TOLERANCE_A` (10⁻⁶ Å) has no direction:
+the detector raises `UndefinedGeometry` and the shared search leaves that
+frame a missing observation instead of assigning an angle.
+
+`HydrogenBondSearch` is the contact search with those triplets as hits: each
+triplet is one left × right row in whichever direction donates, so
+`PairReduction` counts triplet multiplicity apart from distinct physical
+pairs (pair presence) and `CoordinationReduction` counts distinct partners.
+Both reducers receive every atom's donor/acceptor role bits. An entity pair is
+possible only when one entity holds a donor facing an acceptor of the other,
+after the self, intramolecular and sequence exclusions of its axes; a group
+with no such pair is an absent population, distinct from an eligible
+event-free zero. Identical populations count each triplet once and normalize
+bonds per reference as `2 H_AA / N_A`, with `N_A` the bound type population.
+
+`hydrogen_bond_count` also takes a `union` partner axis. `["union", "union"]`
+is the selection-wide total, each triplet once. `["residue", "union"]` or
+`["molecular_type", "union"]` on identical populations is a participation
+profile: each triplet counts once for each distinct label it touches, so a
+bond between two reported residues counts for both and the profile is not
+summed to a total. On disjoint populations it counts each label's triplets
+with any partner. These are `PairReduction` groupings of the same triplets,
+not a separate detector.
 
 ## Adding a measurement producer
 
@@ -500,7 +602,7 @@ and `tests/core/test_evidence_io.py`.
 | Observer `update / flush / prune_from / finalize` | `update / flush(grid)` | The pipeline owns pruning, commit and publication; per-observer pruning and finalization have no remaining responsibility |
 | `commit_evidence_part(repout, part, batches, *, checkpoint) -> None` | takes the bound plan and pipeline grids, returns the new checkpoint | The plan supplies exact requests and bindings. Independent pipeline grids establish sample identity and coverage. |
 | Separate stream and replay entry points in the historical design | One `run_replica` | Missing-only replay uses the same stream over the pending keys |
-| `hydrogen_bond_triplets(frame, selection, *, criterion) -> TripletHits` and `reduce_hydrogen_bonds` | `hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, chunk)` feeding `HydrogenBondSearch`, the contact search with triplet hits | Triplets reduce through the accepted pair and partner reducers instead of a parallel H-bond reducer; evidence for estimators 25/26 is `triplet_incidence` or `incidence_count` with `incidence_population` and pair presence/eligibility, not `triplet_population` alone |
+| `hydrogen_bond_triplets(frame, selection, *, criterion) -> TripletHits` and `reduce_hydrogen_bonds` | `hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, scratch_bytes)` feeding `HydrogenBondSearch`, the contact search with triplet hits | Triplets reduce through the accepted pair and partner reducers instead of a parallel H-bond reducer; evidence for estimators 25/26 is `triplet_incidence` or `incidence_count` with `incidence_population` and pair presence/eligibility, not `triplet_population` alone |
 | Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 
 ## Validation

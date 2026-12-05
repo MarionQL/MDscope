@@ -13,6 +13,7 @@ from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState, PhysicalWindow
 from mdscope.contracts.statistics import InferencePolicy
 from mdscope.core.evidence_io import iter_evidence
+from mdscope.core.molecules import residue_number
 from mdscope.core.periodic import RECONSTRUCTION, PeriodicCell, SelectionImage
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
@@ -223,6 +224,8 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
         measurement_requests({"analyses": {"geometry": {"runs": {"bad": bad}}}})
     topology = mda.Universe.empty(11, n_residues=11, atom_resindex=np.arange(11), trajectory=True)
     topology.add_TopologyAttr("names", ["X"] * 11)
+    topology.add_TopologyAttr("resnames", ["RES"] * 11)
+    topology.add_TopologyAttr("resids", np.arange(1, 12))
     topology.add_TopologyAttr("masses", [1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1])
     coords = np.array([[9, 0, 0], [1, 3, 4], [0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, -1],
                        [0, 2, -1], [9.7, 5, 5], [.2, 0, 5], [4.2, 5, 5], [.2, 5, 5]], dtype=np.float32)
@@ -271,3 +274,44 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
     assert values["cross"] == pytest.approx([-90])
     assert values["torsion"] == pytest.approx([90])
     assert values["state"] == [0, 1]
+
+
+def _labelled_topology(prefix):
+    """Two residues A:RES5/A:RES6 after ``prefix`` unrelated leading residues."""
+    n = prefix + 2
+    topology = mda.Universe.empty(n, n_residues=n, atom_resindex=np.arange(n), trajectory=True)
+    topology.add_TopologyAttr("names", ["X"] * n)
+    topology.add_TopologyAttr("resnames", ["SOL"] * prefix + ["RES", "RES"])
+    topology.add_TopologyAttr("resids", [*range(100, 100 + prefix), 5, 6])
+    topology.add_TopologyAttr("chainIDs", ["W"] * prefix + ["A", "A"])
+    return topology
+
+
+def test_resources_stay_outside_identity_and_groups_use_canonical_residues(tmp_path):
+    def request(budget):
+        return measurement_requests({"analyses": {"geometry": {"runs": {"near": {
+            "estimator": "minimum_distance_proximity", "sites": ["resname RES and resid 5", "resname RES and resid 6"],
+            "budget_bytes": budget}}}}})
+
+    small, = request(256)
+    large, = request(4096)
+    # A scratch budget bounds execution and never changes the scientific identity.
+    assert small.key == large.key and small.criterion_values == large.criterion_values
+    assert dict(small.resources) == {"budget_bytes": "256"} != dict(large.resources)
+    groups = []
+    for prefix in (0, 3):
+        plan = plan_replica((small,), _labelled_topology(prefix), tmp_path / str(prefix),
+                            replica=("fixture", "system", str(prefix)), trajectory_id="labels")
+        observer, = build_observers(plan)
+        groups.append(observer.groups)
+    # Independently built topologies with different local indices correspond by biological identity.
+    assert groups[0] == groups[1] == (("A:RES:5", "near"),)
+    assert (residue_number("A:RES:5"), residue_number("A:NA1:-2B")) == (5, -2)
+    ambiguous = _labelled_topology(2)
+    ambiguous.add_TopologyAttr("chainIDs", ["A"] * 4)
+    ambiguous.add_TopologyAttr("resids", [5, 5, 5, 6])
+    ambiguous.add_TopologyAttr("resnames", ["RES"] * 4)
+    plan = plan_replica((small,), ambiguous, tmp_path / "ambiguous", replica=("fixture", "system", "x"),
+                        trajectory_id="labels")
+    with pytest.raises(ValueError, match="Residue identity A:RES:5 is not unique"):
+        build_observers(plan)
