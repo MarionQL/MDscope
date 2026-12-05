@@ -18,9 +18,15 @@ def surface_areas(positions, radii, targets, parameters, cell=None):
     A direct, target-local overlap scan has O(occluders) scratch. Periodic
     cells must have sufficient height to admit at most one contributing
     image of each occluder. Disjoint inflated spheres are evaluated exactly.
+
+    Scaling: each frame scans every occluder once per target site,
+    O(targets × occluders) distance work, then makes one FreeSASA call per
+    target over its overlap neighborhood. No cell list prunes the scan.
     """
     import freesasa
 
+    if not len(targets):
+        return np.empty(0)
     probe = parameters.probeRadius()
     inflated = radii + probe
     if cell is not None:
@@ -82,7 +88,9 @@ class SASA:
             self.parameters.setNPoints(options["n_points"])
         if "n_slices" in options:
             self.parameters.setNSlices(options["n_slices"])
-        self.groups, self.members = _surface_groups(table, self.target, request.grouping)
+        self.groups, self.members = _surface_groups(table, self.target, request.grouping, options["eligible_atoms"])
+        # Declared lipid types without an eligible target molecule are absent populations.
+        self.absent = np.array([not molecules for molecules in self.members], dtype=bool)
         self.rows = []
 
     def update(self, frame):
@@ -98,7 +106,7 @@ class SASA:
                                   self.target_local, self.parameters, cell)
             if areas is not None:
                 for index, molecules in enumerate(self.members):
-                    if all(sites is not None for sites in molecules):
+                    if molecules and all(sites is not None for sites in molecules):
                         row[index] = np.mean([areas[sites].sum() for sites in molecules]) / 100.
         self.rows.append(row)
 
@@ -106,7 +114,9 @@ class SASA:
         values = np.asarray(self.rows, dtype=float)
         self.rows.clear()
         observed = np.isfinite(values)
-        state = np.where(observed, ObservationState.OBSERVED, ObservationState.MISSING_OBSERVATION)
+        absent = self.absent & grid.valid[:, None]
+        state = np.where(observed, ObservationState.OBSERVED,
+                         np.where(absent, ObservationState.ABSENT_POPULATION, ObservationState.MISSING_OBSERVATION))
         return (EvidenceBatch(self.binding, grid, "residue_or_lipid_area", "nm²",
                               self.groups, values, state.astype(np.uint8), observed),)
 
@@ -118,10 +128,20 @@ def _element(element, name):
     return name[:2] if name.startswith(("CL", "BR")) else name[:1]
 
 
-def _surface_groups(table, target, grouping):
-    """Define required membership from topology, including complete fragments."""
+def _surface_groups(table, target, grouping, eligible_atoms):
+    """Define required membership from topology under the eligible-atom policy.
+
+    Each residue or bonded lipid requires all its eligible topology atoms;
+    a target missing one is incomplete and stays unavailable. Atoms the
+    policy excludes are not required and may not be targets.
+    """
     lipid = grouping == ("molecular_type",)
     identities = table.molecule_id if lipid else table.residue_index
+    eligible = np.ones(len(identities), dtype=bool)
+    if eligible_atoms == "heavy":
+        eligible = np.array([_element(e, n) != "H" for e, n in zip(table.atom_element, table.atom_name)])
+    if not eligible[target].all():
+        raise ValueError(f"SASA target atoms must satisfy the {eligible_atoms!r} eligible-atom policy")
     if lipid and np.any(identities[target] < 0):
         raise ValueError("Lipid-type SASA target atoms need bonded molecular ownership")
     by_group = {}
@@ -130,6 +150,12 @@ def _surface_groups(table, target, grouping):
         atom = target[local[0]]
         key = ((str(table.molecule_type[atom]),) if lipid
                else (str(table.chain_id[atom]) or "_", str(identity)))
-        required = np.count_nonzero(identities == identity)
+        required = np.count_nonzero((identities == identity) & eligible)
         by_group.setdefault(key, []).append(local if required == len(local) else None)
-    return tuple(by_group), tuple(by_group.values())
+    if lipid:
+        for species in table.absent_species:
+            by_group.setdefault((species,), [])
+    if not by_group:
+        raise ValueError("SASA target binds no eligible population and no declared absent lipid type")
+    keys = sorted(by_group) if lipid else tuple(by_group)
+    return tuple(keys), tuple(by_group[key] for key in keys)
