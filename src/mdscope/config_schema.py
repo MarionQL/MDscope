@@ -137,7 +137,7 @@ def option_schema(defaults):
             atom_sasa_selection=None, atom_sasa_sequences=None,
             atom_sasa_expected_matches=None, reference_run=None,
             algorithm=None, periodic=None, probe_radius_A=None,
-            n_points=None, n_slices=None, n_threads=None)
+            n_points=None, n_slices=None, n_threads=None, grouping=None, eligible_atoms=None)
     sasa["element_radii_A"] = {"*": None}
 
     from .config.defaults import MECHANISM_DEFAULTS

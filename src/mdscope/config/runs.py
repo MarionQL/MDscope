@@ -14,6 +14,7 @@ from numpy.typing import NDArray
 from ..contracts.measurements import CoordinateRole, MeasurementKey, estimator_definition
 
 from ..contracts.outputs import EXTENSION_ANALYSES, MEMBRANE_ANALYSES
+from ..core.periodic import RECONSTRUCTION
 from .defaults import DEFAULT_INSTANCE_ID, MULTI_RUN_ANALYSES, merge
 
 @dataclass(frozen=True)
@@ -333,39 +334,60 @@ def area_per_lipid_enabled(cfg: dict) -> bool:
     return bool(membrane.get("enabled") and membrane.get("area_per_lipid", {}).get("enabled", True))
 
 
+# Options each geometry estimator reads. A molecular axis is the minimum-image
+# vector between two ordered endpoint centers; a reference is an explicit
+# source-frame ``axis``; each request measures one declared component.
+_GEOMETRY_OPTIONS = {
+    "endpoint_distance": {"endpoints"},
+    "projected_endpoint_displacement": {"endpoints", "axis", "planar"},
+    "relative_position": {"endpoints", "axis"},
+    "orientation_relative_to_reference": {"endpoints", "axis", "convention", "output"},
+    "signed_axis_crossing_angle": {"endpoints"},
+    "spatial_span": {"axis"},
+    "dihedral_angle": {"endpoints"},
+    "conformational_categories": {"endpoints", "bins"},
+    "minimum_distance_proximity": {"budget_bytes"},
+}
+
+
 def _geometry_requests(runs):
     """Expand named source geometry with explicit ordered site expressions."""
     for name, run in runs.items():
         estimator = run["estimator"]
         definition = estimator_definition(estimator)
-        if definition.family != "geometry":
-            raise ValueError(f"{name}: expected a geometry estimator")
+        if estimator not in _GEOMETRY_OPTIONS:
+            raise ValueError(f"{name}: expected a supported geometry estimator")
         expected = (4 if estimator in {"signed_axis_crossing_angle", "dihedral_angle", "conformational_categories"}
                     else 1 if estimator == "spatial_span" else 2)
         expressions = run["sites"]
         if not isinstance(expressions, (list, tuple)) or len(expressions) != expected:
             raise ValueError(f"{name}: expected {expected} ordered site selections")
         options = {key: value for key, value in run.items() if key not in {"estimator", "sites"}}
-        if set(options) - {"axis", "endpoints", "planar", "convention", "output", "bins", "budget_bytes"}:
-            raise ValueError(f"{name}: unknown geometry option")
+        if set(options) - _GEOMETRY_OPTIONS[estimator]:
+            raise ValueError(f"{name}: {estimator} does not use {sorted(set(options) - _GEOMETRY_OPTIONS[estimator])}")
         torsion = estimator in {"dihedral_angle", "conformational_categories"}
-        modes = options.setdefault("endpoints", ["atom" if torsion else "cog"] * expected)
-        if len(modes) != expected or set(modes) - ({"atom"} if torsion else {"atom", "cog", "com"}):
-            raise ValueError(f"{name}: invalid endpoint modes")
+        if "endpoints" in _GEOMETRY_OPTIONS[estimator]:
+            modes = options.setdefault("endpoints", ["atom" if torsion else "cog"] * expected)
+            if len(modes) != expected or set(modes) - ({"atom"} if torsion else {"atom", "cog", "com"}):
+                raise ValueError(f"{name}: invalid endpoint modes")
         if estimator == "minimum_distance_proximity":
             budget = options.setdefault("budget_bytes", 1 << 20)
             if type(budget) is not int or budget < 256:
                 raise ValueError(f"{name}: invalid nearest-distance scratch budget")
-        axis = np.asarray(options.setdefault("axis", [0, 0, 1]), dtype=float)
-        if axis.shape != (3,) or not np.isfinite(axis).all() or not np.any(axis):
-            raise ValueError(f"{name}: expected a finite nonzero axis")
-        if options.setdefault("convention", "directed") not in {"directed", "axial"}:
-            raise ValueError(f"{name}: invalid orientation convention")
-        if options.setdefault("output", "angle") not in ({"angle", "cosine"} if
-                estimator == "orientation_relative_to_reference" else {"angle"}):
-            raise ValueError(f"{name}: invalid angular output")
-        if type(options.get("planar", False)) is not bool:
+        if "axis" in _GEOMETRY_OPTIONS[estimator]:
+            axis = np.asarray(options.setdefault("axis", [0, 0, 1]), dtype=float)
+            if axis.shape != (3,) or not np.isfinite(axis).all() or not np.any(axis):
+                raise ValueError(f"{name}: expected a finite nonzero source-frame axis")
+        if estimator == "orientation_relative_to_reference":
+            if options.setdefault("convention", "directed") not in {"directed", "axial"}:
+                raise ValueError(f"{name}: invalid orientation convention")
+            if options.setdefault("output", "angle") not in {"angle", "cosine"}:
+                raise ValueError(f"{name}: invalid angular output")
+        if type(options.setdefault("planar", False) if estimator == "projected_endpoint_displacement"
+                else False) is not bool:
             raise ValueError(f"{name}: planar must be boolean")
+        if estimator == "spatial_span" or set(options.get("endpoints", ())) & {"cog", "com"}:
+            options["reconstruction"] = RECONSTRUCTION
         if estimator == "conformational_categories":
             bins = options.get("bins", ())
             names = [item[0] for item in bins]
@@ -383,7 +405,7 @@ def _geometry_requests(runs):
 
 def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
     """Expand checked APL and exact named SASA requests from the existing YAML."""
-    from ..contracts.sasa import SASA_DEFAULTS, sasa_algorithm
+    from ..contracts.sasa import ELIGIBLE_ATOMS, SASA_DEFAULTS, sasa_algorithm
     from .validation import validate_measurement_requests
 
     requests = []
@@ -413,9 +435,12 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
         criterion["probe_radius_A"] = float(criterion["probe_radius_A"])
         if "element_radii_A" in criterion:
             criterion["element_radii_A"] = {str(k).upper(): float(v) for k, v in criterion["element_radii_A"].items()}
-        grouping = spec.get("grouping", "residue")
+        grouping = spec.get("grouping") or "residue"
         if grouping not in {"residue", "molecular_type"}:
             raise ValueError(f"SASA run {run.run_id}: invalid grouping")
+        criterion["eligible_atoms"] = spec.get("eligible_atoms") or "all"
+        if criterion["eligible_atoms"] not in ELIGIBLE_ATOMS:
+            raise ValueError(f"SASA run {run.run_id}: eligible_atoms must be one of {ELIGIBLE_ATOMS}")
         surface[run.run_id] = _measurement_request(
             "sasa", run.run_id, selectors, criterion,
             ("chain", "residue") if grouping == "residue" else ("molecular_type",),
@@ -443,10 +468,14 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
                     raise ValueError(f"{name}: gyration weights must be mass or equal")
                 if type(criteria.setdefault("periodic", True)) is not bool:
                     raise ValueError(f"{name}: gyration periodic flag must be boolean")
+                if criteria["periodic"]:
+                    criteria["reconstruction"] = RECONSTRUCTION
             elif estimator == "rmsf" and criteria.setdefault("sites", "ca") not in {"ca", "selected"}:
                 raise ValueError(f"{name}: RMSF sites must be ca or selected")
-            elif estimator == "dssp" and not isinstance(criteria.get("backend_version"), str):
-                raise ValueError(f"{name}: DSSP needs its exact mkdssp backend_version")
+            elif estimator == "dssp":
+                if not isinstance(criteria.get("backend_version"), str):
+                    raise ValueError(f"{name}: DSSP needs its exact mkdssp backend_version")
+                criteria["reconstruction"] = RECONSTRUCTION
             selections = (SelectionInput("measurement", options["selection"], definition.coordinate_role),)
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
