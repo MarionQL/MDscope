@@ -1,0 +1,53 @@
+"""Publish scalar figures from a completed immutable statistics generation."""
+
+from dataclasses import asdict
+from shutil import copyfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ..config.reporting import scalar_publication_plan
+from ..core.persistence import atomic_json
+from ..core.provenance import file_digest
+from .prepare import plan_figures, prepare_figure
+from .render import render_figure
+from .saved_products import iter_statistical_records, read_statistics_inventory
+
+
+def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20):
+    """Atomically publish figures, exact exports and their scientific receipts."""
+    statistics_root, destination = Path(statistics_root), Path(destination)
+    if destination.exists():
+        raise FileExistsError(destination)
+    systems, compositions, formats, mode = scalar_publication_plan(cfg)
+    if type(budget_bytes) is not int or budget_bytes < 16:
+        raise ValueError("Publication needs a positive metadata and record budget")
+    read_budget = budget_bytes // 2
+    manifest_digest, statistics_digest, inventory = read_statistics_inventory(
+        statistics_root, budget_bytes=read_budget)
+    planned = tuple(plan_figures(inventory, systems, compositions, mode))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".publication-", dir=destination.parent) as temporary:
+        stage = Path(temporary) / "generation"
+        stage.mkdir()
+        exact = stage / "records.jsonl"
+        copyfile(statistics_root / "records.jsonl", exact)
+        if file_digest(exact) != statistics_digest:
+            raise ValueError("Saved statistical record digest differs from receipt")
+        figures = []
+        generated = [exact]
+        for plan in planned:
+            rows = prepare_figure(plan, iter_statistical_records(statistics_root, inventory, plan,
+                                                                 budget_bytes=read_budget))
+            paths = render_figure(plan, rows, systems, formats=formats, destination=stage)
+            generated.extend(paths)
+            figures.append({"plan": asdict(plan), "artifacts": [path.name for path in paths]})
+        if (file_digest(statistics_root / "manifest.json") != manifest_digest
+                or file_digest(statistics_root / "records.jsonl") != statistics_digest):
+            raise ValueError("Saved statistics changed during publication")
+        atomic_json(stage / "manifest.json", {
+            "version": 1, "complete": True, "statistics_manifest_sha256": manifest_digest,
+            "statistics_records_sha256": statistics_digest, "mode": mode, "figures": figures,
+            "systems": [{"key": key, "label": label, "color": color} for key, (label, color) in systems.items()],
+            "artifacts": {path.name: file_digest(path) for path in generated},
+        })
+        stage.rename(destination)
