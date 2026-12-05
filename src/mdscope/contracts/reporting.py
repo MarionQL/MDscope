@@ -295,3 +295,7 @@ class FigurePlan:
     scalar_composition: str | None = None
     style: str | None = None
     optional_diagnostic: str | None = None
+
+
+SCALAR_CONDITION_COLORS = {"with_glycolipids": "#006971", "without_glycolipids": "#AA4B26"}
+NEUTRAL_INTERVAL_COLOR = "#9EAFB6"

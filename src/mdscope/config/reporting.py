@@ -1,7 +1,8 @@
 """Resolve production reporting requests using canonical analysis activation."""
 from itertools import combinations
+import re
 
-from ..contracts.reporting import composition_subject, resolve_reporting_selection
+from ..contracts.reporting import SCALAR_CONDITION_COLORS, composition_subject, resolve_reporting_selection
 from .runs import analysis_enabled
 
 
@@ -43,3 +44,38 @@ def composition_eligibility(cfg, identifier):
     prefix = "" if scheduled else "Analysis is not scheduled; compatible saved products may still be published. "
     return {"availability": "conditional_on_saved_data",
             "reason": prefix + "Requires completed saved statistics, a current evidence receipt and compatible saved numerical products; validated during publication."}
+
+
+def scalar_publication_plan(cfg):
+    """Validate configured system order, scalar membership and output formats."""
+    spec = cfg["scalar_publication"]
+    systems = {}
+    for item in spec["systems"]:
+        key = (item["project"], item["system"])
+        if any(not isinstance(part, str) or not part for part in key) or key in systems:
+            raise ValueError("Publication needs unique, fully qualified system identities")
+        label, role = item.get("label", key[1]), item.get("role")
+        color = SCALAR_CONDITION_COLORS.get(role, item.get("color"))
+        if not isinstance(label, str) or not label or not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise ValueError("Publication needs a display label and condition role or hex color")
+        systems[key] = (label, color)
+    if len(systems) < 2 or len({label for label, _ in systems.values()}) != len(systems):
+        raise ValueError("Publication needs at least two systems with distinct display labels")
+    formats = tuple(spec.get("formats", ("pdf", "svg")))
+    if not formats or len(set(formats)) != len(formats) or set(formats) - {"pdf", "svg", "png"}:
+        raise ValueError("Choose unique PDF, SVG or PNG formats")
+    mode = spec.get("mode", "combined")
+    if mode not in {"combined", "separate"}:
+        raise ValueError("Scalar publication mode must be combined or separate")
+    compositions = spec.get("compositions", {})
+    if not isinstance(compositions, dict) or any(not isinstance(name, str) or not name.isidentifier()
+                                                 for name in compositions):
+        raise ValueError("Scalar compositions need safe unique names")
+    groups = {}
+    for name, selections in compositions.items():
+        if not selections or any(not isinstance(key, (list, tuple)) or len(key) < 3
+                                 or any(not isinstance(x, str) or not x for x in key)
+                                 for key in selections):
+            raise ValueError("Select exact estimator, run and group for each scalar")
+        groups[name] = tuple(map(tuple, selections))
+    return systems, groups, formats, mode

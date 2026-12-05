@@ -37,6 +37,7 @@ flowchart TD
     core["core/"]
     errors["errors.py"]
     pipeline["pipeline/"]
+    reporting["reporting/"]
     statistics["statistics/"]
     analyses --> contracts
     config_config_schema --> core
@@ -44,6 +45,7 @@ flowchart TD
     core --> contracts
     pipeline -.-> analyses
     pipeline --> config_config_schema
+    reporting --> config_config_schema
     statistics --> core
 ```
 
@@ -184,6 +186,22 @@ initial positive autocorrelation sequence and a two-times-g block heuristic
 with a manual override. A gap or inadequate support leaves intervals
 unavailable. Independent contrasts use direct draws and exact sign/bound
 reversal; pairing and optional hypothesis tests belong to later slices.
+
+## Saved scalar publication
+
+Write a generation with `statistics.manifest.write_statistics` and pass that
+directory to `reporting.production.publish_project`. Configure
+`scalar_publication.systems` with each project/system key, display label and
+condition role or hex color. Named compositions select estimator, run and
+group in order. Combined mode groups these selections and separate mode
+uses individual metric figures. Unassigned selections have a separate
+fallback. PDF and SVG are the defaults. PNG can be requested.
+
+Publication consumes only saved statistical records and copies their exact
+JSON-lines export. The manifest receipts the statistics and every output.
+Choose a fresh generation directory for each publication. A failed render or
+changed source receipt leaves published generations intact. The scalar slice
+uses a budgeted in-memory record set and excludes other figure families.
 
 ## Adding a measurement producer
 
