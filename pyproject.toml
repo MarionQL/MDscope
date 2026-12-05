@@ -26,7 +26,7 @@ dependencies = [
     "pandas>=2.1",
     "pyarrow>=14",
     "PyYAML>=6.0",
-    "MDAnalysis>=2.8",
+    "MDAnalysis>=2.11",  # 2.11 fixes missed triclinic grid neighbours (MDAnalysis #4906)
     "scipy>=1.11",
     "matplotlib>=3.8",
 ]

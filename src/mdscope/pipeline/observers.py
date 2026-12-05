@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from ..config.runs import bind_measurement_selections
+from ..config.runs import PAIR_ESTIMATORS, bind_measurement_selections
 from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import EvidenceBinding
 from ..core.evidence_io import load_evidence_manifest
@@ -251,11 +251,9 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
             observers.append(AlignedRMSF(*args, plan.table, plan.fit))
         elif key.estimator_id == "dssp":
             observers.append(DSSP(*args, plan.table))
-        elif key.estimator_id in {"contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
-                                  "contact_pair_enrichment", "contact_occupancy"}:
-            request, _, bound = args
-            compatibility = (request.criterion_values, tuple(s.fingerprint for s in bound.selections))
-            contacts.setdefault(compatibility, []).append(args)
+        elif key.estimator_id in PAIR_ESTIMATORS:
+            # One search per exact left/right atom population; criteria filter it exactly.
+            contacts.setdefault(tuple(s.fingerprint for s in args[2].selections), []).append(args)
         elif family == "geometry":
             observers.append(Geometry(*args, plan.table))
         else:

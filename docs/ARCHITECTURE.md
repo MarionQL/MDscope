@@ -316,17 +316,29 @@ are committed together as immutable generations.
 ## Geometric pair evidence
 
 Named `analyses.contacts.runs` define exact left and right selections,
-entity axes, a distance cutoff in Å and inclusive or strict equality.
-The contact source observer shares identical requests' searches. Pair
-detection streams bounded minimum-image tiles and the reducer keeps the
-distinct physical pairs for the current frame. Physical self pairs are
-excluded. Identical populations use unordered pair counts and directional
-incidences, including two incidences for a same-type pair. Molecular-type
-axes require bonded ownership. Contrast and screening consume matched
-presence and eligibility roles, including measured zeros on event-free
-supported frames. The writer expands sparse logical presence within
-bounded evidence stripes. Salt bridges use explicitly verified charged
-protein atom roles and exclude inorganic ions.
+residue or bonded molecular-type entity axes, a distance cutoff in Å,
+inclusive or strict equality, optional same-chain `exclude_neighbors` for
+residue × residue axes and optional `salt_bridge` chemistry. Requests on the
+same left and right atoms share one source search per frame at their largest
+cutoff. `contact_pairs` takes MDAnalysis grid candidates (≥ 2.11, which fixes
+missed triclinic neighbours) with a guard band, re-measures each candidate
+with the canonical `PeriodicCell` minimum image in float64 and filters it
+exactly; each criterion then filters those hits at its own cutoff and
+equality, which equals a direct search. A cutoff must stay below half the
+narrowest cell width, where the minimum image is unique.
+
+`PairReduction` keeps atom-pair multiplicity, distinct physical pairs and
+possible-pair exposures apart. Physical self pairs and declared sequence
+neighbours are excluded from hits and possible pairs alike. Identical
+populations use unordered pairs with `N(N-1)/2` same-type exposures and two
+directed incidences per same-type pair; other populations must be
+physically disjoint. Molecular-type axes require bonded ownership, so a
+multi-residue lipid is one molecular entity but several residue entities.
+Every pair estimator also saves matched sparse presence and eligibility for
+screening, including measured zeros on event-free supported frames; an
+invalid or cell-less frame is a missing observation. The writer expands
+sparse presence within bounded stripes. Salt bridges require verified
+opposite charged protein atom roles and exclude inorganic ions.
 
 ## Adding a measurement producer
 

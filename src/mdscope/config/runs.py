@@ -312,6 +312,11 @@ class MeasurementRequest:
         })
 
 
+# Estimators reduced from one exact geometric pair search (analyses/contacts/pairs.py).
+PAIR_ESTIMATORS = frozenset({"contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
+                             "contact_pair_enrichment", "contact_occupancy"})
+
+
 def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=()):
     definition = estimator_definition(estimator_id)
     criteria = tuple((key, json.dumps(value, sort_keys=True, allow_nan=False))
@@ -452,11 +457,11 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
     for name, spec in analysis_spec(cfg, "contacts").get("runs", {}).items():
         estimator = spec["estimator"]
-        if estimator not in {"contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
-                             "contact_pair_enrichment", "contact_occupancy"}:
+        if estimator not in PAIR_ESTIMATORS:
             raise ValueError(f"{name}: unsupported geometric pair estimator")
         options = {k: v for k, v in spec.items() if k not in {"estimator", "left", "right"}}
-        if set(options) - {"axis_kinds", "axis_groups", "cutoff_A", "inclusive", "budget_bytes", "chemistry"}:
+        if set(options) - {"axis_kinds", "axis_groups", "cutoff_A", "inclusive", "budget_bytes", "chemistry",
+                           "exclude_neighbors"}:
             raise ValueError(f"{name}: unknown pair criterion option")
         cutoff = options.get("cutoff_A")
         if type(cutoff) not in (int, float) or not 0 < cutoff < np.inf:
@@ -473,6 +478,9 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             raise ValueError(f"{name}: pair scratch budget must be at least 1024 bytes")
         if options.setdefault("chemistry", "geometric") not in {"geometric", "salt_bridge"}:
             raise ValueError(f"{name}: unsupported pair chemistry")
+        neighbors = options.setdefault("exclude_neighbors", 0)
+        if type(neighbors) is not int or neighbors < 0 or (neighbors and list(kinds) != ["residue"] * 2):
+            raise ValueError(f"{name}: exclude_neighbors is a nonnegative residue-axis sequence separation")
         selections = (SelectionInput("left", spec["left"], "source", required=False),
                       SelectionInput("right", spec["right"], "source", required=False))
         requests.append(_measurement_request(estimator, name, selections, options,
