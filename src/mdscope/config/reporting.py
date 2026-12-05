@@ -2,6 +2,8 @@
 from itertools import combinations
 import re
 
+from ..contracts.measurements import MeasurementKey
+
 from ..contracts.reporting import SCALAR_CONDITION_COLORS, composition_subject, resolve_reporting_selection
 from .runs import analysis_enabled
 
@@ -73,9 +75,16 @@ def scalar_publication_plan(cfg):
         raise ValueError("Scalar compositions need safe unique names")
     groups = {}
     for name, selections in compositions.items():
-        if not selections or any(not isinstance(key, (list, tuple)) or len(key) < 3
-                                 or any(not isinstance(x, str) or not x for x in key)
-                                 for key in selections):
-            raise ValueError("Select exact estimator, run and group for each scalar")
-        groups[name] = tuple(map(tuple, selections))
+        if not isinstance(selections, list) or not selections:
+            raise ValueError("Select at least one scalar identity per composition")
+        keys = []
+        for key in selections:
+            if isinstance(key, dict) and set(key) == {"measurement", "group", "coordinate"}:
+                keys.append((MeasurementKey(**key["measurement"]), tuple(key["group"]), tuple(key["coordinate"])))
+            elif (isinstance(key, (list, tuple)) and len(key) >= 3
+                  and all(isinstance(part, str) and part for part in key)):
+                keys.append(tuple(key))
+            else:
+                raise ValueError("Select an exact scalar identity or an unambiguous estimator, run and group")
+        groups[name] = tuple(keys)
     return systems, groups, formats, mode

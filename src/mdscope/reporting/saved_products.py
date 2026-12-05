@@ -9,23 +9,53 @@ from ..contracts.outputs import ObservationState, PhysicalWindow
 from ..contracts.statistics import StatisticalRecord
 
 
-def read_statistics(root, *, budget_bytes):
-    """Return the admitted export bytes and typed numerical rows."""
+def read_statistics_inventory(root, *, budget_bytes):
+    """Admit scalar range receipts before opening a numerical record file."""
     root = Path(root)
-    receipt = json.loads((root / "manifest.json").read_text())
-    data = root / "records.jsonl"
-    if (not isinstance(receipt, dict) or receipt.get("version") != 1 or receipt.get("complete") is not True
-            or not 0 < data.stat().st_size <= budget_bytes // 8
-            or data.stat().st_size != receipt.get("bytes")):
-        raise ValueError("Invalid statistics receipt or scalar read budget")
-    with data.open("rb") as stream:
-        payload = stream.read(receipt["bytes"] + 1)
-    if len(payload) != receipt["bytes"] or hashlib.sha256(payload).hexdigest() != receipt.get("sha256"):
-        raise ValueError("Saved statistical record digest differs from receipt")
-    records = tuple(_decode_record(json.loads(line)) for line in payload.splitlines())
-    if not records or len(records) != receipt.get("rows"):
-        raise ValueError("Saved statistical row count differs from receipt")
-    return payload, records
+    with (root / "manifest.json").open("rb") as stream:
+        raw = stream.read(budget_bytes // 8 + 1)
+    if not raw or len(raw) > budget_bytes // 8:
+        raise ValueError("Statistics inventory exceeds the metadata budget")
+    receipt = json.loads(raw)
+    if (receipt.get("version") != 2 or receipt.get("complete") is not True
+            or receipt["bytes"] != (root / "records.jsonl").stat().st_size):
+        raise ValueError("Invalid statistics receipt")
+    inventory = {}
+    offset = rows = 0
+    for item in receipt["scalars"]:
+        key = (MeasurementKey(**item["measurement"]), tuple(item["group"]), tuple(item["coordinate"]))
+        if (key in inventory or item["offset"] != offset or type(item["bytes"]) is not int
+                or item["bytes"] < 1 or type(item["rows"]) is not int or item["rows"] < 1):
+            raise ValueError("Invalid scalar range inventory")
+        inventory[key] = item
+        offset += item["bytes"]
+        rows += item["rows"]
+    if not inventory or (offset, rows) != (receipt["bytes"], receipt["rows"]):
+        raise ValueError("Incomplete scalar range inventory")
+    return hashlib.sha256(raw).hexdigest(), receipt["sha256"], inventory
+
+
+def iter_statistical_records(root, inventory, plan, *, budget_bytes):
+    """Read and validate only the exact ranges requested by one scalar plan."""
+    size = sum(inventory[key]["bytes"] for key in plan.record_keys)
+    if size > budget_bytes // 8:
+        raise ValueError("Scalar plan exceeds the numerical record budget")
+    with (Path(root) / "records.jsonl").open("rb") as stream:
+        for key in plan.record_keys:
+            item = inventory[key]
+            stream.seek(item["offset"])
+            payload = stream.read(item["bytes"])
+            if hashlib.sha256(payload).hexdigest() != item["sha256"]:
+                raise ValueError("Saved statistical record digest differs from receipt")
+            lines = payload.splitlines()
+            if len(lines) != item["rows"]:
+                raise ValueError("Saved statistical row count differs from receipt")
+            for line in lines:
+                record = _decode_record(json.loads(line))
+                if ((record.measurement, record.group, record.metric_coordinate) != key
+                        or record.units != item["units"] or record.window != PhysicalWindow(**item["window"])):
+                    raise ValueError("Saved scalar record identity differs from its range receipt")
+                yield record
 
 
 def _decode_record(row):

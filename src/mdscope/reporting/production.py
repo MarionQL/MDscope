@@ -1,16 +1,16 @@
 """Publish scalar figures from a completed immutable statistics generation."""
 
 from dataclasses import asdict
-import hashlib
+from shutil import copyfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..config.reporting import scalar_publication_plan
 from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
-from .prepare import plan_figures
+from .prepare import plan_figures, prepare_figure
 from .render import render_figure
-from .saved_products import read_statistics
+from .saved_products import iter_statistical_records, read_statistics_inventory
 
 
 def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20):
@@ -19,19 +19,25 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20)
     if destination.exists():
         raise FileExistsError(destination)
     systems, compositions, formats, mode = scalar_publication_plan(cfg)
-    manifest_digest = file_digest(statistics_root / "manifest.json")
-    payload, records = read_statistics(statistics_root, budget_bytes=budget_bytes)
-    statistics_digest = hashlib.sha256(payload).hexdigest()
-    planned = tuple(plan_figures(records, systems, compositions, mode))
+    if type(budget_bytes) is not int or budget_bytes < 16:
+        raise ValueError("Publication needs a positive metadata and record budget")
+    read_budget = budget_bytes // 2
+    manifest_digest, statistics_digest, inventory = read_statistics_inventory(
+        statistics_root, budget_bytes=read_budget)
+    planned = tuple(plan_figures(inventory, systems, compositions, mode))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".publication-", dir=destination.parent) as temporary:
         stage = Path(temporary) / "generation"
         stage.mkdir()
         exact = stage / "records.jsonl"
-        exact.write_bytes(payload)
+        copyfile(statistics_root / "records.jsonl", exact)
+        if file_digest(exact) != statistics_digest:
+            raise ValueError("Saved statistical record digest differs from receipt")
         figures = []
         generated = [exact]
-        for plan, rows in planned:
+        for plan in planned:
+            rows = prepare_figure(plan, iter_statistical_records(statistics_root, inventory, plan,
+                                                                 budget_bytes=read_budget))
             paths = render_figure(plan, rows, systems, formats=formats, destination=stage)
             generated.extend(paths)
             figures.append({"plan": asdict(plan), "artifacts": [path.name for path in paths]})

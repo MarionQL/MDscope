@@ -1,6 +1,7 @@
 """Synthetic YAML to saved APL evidence, inference, exact exports and figures."""
 
 from copy import deepcopy
+from dataclasses import replace
 import json
 
 import MDAnalysis as mda
@@ -14,6 +15,9 @@ from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
 from mdscope.reporting import production
+from mdscope.config.reporting import scalar_publication_plan
+from mdscope.reporting.prepare import plan_figures, prepare_figure
+from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
 from mdscope.reporting.render import interval_color
 from mdscope.statistics import dispatch
 from mdscope.statistics.dispatch import ReplicaEvidence
@@ -70,6 +74,38 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
     lower = [record for record in records if record.group == ("lower",) and record.record_kind == "contrast"]
     assert [record.value for record in lower] == [10]
     write_statistics(statistics_root, records)
+
+    systems_cfg, compositions, _, _ = scalar_publication_plan(cfg)
+    _, _, inventory = read_statistics_inventory(statistics_root, budget_bytes=1 << 20)
+    combined_plan, = plan_figures(inventory, systems_cfg, compositions, "combined")
+    parts = tuple(plan_figures(inventory, systems_cfg, compositions, "separate"))
+    budget = max(item["bytes"] for item in inventory.values()) * 8
+    with pytest.raises(ValueError, match="plan exceeds"):
+        list(iter_statistical_records(statistics_root, inventory, combined_plan, budget_bytes=budget))
+    part_rows = list(iter_statistical_records(statistics_root, inventory, parts[0], budget_bytes=budget))
+    assert {row.group for row in part_rows} == {("lower",)}
+    for index, row in enumerate(part_rows):
+        if row.record_kind == "system":
+            break
+    unsupported = replace(row, uncertainty_status="unsupported")
+    del part_rows[index]
+    for changed, message in [
+        (unsupported, "disagrees with uncertainty status"),
+        (replace(row, bootstrap_draws=0), "Invalid supported uncertainty"),
+        (replace(row, confidence_interval=None), "disagrees with uncertainty status"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            prepare_figure(parts[0], [*part_rows, changed])
+
+    # A display selector is ambiguous when scientific keys differ. An
+    # explicit exact key still selects its own metric from the metadata.
+    first, *rest = inventory
+    alternate = (replace(first[0], scientific_id="a" * 64), *first[1:])
+    with pytest.raises(ValueError, match="ambiguous"):
+        list(plan_figures({**inventory, alternate: inventory[first]}, systems_cfg, compositions, "combined"))
+    exact_plan = next(plan_figures({**inventory, alternate: inventory[first]}, systems_cfg,
+                                  {"explicit": (first,)}, "combined"))
+    assert exact_plan.record_keys == (first,)
 
     def forbidden(*args, **kwargs):
         pytest.fail("Publication may only read saved statistical records")

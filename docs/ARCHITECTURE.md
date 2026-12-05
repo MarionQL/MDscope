@@ -202,15 +202,20 @@ Write a generation with `statistics.manifest.write_statistics` and pass that
 directory to `reporting.production.publish_project`. Configure
 `scalar_publication.systems` with each project/system key, display label and
 condition role or hex color. Named compositions select estimator, run and
-group in order. Combined mode groups these selections and separate mode
+group in order. Use the full measurement key, group and coordinate for an
+exact selector. A short selector must resolve to exactly one scientific
+identity. Combined mode groups these selections and separate mode
 uses individual metric figures. Unassigned selections have a separate
 fallback. PDF and SVG are the defaults. PNG can be requested.
 
 Publication consumes only saved statistical records and copies their exact
 JSON-lines export. The manifest receipts the statistics and every output.
 Choose a fresh generation directory for each publication. A failed render or
-changed source receipt leaves published generations intact. The scalar slice
-uses a budgeted in-memory record set and excludes other figure families.
+changed source receipt leaves published generations intact. The scalar writer records
+contiguous byte ranges per exact metric in its existing manifest. Planning
+reads only that inventory. Each figure reads and verifies its own bounded
+ranges and checks that interval bounds agree with uncertainty metadata.
+The exact numerical export is copied without decoding.
 
 ## Adding a measurement producer
 
