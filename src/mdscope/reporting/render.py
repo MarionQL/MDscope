@@ -79,7 +79,7 @@ def render_figure(plan, rows, systems, *, formats, destination):
                     ax.hlines(position, *bounds, color=color)
                 ax.scatter(row.value, position, edgecolors=color, facecolors=fill)
             ax.set_yticks(range(len(records)), labels)
-            ax.invert_yaxis()
+            ax.set_ylim(len(records) - .5, -.5)
             direction = ""
             if len(pairs) == 1:
                 target, reference = next(iter(pairs))
