@@ -13,7 +13,7 @@ from .scalar import infer_scalar
 
 
 def _admit(request, saved, budget_bytes):
-    manifests, systems = admit_replicas(request, saved, budget_bytes=budget_bytes, coordinate_role="source")
+    manifests, systems = admit_replicas(request, saved, budget_bytes=budget_bytes)
     for replica, manifest in manifests.items():
         binding = manifest.binding
         if (binding.grouping_axes != ("leaflet",)
