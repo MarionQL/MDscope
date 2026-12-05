@@ -5,6 +5,7 @@ import json
 import numpy as np
 
 from ...contracts.outputs import EvidenceBatch, ObservationState
+from ...core.molecules import residue_keys
 from ...core.periodic import PeriodicCell
 
 # Validated van der Waals radii from the historical surface model, in Å.
@@ -145,11 +146,13 @@ def _surface_groups(table, target, grouping, eligible_atoms):
     if lipid and np.any(identities[target] < 0):
         raise ValueError("Lipid-type SASA target atoms need bonded molecular ownership")
     by_group = {}
+    # Residues publish their canonical cross-replica identity, never a topology index.
+    residues = {} if lipid else residue_keys(table, identities[target])
     for identity in np.unique(identities[target]):
         local = np.flatnonzero(identities[target] == identity)
         atom = target[local[0]]
         key = ((str(table.molecule_type[atom]),) if lipid
-               else (str(table.chain_id[atom]) or "_", str(identity)))
+               else (str(table.chain_id[atom]), residues[int(identity)]))
         required = np.count_nonzero((identities == identity) & eligible)
         by_group.setdefault(key, []).append(local if required == len(local) else None)
     if lipid:
