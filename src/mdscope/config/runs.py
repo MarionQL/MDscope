@@ -320,6 +320,13 @@ COORDINATION_ESTIMATORS = frozenset({"composition_enrichment", "connected_partne
                                      "coordination_count", "normalized_coordination_count",
                                      "coordination_occupancy"})
 CONTACT_ESTIMATORS = PAIR_ESTIMATORS | COORDINATION_ESTIMATORS | {"shared_entity_bridge_occupancy"}
+# Chemically qualified triplets (analyses/hydrogen_bonds) feed the same pair
+# and partner reductions; only the unique-partner count is a coordination.
+HBOND_PAIR_ESTIMATORS = frozenset({"hydrogen_bond_occupancy", "hydrogen_bond_count", "hbonds_per_reference_entity",
+                                   "hbonded_neighbors_per_entity"})
+HBOND_ESTIMATORS = HBOND_PAIR_ESTIMATORS | {"unique_hbonded_partner_count"}
+_TYPE_PAIR_ESTIMATORS = frozenset({"contact_neighbors_per_entity", "contact_pair_enrichment",
+                                   "hbonds_per_reference_entity", "hbonded_neighbors_per_entity"})
 
 
 def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=()):
@@ -391,20 +398,33 @@ def _geometry_requests(runs):
         yield _measurement_request(estimator, name, selections, options, definition.group_axes)
 
 
-def _contact_requests(runs):
-    """Expand named contact runs: ``left`` is the reference or target, ``right`` the partner.
+def _contact_requests(runs, family="contacts"):
+    """Expand named contact or hydrogen-bond runs: ``left`` is the reference or target, ``right`` the partner.
 
-    Every contact run on identical ``left``/``right`` selections shares one
-    search; each exact criterion filters it once.
+    Every run on identical selections shares one search; each exact criterion
+    filters it once. Hydrogen-bond runs also declare ``hydrogens`` (each
+    bonded to its donor) and ``acceptors``, a D–A ``cutoff_A`` (default
+    3.0 Å) and a D–H···A ``angle_deg`` (default 150°); ``inclusive`` applies
+    to both thresholds.
     """
+    hbonds = family == "hydrogen_bonds"
+    supported, pair_estimators = ((HBOND_ESTIMATORS, HBOND_PAIR_ESTIMATORS) if hbonds
+                                  else (CONTACT_ESTIMATORS, PAIR_ESTIMATORS))
+    roles = ("left", "right", "hydrogens", "acceptors") if hbonds else ("left", "right")
+    allowed = {"axis_kinds", "axis_groups", "exclude_neighbors", "cutoff_A", "inclusive", "budget_bytes"}
+    allowed |= {"angle_deg"} if hbonds else {"chemistry"}
     for name, spec in runs.items():
         estimator = spec["estimator"]
-        if estimator not in CONTACT_ESTIMATORS:
-            raise ValueError(f"{name}: unsupported contact estimator")
-        options = {k: v for k, v in spec.items() if k not in {"estimator", "left", "right"}}
-        if set(options) - {"axis_kinds", "axis_groups", "chemistry", "exclude_neighbors", "cutoff_A", "inclusive",
-                           "budget_bytes"}:
-            raise ValueError(f"{name}: unknown contact criterion option")
+        if estimator not in supported:
+            raise ValueError(f"{name}: unsupported {family} estimator")
+        options = {k: v for k, v in spec.items() if k not in {"estimator", *roles}}
+        if set(options) - allowed:
+            raise ValueError(f"{name}: unknown {family} criterion option")
+        if hbonds:
+            options.setdefault("cutoff_A", 3.)
+            angle = options.setdefault("angle_deg", 150.)
+            if type(angle) not in (int, float) or not 0 < angle < 180:
+                raise ValueError(f"{name}: angle_deg must be a D–H···A angle in (0, 180) degrees")
         cutoff = options.get("cutoff_A")
         if type(cutoff) not in (int, float) or not 0 < cutoff < np.inf:
             raise ValueError(f"{name}: contact detection requires a positive finite cutoff in Å")
@@ -413,15 +433,15 @@ def _contact_requests(runs):
         budget = options.setdefault("budget_bytes", 1 << 20)
         if type(budget) is not int or budget < 4096:
             raise ValueError(f"{name}: contact scratch budget must be at least 4096 bytes")
-        if options.setdefault("chemistry", "geometric") not in {"geometric", "salt_bridge"}:
+        if options.setdefault("chemistry", "hydrogen_bond" if hbonds else "geometric") not in (
+                {"hydrogen_bond"} if hbonds else {"geometric", "salt_bridge"}):
             raise ValueError(f"{name}: unsupported contact chemistry")
         grouping = estimator_definition(estimator).group_axes
-        if estimator in PAIR_ESTIMATORS:
+        if estimator in pair_estimators:
             kinds = options.setdefault("axis_kinds", ["residue", "residue"])
             if len(kinds) != 2 or set(kinds) - {"residue", "molecular_type"}:
                 raise ValueError(f"{name}: use residue or bonded molecular-type axes")
-            if (estimator in {"contact_neighbors_per_entity", "contact_pair_enrichment"}
-                    and list(kinds) != ["molecular_type"] * 2):
+            if estimator in _TYPE_PAIR_ESTIMATORS and list(kinds) != ["molecular_type"] * 2:
                 raise ValueError(f"{name}: the estimator requires two molecular-type axes")
             neighbors = options.setdefault("exclude_neighbors", 0)
             if type(neighbors) is not int or neighbors < 0 or (neighbors and list(kinds) != ["residue"] * 2):
@@ -429,7 +449,7 @@ def _contact_requests(runs):
         else:
             targets = {"residue_occlusion": ("residue",), "composition_enrichment": ("union",),
                        "shared_entity_bridge_occupancy": ("residue",)}.get(estimator, ("union", "residue"))
-            partners = (("molecular_type", "union") if estimator in COORDINATION_ESTIMATORS
+            partners = (("molecular_type", "union") if estimator in COORDINATION_ESTIMATORS | HBOND_ESTIMATORS
                         and estimator != "composition_enrichment" else ("molecular_type",))
             kinds = options.setdefault("axis_kinds", [targets[0], "molecular_type"])
             if len(kinds) != 2 or kinds[0] not in targets or kinds[1] not in partners:
@@ -439,8 +459,7 @@ def _contact_requests(runs):
                 raise ValueError(f"{name}: exclude_neighbors is a nonnegative sequence separation")
             if estimator == "composition_enrichment":
                 grouping = ("molecular_type", "region")
-        selections = (SelectionInput("left", spec["left"], "source", required=False),
-                      SelectionInput("right", spec["right"], "source", required=False))
+        selections = tuple(SelectionInput(role, spec[role], "source", required=False) for role in roles)
         yield _measurement_request(estimator, name, selections, options, grouping)
 
 
@@ -514,6 +533,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
     requests.extend(_contact_requests(analysis_spec(cfg, "contacts").get("runs", {})))
+    requests.extend(_contact_requests(analysis_spec(cfg, "hydrogen_bonds").get("runs", {}), "hydrogen_bonds"))
     result = tuple(requests)
     validate_measurement_requests(result)
     return result

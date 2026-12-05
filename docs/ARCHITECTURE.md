@@ -363,6 +363,26 @@ target-residue pairs within the target selection and stores sparse shared
 presence per bridge type. Leaflet and distance-band regions are not yet
 supported.
 
+## Hydrogen-bond triplets
+
+`analyses.hydrogen_bonds.runs` expands H-bond occupancy, counts, unique
+H-bonded partners, bonds per reference entity and H-bonded neighbors per
+entity. Each run names `left`/`right` populations as contacts do, plus
+`hydrogens` and `acceptors` chemistry selections; only their atoms within the
+populations take part. Each hydrogen's donor is its single bonded heavy atom in
+the topology (`IdentityTable.bonds`); a hydrogen without exactly one bonded
+heavy donor in its own population, or a hydrogen acceptor, is refused before
+any frame is read. `hydrogen_bond_triplets` reuses `contact_pairs` for exact
+donor–acceptor distances and measures the D–H···A angle at the hydrogen from
+minimum-image vectors. `cutoff_A` (default 3.0 Å) and `angle_deg` (default
+150°) share one `inclusive` convention. `HydrogenBondSearch` is the contact
+search with those triplets as hits: each triplet is one left × right row in
+whichever direction donates, so `PairReduction` counts triplets apart from
+distinct physical pairs and `CoordinationReduction` counts distinct partners.
+Identical populations count each triplet once and normalize bonds per reference
+as `2 H_AA / N_A`. A group with no donor facing an acceptor in either direction
+is an absent population, distinct from an eligible event-free zero.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),
@@ -407,6 +427,7 @@ and `tests/core/test_evidence_io.py`.
 | Observer `update / flush / prune_from / finalize` | `update / flush(grid)` | The pipeline owns pruning, commit and publication; per-observer pruning and finalization have no remaining responsibility |
 | `commit_evidence_part(repout, part, batches, *, checkpoint) -> None` | takes the bound plan and pipeline grids, returns the new checkpoint | The plan supplies exact requests and bindings. Independent pipeline grids establish sample identity and coverage. |
 | Separate stream and replay entry points in the historical design | One `run_replica` | Missing-only replay uses the same stream over the pending keys |
+| `hydrogen_bond_triplets(frame, selection, *, criterion) -> TripletHits` and `reduce_hydrogen_bonds` | `hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, chunk)` feeding `HydrogenBondSearch`, the contact search with triplet hits | Triplets reduce through the accepted pair and partner reducers instead of a parallel H-bond reducer; evidence for estimators 25/26 is `triplet_incidence` or `incidence_count` with `incidence_population` and pair presence/eligibility, not `triplet_population` alone |
 | Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 
 ## Validation

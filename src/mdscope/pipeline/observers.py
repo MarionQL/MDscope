@@ -22,7 +22,8 @@ from typing import TYPE_CHECKING, Literal, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from ..config.runs import CONTACT_ESTIMATORS, PAIR_ESTIMATORS, bind_measurement_selections
+from ..config.runs import (CONTACT_ESTIMATORS, HBOND_ESTIMATORS, HBOND_PAIR_ESTIMATORS, PAIR_ESTIMATORS,
+                           bind_measurement_selections)
 from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import EvidenceBinding
 from ..core.evidence_io import load_evidence_manifest
@@ -228,6 +229,7 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     from ..analyses.contacts.coordination import CoordinationReduction
     from ..analyses.contacts.pairs import ContactSearch, PairReduction
     from ..analyses.geometry import Geometry
+    from ..analyses.hydrogen_bonds import HydrogenBondSearch
     from ..analyses.membrane import WholeLeafletAPL
     from ..analyses.structure.alignment import RMSD
     from ..analyses.structure.dssp import DSSP
@@ -236,7 +238,7 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     from ..analyses.structure.sasa import SASA
 
     observers = []
-    contacts = {}
+    contacts, hbonds = {}, {}
     missing = []
     for key in sorted(plan.pending, key=lambda key: (key.estimator_id, key.run_id)):
         family = estimator_definition(key.estimator_id).family
@@ -258,6 +260,10 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
             reduction = (PairReduction if key.estimator_id in PAIR_ESTIMATORS else BridgeReduction
                          if key.estimator_id == "shared_entity_bridge_occupancy" else CoordinationReduction)
             contacts.setdefault(tuple(s.fingerprint for s in args[2].selections), []).append((*args, reduction))
+        elif key.estimator_id in HBOND_ESTIMATORS:
+            # One triplet search per exact chemical populations, reduced like contacts.
+            reduction = PairReduction if key.estimator_id in HBOND_PAIR_ESTIMATORS else CoordinationReduction
+            hbonds.setdefault(tuple(s.fingerprint for s in args[2].selections), []).append((*args, reduction))
         elif family == "geometry":
             observers.append(Geometry(*args, plan.table))
         else:
@@ -265,4 +271,5 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     if missing:
         raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))
     observers.extend(ContactSearch(entries, plan.table) for entries in contacts.values())
+    observers.extend(HydrogenBondSearch(entries, plan.table) for entries in hbonds.values())
     return tuple(observers)

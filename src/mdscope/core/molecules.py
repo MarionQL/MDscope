@@ -104,6 +104,9 @@ class IdentityTable:
     atom_name: NDArray[np.str_]
     atom_element: NDArray[np.str_]
     residue_name: NDArray[np.str_]
+    # Sorted unique topology bonds as (lower, higher) atom index rows; empty
+    # when the topology declares none. Chemical roles (D–H) are bound here.
+    bonds: NDArray[np.int64]
 
 
 def _atom_indices(indices, size, label):
@@ -183,6 +186,10 @@ def build_identity_table(
     names = np.asarray(getattr(atoms, "names", [""] * size), dtype=str)
     elements = np.asarray(getattr(atoms, "elements", [""] * size), dtype=str)
     residue_names = np.asarray(getattr(atoms, "resnames", [""] * size), dtype=str)
+    try:
+        bonds = np.unique(np.sort(np.asarray(universe.bonds.indices, dtype=np.int64).reshape(-1, 2), axis=1), axis=0)
+    except mda.exceptions.NoDataError:
+        bonds = np.empty((0, 2), dtype=np.int64)
     # An unbound population is distinct from an explicit empty/absent cohort.
     # The selected marker within each bonded fragment also defines geometry.
     owned = molecule_id >= 0
@@ -196,8 +203,10 @@ def build_identity_table(
         "anchor_indices": anchor_indices.tolist(),
     }
     grouping_id = sha256(json.dumps(grouping, sort_keys=True).encode()).hexdigest()
-    for array in (rows, residues, chains, molecule_id, molecule_type, anchor_indices, atom_mass, names, elements, residue_names):
+    for array in (rows, residues, chains, molecule_id, molecule_type, anchor_indices, atom_mass, names, elements,
+                  residue_names, bonds):
         array.flags.writeable = False
     return IdentityTable(topology_id, grouping_id, species_anchors is not None,
                          rows, residues, chains, molecule_id,
-                         molecule_type, tuple(map(tuple, memberships)), tuple(absent), anchor_indices, atom_mass, names, elements, residue_names)
+                         molecule_type, tuple(map(tuple, memberships)), tuple(absent), anchor_indices, atom_mass, names, elements, residue_names,
+                         bonds)

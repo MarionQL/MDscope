@@ -207,7 +207,7 @@ class ContactSearch:
     coordinate_role = "source"
 
     def __init__(self, entries, table):
-        self.left, self.right = (selection.atom_indices for selection in entries[0][2].selections)
+        self.left, self.right = (selection.atom_indices for selection in entries[0][2].selections[:2])
         members = {}
         for request, binding, bound, reduction in entries:
             members.setdefault((request.criterion_values, reduction), []).append((request, binding, bound))
@@ -233,14 +233,22 @@ class ContactSearch:
                 rows.append(None)
             return
         tallies = [reduction.tally() for _, reduction, _, _ in self.reductions]
-        for li, ri, d2 in contact_pairs(cell, frame.positions, self.left, self.right,
-                                        cutoff=self.cutoff, chunk=self.chunk, unordered=self.unordered):
+        for li, ri, qualification in self._hits(cell, frame.positions):
             for (options, reduction, _, _), tally in zip(self.reductions, tallies):
-                square = options["cutoff_A"] ** 2
-                keep = d2 <= square if options["inclusive"] else d2 < square
+                keep = self._qualifies(options, qualification)
                 reduction.add(tally, li[keep], ri[keep])
         for (_, reduction, _, rows), tally in zip(self.reductions, tallies):
             rows.append(reduction.counts(tally))
+
+    def _hits(self, cell, positions):
+        """Exact left × right hits at the largest cutoff, with squared distances."""
+        return contact_pairs(cell, positions, self.left, self.right, cutoff=self.cutoff, chunk=self.chunk,
+                             unordered=self.unordered)
+
+    @staticmethod
+    def _qualifies(options, d2):
+        square = options["cutoff_A"] ** 2
+        return d2 <= square if options["inclusive"] else d2 < square
 
     def flush(self, grid):
         """Emit every reduction's evidence for the rows since the last flush."""
@@ -259,21 +267,24 @@ def _batches(pairs, entries, rows, grid):
         if row is not None:
             atom_counts[index], counts[index] = row
             state[index] = np.where(pairs.possible > 0, ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION)
-    payload = {"physical_pair_count": counts, "atom_pair_count": atom_counts,
+    # A same-type unordered pair or triplet is incident on both of its entities.
+    incident = np.array([2 if pairs.unordered and a == b else 1 for a, b in groups])
+    payload = {"physical_pair_count": counts, "atom_pair_count": atom_counts, "triplet_count": atom_counts,
                "observed_possible_pairs": np.broadcast_to(pairs.possible, shape),
                "contact_total": np.broadcast_to(counts.sum(axis=1)[:, None], shape),
                "possible_total": np.full(shape, pairs.possible.sum(), dtype=np.int64),
-               "incidence_count": counts * np.array([2 if pairs.unordered and a == b else 1 for a, b in groups])}
+               "incidence_count": counts * incident, "triplet_incidence": atom_counts * incident}
     for request, binding, _ in entries:
         estimator = request.key.estimator_id
+        roles = estimator_definition(estimator).required_evidence_roles
         columns, keys = slice(None), groups
-        if estimator == "contact_neighbors_per_entity" and pairs.unordered:
+        if "incidence_population" in roles and pairs.unordered:
             # Directed reference × partner incidences of the unordered pairs.
             keys = tuple((a, b) for a in sorted(pairs.left_counts) for b in sorted(pairs.right_counts))
             columns = [pairs.index[min(a, b), max(a, b)] for a, b in keys]
         role_state = state[:, columns]
         support = role_state == ObservationState.OBSERVED
-        for role in estimator_definition(estimator).required_evidence_roles:
+        for role in roles:
             unit = estimator_definition(estimator).evidence_role(role).unit
             if role == "pair_presence":
                 sparse = np.argwhere((counts[:, columns] > 0) & support)
