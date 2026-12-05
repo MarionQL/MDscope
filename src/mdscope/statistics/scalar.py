@@ -111,6 +111,8 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
         record = replace(record, system=high, reference_system=low, value=value, replica_sd=None,
                          small_replica_warning=left.small_replica_warning or right.small_replica_warning,
                          observation_status=ObservationState.OBSERVED if value is not None
+                         else ObservationState.ABSENT_POPULATION if ObservationState.ABSENT_POPULATION in (
+                             left.observation_status, right.observation_status)
                          else ObservationState.MISSING_OBSERVATION, design="independent")
         if low in distributions and high in distributions:
             record = _with_interval(record, distributions[high] - distributions[low], policy,

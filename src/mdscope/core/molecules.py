@@ -105,7 +105,8 @@ class IdentityTable:
     atom_element: NDArray[np.str_]
     residue_name: NDArray[np.str_]
     # Sorted unique topology bonds as (lower, higher) atom index rows; empty
-    # when the topology declares none. Chemical roles (D–H) are bound here.
+    # when the topology declares none. Periodic reconstruction and chemical
+    # roles (D–H) bind to these.
     bonds: NDArray[np.int64]
 
 
@@ -207,6 +208,5 @@ def build_identity_table(
                   residue_names, bonds):
         array.flags.writeable = False
     return IdentityTable(topology_id, grouping_id, species_anchors is not None,
-                         rows, residues, chains, molecule_id,
-                         molecule_type, tuple(map(tuple, memberships)), tuple(absent), anchor_indices, atom_mass, names, elements, residue_names,
-                         bonds)
+                         rows, residues, chains, molecule_id, molecule_type, tuple(map(tuple, memberships)),
+                         tuple(absent), anchor_indices, atom_mass, names, elements, residue_names, bonds)

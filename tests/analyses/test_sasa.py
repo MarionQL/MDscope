@@ -90,6 +90,14 @@ def test_source_sasa_periodic_sphere_and_matched_burial(tmp_path, monkeypatch):
                        table, bound, encoding="npy")
     assert not (tmp_path / "shifted-burial").exists()
 
+    for wrong in ((parents[1], parents[0]), (burial, parents[1]), (parents[0], parents[0])):
+        with pytest.raises(ValueError, match="exact isolated and environment SASA parents"):
+            publish_burial(tmp_path / "wrong-parent", burial, wrong, roots, table, bound, encoding="npy")
+    with pytest.raises(ValueError, match="exact isolated and environment SASA parents"):
+        publish_burial(tmp_path / "wrong-parent", replace(burial, key=replace(burial.key, run_id="isolated")),
+                       parents, roots, table, bound, encoding="npy")
+    assert not (tmp_path / "wrong-parent").exists()
+
     invalid_options = tuple((key, "1.5" if key == "probe_radius_A" else value)
                             for key, value in parents[0].criterion_values)
     with pytest.raises(ValueError, match="radii and probe"):
@@ -110,7 +118,7 @@ def test_bonded_lipid_weighting_and_incomplete_residue(tmp_path):
     request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
                                                            "grouping": "molecular_type"}}})
     plan = plan_replica((request,), topology, tmp_path, replica=replica, trajectory_id="groups",
-                        species_anchors={"lipid": np.array([0, 3])})
+                        species_anchors={"lipid": np.array([0, 3]), "sterol": np.array([], dtype=np.int64)})
     coords = np.array([[[0., 0, 0], [10, 0, 0], [20, 0, 0], [30, 0, 0]]], dtype=np.float32)
 
     def reader():
@@ -122,6 +130,12 @@ def test_bonded_lipid_weighting_and_incomplete_residue(tmp_path):
                            window=manifest.window, groups=(("lipid",),), roles=("residue_or_lipid_area",),
                            budget_bytes=4 << 20)
     assert float(batch.values[0, 0]) == pytest.approx(2 * .3844 * pi)
+    # A declared lipid type without molecules is an absent population, not a missing observation.
+    assert [stream.group for stream in manifest.streams] == [("lipid",), ("sterol",)]
+    absent, = iter_evidence(manifest, evidence_root(tmp_path, request.key), replica=replica, key=request.key,
+                            window=manifest.window, groups=(("sterol",),), roles=("residue_or_lipid_area",),
+                            budget_bytes=4 << 20)
+    assert absent.state[0, 0] == ObservationState.ABSENT_POPULATION and not absent.eligible[0, 0]
 
     incomplete = mda.Universe.empty(2, n_residues=1, atom_resindex=[0, 0], trajectory=True)
     incomplete.add_TopologyAttr("names", ["C1", "O5"])
@@ -140,3 +154,37 @@ def test_bonded_lipid_weighting_and_incomplete_residue(tmp_path):
                            window=manifest.window, groups=(("sugar", "0"),), roles=("residue_or_lipid_area",),
                            budget_bytes=4 << 20)
     assert batch.state[0, 0] == ObservationState.MISSING_OBSERVATION
+
+
+def test_empty_targets_and_eligible_atom_policy(tmp_path):
+    residue = mda.Universe.empty(3, n_residues=1, atom_resindex=[0, 0, 0], trajectory=True)
+    residue.add_TopologyAttr("names", ["C1", "O5", "H1"])
+    residue.add_TopologyAttr("elements", ["C", "O", "H"])
+    residue.add_TopologyAttr("chainIDs", ["sugar"] * 3)
+    coords = np.array([[[0., 0, 0], [1.4, 0, 0], [-1, 0, 0]]], dtype=np.float32)
+    replica = ("fixture", "case", "r")
+
+    def run(policy, selection):
+        request, = measurement_requests({"analyses": {"sasa": {
+            "enabled": True, "target_selection": selection, "eligible_atoms": policy}}})
+        root = tmp_path / f"{policy}-{len(selection)}"
+        plan = plan_replica((request,), residue, root, replica=replica, trajectory_id="policy")
+        manifest = streaming.run_replica(plan, build_observers(plan),
+                                         lambda: residue.copy().load_new(coords, format=MemoryReader),
+                                         root, chunk_frames=1, encoding="npy")[request.key]
+        batch, = iter_evidence(manifest, evidence_root(root, request.key), replica=replica, key=request.key,
+                               window=manifest.window, groups=(("sugar", "0"),),
+                               roles=("residue_or_lipid_area",), budget_bytes=4 << 20)
+        return batch.state[0, 0]
+
+    # Hydrogens excluded by policy are not required; omitted required atoms stay unavailable.
+    assert run("heavy", "not element H") == ObservationState.OBSERVED
+    assert run("all", "not element H") == ObservationState.MISSING_OBSERVATION
+    assert run("heavy", "name C1") == ObservationState.MISSING_OBSERVATION
+    with pytest.raises(ValueError, match="'heavy' eligible-atom policy"):
+        run("heavy", "all")
+    with pytest.raises(ValueError, match="eligible_atoms must be one of"):
+        measurement_requests({"analyses": {"sasa": {"enabled": True, "eligible_atoms": "polar"}}})
+    # An empty target population is refused before any frame is read.
+    with pytest.raises(ValueError, match="'target' matched zero atoms"):
+        run("all", "name ZZZ")
