@@ -14,6 +14,7 @@ from numpy.typing import NDArray
 from ..contracts.measurements import CoordinateRole, MeasurementKey, estimator_definition
 
 from ..contracts.outputs import EXTENSION_ANALYSES, MEMBRANE_ANALYSES
+from ..core.periodic import RECONSTRUCTION
 from .defaults import DEFAULT_INSTANCE_ID, MULTI_RUN_ANALYSES, merge
 
 @dataclass(frozen=True)
@@ -297,7 +298,9 @@ class MeasurementRequest:
     grouping: tuple[str, ...]
     coordinate_role: CoordinateRole
     dependencies: tuple[MeasurementKey, ...] = ()
-
+    # Computational settings (scratch budgets). They bound execution, never
+    # change a result, and stay outside the scientific fingerprint.
+    resources: tuple[tuple[str, str], ...] = ()
 
     def scientific_fingerprint(self) -> str:
         """Derive the configured scientific identity from this request's inputs."""
@@ -312,13 +315,15 @@ class MeasurementRequest:
         })
 
 
-def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=()):
+def _encoded(values):
+    return tuple((key, json.dumps(value, sort_keys=True, allow_nan=False)) for key, value in sorted(values.items()))
+
+
+def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=(), resources=None):
     definition = estimator_definition(estimator_id)
-    criteria = tuple((key, json.dumps(value, sort_keys=True, allow_nan=False))
-                     for key, value in sorted(criterion.items()))
     request = MeasurementRequest(
-        MeasurementKey(estimator_id, run_id, ""), selections, criteria, grouping,
-        definition.coordinate_role, dependencies,
+        MeasurementKey(estimator_id, run_id, ""), selections, _encoded(criterion), grouping,
+        definition.coordinate_role, dependencies, _encoded(resources or {}),
     )
     return replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
 
@@ -331,6 +336,76 @@ def area_per_lipid_enabled(cfg: dict) -> bool:
     """Whether the existing membrane request asks for whole-leaflet APL."""
     membrane = analysis_spec(cfg, "membrane")
     return bool(membrane.get("enabled") and membrane.get("area_per_lipid", {}).get("enabled", True))
+
+
+# Options each geometry estimator reads. A molecular axis is the minimum-image
+# vector between two ordered endpoint centers; a reference is an explicit
+# source-frame ``axis``; each request measures one declared component.
+_GEOMETRY_OPTIONS = {
+    "endpoint_distance": {"endpoints"},
+    "projected_endpoint_displacement": {"endpoints", "axis", "planar"},
+    "relative_position": {"endpoints", "axis"},
+    "orientation_relative_to_reference": {"endpoints", "axis", "convention", "output"},
+    "signed_axis_crossing_angle": {"endpoints"},
+    "spatial_span": {"axis"},
+    "dihedral_angle": {"endpoints"},
+    "conformational_categories": {"endpoints", "bins"},
+    "minimum_distance_proximity": {"budget_bytes"},
+}
+
+
+def _geometry_requests(runs):
+    """Expand named source geometry with explicit ordered site expressions."""
+    for name, run in runs.items():
+        estimator = run["estimator"]
+        definition = estimator_definition(estimator)
+        if estimator not in _GEOMETRY_OPTIONS:
+            raise ValueError(f"{name}: expected a supported geometry estimator")
+        expected = (4 if estimator in {"signed_axis_crossing_angle", "dihedral_angle", "conformational_categories"}
+                    else 1 if estimator == "spatial_span" else 2)
+        expressions = run["sites"]
+        if not isinstance(expressions, (list, tuple)) or len(expressions) != expected:
+            raise ValueError(f"{name}: expected {expected} ordered site selections")
+        options = {key: value for key, value in run.items() if key not in {"estimator", "sites"}}
+        if set(options) - _GEOMETRY_OPTIONS[estimator]:
+            raise ValueError(f"{name}: {estimator} does not use {sorted(set(options) - _GEOMETRY_OPTIONS[estimator])}")
+        torsion = estimator in {"dihedral_angle", "conformational_categories"}
+        if "endpoints" in _GEOMETRY_OPTIONS[estimator]:
+            modes = options.setdefault("endpoints", ["atom" if torsion else "cog"] * expected)
+            if len(modes) != expected or set(modes) - ({"atom"} if torsion else {"atom", "cog", "com"}):
+                raise ValueError(f"{name}: invalid endpoint modes")
+        resources = {}
+        if estimator == "minimum_distance_proximity":
+            resources["budget_bytes"] = options.pop("budget_bytes", 1 << 20)
+            if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 256:
+                raise ValueError(f"{name}: invalid nearest-distance scratch budget")
+        if "axis" in _GEOMETRY_OPTIONS[estimator]:
+            axis = np.asarray(options.setdefault("axis", [0, 0, 1]), dtype=float)
+            if axis.shape != (3,) or not np.isfinite(axis).all() or not np.any(axis):
+                raise ValueError(f"{name}: expected a finite nonzero source-frame axis")
+        if estimator == "orientation_relative_to_reference":
+            if options.setdefault("convention", "directed") not in {"directed", "axial"}:
+                raise ValueError(f"{name}: invalid orientation convention")
+            if options.setdefault("output", "angle") not in {"angle", "cosine"}:
+                raise ValueError(f"{name}: invalid angular output")
+        if type(options.setdefault("planar", False) if estimator == "projected_endpoint_displacement"
+                else False) is not bool:
+            raise ValueError(f"{name}: planar must be boolean")
+        if estimator == "spatial_span" or set(options.get("endpoints", ())) & {"cog", "com"}:
+            options["reconstruction"] = RECONSTRUCTION
+        if estimator == "conformational_categories":
+            bins = options.get("bins", ())
+            names = [item[0] for item in bins]
+            edges = [(lo, hi) for _, lo, hi in bins]
+            if (not edges or len(set(names)) != len(names) or not all(isinstance(x, str) and x for x in names)
+                    or edges[0][0] != -180 or edges[-1][1] != 180
+                    or any(not lo < hi for lo, hi in edges)
+                    or any(left[1] != right[0] for left, right in zip(edges, edges[1:]))):
+                raise ValueError(f"{name}: torsion bins must partition [-180, 180)")
+        selections = tuple(SelectionInput(f"site_{index}", expr, "source",
+                                         required=estimator != "minimum_distance_proximity")
+                           for index, expr in enumerate(expressions))
+        yield _measurement_request(estimator, name, selections, options, definition.group_axes, resources=resources)
 
 
 def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
@@ -381,6 +456,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             "sasa_burial", run.run_id, observed.selections, {}, observed.grouping,
             (isolated.key, observed.key),
         ))
+    requests.extend(_geometry_requests(analysis_spec(cfg, "geometry").get("runs", {})))
     result = tuple(requests)
     validate_measurement_requests(result)
     return result

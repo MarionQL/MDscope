@@ -1,0 +1,179 @@
+"""Source-frame geometry and complete eligible atom-site proximity."""
+
+import json
+
+import numpy as np
+
+from ..contracts.measurements import estimator_definition
+from ..contracts.outputs import EvidenceBatch, ObservationState
+from ..core.molecules import residue_keys
+from ..core.periodic import PeriodicCell, SelectionImage
+
+
+_RECONSTRUCTED = {"endpoint_distance", "projected_endpoint_displacement", "relative_position",
+                  "orientation_relative_to_reference", "signed_axis_crossing_angle", "spatial_span"}
+
+
+def signed_crossing(u, v, separation):
+    """Signed degrees with handedness (u × v) · separation."""
+    cross = np.cross(u, v)
+    handed = float(cross @ separation)
+    scale = np.linalg.norm(u) * np.linalg.norm(v) * np.linalg.norm(separation)
+    if scale == 0 or abs(handed) <= 1e-12 * scale:
+        return None
+    return float(np.copysign(np.degrees(np.arctan2(np.linalg.norm(cross), u @ v)), handed))
+
+
+def projected_displacement(displacement, axis, *, planar=False):
+    """Project onto an ordered axis or take the magnitude in its plane."""
+    norm = np.linalg.norm(axis)
+    if norm == 0:
+        return None
+    unit = axis / norm
+    component = float(displacement @ unit)
+    return float(np.linalg.norm(displacement - component * unit)) if planar else component
+
+
+def nearest_distance(cell, target, partner, *, budget_bytes):
+    """Complete minimum over all eligible site pairs with bounded scratch."""
+    tile = budget_bytes // 256
+    if tile < 1:
+        raise ValueError("Nearest distance requires at least 256 scratch bytes")
+    if not len(target) or not len(partner):
+        return None
+    best = np.inf
+    partner = np.asarray(partner)
+    for site in target:
+        for offset in range(0, len(partner), tile):
+            displacement = cell.minimum_image(partner[offset:offset + tile] - site)
+            best = min(best, np.einsum("ij,ij->i", displacement, displacement).min())
+    return float(np.sqrt(best))
+
+
+def dihedral(cell, points):
+    """Ordered periodic torsion in [-180, 180] degrees."""
+    bonds = cell.minimum_image(np.diff(points, axis=0))
+    # A torsion bond vector is a unique image only below half the narrowest cell width.
+    if np.any(np.einsum("ij,ij->i", bonds, bonds) >= (cell.width / 2) ** 2):
+        return None
+    u, axis, v = bonds
+    norm = np.linalg.norm(axis)
+    if norm == 0:
+        return None
+    axis /= norm
+    first = -(u - (u @ axis) * axis)
+    last = v - (v @ axis) * axis
+    if min(np.linalg.norm(first), np.linalg.norm(last)) <= 1e-12:
+        return None
+    return float(np.degrees(np.arctan2(np.cross(axis, first) @ last, first @ last)))
+
+
+class Geometry:
+    """Bind ordered geometry selections and emit one canonical evidence role."""
+
+    coordinate_role = "source"
+
+    def __init__(self, request, binding, bound, table):
+        self.keys = (request.key,)
+        self.binding = binding
+        self.estimator = request.key.estimator_id
+        self.role, = estimator_definition(self.estimator).required_evidence_roles
+        self.options = {key: json.loads(value) for key, value in request.criterion_values}
+        self.axis = np.asarray(self.options.get("axis", (0., 0., 1.)), dtype=float)
+        self.sites = tuple(selection.atom_indices for selection in bound.selections)
+        self.weights = [None] * len(self.sites)
+        # Multi-site endpoints and spans follow the shared reconstruction policy.
+        self.images = ([SelectionImage(table.bonds, sites, table.atom_index.size) for sites in self.sites]
+                       if self.estimator in _RECONSTRUCTED else [])
+        for i, mode in enumerate(self.options.get("endpoints", ())):
+            if mode == "atom" and len(self.sites[i]) != 1:
+                raise ValueError("An atom endpoint must bind one site")
+            if mode == "com":
+                mass = table.atom_mass[self.sites[i]]
+                if mass.size and (not np.isfinite(mass).all() or np.any(mass <= 0)):
+                    raise ValueError("A COM endpoint requires positive topology masses")
+                self.weights[i] = mass
+        self.rows = []
+        tag = request.key.run_id
+        if self.estimator == "minimum_distance_proximity":
+            # One group per target residue under its canonical cross-replica identity.
+            target, partner = self.sites
+            residues = table.residue_index[target]
+            keys = residue_keys(table, residues)
+            self.targets = tuple(target[residues == index] for index in np.unique(residues)) or (target,)
+            self.partner = partner
+            self.groups = tuple((keys[int(table.residue_index[atoms[0]])] if atoms.size else "unavailable", tag)
+                                for atoms in self.targets)
+            self.budget = json.loads(dict(request.resources)["budget_bytes"])
+            if np.intersect1d(target, partner).size:
+                raise ValueError("Nearest-distance target and partner selections must be disjoint")
+        elif self.estimator == "conformational_categories":
+            self.groups = tuple((tag, interval[0]) for interval in self.options["bins"])
+        elif self.estimator == "relative_position":
+            self.groups = ((tag, "reference"),)
+        else:
+            self.groups = ((tag,),)
+        self.unit = ("dimensionless" if self.options.get("output") == "cosine" else
+                     "°" if self.estimator == "orientation_relative_to_reference" or self.role == "circular_angle"
+                     else "indicator" if self.role == "eligible_state" else "Å")
+
+    def update(self, frame):
+        """Reduce one borrowed frame without retaining coordinates."""
+        values = [None] * len(self.groups)
+        if frame.valid and frame.box is not None:
+            try:
+                cell = PeriodicCell(frame.box)
+            except (ValueError, np.linalg.LinAlgError):
+                cell = None
+            if cell is not None:
+                values = self._measure(cell, frame.positions)
+        self.rows.append(values)
+
+    def _measure(self, cell, positions):
+        estimator = self.estimator
+        if estimator == "minimum_distance_proximity":
+            partner = positions[self.partner]
+            return [nearest_distance(cell, positions[atoms], partner,
+                                     budget_bytes=self.budget) for atoms in self.targets]
+        if any(not sites.size for sites in self.sites):
+            return [None] * len(self.groups)
+        if estimator in {"dihedral_angle", "conformational_categories"}:
+            angle = dihedral(cell, np.stack([positions[sites[0]] for sites in self.sites]))
+            if estimator == "dihedral_angle":
+                return [angle]
+            if angle is None:
+                return [None] * len(self.groups)
+            angle = (angle + 180.) % 360. - 180.
+            return [float(lo <= angle < hi) for _, lo, hi in self.options["bins"]]
+        placed = [image.place(cell, positions) for image in self.images]
+        if any(points is None for points in placed):
+            return [None] * len(self.groups)
+        if estimator == "spatial_span":
+            return [float(np.ptp(placed[0] @ (self.axis / np.linalg.norm(self.axis))))]
+        points = [np.average(sites, axis=0, weights=weights) for sites, weights in zip(placed, self.weights)]
+        # The estimand between reconstructed endpoint centers is their exact nearest image.
+        delta = cell.minimum_image(points[1] - points[0])
+        if estimator == "signed_axis_crossing_angle":
+            return [signed_crossing(delta, cell.minimum_image(points[3] - points[2]),
+                                    cell.minimum_image(points[2] - points[0]))]
+        if estimator == "endpoint_distance":
+            return [float(np.linalg.norm(delta))]
+        if estimator in {"projected_endpoint_displacement", "relative_position"}:
+            # One declared component per request: the signed axial or the planar component.
+            return [projected_displacement(delta, self.axis, planar=self.options.get("planar", False))]
+        norm = np.linalg.norm(delta) * np.linalg.norm(self.axis)
+        if norm == 0:
+            return [None]
+        cosine = float(np.clip(delta @ self.axis / norm, -1, 1))
+        if self.options["convention"] == "axial":
+            cosine = abs(cosine)
+        return [cosine if self.options["output"] == "cosine" else float(np.degrees(np.arccos(cosine)))]
+
+    def flush(self, grid):
+        """Publish frame values with explicit unsupported cells."""
+        values = np.asarray(self.rows, dtype=float)
+        self.rows.clear()
+        observed = np.isfinite(values)
+        states = np.where(observed, ObservationState.OBSERVED, ObservationState.MISSING_OBSERVATION)
+        return (EvidenceBatch(self.binding, grid, self.role, self.unit, self.groups, values,
+                              states.astype(np.uint8), observed),)
