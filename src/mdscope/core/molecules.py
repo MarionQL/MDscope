@@ -95,6 +95,12 @@ class IdentityTable:
     atom_index: NDArray[np.int64]
     residue_index: NDArray[np.int64]
     chain_id: NDArray[np.str_]
+    # Biological residue identity shared across independently built replica
+    # topologies: resid number and the canonical ``chain:RESNAMEresid[icode]``
+    # label that ``core.sequence.residue_label`` defines. Topology indices are
+    # local to one topology; these are the cross-replica correspondence keys.
+    residue_number: NDArray[np.int64]
+    residue_key: NDArray[np.str_]
     molecule_id: NDArray[np.int64]
     molecule_type: NDArray[np.str_]
     site_roles: tuple[tuple[str, ...], ...]
@@ -135,6 +141,44 @@ def topology_identity(universe: mda.Universe) -> tuple[str, tuple[str, ...]]:
         )},
     }
     return sha256(json.dumps(topology, sort_keys=True).encode()).hexdigest(), chains
+
+
+def _residue_identity(atoms, chains):
+    size = len(atoms)
+    try:
+        numbers = np.asarray(atoms.resids, dtype=np.int64)
+    except (AttributeError, mda.exceptions.NoDataError):
+        numbers = np.full(size, -1, dtype=np.int64)
+    names = np.asarray(getattr(atoms, "resnames", [""] * size), dtype=str)
+    try:
+        icodes = [str(code or "").strip() for code in atoms.icodes]
+    except (AttributeError, mda.exceptions.NoDataError):
+        icodes = [""] * size
+    keys = np.asarray([f"{chain}:{name}{number}{code}"
+                       for chain, name, number, code in zip(chains, names, numbers, icodes)], dtype=str)
+    return numbers, keys
+
+
+def residue_keys(table: IdentityTable, residues) -> dict[int, str]:
+    """Canonical cross-replica keys of topology residues, refusing collisions.
+
+    ``residues`` are topology residue indices. Two distinct topology residues
+    with one canonical identity (unlabelled chains sharing resids, a wrapped
+    resid) cannot be joined across replicas, so they stop binding rather than
+    merge.
+    """
+    unique, first = np.unique(table.residue_index, return_index=True)
+    first = dict(zip(unique.tolist(), first.tolist()))
+    keys = {}
+    owners = {}
+    for residue in sorted({int(r) for r in residues}):
+        key = str(table.residue_key[first[residue]])
+        if key in owners:
+            raise ValueError(f"Residue identity {key} is not unique across the bound residues; "
+                             "give each polymer a chainID or segid and unique resids")
+        owners[key] = residue
+        keys[residue] = key
+    return keys
 
 
 def build_identity_table(
@@ -180,6 +224,7 @@ def build_identity_table(
     residues = np.asarray(atoms.resindices, dtype=np.int64)
     topology_id, labels = topology_identity(universe)
     chains = np.asarray(labels, dtype=str)
+    residue_number, residue_key = _residue_identity(atoms, labels)
     atom_mass = np.asarray(getattr(atoms, "masses", np.full(size, np.nan)), dtype=float)
     try:
         bonds = np.unique(np.sort(np.asarray(universe.bonds.indices, dtype=np.int64).reshape(-1, 2), axis=1), axis=0)
@@ -198,8 +243,9 @@ def build_identity_table(
         "anchor_indices": anchor_indices.tolist(),
     }
     grouping_id = sha256(json.dumps(grouping, sort_keys=True).encode()).hexdigest()
-    for array in (rows, residues, chains, molecule_id, molecule_type, anchor_indices, atom_mass, bonds):
+    for array in (rows, residues, chains, residue_number, residue_key, molecule_id, molecule_type,
+                  anchor_indices, atom_mass, bonds):
         array.flags.writeable = False
     return IdentityTable(topology_id, grouping_id, species_anchors is not None,
-                         rows, residues, chains, molecule_id,
+                         rows, residues, chains, residue_number, residue_key, molecule_id,
                          molecule_type, tuple(map(tuple, memberships)), tuple(absent), anchor_indices, atom_mass, bonds)

@@ -179,13 +179,25 @@ the bound bonded anchor population. The APL unit is Å² per lipid.
 
 ## Saved scalar inference
 
-`statistics.dispatch.infer_measurement` admits exact saved APL evidence and a
-replica-local binding with explicitly configured composition, eligible
-population, chemistry and condition. Replicas of one system must agree on
-those declarations. Saved per-species bonded populations must agree with
-the configured marker composition and exact eligible population. Chemistry
-and conditions outside that topology-bound cohort remain explicit
-declarations. APL role reduction uses the shared core ratio and feeds the
+Every inference family admits saved evidence through one function,
+`statistics.common.admit_replicas`. Each replica supplies a
+`contracts.statistics.ReplicaSource`: its evidence root, its topology-local
+binding receipt and the configured `SystemDefinition` (species composition
+with counts, chemistry and experimental condition). Replicas of one system
+must declare equal definitions and bind equal marker and eligible molecular
+populations. A bound bonded population must equal the declared composition.
+`common_window` takes the inclusive physical intersection and refuses an
+empty one. Estimators add only their own evidence-shape checks.
+
+Cross-replica correspondence is equality of canonical group identities.
+Producers publish residues as `chain:RESNAMEresid[icode]`
+(`core.molecules.residue_keys`, the label of `core.sequence.residue_label`)
+and molecular species by name, never by topology index. Two bound residues
+with one canonical identity stop binding rather than merge. Computational
+settings such as scratch budgets are `MeasurementRequest.resources`: they
+bound execution and stay outside the scientific fingerprint.
+
+APL role reduction uses the shared core ratio and feeds the
 scalar engine, which accepts reduced series without a producer dependency.
 The inclusive physical intersection retains each
 replica’s sample phase. Framewise area/count is averaged within a replica,
@@ -240,7 +252,7 @@ frame unsupported, so first-site compact imaging of unbonded sites is
 certified rather than assumed. Requests with multi-site endpoints or spans
 record the policy as their `reconstruction` criterion. Endpoint
 displacements between reconstructed centers are their exact nearest image. Nearest distance considers all sites of each
-selected target residue against the explicit partner selection in
+canonically labelled target residue against the explicit partner selection in
 scratch-bounded tiles. Orthogonal cells use lattice rounding. Skew cells
 use an exact QR lattice search. Empty targets and failed geometry are
 unsupported observations. Torsion categories use explicit half-open bins
