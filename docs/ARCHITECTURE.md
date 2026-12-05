@@ -191,8 +191,8 @@ populations. A bound bonded population must equal the declared composition.
 empty one. Estimators add only their own evidence-shape checks.
 
 Cross-replica correspondence is equality of canonical group identities.
-Producers publish residues as `chain:RESNAMEresid[icode]`
-(`core.molecules.residue_keys`, the label of `core.sequence.residue_label`)
+Producers publish residues as `chain:RESNAME:resid[icode]`
+(`core.molecules.residue_keys`, chain labels as `core.sequence.chain_label`)
 and molecular species by name, never by topology index. Two bound residues
 with one canonical identity stop binding rather than merge. Computational
 settings such as scratch budgets are `MeasurementRequest.resources`: they

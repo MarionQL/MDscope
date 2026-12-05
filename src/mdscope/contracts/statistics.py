@@ -410,7 +410,7 @@ class ReplicaSource:
     """One replica's published evidence, its local binding receipt and its system.
 
     Correspondence across replicas uses the canonical group identities the
-    producers publish (``chain:RESNAMEresid`` residues, molecular species), so
+    producers publish (``chain:RESNAME:resid`` residues, molecular species), so
     no caller-supplied mapping between topology-local labels is accepted.
     """
 
