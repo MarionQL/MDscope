@@ -95,7 +95,8 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
    represents the source selection as a range and allocates indices one
    chunk at a time. For each sampled frame, every
    source observer receives a read-only view of the decoded coordinates and
-   cell; then, if fitted measurements are pending, the frame is rigidly fitted
+   cell; then, if fitted measurements are pending, the fit and fitted sites
+   are placed in one reconstructed periodic image, the frame is rigidly fitted
    (`core/alignment.py`) onto the fit reference and every fitted observer
    receives the fitted copy without a cell. Non-finite coordinates mark the
    frame invalid; observers record it as a missing observation. After each
@@ -301,8 +302,16 @@ and the potentially separate measurement reference in each topology's
 order and reads the shared fitted phase. Collinear fit references are
 refused. Degenerate current fit geometry yields missing RMSD.
 
-Gyration uses compact source-image reconstruction, with positive topology
-masses by default or equal weights when configured. Use nonperiodic mode
+The fitted phase has one coordinate preparation. With a source cell, the
+fit sites and every planned fitted measurement site are first placed by the
+shared reconstruction policy (`SelectionImage`). Then the rigid fit is
+computed and applied. A frame whose image is ambiguous is invalid for every
+fitted observer. RMSD and RMSF therefore share one reconstruction, and the
+fit reference identity records the policy.
+
+Periodic gyration places its selection with the same policy and records it
+as the `reconstruction` criterion. It uses positive topology masses by
+default, or equal weights when configured. Use nonperiodic mode
 for a source already reconstructed into one explicit coherent image. Zero
 trace gives zero radius and unavailable relative anisotropy.
 
@@ -310,6 +319,13 @@ DSSP uses full-state `mkdssp`, with its exact version declared in the run.
 Install the backend and its required chemical-component data. The temporary
 PDB mapping gives each complete backbone segment a separate chain identity
 and preserves topology-local chain and residue keys in saved evidence.
+Before writing the PDB, the observer places the backbone sites with the shared
+reconstruction policy. Within a residue it binds N–CA, CA–C and C–O. It joins
+consecutive residues of one chain by the peptide C–N bond. Segments and
+chains are placed relative to each other at the minimum image of their
+centers, so interchain bridges see one coherent image. An ambiguous image
+leaves the frame unassigned. Only the blank loop column and the letters
+`HBEGITSP` are admitted from mkdssp. The saved code `C` encodes the blank.
 Incomplete backbone or omitted assignments remain missing. Configurable
 state fractions are reduced from the full saved codes. The backend uses one
 temporary frame at a time and the classic DSSP/PDB numbering limits apply.

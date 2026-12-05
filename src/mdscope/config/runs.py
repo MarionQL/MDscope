@@ -468,8 +468,12 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
                     raise ValueError(f"{name}: gyration weights must be mass or equal")
                 if type(criteria.setdefault("periodic", True)) is not bool:
                     raise ValueError(f"{name}: gyration periodic flag must be boolean")
-            elif estimator == "dssp" and not isinstance(criteria.get("backend_version"), str):
-                raise ValueError(f"{name}: DSSP needs its exact mkdssp backend_version")
+                if criteria["periodic"]:
+                    criteria["reconstruction"] = RECONSTRUCTION
+            elif estimator == "dssp":
+                if not isinstance(criteria.get("backend_version"), str):
+                    raise ValueError(f"{name}: DSSP needs its exact mkdssp backend_version")
+                criteria["reconstruction"] = RECONSTRUCTION
             selections = (SelectionInput("measurement", options["selection"], definition.coordinate_role),)
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
