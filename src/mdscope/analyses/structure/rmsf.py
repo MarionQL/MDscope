@@ -11,10 +11,11 @@ from ...core.alignment import has_fit_rank
 def residue_rmsf(coords, residue_index, *, weights=None):
     """Average site RMS fluctuation within each residue, in Å.
 
-    Repeated draws can be represented by integer frame multiplicities.
-    An unavailable site is excluded from neither the intended residue
-    population nor its support check. A residue lacking any required site's
-    coordinate observations has no point estimate.
+    Repeated draws can be represented by integer frame multiplicities. Each
+    site's moments use only that site's finite rows; every site stays in its
+    residue's average, so a residue with a site lacking any finite row has
+    no estimate. ``infer_rmsf`` passes only frames in which every required
+    site is observed, so all sites of a residue share one frame support.
     """
     coords = np.asarray(coords, dtype=float)
     residue_index = np.asarray(residue_index)

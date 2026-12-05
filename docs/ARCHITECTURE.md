@@ -338,9 +338,17 @@ residue. Use `sites: selected` for explicitly declared multi-site
 populations. Aligned source chunks preserve each chain/residue's named
 Cartesian site evidence. The reader can project a single residue.
 
-`infer_rmsf` validates exact local bindings and site chemistry/name
-correspondence for the requested common chain/residue. The caller supplies
-the scientific fit correspondence and system definition. Each draw
+`infer_rmsf` checks the following for the requested common chain/residue:
+
+- exact local bindings;
+- the configured site mode's required population (one `:CA` site in Cα
+  mode, distinct named sites otherwise);
+- exact site chemistry/name correspondence;
+- one exact fit reference among replicas that share a topology.
+
+The caller attests cross-topology fit correspondence and system
+definitions. A frame supports a residue only when every required site is
+observed. A frame missing any site is a missing observation. Each draw
 recomputes weighted site variance, takes site square roots and then
 averages sites. One replica can support a temporal interval; hierarchical
 system and direct intervals reuse the common resampling machinery.

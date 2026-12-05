@@ -58,3 +58,67 @@ def test_saved_aligned_rmsf_chain_profiles_and_temporal_ci(tmp_path):
         assert temporal.value == pytest.approx(value)
         assert temporal.confidence_interval == pytest.approx((value, value))
         assert system.value == pytest.approx(value) and system.confidence_interval is None
+
+
+def _rmsf_replica(root, request, replica, amplitude, *, offset=0., resname="GLY", fit_positions=None):
+    """Save one aligned replica whose Cα alternates by 2·amplitude, so its RMSF is amplitude."""
+    topology = mda.Universe.empty(4, n_residues=2, atom_resindex=[0, 0, 0, 1], trajectory=True)
+    topology.add_TopologyAttr("names", ["N", "CA", "C", "CA"])
+    topology.add_TopologyAttr("chainIDs", ["FIT", "FIT", "FIT", "A"])
+    topology.add_TopologyAttr("resnames", ["ALA", resname])
+    reference = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.]]) if fit_positions is None else fit_positions
+    fit = FitReference(np.arange(3), reference)
+    plan = plan_replica((request,), topology, root, replica=replica, trajectory_id="-".join(replica), fit=fit)
+    xyz = np.zeros((40, 4, 3))
+    xyz[:, :3] = reference
+    xyz[:, 3, 0] = offset + np.arange(len(xyz)) % 2 * 2 * amplitude
+    run_replica(plan, build_observers(plan),
+                lambda: topology.copy().load_new(xyz, format=MemoryReader, dt=1.), root,
+                chunk_frames=16, encoding="npy")
+    return RMSFSource(evidence_root(root, request.key), plan.bindings[request.key], ("A", "1"),
+                      replica[1], "matched fit")
+
+
+def test_saved_multi_replica_nonlinear_direct_contrast_oracle(tmp_path):
+    request, = measurement_requests({"analyses": {"rmsf": {"runs": {"ca": {"selection": "index 3"}}}}})
+    # Replica RMSF values are exact under every two-frame moving-block draw.
+    # The second P replica is displaced by 5 Å: pooling coordinates across
+    # replicas would add that offset, but the system estimate averages replica RMSF.
+    design = {("p", "P", "1"): (1., 0.), ("p", "P", "2"): (2., 5.),
+              ("p", "Q", "1"): (2., 0.), ("p", "Q", "2"): (4., 0.)}
+    sources = {replica: _rmsf_replica(tmp_path / "-".join(replica), request, replica, amplitude, offset=offset)
+               for replica, (amplitude, offset) in design.items()}
+    policy = InferencePolicy(draws=200, block_frames=2)
+    systems = (("p", "P"), ("p", "Q"))
+    rows = list(infer_rmsf(request, sources, ("A", "1"), policy, contrast=systems))
+    replicas = {row.replica: row for row in rows if row.record_kind == "replica"}
+    for replica, (amplitude, _) in design.items():
+        assert replicas[replica].value == pytest.approx(amplitude)
+    estimates = {row.system: row for row in rows if row.record_kind == "system"}
+    assert estimates[systems[0]].value == pytest.approx(1.5)
+    assert estimates[systems[1]].value == pytest.approx(3.)
+    # Hierarchical system draws can only be replica means: {1, 1.5, 2} and {2, 3, 4}.
+    for system, support in ((systems[0], (1., 2.)), (systems[1], (2., 4.))):
+        low, high = estimates[system].confidence_interval
+        assert support[0] - 1e-12 <= low <= estimates[system].value <= high <= support[1] + 1e-12
+    contrast, = (row for row in rows if row.record_kind == "contrast")
+    assert (contrast.reference_system, contrast.system) == systems
+    assert contrast.value == pytest.approx(1.5)
+    assert contrast.interval_method == "direct_hierarchical_moving_block"
+    low, high = contrast.confidence_interval
+    assert 0 - 1e-12 <= low <= 1.5 <= high <= 3 + 1e-12 and low < high
+    reverse = list(infer_rmsf(request, sources, ("A", "1"), policy, contrast=systems[::-1]))[-1]
+    assert reverse.value == pytest.approx(-1.5) and reverse.confidence_interval == pytest.approx((-high, -low))
+
+
+def test_rmsf_admission_refuses_site_and_fit_mismatches(tmp_path):
+    request, = measurement_requests({"analyses": {"rmsf": {"runs": {"ca": {"selection": "index 3"}}}}})
+    base = _rmsf_replica(tmp_path / "a", request, ("p", "P", "1"), 1.)
+    mutant = _rmsf_replica(tmp_path / "b", request, ("p", "Q", "1"), 1., resname="ALA")
+    with pytest.raises(ValueError, match="selected site population"):
+        list(infer_rmsf(request, {("p", "P", "1"): base, ("p", "Q", "1"): mutant}, ("A", "1")))
+    # One topology must use one exact fit reference across replicas.
+    shifted = _rmsf_replica(tmp_path / "c", request, ("p", "P", "2"), 1.,
+                            fit_positions=np.array([[0, 0, 0], [2, 0, 0], [0, 1, 0.]]))
+    with pytest.raises(ValueError, match="fit correspondence"):
+        list(infer_rmsf(request, {("p", "P", "1"): base, ("p", "P", "2"): shifted}, ("A", "1")))

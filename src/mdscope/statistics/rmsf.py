@@ -1,6 +1,7 @@
 """Projected nonlinear RMSF inference from aligned site evidence."""
 
 from dataclasses import asdict, dataclass
+import json
 from pathlib import Path
 
 import numpy as np
@@ -27,15 +28,22 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, contrast=No
     """Infer one common chain/residue profile position with bounded site scratch.
 
     The caller maps local residue keys to the requested common residue and
-    attests system and fit equivalence. Admission verifies the bound identity
-    and exact site chemistry/name correspondence of the aligned series.
+    attests system and cross-topology fit equivalence. Admission verifies the
+    bound identity, the required site population of the configured site mode,
+    exact site chemistry/name correspondence and, within one topology, one
+    exact fit reference.
+
+    A frame supports the residue only when every required site is observed.
+    A frame missing any site is a missing observation: the point estimate
+    uses the supported frames and the replica has no temporal interval.
     """
     if (request.key.estimator_id != "rmsf" or request.scientific_fingerprint() != request.key.scientific_id
             or not sources or len(group) != 2):
         raise ValueError("RMSF requires an exact request and common chain/residue identity")
-    manifests, definitions = {}, {}
+    manifests, definitions, fits = {}, {}, {}
     read_budget = budget_bytes // 2
     site_axis, fit = None, None
+    mode = json.loads(dict(request.criterion_values)["sites"])
     for replica, source in sorted(sources.items()):
         manifest = load_evidence_manifest(source.root)
         if (manifest.binding != source.binding or manifest.replica != replica
@@ -45,11 +53,16 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, contrast=No
         if (not source.system_definition or not source.fit_definition
                 or definitions.setdefault(replica[:2], source.system_definition) != source.system_definition):
             raise ValueError("RMSF requires equivalent scientific definitions within each system")
-        if fit is not None and fit != source.fit_definition:
+        if (fit is not None and fit != source.fit_definition
+                or fits.setdefault(manifest.binding.topology_id, manifest.fit_reference_id)
+                != manifest.fit_reference_id):
             raise ValueError("Incompatible scientific RMSF fit correspondence")
         fit = source.fit_definition
         stream = next((s for s in manifest.streams if s.group == source.local_group), None)
-        if stream is None or (site_axis is not None and site_axis != stream.intrinsic_axes[0]):
+        sites = stream.intrinsic_axes[0] if stream is not None and len(stream.intrinsic_axes) == 2 else ()
+        if (stream is None or stream.intrinsic_axes[1:] != (("x", "y", "z"),) or not sites
+                or len(set(sites)) != len(sites) or (mode == "ca" and (len(sites) != 1 or not sites[0].endswith(":CA")))
+                or (site_axis is not None and site_axis != sites)):
             raise ValueError("Incompatible selected site population for the mapped RMSF residue")
         site_axis = stream.intrinsic_axes[0]
         verify_evidence(manifest, source.root, budget_bytes=read_budget)
@@ -86,7 +99,7 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, contrast=No
                 times[used:stop] = batch.grid.time_ps
                 used = stop
             coords = coords[:used]
-            state = np.where(np.isfinite(coords).all(axis=2).any(axis=1), ObservationState.OBSERVED,
+            state = np.where(np.isfinite(coords).all(axis=(1, 2)), ObservationState.OBSERVED,
                              ObservationState.MISSING_OBSERVATION)
             yield replica, times[:used], coords, state, manifest.grid_sha256, manifest.scientific_id
 
