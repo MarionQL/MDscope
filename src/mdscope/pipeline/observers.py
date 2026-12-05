@@ -208,13 +208,15 @@ def plan_replica(
 def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     """Construct the observers for the plan's pending measurements only.
 
-    Producers are added here as their family modules land, one direct call
-    per family, for example ``observers += membrane.observers(requests, plan)``
-    in ``analyses/membrane.py`` for whole-leaflet APL. No family producer
-    exists yet, so any pending measurement is refused with its family.
+    Select by exact estimator key. Producers receive their topology-local
+    binding and write no files.
     """
-    if not plan.pending:
-        return ()
+    from ..analyses.membrane import WholeLeafletAPL
+
     missing = sorted(f"{key.estimator_id}/{key.run_id} ({estimator_definition(key.estimator_id).family})"
-                     for key in plan.pending)
-    raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))
+                     for key in plan.pending if key.estimator_id != "area_per_lipid")
+    if missing:
+        raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))
+    return tuple(WholeLeafletAPL(plan.requests[key], plan.bindings[key], plan.bound[key],
+                                plan.table.anchor_indices)
+                 for key in sorted(plan.pending, key=lambda key: (key.estimator_id, key.run_id)))

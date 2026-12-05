@@ -705,6 +705,8 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
         if batch.omitted_zero and not contract.omitted_zero:
             raise ValueError("Omitted zero is unsupported for this evidence role")
         values = batch.values
+    if not values.size:
+        return
     if np.ma.is_masked(values) or not np.isfinite(values).all():
         raise ValueError("Nonfinite observed evidence")
     domain = contract.domain

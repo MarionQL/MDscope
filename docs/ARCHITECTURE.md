@@ -31,14 +31,17 @@ scheduling. Saved-evidence inference and figure publication are rebuilt in
 <!-- BEGIN GENERATED package dependencies; regenerate with: python scripts/architecture_map.py --write-docs -->
 ```mermaid
 flowchart TD
+    analyses["analyses/"]
     config_config_schema["config/ + config_schema.py"]
     contracts["contracts/"]
     core["core/"]
     errors["errors.py"]
     pipeline["pipeline/"]
+    analyses --> contracts
     config_config_schema --> core
     config_config_schema --> errors
     core --> contracts
+    pipeline -.-> analyses
     pipeline --> config_config_schema
 ```
 
@@ -152,6 +155,19 @@ can differ between equivalent replicas. Before aggregation, configuration and
 inference must establish equivalence of the relevant molecular identities,
 eligible populations, and measurement definitions. A material change in system
 composition requires separate treatment from ordinary replica variation.
+
+## Whole-leaflet APL
+
+Enable `analyses.membrane` and supply `headgroup_selection` and the membrane
+`axis` (default z). Bind one explicit periodic marker per bonded lipid via
+`species_anchors` for each replica. Headgroups must select a subset of those
+markers. The marker coordinates measure the two leaflets each frame along
+the fractional coordinate normal to the periodic face. This supports skew
+cells and translation across periodic boundaries. The shorter periodic gap
+orients the two leaflets. Sparse or unresolved clusters produce missing
+observations. An empty eligible leaflet has an invalid denominator. Saved
+roles contain the face area in Å² and eligible lipid counts with aligned
+support. The APL unit is Å² per lipid.
 
 ## Adding a measurement producer
 

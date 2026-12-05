@@ -415,7 +415,7 @@ def test_preflight_refuses_unschedulable_measurements_before_writing(tmp_path):
     with pytest.raises(ValueError, match="need a fit reference"):
         plan_replica((RMSD,), topology(), tmp_path, replica=REPLICA, trajectory_id=TRAJECTORY)
     plan = plan_for(tmp_path)
-    with pytest.raises(ValueError, match=r"No frame producer.*area_per_lipid/default \(membrane\).*"
+    with pytest.raises(ValueError, match=r"No frame producer.*"
                                          r"rmsd/backbone \(structure\)"):
         build_observers(plan)
     log = []

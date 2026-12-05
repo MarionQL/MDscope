@@ -99,6 +99,7 @@ class IdentityTable:
     molecule_type: NDArray[np.str_]
     site_roles: tuple[tuple[str, ...], ...]
     absent_species: tuple[str, ...]
+    anchor_indices: NDArray[np.int64]
 
 
 def _atom_indices(indices, size, label):
@@ -159,12 +160,12 @@ def build_identity_table(
             if index in anchors:
                 raise ValueError("A lipid anchor must identify one species")
             anchors[index] = species
+    anchor_indices = np.asarray(sorted(anchors), dtype=np.int64)
     if anchors:
-        indices = np.asarray(sorted(anchors), dtype=np.int64)
         molecule_id, molecule_type = _bonded_ownership(
-            universe, atoms[indices], anchors, explicit=True,
+            universe, atoms[anchor_indices], anchors, explicit=True,
         )
-        if np.unique(molecule_id[indices]).size != len(indices):
+        if np.unique(molecule_id[anchor_indices]).size != len(anchor_indices):
             raise ValueError("A bonded lipid must have exactly one species anchor")
     else:
         molecule_id = np.full(size, -1, dtype=np.int64)
@@ -175,7 +176,7 @@ def build_identity_table(
     topology_id, labels = topology_identity(universe)
     chains = np.asarray(labels, dtype=str)
     # An unbound population is distinct from an explicit empty/absent cohort.
-    # Hash only owned rows; residue/chain grouping is fixed by topology_id.
+    # The selected marker within each bonded fragment also defines geometry.
     owned = molecule_id >= 0
     grouping = {
         "topology": topology_id,
@@ -184,10 +185,11 @@ def build_identity_table(
         "molecule_ids": molecule_id[owned].tolist(),
         "species": molecule_type[owned].tolist(),
         "absent_species": absent,
+        "anchor_indices": anchor_indices.tolist(),
     }
     grouping_id = sha256(json.dumps(grouping, sort_keys=True).encode()).hexdigest()
-    for array in (rows, residues, chains, molecule_id, molecule_type):
+    for array in (rows, residues, chains, molecule_id, molecule_type, anchor_indices):
         array.flags.writeable = False
     return IdentityTable(topology_id, grouping_id, species_anchors is not None,
                          rows, residues, chains, molecule_id,
-                         molecule_type, tuple(map(tuple, memberships)), tuple(absent))
+                         molecule_type, tuple(map(tuple, memberships)), tuple(absent), anchor_indices)
