@@ -413,8 +413,12 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
         criterion["probe_radius_A"] = float(criterion["probe_radius_A"])
         if "element_radii_A" in criterion:
             criterion["element_radii_A"] = {str(k).upper(): float(v) for k, v in criterion["element_radii_A"].items()}
+        grouping = spec.get("grouping", "residue")
+        if grouping not in {"residue", "molecular_type"}:
+            raise ValueError(f"SASA run {run.run_id}: invalid grouping")
         surface[run.run_id] = _measurement_request(
-            "sasa", run.run_id, selectors, criterion, ("chain", "residue"),
+            "sasa", run.run_id, selectors, criterion,
+            ("chain", "residue") if grouping == "residue" else ("molecular_type",),
         )
     requests.extend(surface.values())
     for run in sasa_runs:

@@ -101,6 +101,8 @@ class IdentityTable:
     absent_species: tuple[str, ...]
     anchor_indices: NDArray[np.int64]
     atom_mass: NDArray[np.float64]
+    atom_name: NDArray[np.str_]
+    atom_element: NDArray[np.str_]
 
 
 def _atom_indices(indices, size, label):
@@ -177,6 +179,8 @@ def build_identity_table(
     topology_id, labels = topology_identity(universe)
     chains = np.asarray(labels, dtype=str)
     atom_mass = np.asarray(getattr(atoms, "masses", np.full(size, np.nan)), dtype=float)
+    names = np.asarray(getattr(atoms, "names", [""] * size), dtype=str)
+    elements = np.asarray(getattr(atoms, "elements", [""] * size), dtype=str)
     # An unbound population is distinct from an explicit empty/absent cohort.
     # The selected marker within each bonded fragment also defines geometry.
     owned = molecule_id >= 0
@@ -190,8 +194,8 @@ def build_identity_table(
         "anchor_indices": anchor_indices.tolist(),
     }
     grouping_id = sha256(json.dumps(grouping, sort_keys=True).encode()).hexdigest()
-    for array in (rows, residues, chains, molecule_id, molecule_type, anchor_indices, atom_mass):
+    for array in (rows, residues, chains, molecule_id, molecule_type, anchor_indices, atom_mass, names, elements):
         array.flags.writeable = False
     return IdentityTable(topology_id, grouping_id, species_anchors is not None,
                          rows, residues, chains, molecule_id,
-                         molecule_type, tuple(map(tuple, memberships)), tuple(absent), anchor_indices, atom_mass)
+                         molecule_type, tuple(map(tuple, memberships)), tuple(absent), anchor_indices, atom_mass, names, elements)
