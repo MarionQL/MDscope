@@ -115,6 +115,7 @@ def test_mkdssp_backend_keeps_missing_backbone_explicit(tmp_path):
     topology.add_TopologyAttr("names", ["N", "CA", "C", "O"] * 4 + ["CA"])
     topology.add_TopologyAttr("resnames", ["ALA"] * 5)
     topology.add_TopologyAttr("chainIDs", ["A"] * 16 + ["B"])
+    topology.add_TopologyAttr("resids", [1, 2, 3, 4, 1])
     xyz = np.concatenate([np.array([[0, 0, 0], [1.46, 0, 0], [2.05, 1.38, 0], [1.51, 2.42, 0]])
                           + [3.25 * i, 0.7 * i, 0] for i in range(4)] + [[[0, 12, 0]]])
     plan = plan_replica((request,), topology, tmp_path, replica=("p", "s", "r"), trajectory_id="dssp")
@@ -124,9 +125,9 @@ def test_mkdssp_backend_keeps_missing_backbone_explicit(tmp_path):
 
     manifest = run_replica(plan, build_observers(plan), reader, tmp_path, chunk_frames=1,
                            encoding="npy")[request.key]
-    values, states = _read(tmp_path, manifest, ("A", "0"))
+    values, states = _read(tmp_path, manifest, ("A", "A:ALA1"))
     assert states[0] == ObservationState.OBSERVED and DSSP_STATES[int(values[0])] == "C"
-    _, states = _read(tmp_path, manifest, ("B", "4"))
+    _, states = _read(tmp_path, manifest, ("B", "B:ALA1"))
     assert states[0] == ObservationState.MISSING_OBSERVATION
 
 
@@ -197,6 +198,7 @@ def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path)
     topology.add_TopologyAttr("names", ["N", "CA", "C", "O"] * 12)
     topology.add_TopologyAttr("resnames", ["ALA"] * 12)
     topology.add_TopologyAttr("chainIDs", ["A"] * 24 + ["B"] * 24)
+    topology.add_TopologyAttr("resids", [*range(1, 7)] * 2)
     request, = measurement_requests({"analyses": {"dssp": {"runs": {"sheet": {
         "selection": "all", "backend_version": version}}}}})
     # The second chain lies one cell away and the first is split across a face.
@@ -205,7 +207,7 @@ def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path)
     manifest = run_replica(plan, build_observers(plan), _wrapped_reader(topology, [whole, wrapped], 30),
                            tmp_path, chunk_frames=2, encoding="npy")[request.key]
     codes = {}
-    for chain, residue in [("A", str(i)) for i in range(6)] + [("B", str(i)) for i in range(6, 12)]:
+    for chain, residue in [(chain, f"{chain}:ALA{i}") for chain in "AB" for i in range(1, 7)]:
         values, states = _read(tmp_path, manifest, (chain, residue))
         # Frame support and every assigned state agree between the two images.
         assert states[0] == states[1]
