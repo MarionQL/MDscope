@@ -37,12 +37,14 @@ flowchart TD
     core["core/"]
     errors["errors.py"]
     pipeline["pipeline/"]
+    statistics["statistics/"]
     analyses --> core
     config_config_schema --> core
     config_config_schema --> errors
     core --> contracts
     pipeline -.-> analyses
     pipeline --> config_config_schema
+    statistics --> core
 ```
 
 - `config/ + config_schema.py` import each other and are drawn as one node.
@@ -172,6 +174,25 @@ supported opposite leaflet. The writer masks numeric payloads in unsupported
 cells and retains their status. `core.membrane.leaflet_apl` owns the ratio
 and zero-denominator rule. Per-species marker and eligible counts come from
 the bound bonded anchor population. The APL unit is Å² per lipid.
+
+## Saved scalar inference
+
+`statistics.dispatch.infer_measurement` admits exact saved APL evidence and a
+replica-local binding with explicitly configured composition, eligible
+population, chemistry and condition. Replicas of one system must agree on
+those declarations. Saved per-species bonded populations must agree with
+the configured marker composition and exact eligible population. Chemistry
+and conditions outside that topology-bound cohort remain explicit
+declarations. APL role reduction uses the shared core ratio and feeds the
+scalar engine, which accepts reduced series without a producer dependency.
+The inclusive physical intersection retains each
+replica’s sample phase. Framewise area/count is averaged within a replica,
+then replicas contribute equally. The scalar budget covers projected reads
+and bounded temporary scratch. Supported regular, complete series use the
+initial positive autocorrelation sequence and a two-times-g block heuristic
+with a manual override. A gap or inadequate support leaves intervals
+unavailable. Independent contrasts use direct draws and exact sign/bound
+reversal; pairing and optional hypothesis tests belong to later slices.
 
 ## Adding a measurement producer
 
