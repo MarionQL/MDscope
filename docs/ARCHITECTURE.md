@@ -209,6 +209,78 @@ with a manual override. A gap or inadequate support leaves intervals
 unavailable. Independent contrasts use direct draws and exact sign/bound
 reversal; pairing and optional hypothesis tests belong to later slices.
 
+## Pair occupancy screen and pair inference
+
+`statistics.pairwise.infer_pairwise` admits the saved evidence of one exact
+pair estimator from contacts or hydrogen bonds through
+`common.admit_replicas`, the same `ReplicaSource`/`SystemDefinition`
+admission as every saved scalar family. Pair correspondence across replicas is
+the canonical identity the producers publish: `chain:RESNAME:resid` residues
+and bonded molecular types, unordered pairs in label order. Every replica of
+one system must publish the same identities, so a renumbered or differently
+composed replica is refused rather than matched by topology-local position;
+topology atom order does not matter. Across systems, the groups are the union,
+and a system without a group has an absent population there.
+
+The records are replica, equal-replica system and optional direct contrast
+records for every pair group, screened or not. Before any draw, each group is
+screened by `statistics.selection.occupancy_union` on the same evidence's
+binary pair presence. The screen is exact: integer counts on complete
+observed support give `Fraction` occupancies, the replicas of a system weigh
+equally and the inclusive 0.20 threshold is exactly 1/5. One qualifying
+system keeps inference for every supported side, measured zeros included. A
+system without the population takes no part in the screen. Without a
+qualifier, unknown support is `unresolved` rather than a confirmed `screened`
+identity. Counts, neighbors and enrichment use the occupancy only as this
+prerequisite. Screening labels records and skips draws; points, states and
+support counts are identical to an unscreened run.
+
+Points and draws come from `infer_scalar`, extended with the screen gate:
+linear estimators average per-frame numerator/denominator, and pair
+enrichment uses the ratio of sums `(Σ C_ab P_total) / (Σ C_total P_ab)`.
+Bonds and neighbors per reference entity divide by the reference population,
+`2 H_AA / N_A` for one type with itself and `H_AB / N_A` in the reference
+direction for disjoint types. A percentile interval is attached only when
+every draw and both bounds are finite. A resample whose summed enrichment
+denominator is zero has no defined estimate; dropping it would condition the
+interval on defined resamples, so the replica, system and contrast intervals
+it enters are `unsupported`, while the point stays defined. The inference
+window is the inclusive intersection of every replica and the policy window
+(`common.common_window`); an empty intersection, or a replica without a
+sampled frame inside it, is refused. Draws are keyed by identity, group and
+replica or system, never by tile or contrast orientation. `tile_groups` and
+the byte budget bound the groups decoded together without changing any
+record, and reversal is the canonical record transformation.
+
+`tests/statistics/test_pairwise.py` checks pair enrichment, both directional
+normalizations and the nonlinear hierarchical direct contrast, interval
+included, against independent restatements of the ratio, block and replica
+resampling recipes.
+
+`scripts/pair_inference_benchmark.py` measures resources on an exact
+synthetic fixture (defaults: 1000 H-bond occupancy identities, 2 systems × 4
+replicas × 2000 frames, 5% of identities at 30% presence in one system and
+the rest at 2%, 200 draws, block 10, 256 MiB budget, seed 20261205). Measured
+on Python 3.11.18, NumPy 2.4.6, 4 CPUs, each tile size in its own process
+(advisory; raw output in `docs/pair_inference_benchmark.json`):
+
+| `tile_groups` | Records | With interval | Qualified / screened groups | Peak RSS before → after inference | Inference wall time |
+|---|---|---|---|---|---|
+| 256 | 11000 | 550 | 50 / 950 | 160.9 → 239.9 MiB | 45.7 s |
+| 16 | 11000 | 550 | 50 / 950 | 161.2 → 199.2 MiB | 159.2 s |
+
+Qualified groups draw in Python, which dominates wall time; smaller tiles
+re-scan the manifest per tile. The representative 2 × 6 × 20,000 × 100,000
+workload has not been run.
+
+| Deferred pair consumer | Owner |
+|---|---|
+| Contact and H-bond episode, lifetime and survival summaries over pair presence | #355 |
+| State-conditioned pair means and raw paired correlations | #368 |
+| Canonical pairwise atlas figures and exports from these records | #370 |
+| YAML, CLI authoring and extension documentation for pair inference | #372 |
+| Integrated scientific and recovery acceptance at production scale | #373 |
+
 ## Saved scalar publication
 
 Write a generation with `statistics.manifest.write_statistics` and pass that

@@ -26,12 +26,17 @@ def ordered_contrast(canonical, *, reference, target):
                    confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]))
 
 
-def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False, nonlinear=None, diagnostics=None, coordinate=()):
+def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False,
+                 nonlinear=None, diagnostics=None, coordinate=(), screen=None):
     """Infer records from ordered replica tuples of times, values, states and receipts.
 
     Adapters own evidence validation and the inclusive window projection.
     Missing values or irregular retained timestamps disable temporal draws.
+    A ``screen`` (``selection.ScreenState``) that is not ``qualified`` keeps
+    every point and skips all draws; its status labels every record.
     """
+    screening = "not_applicable" if screen is None else screen.status
+    draws_allowed = screen is None or screen.status == "qualified"
     if nonlinear is not None and (circular or diagnostics is None):
         raise ValueError("A nonlinear scalar needs dependence diagnostics and no circular convention")
     aggregate = circular_mean if circular else np.mean
@@ -53,22 +58,24 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
                          if all(item[1] is not None for item in support) else None)
         else:
             block, effective = temporal_support(times, values, policy)
-        if effective is not None and effective >= policy.min_effective and len(values) // block >= policy.min_blocks:
+        if (draws_allowed and effective is not None and effective >= policy.min_effective
+                and len(values) // block >= policy.min_blocks):
             prefixes[replica] = (values if nonlinear is not None else
                                  np.r_[0., np.cumsum(phasors if circular else values)])
             rng = selected_rng(policy.seed, identity, group, replica, "temporal")
             distributions[replica] = [_draw_mean(prefixes[replica], block, rng, circular, nonlinear)
                                       for _ in range(policy.draws)]
         point = float(estimate(values[valid])) if n else np.nan
-        # A population absent, or a denominator invalid, on every frame stays that state.
-        uniform = states.size and np.all(states == states.flat[0]) and states.flat[0] in (
-            ObservationState.ABSENT_POPULATION, ObservationState.INVALID_DENOMINATOR)
+        # A uniform unobserved state (absent, invalid or missing) is kept; observed
+        # frames without a defined estimate have an invalid denominator.
         state = (ObservationState.OBSERVED if np.isfinite(point)
-                 else ObservationState(states.flat[0]) if uniform else ObservationState.MISSING_OBSERVATION)
+                 else ObservationState(states[0]) if states.size and np.all(states == states[0])
+                 and states[0] != ObservationState.OBSERVED
+                 else ObservationState.INVALID_DENOMINATOR if n else ObservationState.MISSING_OBSERVATION)
         record = StatisticalRecord(
             measurement, group, coordinate, units, window, "replica", replica[:2], replica, None,
             point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
-            None, None, None, "unsupported", "not_applicable", None, policy.seed, (block,),
+            None, None, None, "unsupported", screening, None, policy.seed, (block,),
             (grid_receipt,), (evidence_receipt,), effective_observations=(effective,),
             dependence_method="initial positive autocorrelation; twice g or configured override",
             circular_period=360. if circular else None,
@@ -148,11 +155,24 @@ def _draw_mean(prefix, block, rng, circular, nonlinear):
 
 
 def _with_interval(record, draws, policy, method):
+    """Attach a percentile interval only when every draw and both bounds are finite.
+
+    A draw without a defined estimate (a resample whose ratio denominator sums
+    to zero, or a circular mean without direction) has no value to rank.
+    Dropping it would condition the interval on defined resamples, so any such
+    draw leaves the record's uncertainty unsupported.
+    """
     if record.value is None:
+        return record
+    draws = np.asarray(draws, dtype=float)
+    if not np.isfinite(draws).all():
         return record
     if record.circular_period is not None:
         draws = circular_offsets(record.value, draws)
         if draws is None:
             return record
-    return replace(record, confidence_interval=interval(draws), confidence_level=.95, interval_method=method,
+    bounds = interval(draws)
+    if not np.isfinite(bounds).all():
+        return record
+    return replace(record, confidence_interval=bounds, confidence_level=.95, interval_method=method,
                    uncertainty_status="supported", bootstrap_draws=policy.draws)
