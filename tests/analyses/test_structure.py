@@ -13,7 +13,7 @@ from mdscope.analyses.structure.gyration import weighted_tensor
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
 from mdscope.core.evidence_io import iter_evidence
-from mdscope.core.periodic import PeriodicCell
+from mdscope.core.periodic import PeriodicCell, SelectionImage
 from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
 
@@ -51,7 +51,7 @@ def test_fitted_rmsd_in_two_local_topology_orders(tmp_path):
 
 def test_periodic_gyration_weights_and_collapsed_tensor(tmp_path):
     xyz = np.array([[9, 0, 0], [1, 0, 0], [9, 2, 0.]])
-    points = PeriodicCell(np.eye(3) * 10).reconstruct(xyz)
+    points = SelectionImage([], [0, 1, 2], 3).place(PeriodicCell(np.eye(3) * 10), xyz)
     np.testing.assert_allclose(weighted_tensor(points, np.array([2, 1, 1])),
                                [[.75, -.25, 0], [-.25, .75, 0], [0, 0, 0]], atol=1e-12)
     topo = mda.Universe.empty(3, trajectory=True)
@@ -83,7 +83,7 @@ def test_full_dssp_states_and_chain_local_identity():
         return f"{1:5d}{residue:5d} {chain} A  {code}"
 
     identities = {("A", 8): 0, ("B", 8): 1}
-    a, b = "HGT ", "EBSC"
+    a, b = "HGT ", "EBS "
     out = np.zeros((4, 2), dtype=np.uint8)
     valid = np.ones_like(out, dtype=bool)
     valid[3, 0] = False
@@ -94,7 +94,11 @@ def test_full_dssp_states_and_chain_local_identity():
         for group, code in parse_assignments(records, identities).items():
             out[i, group] = code
     assert [DSSP_STATES[c] for c in out[:3, 0]] == list("HGT")
-    assert [DSSP_STATES[c] for c in out[:, 1]] == list(b)
+    assert [DSSP_STATES[c] for c in out[:, 1]] == list("EBSC")
+    # Only the blank and the letters mkdssp emits are admitted; "C" is a saved code, not an output.
+    for code in "CXK":
+        with pytest.raises(ValueError, match="Unknown or repeated DSSP residue/state"):
+            parse_assignments(["  #  RESIDUE AA STRUCTURE", line("A", 8, code)], identities)
     np.testing.assert_allclose(dssp_fractions(out, valid, {"helix": "HGI"})["helix"], [2/3, 0])
 
 
@@ -124,3 +128,90 @@ def test_mkdssp_backend_keeps_missing_backbone_explicit(tmp_path):
     assert states[0] == ObservationState.OBSERVED and DSSP_STATES[int(values[0])] == "C"
     _, states = _read(tmp_path, manifest, ("B", "4"))
     assert states[0] == ObservationState.MISSING_OBSERVATION
+
+
+def _wrapped_reader(topology, frames, box):
+    return lambda: topology.copy().load_new(np.asarray(frames, dtype=np.float32), format=MemoryReader,
+                                            dimensions=np.tile([box, box, box, 90, 90, 90], (len(frames), 1)))
+
+
+def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
+    # RMSD and gyration see the same bonded molecule split across the boundary.
+    topology = mda.Universe.empty(5, trajectory=True)
+    topology.add_TopologyAttr("names", ["F", "F", "F", "M", "M"])
+    topology.add_TopologyAttr("masses", [1.] * 5)
+    topology.add_TopologyAttr("bonds", [(0, 1), (0, 2), (0, 3), (3, 4)])
+    requests = measurement_requests({"analyses": {
+        "rmsd": {"runs": {"domain": {"selection": "name M"}}},
+        "radius_of_gyration": {"runs": {"whole": {"selection": "all", "weights": "equal"}}},
+    }})
+    fit = FitReference(np.arange(3), REFERENCE[:3], REFERENCE)
+    split = ROTATED + [[0, 0, 0], [-20, 0, 0], [0, 20, 0], [0, 0, -20], [20, 20, 20]]
+    stretched = ROTATED.copy()
+    stretched[4] = stretched[3] + [7.5, 7.5, 0]
+    plan = plan_replica(requests, topology, tmp_path, replica=("p", "s", "r"), trajectory_id="wrapped", fit=fit)
+    result = run_replica(plan, build_observers(plan), _wrapped_reader(topology, [ROTATED, split, stretched], 20),
+                         tmp_path, chunk_frames=3, encoding="npy")
+    rmsd, states = _read(tmp_path, result[requests[0].key], ("domain",))
+    np.testing.assert_allclose(rmsd[:2], np.sqrt(2), atol=1e-6)
+    assert states.tolist() == [ObservationState.OBSERVED] * 2 + [ObservationState.MISSING_OBSERVATION]
+    rg, states = _read(tmp_path, result[requests[1].key], ("whole",))
+    assert float(rg[1]) == pytest.approx(float(rg[0]))
+    assert states[2] == ObservationState.MISSING_OBSERVATION
+
+
+def _strand(count, phi=-139., psi=135.):
+    """Ideal backbone by natural-extension reference frames (Å, degrees)."""
+    def place(a, b, c, bond, angle, torsion):
+        bc = (c - b) / np.linalg.norm(c - b)
+        normal = np.cross(b - a, bc)
+        normal /= np.linalg.norm(normal)
+        angle, torsion = np.radians(angle), np.radians(torsion)
+        return c + bond * (-np.cos(angle) * bc + np.sin(angle) * (
+            np.cos(torsion) * np.cross(normal, bc) + np.sin(torsion) * normal))
+
+    n, ca = np.zeros(3), np.array([1.458, 0, 0])
+    c = place(np.array([0, 1., 0]), n, ca, 1.525, 111.2, -60)
+    residues = []
+    for _ in range(count):
+        following = place(n, ca, c, 1.329, 116.2, psi)
+        residues.append([n, ca, c, place(following, ca, c, 1.231, 120.5, 180.)])
+        next_ca = place(ca, c, following, 1.458, 121.7, 180.)
+        n, ca, c = following, next_ca, place(c, following, next_ca, 1.525, 111.2, phi)
+    return np.array(residues).reshape(-1, 3)
+
+
+def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path):
+    backend = shutil.which("mkdssp")
+    if backend is None:
+        pytest.skip("Needs exact full-state mkdssp executable")
+    version = subprocess.check_output([backend, "--version"], text=True).split()[-1]
+    first = _strand(6)
+    axis = (first[-1] - first[0]) / np.linalg.norm(first[-1] - first[0])
+    across = np.cross(axis, [0, 0, 1.])
+    across /= np.linalg.norm(across)
+    turn = 2 * np.outer(across, across) - np.eye(3)
+    second = (first - first.mean(0)) @ turn.T + first.mean(0) + 4.4 * np.cross(axis, across) + .5 * axis
+    whole = np.r_[first, second] - np.r_[first, second].mean(0) + 15
+    topology = mda.Universe.empty(48, n_residues=12, atom_resindex=np.repeat(np.arange(12), 4), trajectory=True)
+    topology.add_TopologyAttr("names", ["N", "CA", "C", "O"] * 12)
+    topology.add_TopologyAttr("resnames", ["ALA"] * 12)
+    topology.add_TopologyAttr("chainIDs", ["A"] * 24 + ["B"] * 24)
+    request, = measurement_requests({"analyses": {"dssp": {"runs": {"sheet": {
+        "selection": "all", "backend_version": version}}}}})
+    # The second chain lies one cell away and the first is split across a face.
+    wrapped = whole + np.r_[np.zeros((10, 3)), np.tile([[0, 0, -30.]], (14, 1)), np.tile([[30., 0, 0]], (24, 1))]
+    plan = plan_replica((request,), topology, tmp_path, replica=("p", "s", "r"), trajectory_id="sheet")
+    manifest = run_replica(plan, build_observers(plan), _wrapped_reader(topology, [whole, wrapped], 30),
+                           tmp_path, chunk_frames=2, encoding="npy")[request.key]
+    codes = {}
+    for chain, residue in [("A", str(i)) for i in range(6)] + [("B", str(i)) for i in range(6, 12)]:
+        values, states = _read(tmp_path, manifest, (chain, residue))
+        # Frame support and every assigned state agree between the two images.
+        assert states[0] == states[1]
+        codes.setdefault(chain, []).append(tuple(DSSP_STATES[int(v)] if state == ObservationState.OBSERVED
+                                                 else None for v, state in zip(values.data, states)))
+    for chain, rows in codes.items():
+        unwrapped, image = zip(*rows)
+        assert unwrapped == image
+        assert unwrapped.count("E") >= 3, f"chain {chain} must pair across chains: {unwrapped}"

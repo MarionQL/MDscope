@@ -37,6 +37,7 @@ from ..core.alignment import apply_transform, fit_transform
 from ..core.coordinate_contracts import FrameView
 from ..core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence, write_evidence
 from ..core.molecules import topology_identity
+from ..core.periodic import PeriodicCell, SelectionImage
 from ..core.persistence import atomic_json
 from .observers import FRAME_PHASES, evidence_root
 
@@ -157,6 +158,7 @@ def _check_observers(plan, observers):
 def _stream(plan, observers, universe, indices, repout, checkpoint):
     """Update observers frame by frame, then flush and commit each chunk."""
     phases = {phase: [o for o in observers if o.coordinate_role == phase] for phase in FRAME_PHASES}
+    image = _fitted_image(plan) if phases["fitted"] else None
     chunk = checkpoint["chunk_frames"]
     last_time = checkpoint["last_time_ps"]
     for part in range(checkpoint["next_part"], checkpoint["n_parts"]):
@@ -184,11 +186,10 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
             for observer in phases["source"]:
                 observer.update(view)
             if phases["fitted"]:
-                fitted = (apply_transform(positions, fit_transform(positions[plan.fit.atom_indices],
-                                                                   plan.fit.positions))
-                          if valid[row] else positions.astype(np.float64))
+                fitted, supported = _fitted_positions(plan, image, positions, box) if valid[row] else (
+                    positions.astype(np.float64), False)
                 fitted.flags.writeable = False
-                view = FrameView(view.ordinal, view.source_index, time, fitted, None, "fitted", view.valid)
+                view = FrameView(view.ordinal, view.source_index, time, fitted, None, "fitted", supported)
                 for observer in phases["fitted"]:
                     observer.update(view)
         if read != len(sources):
@@ -201,6 +202,39 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
         batches = tuple(batch for observer in observers for batch in observer.flush(grids[observer.coordinate_role]))
         checkpoint = commit_evidence_part(repout, part, batches, checkpoint=checkpoint, plan=plan, grids=grids)
     return checkpoint
+
+
+def _fitted_image(plan):
+    """The reconstruction policy over the fit sites and every fitted measurement site.
+
+    The site set covers every planned fitted request, ready or pending, so a
+    resumed run certifies exactly the frames a complete run would.
+    """
+    atoms = plan.fit.atom_indices
+    for key, request in plan.requests.items():
+        if request.coordinate_role == "fitted":
+            for selection in plan.bound[key].selections:
+                atoms = np.union1d(atoms, selection.atom_indices)
+    return SelectionImage(plan.table.bonds, atoms, len(plan.table.atom_index))
+
+
+def _fitted_positions(plan, image, positions, box):
+    """Fit one coherent periodic image; the one preparation for every fitted observer.
+
+    Periodic frames place the fit and measurement sites with the declared
+    reconstruction policy before the superposition. A frame whose image is
+    ambiguous is unsupported for every fitted observer.
+    """
+    fitted = positions.astype(np.float64)
+    if box is not None:
+        try:
+            placed = image.place(PeriodicCell(box), positions)
+        except (ValueError, np.linalg.LinAlgError):
+            placed = None
+        if placed is None:
+            return fitted, False
+        fitted[image.atoms] = placed
+    return apply_transform(fitted, fit_transform(fitted[plan.fit.atom_indices], plan.fit.positions)), True
 
 
 def commit_evidence_part(

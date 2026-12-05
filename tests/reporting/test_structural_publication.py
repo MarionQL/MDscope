@@ -1,5 +1,7 @@
 """Second canonical slice from source/fitted residue evidence to review PDFs."""
 
+from dataclasses import replace
+
 import MDAnalysis as mda
 from MDAnalysis.coordinates.memory import MemoryReader
 import numpy as np
@@ -7,7 +9,7 @@ import pytest
 
 from mdscope.analyses.structure.burial import publish_burial
 from mdscope.config.runs import bind_measurement_selections, measurement_requests
-from mdscope.contracts.outputs import EvidenceBinding
+from mdscope.contracts.outputs import EvidenceBinding, ObservationState
 from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
@@ -115,3 +117,65 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
         svg = path.read_text()
         assert "Chain A" in svg and "Chain B" in svg and "Supported sequence" in svg
 
+
+
+def _lipid_system(root, request, replica, *, sterol, names=("C1", "C2")):
+    """Two bonded two-site lipids, and optionally one sterol, far apart in vacuum."""
+    count = 5 if sterol else 4
+    topology = mda.Universe.empty(count, n_residues=count // 2 + sterol, trajectory=True,
+                                  atom_resindex=[0, 0, 1, 1] + [2] * sterol)
+    topology.add_TopologyAttr("names", list(names) * 2 + ["O1"] * sterol)
+    topology.add_TopologyAttr("elements", [name[0] for name in names] * 2 + ["O"] * sterol)
+    topology.add_TopologyAttr("bonds", [(0, 1), (2, 3)])
+    anchors = {"lipid": np.array([0, 2]), "sterol": np.array([4] if sterol else [], dtype=np.int64)}
+    plan = plan_replica((request,), topology, root, replica=replica, trajectory_id="lipids",
+                        species_anchors=anchors)
+    xyz = np.zeros((6, count, 3))
+    xyz[:, :, 0] = np.arange(count) * 20
+    run_replica(plan, build_observers(plan),
+                lambda: topology.copy().load_new(xyz, format=MemoryReader, dt=1.), root,
+                chunk_frames=3, encoding="npy")
+    return SurfaceSource(evidence_root(root, request.key), plan.bindings[request.key], None, replica[1],
+                         "whole bonded lipid")
+
+
+def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
+    request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
+                                                           "grouping": "molecular_type", "n_points": 3000}}})
+    systems = (("project-1", "mixed"), ("project-2", "sterol-free"))
+    replicas = {(*systems[0], "r"): True, (*systems[1], "r"): False}
+    base = {replica: _lipid_system(tmp_path / replica[1], request, replica, sterol=sterol)
+            for replica, sterol in replicas.items()}
+    rows = []
+    for category in ("lipid", "sterol"):
+        sources = {replica: replace(source, local_group=(category,)) for replica, source in base.items()}
+        rows.extend(infer_surface(request, sources, (category,), contrast=systems))
+    status = {(row.group[0], row.record_kind, row.system): row.observation_status for row in rows}
+    absent = ObservationState.ABSENT_POPULATION
+    assert status["sterol", "system", systems[1]] == absent
+    assert status["sterol", "replica", systems[1]] == absent
+    assert status["sterol", "contrast", systems[1]] == absent
+    assert status["sterol", "system", systems[0]] == ObservationState.OBSERVED
+    lipid = next(row for row in rows if row.group == ("lipid",) and row.record_kind == "contrast")
+    assert lipid.value == pytest.approx(0, abs=1e-9)
+    numerical = tmp_path / "statistics"
+    write_statistics(numerical, tuple(rows))
+    cfg = {"structural_publication": {"systems": [{"project": p, "system": s, "color": c}
+                                                  for (p, s), c in zip(systems, ("#AA4B26", "#006971"))]}}
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("The renderer must not open trajectories"))
+    output = tmp_path / "publication"
+    publish_project(cfg, numerical, output)
+    assert file_digest(output / "records.jsonl") == file_digest(numerical / "records.jsonl")
+    svg, = (path.read_text() for path in output.glob("*.svg"))
+    assert "sterol" in svg and "absent population" in svg
+
+
+def test_surface_inference_requires_exact_site_chemistry(tmp_path):
+    request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
+                                                           "grouping": "molecular_type", "n_points": 300}}})
+    left = _lipid_system(tmp_path / "a", request, ("p", "a", "r"), sterol=False)
+    right = _lipid_system(tmp_path / "b", request, ("p", "b", "r"), sterol=False, names=("C1", "C3"))
+    sources = {("p", "a", "r"): replace(left, local_group=("lipid",)),
+               ("p", "b", "r"): replace(right, local_group=("lipid",))}
+    with pytest.raises(ValueError, match="exact compatible residue or site chemistry"):
+        list(infer_surface(request, sources, ("lipid",), contrast=(("p", "a"), ("p", "b"))))
