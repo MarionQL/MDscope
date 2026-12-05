@@ -20,6 +20,8 @@ def temporal_support(times, values, policy):
     steps = np.diff(times)
     if not np.allclose(steps, steps[0], rtol=1e-5, atol=1e-8):
         return 0, None
+    if np.ptp(values) == 0:
+        return policy.block_frames or 2, float(len(values))
     centered = values - values.mean()
     power = np.abs(np.fft.rfft(centered, n=2 * len(centered))) ** 2
     correlation = np.fft.irfft(power)[:len(centered)]
@@ -52,10 +54,10 @@ def moving_block_mean(prefix, block, rng):
     return float(np.sum(prefix[stops] - prefix[starts]) / n)
 
 
-def hierarchical_mean(size, rng, sample_replica):
+def hierarchical_mean(size, rng, sample_replica, *, reducer=np.mean):
     """Resample replica occurrences, giving each its own temporal draw."""
     chosen = rng.integers(size, size=size)
-    return float(np.mean([sample_replica(index) for index in chosen]))
+    return float(reducer([sample_replica(index) for index in chosen]))
 
 
 def interval(draws):

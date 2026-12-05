@@ -217,6 +217,25 @@ reads only that inventory. Each figure reads and verifies its own bounded
 ranges and checks that interval bounds agree with uncertainty metadata.
 The exact numerical export is copied without decoding.
 
+## Periodic geometry
+
+Named `analyses.geometry.runs` select an estimator and ordered MDAnalysis
+`sites`, with explicit atom, center-of-geometry or mass-weighted endpoints,
+a reference axis and angular convention where applicable. Compact groups
+are reconstructed in the periodic image of their first site. A source
+periodic cell is required. Nearest distance considers all sites of each
+selected target residue against the explicit partner selection in
+scratch-bounded tiles. Orthogonal cells use lattice rounding. Skew cells
+use an exact QR lattice search. Empty targets and failed geometry are
+unsupported observations. Torsion categories use explicit half-open bins
+partitioning [-180°, 180°).
+
+The scalar inference engine accepts circular degree series for crossing and
+torsion. System estimates average unit directions of supported replica
+estimates. Block length uses the more conservative sine/cosine diagnostic.
+Circular interval bounds are signed offsets around the canonical point,
+with a 360° period. Ambiguous arcs and unsupported grids have no interval.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),

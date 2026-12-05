@@ -375,6 +375,7 @@ class StatisticalRecord:
     dependence_method: str | None = None
     sample_windows_ps: tuple[tuple[float, float] | None, ...] = ()
     small_replica_warning: bool = False
+    circular_period: float | None = None  # CI bounds are signed offsets from the point.
 
 
 @dataclass(frozen=True)

@@ -59,8 +59,9 @@ def test_frame_evidence_roles_keep_their_own_units_types_and_domains():
         with pytest.raises(ValueError, match=reason):
             validate_evidence_batch(bad, definition)
     endpoint = batch("endpoint_distance", "vector_reduce", "Å", np.array([[1.], [2.]]), ("endpoint_pair",))
-    with pytest.raises(ValueError, match="no declared frame contract.*_EVIDENCE_ROLES"):
-        validate_evidence_batch(endpoint, estimator_definition("endpoint_distance"))
+    validate_evidence_batch(endpoint, estimator_definition("endpoint_distance"))
+    with pytest.raises(ValueError, match="'vector_reduce' requires"):
+        validate_evidence_batch(replace(endpoint, unit="°"), estimator_definition("endpoint_distance"))
 
 
 def test_canonical_estimator_definitions_and_requests():

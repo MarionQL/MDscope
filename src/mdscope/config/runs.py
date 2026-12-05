@@ -333,6 +333,54 @@ def area_per_lipid_enabled(cfg: dict) -> bool:
     return bool(membrane.get("enabled") and membrane.get("area_per_lipid", {}).get("enabled", True))
 
 
+def _geometry_requests(runs):
+    """Expand named source geometry with explicit ordered site expressions."""
+    for name, run in runs.items():
+        estimator = run["estimator"]
+        definition = estimator_definition(estimator)
+        if definition.family != "geometry":
+            raise ValueError(f"{name}: expected a geometry estimator")
+        expected = (4 if estimator in {"signed_axis_crossing_angle", "dihedral_angle", "conformational_categories"}
+                    else 1 if estimator == "spatial_span" else 2)
+        expressions = run["sites"]
+        if not isinstance(expressions, (list, tuple)) or len(expressions) != expected:
+            raise ValueError(f"{name}: expected {expected} ordered site selections")
+        options = {key: value for key, value in run.items() if key not in {"estimator", "sites"}}
+        if set(options) - {"axis", "endpoints", "planar", "convention", "output", "bins", "budget_bytes"}:
+            raise ValueError(f"{name}: unknown geometry option")
+        torsion = estimator in {"dihedral_angle", "conformational_categories"}
+        modes = options.setdefault("endpoints", ["atom" if torsion else "cog"] * expected)
+        if len(modes) != expected or set(modes) - ({"atom"} if torsion else {"atom", "cog", "com"}):
+            raise ValueError(f"{name}: invalid endpoint modes")
+        if estimator == "minimum_distance_proximity":
+            budget = options.setdefault("budget_bytes", 1 << 20)
+            if type(budget) is not int or budget < 256:
+                raise ValueError(f"{name}: invalid nearest-distance scratch budget")
+        axis = np.asarray(options.setdefault("axis", [0, 0, 1]), dtype=float)
+        if axis.shape != (3,) or not np.isfinite(axis).all() or not np.any(axis):
+            raise ValueError(f"{name}: expected a finite nonzero axis")
+        if options.setdefault("convention", "directed") not in {"directed", "axial"}:
+            raise ValueError(f"{name}: invalid orientation convention")
+        if options.setdefault("output", "angle") not in ({"angle", "cosine"} if
+                estimator == "orientation_relative_to_reference" else {"angle"}):
+            raise ValueError(f"{name}: invalid angular output")
+        if type(options.get("planar", False)) is not bool:
+            raise ValueError(f"{name}: planar must be boolean")
+        if estimator == "conformational_categories":
+            bins = options.get("bins", ())
+            names = [item[0] for item in bins]
+            edges = [(lo, hi) for _, lo, hi in bins]
+            if (not edges or len(set(names)) != len(names) or not all(isinstance(x, str) and x for x in names)
+                    or edges[0][0] != -180 or edges[-1][1] != 180
+                    or any(not lo < hi for lo, hi in edges)
+                    or any(left[1] != right[0] for left, right in zip(edges, edges[1:]))):
+                raise ValueError(f"{name}: torsion bins must partition [-180, 180)")
+        selections = tuple(SelectionInput(f"site_{index}", expr, "source",
+                                         required=estimator != "minimum_distance_proximity")
+                           for index, expr in enumerate(expressions))
+        yield _measurement_request(estimator, name, selections, options, definition.group_axes)
+
+
 def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
     """Expand checked APL and exact named SASA requests from the existing YAML."""
     from ..contracts.sasa import SASA_DEFAULTS, sasa_algorithm
@@ -381,6 +429,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             "sasa_burial", run.run_id, observed.selections, {}, observed.grouping,
             (isolated.key, observed.key),
         ))
+    requests.extend(_geometry_requests(analysis_spec(cfg, "geometry").get("runs", {})))
     result = tuple(requests)
     validate_measurement_requests(result)
     return result

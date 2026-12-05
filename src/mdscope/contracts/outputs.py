@@ -694,7 +694,8 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
             or np.any((batch.state == ObservationState.ABSENT_POPULATION) & batch.eligible)):
         raise ValueError("Invalid validity, eligibility or observation state")
     kind = batch.values.dtype.kind
-    if (batch.unit != contract.unit or kind not in contract.kinds or batch.values.dtype.itemsize > 8
+    units = (contract.unit,) if isinstance(contract.unit, str) else contract.unit
+    if (batch.unit not in units or kind not in contract.kinds or batch.values.dtype.itemsize > 8
             or (kind == "f" and batch.values.dtype.itemsize < 4)):
         raise ValueError(f"Evidence role {batch.role!r} requires {contract.kinds!r} values "
                          f"in {contract.unit!r} units")

@@ -44,6 +44,8 @@ def prepare_figure(plan, records):
     rank = {system: index for index, system in enumerate(plan.system_order)}
     seen = set()
     for row in records:
+        if row.circular_period is not None:
+            raise ValueError("Circular confidence arcs require a circular publication plan")
         if ((row.value is None) == (row.observation_status == ObservationState.OBSERVED)
                 or (row.value is not None and not isfinite(row.value))):
             raise ValueError("Invalid observed scalar value")
