@@ -370,3 +370,20 @@ class StatisticalRecord:
     scientific_evidence_receipts: tuple[str, ...]
     p_value: float | None = None
     q_value: float | None = None
+    bootstrap_draws: int = 0
+    effective_observations: tuple[float | None, ...] = ()
+    dependence_method: str | None = None
+    sample_windows_ps: tuple[tuple[float, float] | None, ...] = ()
+    small_replica_warning: bool = False
+
+
+@dataclass(frozen=True)
+class InferencePolicy:
+    """Scalar temporal inference policy in sample frames and physical ps."""
+
+    seed: int = 0
+    draws: int = 2000
+    window_ps: tuple[float, float] | None = None
+    block_frames: int | None = None
+    min_effective: int = 20
+    min_blocks: int = 10
