@@ -313,6 +313,21 @@ requires at least four contiguous positions supported in the displayed
 series. DSSP state publication belongs to #369. Figures and exact exports
 are committed together as immutable generations.
 
+## Geometric pair evidence
+
+Named `analyses.contacts.runs` define exact left and right selections,
+entity axes, a distance cutoff in Å and inclusive or strict equality.
+The contact source observer shares identical requests' searches. Pair
+detection streams bounded minimum-image tiles and the reducer keeps the
+distinct physical pairs for the current frame. Physical self pairs are
+excluded. Identical populations use unordered pair counts and directional
+incidences, including two incidences for a same-type pair. Molecular-type
+axes require bonded ownership. Contrast and screening consume matched
+presence and eligibility roles, including measured zeros on event-free
+supported frames. The writer expands sparse logical presence within
+bounded evidence stripes. Salt bridges use explicitly verified charged
+protein atom roles and exclude inorganic ions.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),

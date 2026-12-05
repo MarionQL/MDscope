@@ -224,6 +224,7 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     Select by exact estimator key. Producers receive their topology-local
     binding and write no files.
     """
+    from ..analyses.contacts.pairs import ContactPairs
     from ..analyses.geometry import Geometry
     from ..analyses.membrane import WholeLeafletAPL
     from ..analyses.structure.alignment import RMSD
@@ -233,6 +234,7 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     from ..analyses.structure.sasa import SASA
 
     observers = []
+    contacts = {}
     missing = []
     for key in sorted(plan.pending, key=lambda key: (key.estimator_id, key.run_id)):
         family = estimator_definition(key.estimator_id).family
@@ -249,10 +251,16 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
             observers.append(AlignedRMSF(*args, plan.table, plan.fit))
         elif key.estimator_id == "dssp":
             observers.append(DSSP(*args, plan.table))
+        elif key.estimator_id in {"contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
+                                  "contact_pair_enrichment", "contact_occupancy"}:
+            request, _, bound = args
+            compatibility = (request.criterion_values, tuple(s.fingerprint for s in bound.selections))
+            contacts.setdefault(compatibility, []).append(args)
         elif family == "geometry":
             observers.append(Geometry(*args, plan.table))
         else:
             missing.append(f"{key.estimator_id}/{key.run_id} ({family})")
     if missing:
         raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))
+    observers.extend(ContactPairs(entries, plan.table) for entries in contacts.values())
     return tuple(observers)

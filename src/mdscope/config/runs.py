@@ -450,6 +450,33 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             selections = (SelectionInput("measurement", options["selection"], definition.coordinate_role),)
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
+    for name, spec in analysis_spec(cfg, "contacts").get("runs", {}).items():
+        estimator = spec["estimator"]
+        if estimator not in {"contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
+                             "contact_pair_enrichment", "contact_occupancy"}:
+            raise ValueError(f"{name}: unsupported geometric pair estimator")
+        options = {k: v for k, v in spec.items() if k not in {"estimator", "left", "right"}}
+        if set(options) - {"axis_kinds", "axis_groups", "cutoff_A", "inclusive", "budget_bytes", "chemistry"}:
+            raise ValueError(f"{name}: unknown pair criterion option")
+        cutoff = options.get("cutoff_A")
+        if type(cutoff) not in (int, float) or not 0 < cutoff < np.inf:
+            raise ValueError(f"{name}: pair detection requires a positive finite cutoff in Å")
+        if type(options.setdefault("inclusive", True)) is not bool:
+            raise ValueError(f"{name}: inclusive must be boolean")
+        kinds = options.setdefault("axis_kinds", ["residue", "residue"])
+        if len(kinds) != 2 or set(kinds) - {"residue", "molecular_type"}:
+            raise ValueError(f"{name}: use residue or bonded molecular-type axes")
+        if estimator in {"contact_neighbors_per_entity", "contact_pair_enrichment"} and list(kinds) != ["molecular_type"] * 2:
+            raise ValueError(f"{name}: the estimator requires two molecular-type axes")
+        budget = options.setdefault("budget_bytes", 1 << 20)
+        if type(budget) is not int or budget < 1024:
+            raise ValueError(f"{name}: pair scratch budget must be at least 1024 bytes")
+        if options.setdefault("chemistry", "geometric") not in {"geometric", "salt_bridge"}:
+            raise ValueError(f"{name}: unsupported pair chemistry")
+        selections = (SelectionInput("left", spec["left"], "source", required=False),
+                      SelectionInput("right", spec["right"], "source", required=False))
+        requests.append(_measurement_request(estimator, name, selections, options,
+                                             estimator_definition(estimator).group_axes))
     result = tuple(requests)
     validate_measurement_requests(result)
     return result
