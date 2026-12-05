@@ -362,7 +362,21 @@ with the existing saved publication transaction. RMSF, SASA and matched
 burial are in scope. A residue profile declares a common sequence
 coordinate and a chain/residue key. A bonded-lipid result uses one
 category key. Group correspondence across independently numbered
-topologies is supplied at inference. The bounded scalar record inventory
+topologies is supplied at inference, but it must match the bound chemistry.
+
+Each SASA or burial binding records, per group, its target chemistry and
+eligible count (`EvidenceBinding.eligible_population`):
+
+- a residue records its name, its sorted target atom names and its atom count;
+- a bonded lipid type records its per-molecule atom set and its molecule
+  count;
+- a declared absent species records an empty set and zero molecules.
+
+`infer_surface` refuses a group with nonuniform site chemistry. It refuses
+chemistry that differs between any two contributing sources, and replicas of
+one system with different eligible populations. A lipid type that is absent
+in every frame stays an absent population through replica, system and
+direct-contrast records. The categorical figure labels it explicitly. The bounded scalar record inventory
 projects only the exact rows in each preflighted figure.
 
 Residue axes have separate coordinated chain panels and break at missing
