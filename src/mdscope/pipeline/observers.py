@@ -213,6 +213,7 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     """
     from ..analyses.geometry import Geometry
     from ..analyses.membrane import WholeLeafletAPL
+    from ..analyses.structure.sasa import SASA
 
     observers = []
     missing = []
@@ -221,6 +222,8 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
         args = (plan.requests[key], plan.bindings[key], plan.bound[key])
         if key.estimator_id == "area_per_lipid":
             observers.append(WholeLeafletAPL(*args, plan.table.anchor_indices))
+        elif key.estimator_id == "sasa":
+            observers.append(SASA(*args, plan.table))
         elif family == "geometry":
             observers.append(Geometry(*args, plan.table))
         else:

@@ -264,6 +264,47 @@ estimates. Block length uses the more conservative sine/cosine diagnostic.
 Circular interval bounds are signed offsets around the canonical point,
 with a 360° period. Ambiguous arcs and unsupported grids have no interval.
 
+## SASA and matched burial
+
+Enable the named SASA requests and install `mdscope[sasa]`. Bind and
+execute isolated and environment source requests on the shared stream.
+A residue area is the sum of its required topology sites. The
+`eligible_atoms` policy (`all` by default, or `heavy`) defines which atoms
+are required. Atoms the policy excludes never make a residue incomplete,
+and they cannot be targets. A target that omits a required atom is
+incomplete and stays unavailable. Bonded lipid-type areas sum full
+eligible molecule surfaces before taking an equal-molecule mean. Results
+use nm².
+
+An empty target selection is refused at binding. A declared lipid species
+with no molecules in the topology is a lipid-type group with an
+absent-population state on every valid frame.
+
+The FreeSASA evaluation checks each target against all relevant occluder
+sites and uses an analytic area for disjoint inflated spheres. Periodic
+evaluation accepts cells only when their heights safely permit a unique
+occluding image.
+
+Known limitation: scratch is linear in the occluder count, but each frame
+scans every occluder once per target site. That is O(targets × occluders)
+distance work plus one FreeSASA call per target, with no cell-list pruning.
+Production performance remains open.
+
+Bind the full request set with `bind_measurement_selections` for the saved
+`publish_burial` transform. Before reading any parent, it verifies:
+
+- both parents are `sasa` requests, ordered isolated then environment;
+- the burial request carries the environment run and its selections;
+- every parent stream is one `residue_or_lipid_area` role in nm²;
+- the exact target, isolated reference, algorithm, eligible-atom policy,
+  radii, probe and frame receipts.
+
+Groups absent from both parents stay absent populations. Logical frame correspondence
+allows different physical stripe layouts. The derived evidence retains both
+jointly supported parent roles and their receipts. Burial subtracts the
+environment role from the isolated role, with no unit conversion at this
+stage.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),
