@@ -220,10 +220,26 @@ The exact numerical export is copied without decoding.
 ## Periodic geometry
 
 Named `analyses.geometry.runs` select an estimator and ordered MDAnalysis
-`sites`, with explicit atom, center-of-geometry or mass-weighted endpoints,
-a reference axis and angular convention where applicable. Compact groups
-are reconstructed in the periodic image of their first site. A source
-periodic cell is required. Nearest distance considers all sites of each
+`sites`. Each estimator accepts only the options it reads: atom,
+center-of-geometry or mass-weighted endpoints; an explicit source-frame
+`axis` for projection, span, relative position and orientation; `planar`;
+an angular `convention` and `output`. The molecular axis is the
+minimum-image vector between two ordered endpoint centers. Principal axes,
+fitted reference frames and surface normals are out of scope. Relative
+position is the signed component along the declared axis.
+
+A source periodic cell is required. `core.periodic.SelectionImage` owns the
+one declared reconstruction policy (`RECONSTRUCTION`). Each bonded topology
+fragment holding selected sites is made whole along the breadth-first tree
+paths joining those sites. Each tree bond is taken as its minimum image.
+Fragments, including unbonded single sites, are then placed around the
+first fragment at the minimum image of their selected-site centers. Each
+image is unique only below half the narrowest cell width (`PeriodicCell.width`).
+A bond, torsion step or fragment offset at or beyond that limit leaves the
+frame unsupported, so first-site compact imaging of unbonded sites is
+certified rather than assumed. Requests with multi-site endpoints or spans
+record the policy as their `reconstruction` criterion. Endpoint
+displacements between reconstructed centers are their exact nearest image. Nearest distance considers all sites of each
 selected target residue against the explicit partner selection in
 scratch-bounded tiles. Orthogonal cells use lattice rounding. Skew cells
 use an exact QR lattice search. Empty targets and failed geometry are
