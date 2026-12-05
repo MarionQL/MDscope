@@ -30,11 +30,11 @@ def render_figure(plan, rows, systems, *, formats, destination):
         else:
             forests[row.units].append(row)
     columns = len(plan.record_keys)
-    height = 2.6 + sum(max(1.5, .45 * len(values)) for values in forests.values())
+    height = 2.6 + sum(max(1.8, .45 * len(values)) for values in forests.values())
     figure = Figure(figsize=(max(4.4, 3.2 * columns), height), layout="constrained")
     FigureCanvasAgg(figure)
     sections = figure.subfigures(1 + len(forests), 1, squeeze=False,
-                                 height_ratios=[2.6, *(max(1.5, .45 * len(v)) for v in forests.values())])
+                                 height_ratios=[2.6, *(max(1.8, .45 * len(v)) for v in forests.values())])
     absolute = sections[0, 0].subplots(1, columns, squeeze=False)[0]
     with rc_context({"svg.hashsalt": "mdscope", "font.family": "sans-serif"}):
         for index, key in enumerate(plan.record_keys):
@@ -83,7 +83,7 @@ def render_figure(plan, rows, systems, *, formats, destination):
             direction = ""
             if len(pairs) == 1:
                 target, reference = next(iter(pairs))
-                direction = f" · {systems[target][0]} − {systems[reference][0]}"
+                direction = f"\n{systems[target][0]} − {systems[reference][0]}"
             ax.set_xlabel(f"Direct contrast ({unit}){direction}")
             ax.xaxis.set_major_locator(MaxNLocator(nbins=6))
             if index == 1:
