@@ -110,6 +110,7 @@ class IdentityTable:
     atom_mass: NDArray[np.float64]
     atom_name: NDArray[np.str_]
     atom_element: NDArray[np.str_]
+    residue_name: NDArray[np.str_]
     # Sorted unique topology bonds as (lower, higher) atom index rows; empty
     # when the topology declares none. Periodic reconstruction and chemical
     # roles bind to these.
@@ -237,6 +238,7 @@ def build_identity_table(
     atom_mass = np.asarray(getattr(atoms, "masses", np.full(size, np.nan)), dtype=float)
     names = np.asarray(getattr(atoms, "names", [""] * size), dtype=str)
     elements = np.asarray(getattr(atoms, "elements", [""] * size), dtype=str)
+    residue_names = np.asarray(getattr(atoms, "resnames", [""] * size), dtype=str)
     try:
         bonds = np.unique(np.sort(np.asarray(universe.bonds.indices, dtype=np.int64).reshape(-1, 2), axis=1), axis=0)
     except mda.exceptions.NoDataError:
@@ -255,9 +257,9 @@ def build_identity_table(
     }
     grouping_id = sha256(json.dumps(grouping, sort_keys=True).encode()).hexdigest()
     for array in (rows, residues, chains, residue_number, residue_key, molecule_id, molecule_type,
-                  anchor_indices, atom_mass, names, elements, bonds):
+                  anchor_indices, atom_mass, names, elements, residue_names, bonds):
         array.flags.writeable = False
     return IdentityTable(topology_id, grouping_id, species_anchors is not None,
                          rows, residues, chains, residue_number, residue_key, molecule_id, molecule_type,
                          tuple(map(tuple, memberships)), tuple(absent), anchor_indices, atom_mass, names, elements,
-                         bonds)
+                         residue_names, bonds)

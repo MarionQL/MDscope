@@ -57,6 +57,13 @@ jobs:
           /tmp/mdscope-wheel/bin/pip install "dist/$(basename "$(ls dist/*.whl)")"
           (cd /tmp && /tmp/mdscope-wheel/bin/python -c "import mdscope.pipeline.streaming, mdscope; print(mdscope.__version__)")
           grep -qx "version: $(/tmp/mdscope-wheel/bin/python -c 'import mdscope; print(mdscope.__version__)')" CITATION.cff
+      - name: Install the full-state DSSP backend
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y dssp
+          mkdir -p "$RUNNER_TEMP/dssp-data"
+          curl -fsSL https://raw.githubusercontent.com/PDB-REDO/dssp/a8bd82c3178a3bc78b2c630e13a3dc9578ae2e62/test/minimal-components.cif -o "$RUNNER_TEMP/dssp-data/components.cif"
+          echo "LIBCIFPP_DATA_DIR=$RUNNER_TEMP/dssp-data" >> "$GITHUB_ENV"
       - name: Run tests
         run: pytest -q --durations=20 --basetemp=/tmp/mdscope-ci-tests tests
       - name: Attach synthetic APL publication for review

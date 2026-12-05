@@ -396,6 +396,8 @@ _EVIDENCE_ROLES = {
     'isolated_sasa': EvidenceRoleContract('nm²', 'f', 'nonnegative'),
     'environment_sasa': EvidenceRoleContract('nm²', 'f', 'nonnegative'),
     'complete_minimum': EvidenceRoleContract('Å', 'f', 'nonnegative'),
+    'weighted_tensor_reduction': EvidenceRoleContract(('Å', 'dimensionless'), 'f', 'nonnegative'),
+    'residue_state': EvidenceRoleContract('DSSP code', 'iu', 'nonnegative'),
     'aligned_rmsd': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'separation': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'signed_surface_distance': EvidenceRoleContract('Å', 'f', 'real'),
