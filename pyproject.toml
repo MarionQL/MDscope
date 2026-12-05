@@ -26,7 +26,7 @@ dependencies = [
     "pandas>=2.1",
     "pyarrow>=14",
     "PyYAML>=6.0",
-    "MDAnalysis>=2.11",  # 2.11 fixes missed triclinic grid neighbours (MDAnalysis #4906)
+    "MDAnalysis>=2.11",  # 2.10 misses triclinic grid neighbours: scripts/fastns_triclinic_evidence.py
     "scipy>=1.11",
     "matplotlib>=3.8",
 ]

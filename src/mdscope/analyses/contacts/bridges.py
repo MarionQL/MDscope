@@ -7,7 +7,7 @@ from ...contracts.outputs import EvidenceBatch, ObservationState
 from .pairs import _axis
 
 
-def bridge_presence(touching):
+def bridge_presence(touching, *, max_joins):
     """Distinct unordered (target, target, bridge entity) joins of one frame.
 
     ``touching`` holds int64 ``(target entity, bridge entity)`` rows, each a
@@ -15,11 +15,16 @@ def bridge_presence(touching):
     only through an identical bridge entity, so distinct partners never form
     a bridge, and a target is never bridged to itself. Returns sorted unique
     ``(first target, second target, bridge entity)`` rows with first < second.
+    The quadratic expansion, the squared touching count of every bridge
+    entity, is checked against ``max_joins`` before it is allocated.
     """
     rows = np.unique(np.asarray(touching, dtype=np.int64).reshape(-1, 2), axis=0)
     rows = rows[np.lexsort((rows[:, 0], rows[:, 1]))]
     start = np.searchsorted(rows[:, 1], rows[:, 1], side="left")
     size = np.searchsorted(rows[:, 1], rows[:, 1], side="right") - start
+    if int(size.sum()) > max_joins:
+        raise ValueError(f"Shared-entity bridge expansion needs {int(size.sum())} joins; the frame budget allows "
+                         f"{max_joins}")
     first = np.repeat(np.arange(len(rows)), size)
     second = np.arange(size.sum()) - np.repeat(np.cumsum(size) - size, size) + np.repeat(start, size)
     keep = rows[first, 0] < rows[second, 0]
@@ -34,7 +39,7 @@ class BridgeReduction:
     targets. Reduces the exact hits of the shared ``contact_pairs`` search.
     """
 
-    def __init__(self, table, target, partner, options):
+    def __init__(self, table, target, partner, options, *, budget_bytes):
         if np.intersect1d(target, partner).size:
             raise ValueError("Bridge targets and bridge partners must be disjoint")
         if options["chemistry"] != "geometric":
@@ -44,15 +49,19 @@ class BridgeReduction:
             table, partner, "molecular_type", options.get("axis_groups", ((), ()))[1])
         self.label = dict(zip(self.target_entity.tolist(), np.asarray(names)[code].tolist()))
         self.type = dict(zip(self.partner_entity.tolist(), np.asarray(types)[partner_code].tolist()))
+        size = len(names) * (len(names) - 1) // 2 * len(types)
+        if not size:
+            raise ValueError("Bridges need at least two target residues and one bridge type")
+        # Target pairs grow quadratically: size the grid before building it.
+        if size * 128 > budget_bytes // 2:
+            raise ValueError(f"{size} eligible bridge groups exceed the frame budget")
         self.groups = tuple((a, b, t) for a in names for b in names if a < b for t in types)
-        if not self.groups:
-            raise ValueError("Bridges need at least two target residues")
-        if len(self.groups) * 128 > options["budget_bytes"] // 2:
-            raise ValueError("Eligible bridge groups exceed the frame budget")
         self.index = {group: i for i, group in enumerate(self.groups)}
         self.eligible = np.array([counts[a] and counts[b] and partners[t] for a, b, t in self.groups], dtype=bool)
         self.span = int(table.atom_index.size) + 1
-        self.max_rows = max(1, (options["budget_bytes"] // 2 - len(self.groups) * 128) // 64)
+        self.max_rows = max(1, (budget_bytes // 2 - len(self.groups) * 128) // 64)
+        # Each join row holds three int64 identities plus sorting scratch.
+        self.max_joins = max(1, budget_bytes // 4 // 64)
 
     def tally(self):
         """Empty frame accumulator of distinct (target entity, partner entity) codes."""
@@ -66,7 +75,7 @@ class BridgeReduction:
 
     def counts(self, tally):
         """Sorted group columns with a shared bridge partner in this frame."""
-        joined = bridge_presence(np.column_stack(np.divmod(tally[0], self.span)))
+        joined = bridge_presence(np.column_stack(np.divmod(tally[0], self.span)), max_joins=self.max_joins)
         present = set()
         for a, b, entity in joined.tolist():
             pair = sorted((self.label[a], self.label[b]))

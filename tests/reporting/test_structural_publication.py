@@ -1,7 +1,5 @@
 """Second canonical slice from source/fitted residue evidence to review PDFs."""
 
-from dataclasses import replace
-
 import MDAnalysis as mda
 from MDAnalysis.coordinates.memory import MemoryReader
 import numpy as np
@@ -10,14 +8,15 @@ import pytest
 from mdscope.analyses.structure.burial import publish_burial
 from mdscope.config.runs import bind_measurement_selections, measurement_requests
 from mdscope.contracts.outputs import EvidenceBinding, ObservationState
+from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
 from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
 from mdscope.reporting.production import publish_project
 from mdscope.reporting.profiles import contiguous_segments
 from mdscope.statistics.manifest import write_statistics
-from mdscope.statistics.rmsf import RMSFSource, infer_rmsf
-from mdscope.statistics.surface import SurfaceSource, infer_surface
+from mdscope.statistics.rmsf import infer_rmsf
+from mdscope.statistics.surface import infer_surface
 
 
 def test_profile_segments_preserve_values_and_sequence_gaps():
@@ -51,6 +50,8 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
         topology.add_TopologyAttr("names", ["N", "C", "N"] + ["CA"] * 8 + ["O5", "OX"])
         topology.add_TopologyAttr("chainIDs", ["FIT"] * 3 + ["A"] * 6 + ["B"] * 2 + ["A", "ENV"])
         topology.add_TopologyAttr("resnames", ["ALA"] * 10)
+        # Chain B restarts its biological numbering; positions come from resids.
+        topology.add_TopologyAttr("resids", [1, *range(1, 7), 1, 2, 1])
         xyz = np.zeros((4, len(resindex), 3))
         fit = FitReference(np.arange(3), np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.]]))
         xyz[:, :3] = fit.positions
@@ -75,25 +76,21 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
         for request in (rmsf, parents[1], burial):
             for index in range(1, 9):
                 chain = "A" if index <= 6 else "B"
-                position = index if chain == "A" else index - 6
-                group = (chain, str(position))
-                local = (chain, str(index))
+                group = (chain, f"{chain}:ALA:{index if chain == 'A' else index - 6}")
+                sources = {
+                    r: ReplicaSource(derived if request == burial else evidence_root(root, request.key),
+                                     binding if request == burial else plan.bindings[request.key],
+                                     SystemDefinition((("protein", 1),), "fixture chemistry", r[1]))
+                    for r, (root, plan, binding, derived) in tables.items()}
                 if request == rmsf:
-                    sources = {r: RMSFSource(evidence_root(root, request.key), plan.bindings[request.key], local,
-                                             r[1], "three-site shared fit")
-                               for r, (root, plan, _, _) in tables.items()}
-                    yield from infer_rmsf(request, sources, group, contrast=systems, sequence_position=position)
+                    yield from infer_rmsf(request, sources, group, contrast=systems,
+                                          fit_definition="three-site shared fit")
                 else:
-                    sources = {
-                        r: SurfaceSource(derived if request == burial else evidence_root(root, request.key),
-                                         binding if request == burial else plan.bindings[request.key],
-                                         local, r[1], "matched alanine site")
-                        for r, (root, plan, binding, derived) in tables.items()}
-                    yield from infer_surface(request, sources, group, contrast=systems, sequence_position=position)
+                    yield from infer_surface(request, sources, group, contrast=systems)
 
     numerical = tmp_path / "statistics"
     rows = tuple(records())
-    missing = [r for r in rows if r.measurement.estimator_id != "rmsf" and r.group == ("A", "5")]
+    missing = [r for r in rows if r.measurement.estimator_id != "rmsf" and r.group == ("A", "A:ALA:5")]
     assert missing and all(r.value is None for r in missing)
     write_statistics(numerical, rows)
     cfg = {"structural_publication": {
@@ -135,8 +132,9 @@ def _lipid_system(root, request, replica, *, sterol, names=("C1", "C2")):
     run_replica(plan, build_observers(plan),
                 lambda: topology.copy().load_new(xyz, format=MemoryReader, dt=1.), root,
                 chunk_frames=3, encoding="npy")
-    return SurfaceSource(evidence_root(root, request.key), plan.bindings[request.key], None, replica[1],
-                         "whole bonded lipid")
+    composition = (("lipid", 2), ("sterol", 1)) if sterol else (("lipid", 2),)
+    return ReplicaSource(evidence_root(root, request.key), plan.bindings[request.key],
+                         SystemDefinition(composition, "whole bonded lipid", replica[1]))
 
 
 def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
@@ -148,8 +146,7 @@ def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
             for replica, sterol in replicas.items()}
     rows = []
     for category in ("lipid", "sterol"):
-        sources = {replica: replace(source, local_group=(category,)) for replica, source in base.items()}
-        rows.extend(infer_surface(request, sources, (category,), contrast=systems))
+        rows.extend(infer_surface(request, base, (category,), contrast=systems))
     status = {(row.group[0], row.record_kind, row.system): row.observation_status for row in rows}
     absent = ObservationState.ABSENT_POPULATION
     assert status["sterol", "system", systems[1]] == absent
@@ -175,7 +172,10 @@ def test_surface_inference_requires_exact_site_chemistry(tmp_path):
                                                            "grouping": "molecular_type", "n_points": 300}}})
     left = _lipid_system(tmp_path / "a", request, ("p", "a", "r"), sterol=False)
     right = _lipid_system(tmp_path / "b", request, ("p", "b", "r"), sterol=False, names=("C1", "C3"))
-    sources = {("p", "a", "r"): replace(left, local_group=("lipid",)),
-               ("p", "b", "r"): replace(right, local_group=("lipid",))}
+    sources = {("p", "a", "r"): left, ("p", "b", "r"): right}
     with pytest.raises(ValueError, match="exact compatible residue or site chemistry"):
         list(infer_surface(request, sources, ("lipid",), contrast=(("p", "a"), ("p", "b"))))
+    # Replicas of one system must bind the same surface population.
+    twin = _lipid_system(tmp_path / "c", request, ("p", "a", "s"), sterol=False, names=("C1", "C3"))
+    with pytest.raises(ValueError, match="Bound molecular populations differ between replicas"):
+        list(infer_surface(request, {("p", "a", "r"): left, ("p", "a", "s"): twin}, ("lipid",)))
