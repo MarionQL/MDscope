@@ -76,6 +76,14 @@ jobs:
             /tmp/mdscope-ci-tests/test_canonical_apl_workflow0/separate/
           if-no-files-found: error
           retention-days: 30
+      - name: Attach synthetic structural publication for review
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mdscope-structural-publication-review
+          path: /tmp/mdscope-ci-tests/test_structural_publication_wo0/publication/
+          if-no-files-found: error
+          retention-days: 30
       - name: Generate current static architecture graphs
         if: matrix.python-version == '3.11'
         run: python scripts/architecture_map.py --output /tmp/mdscope-architecture

@@ -296,6 +296,23 @@ system and direct intervals reuse the common resampling machinery.
 Missing coordinate series or an irregular retained grid allow supported
 point estimates but no temporal confidence interval.
 
+## Structural publication
+
+Write exact structural statistical records and use `structural_publication`
+with the existing saved publication transaction. RMSF, SASA and matched
+burial are in scope. A residue profile declares a common sequence
+coordinate and a chain/residue key. A bonded-lipid result uses one
+category key. Group correspondence across independently numbered
+topologies is supplied at inference. The bounded scalar record inventory
+projects only the exact rows in each preflighted figure.
+
+Residue axes have separate coordinated chain panels and break at missing
+estimates or absent sequence positions. Intervals remain pointwise.
+Optional sequence annotations come from configuration. Region shading
+requires at least four contiguous positions supported in the displayed
+series. DSSP state publication belongs to #369. Figures and exact exports
+are committed together as immutable generations.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),

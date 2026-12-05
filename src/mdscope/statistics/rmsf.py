@@ -23,7 +23,7 @@ class RMSFSource:
     fit_definition: str
 
 
-def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, contrast=None, budget_bytes=64 << 20):
+def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, contrast=None, sequence_position=None, budget_bytes=64 << 20):
     """Infer one common chain/residue profile position with bounded site scratch.
 
     The caller maps local residue keys to the requested common residue and
@@ -33,6 +33,8 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, contrast=No
     if (request.key.estimator_id != "rmsf" or request.scientific_fingerprint() != request.key.scientific_id
             or not sources or len(group) != 2):
         raise ValueError("RMSF requires an exact request and common chain/residue identity")
+    if sequence_position is not None and (type(sequence_position) is not int or sequence_position < 1):
+        raise ValueError("RMSF sequence positions must be positive integers")
     manifests, definitions = {}, {}
     read_budget = budget_bytes // 2
     site_axis, fit = None, None
@@ -103,4 +105,5 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, contrast=No
         return (*coords.reshape(len(coords), 3 * len(site_axis)).T, *power.T)
 
     yield from infer_scalar(request.key, group, "Å", window, series(), policy, identity, contrast,
-                           nonlinear=estimate, diagnostics=diagnostics)
+                           nonlinear=estimate, diagnostics=diagnostics,
+                           coordinate=() if sequence_position is None else (sequence_position,))

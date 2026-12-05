@@ -26,7 +26,7 @@ def ordered_contrast(canonical, *, reference, target):
                    confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]))
 
 
-def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False, nonlinear=None, diagnostics=None):
+def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False, nonlinear=None, diagnostics=None, coordinate=()):
     """Infer records from ordered replica tuples of times, values, states and receipts.
 
     Adapters own evidence validation and the inclusive window projection.
@@ -64,7 +64,7 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
                  if states.size and np.all(states == ObservationState.INVALID_DENOMINATOR)
                  else ObservationState.MISSING_OBSERVATION)
         record = StatisticalRecord(
-            measurement, group, (), units, window, "replica", replica[:2], replica, None,
+            measurement, group, coordinate, units, window, "replica", replica[:2], replica, None,
             point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
             None, None, None, "unsupported", "not_applicable", None, policy.seed, (block,),
             (grid_receipt,), (evidence_receipt,), effective_observations=(effective,),
