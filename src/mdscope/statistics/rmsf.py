@@ -34,7 +34,7 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
         raise ValueError("RMSF requires the configured fit definition")
     validate_policy(policy)
     read_budget = budget_bytes // 2
-    manifests, definitions = admit_replicas(request, sources, budget_bytes=read_budget, coordinate_role="fitted")
+    manifests, definitions = admit_replicas(request, sources, budget_bytes=read_budget)
     mode = json.loads(dict(request.criterion_values)["sites"])
     fits, site_axis = {}, None
     for replica, manifest in manifests.items():
