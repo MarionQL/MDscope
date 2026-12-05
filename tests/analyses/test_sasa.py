@@ -64,14 +64,14 @@ def test_source_sasa_periodic_sphere_and_matched_burial(tmp_path, monkeypatch):
     roles = ("isolated_sasa", "environment_sasa")
     values = {role: [] for role in roles}
     for batch in iter_evidence(derived, destination, replica=replica, key=burial.key, window=derived.window,
-                               groups=(("A", "A:GLC1"),), roles=roles, budget_bytes=4 << 20):
+                               groups=(("A", "A:GLC:1"),), roles=roles, budget_bytes=4 << 20):
         values[batch.role].extend(batch.values[:, 0])
     np.testing.assert_allclose(values["isolated_sasa"], [.3844 * pi] * 2, atol=1e-10)
     np.testing.assert_allclose(burial_difference(np.array(values["isolated_sasa"]),
                                                 values["environment_sasa"]), [0, .0961 * pi], atol=.006)
     environment = manifests[parents[1].key]
     original_rows = list(iter_evidence(environment, roots[1], replica=replica, key=parents[1].key,
-                                       window=environment.window, groups=(("A", "A:GLC1"),),
+                                       window=environment.window, groups=(("A", "A:GLC:1"),),
                                        roles=("residue_or_lipid_area",), budget_bytes=4 << 20))
     fields = ("ordinals", "source_indices", "time_ps", "valid")
     merged_grid = replace(original_rows[0].grid, **{
@@ -155,7 +155,7 @@ def test_bonded_lipid_weighting_and_incomplete_residue(tmp_path):
     manifest = streaming.run_replica(missing, build_observers(missing), incomplete_reader, root,
                                      chunk_frames=1, encoding="npy")[single.key]
     batch, = iter_evidence(manifest, evidence_root(root, single.key), replica=replica, key=single.key,
-                           window=manifest.window, groups=(("sugar", "sugar:GLC1"),), roles=("residue_or_lipid_area",),
+                           window=manifest.window, groups=(("sugar", "sugar:GLC:1"),), roles=("residue_or_lipid_area",),
                            budget_bytes=4 << 20)
     assert batch.state[0, 0] == ObservationState.MISSING_OBSERVATION
 
@@ -179,7 +179,7 @@ def test_empty_targets_and_eligible_atom_policy(tmp_path):
                                          lambda: residue.copy().load_new(coords, format=MemoryReader),
                                          root, chunk_frames=1, encoding="npy")[request.key]
         batch, = iter_evidence(manifest, evidence_root(root, request.key), replica=replica, key=request.key,
-                               window=manifest.window, groups=(("sugar", "sugar:GLC1"),),
+                               window=manifest.window, groups=(("sugar", "sugar:GLC:1"),),
                                roles=("residue_or_lipid_area",), budget_bytes=4 << 20)
         return batch.state[0, 0]
 
