@@ -24,7 +24,7 @@ def validate_policy(policy):
         raise ValueError("Invalid inference resampling policy")
 
 
-def admit_replicas(request, sources, *, budget_bytes, coordinate_role):
+def admit_replicas(request, sources, *, budget_bytes):
     """Admit exact saved evidence of equivalent replicas, grouped by system.
 
     Returns the verified manifests by replica and the configured system
@@ -39,8 +39,8 @@ def admit_replicas(request, sources, *, budget_bytes, coordinate_role):
         manifest = load_evidence_manifest(source.root)
         binding = manifest.binding
         if (binding != source.binding or binding.key != request.key or manifest.replica != replica
-                or binding.grouping_axes != request.grouping or manifest.coordinate_role != coordinate_role
-                or manifest.dependencies):
+                or binding.grouping_axes != request.grouping or manifest.coordinate_role != request.coordinate_role
+                or tuple(key for key, _ in manifest.dependencies) != request.dependencies):
             raise ValueError(f"Incompatible saved {request.key.estimator_id} identity for {replica}")
         system = replica[:2]
         if systems.setdefault(system, source.system) != source.system:
