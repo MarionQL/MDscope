@@ -156,6 +156,7 @@ def write_evidence(
     encoding: str, dependencies: tuple[tuple[MeasurementKey, str], ...] = (),
     max_part_bytes: int = _DEFAULT_MAX_PART_BYTES, expected_scientific_id: str | None = None,
     admission_budget_bytes: int = _DEFAULT_ADMISSION_BYTES,
+    expected_grid_sha256: str | None = None,
 ) -> EvidenceManifest:
     """Publish a complete new generation in one same-filesystem rename.
 
@@ -233,6 +234,8 @@ def write_evidence(
         )
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
         _admission_plan(manifest, admission_budget_bytes)
+        if expected_grid_sha256 is not None and manifest.grid_sha256 != expected_grid_sha256:
+            raise ValueError("Evidence frame grid differs from the admitted ready sibling")
         if expected_scientific_id is not None and manifest.scientific_id != expected_scientific_id:
             raise ValueError("Lossless conversion changed scientific evidence identity")
         atomic_json(root / "manifest.json", asdict(manifest))
@@ -496,14 +499,18 @@ def _admit_stripe(root, manifest, definition, stream, part, grid, stream_digest)
     return _support(rows, stream.intrinsic_axes)
 
 
-def verify_evidence(manifest: EvidenceManifest, root: Path, *, budget_bytes: int | None = None) -> None:
+def verify_evidence(
+    manifest: EvidenceManifest, root: Path, *, budget_bytes: int | None = None,
+    source_start_step: tuple[int, int] | None = None,
+) -> None:
     """Admit complete committed evidence without trusting the writer.
 
     Receipts and the conservative combined-role budget (``_admission_plan``,
     default 16 MiB) are checked before any payload opens. Stripes are then
     decoded, digest-verified and validated sequentially, one grid stripe and
     one role stripe at a time; aligned roles are compared through their
-    support digests rather than held together.
+    support digests rather than held together. When the execution plan is
+    available, check each source index against its ordinal and sampling stride.
     """
     streams, grids, inventory = _admission_plan(manifest, budget_bytes)
     root = Path(root).resolve()
@@ -514,6 +521,10 @@ def verify_evidence(manifest: EvidenceManifest, root: Path, *, budget_bytes: int
     for index, (start, grid_part) in enumerate(sorted(grids.items())):
         supports = {}
         grid = _read_grid(root, grid_part)
+        if source_start_step is not None:
+            first, step = source_start_step
+            if not np.array_equal(grid["source"], first + step * grid["ordinal"]):
+                raise ValueError("Saved source indices differ from the planned frame selection")
         if grid["source"][0] <= previous_source:
             raise ValueError("Out-of-order source indices across evidence stripes")
         previous_source = int(grid["source"][-1])

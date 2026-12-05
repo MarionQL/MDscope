@@ -1193,8 +1193,8 @@ Additional current owners requiring reconciliation:
 Do not infer full implementation parity from this crosswalk. Historical output
 paths, configuration examples, release topology counts, audits and reporting
 behavior are preserved in the [pre-consolidation revision](https://github.com/MarionQL/MDscope/blob/5637b4945895382229d31ad85e4e54d1119fa289/docs/MEASUREMENTS.md).
-Current reference configuration: [SDC4 YAML](../synd4_full_mechanisms.yaml).
-See [Usage](USAGE.md), [Statistics](STATISTICS.md), [Architecture](ARCHITECTURE.md)
-and [Validation](VALIDATION.md) for existing contracts; none are modified by
+Current reference configuration: [SDC4 YAML](https://github.com/MarionQL/MDscope/blob/3d98d426f6a51fb5f762f79f36e4a3a71dc6f699/synd4_full_mechanisms.yaml).
+See [Usage](https://github.com/MarionQL/MDscope/blob/3d98d426f6a51fb5f762f79f36e4a3a71dc6f699/docs/USAGE.md), [Statistics](https://github.com/MarionQL/MDscope/blob/3d98d426f6a51fb5f762f79f36e4a3a71dc6f699/docs/STATISTICS.md), [Architecture](https://github.com/MarionQL/MDscope/blob/3d98d426f6a51fb5f762f79f36e4a3a71dc6f699/docs/ARCHITECTURE.md)
+and [Validation](https://github.com/MarionQL/MDscope/blob/3d98d426f6a51fb5f762f79f36e4a3a71dc6f699/docs/VALIDATION.md) for existing contracts; none are modified by
 this consolidation. Update cross-document anchors and relocate still-needed
 implementation-specific material only after scientific reconciliation.

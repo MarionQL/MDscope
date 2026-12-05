@@ -26,15 +26,11 @@ dependencies = [
     "pandas>=2.1",
     "pyarrow>=14",
     "PyYAML>=6.0",
-    "matplotlib>=3.8",
-    "pypdf>=5",
     "MDAnalysis>=2.8",
     "scipy>=1.11",
-    "Pillow>=10.1",
 ]
 
 [project.optional-dependencies]
-sasa = ["freesasa"]
 test = ["pytest", "jsonschema>=4.18"]
 dev = ["pytest", "build", "twine"]
 
@@ -42,9 +38,6 @@ dev = ["pytest", "build", "twine"]
 Repository = "https://github.com/MarionQL/MDscope"
 Issues = "https://github.com/MarionQL/MDscope/issues"
 Documentation = "https://github.com/MarionQL/MDscope/tree/main/docs"
-
-[project.scripts]
-mdscope = "mdscope.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

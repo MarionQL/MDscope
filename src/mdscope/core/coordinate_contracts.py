@@ -1,38 +1,33 @@
-"""Coordinate provenance contracts for the streaming analysis pipeline.
-
-Labels describe how coordinates are used, not whether a trajectory file is
-actually unwrapped or centered. Those properties cannot reliably be inferred
-from a frame of positions.
-"""
+"""The borrowed per-frame coordinate view handed to frame observers."""
 from __future__ import annotations
 
-from enum import Enum
+from dataclasses import dataclass
+from typing import Literal
+
+from numpy.typing import NDArray
 
 
-class CoordinateSpace(str, Enum):
-    SOURCE = "source"                  # untouched coordinates from the supplied trajectory
-    MSD_SOURCE = "msd_source"          # independent reader when msd_trajectory is supplied
-    FITTED = "fitted"                  # rigid-body fit, stored in separate arrays
+@dataclass(frozen=True, eq=False)
+class FrameView:
+    """One sampled frame in one coordinate phase, valid only during ``update``.
 
+    ``positions`` is ``[atom, 3]`` in Å, in topology atom order, and read-only.
+    It borrows the trajectory reader's buffer (source phase) or a per-frame
+    fitted copy, so an observer must copy or reduce what it needs before
+    ``update`` returns. ``box`` is the read-only ``[3, 3]`` triclinic cell in
+    Å, or ``None`` when the frame has no usable cell; fitted views never carry
+    a cell, because a rigid fit does not preserve the periodic lattice.
 
-from ..contracts.outputs import MECHANISM_ANALYSES
+    ``ordinal`` is the replica-local sample index on the frame grid;
+    ``source_index`` is the trajectory frame it was decoded from. ``valid`` is
+    false when the decoded coordinates are not finite: the observer must then
+    record that row as a missing observation rather than a value.
+    """
 
-RAW_FRAME_CONSUMERS = frozenset({
-    *MECHANISM_ANALYSES,
-    "fused_membrane", "fused_extensions", "fused_distances",
-    "density", "membrane",
-})
-
-
-def require_coordinate_space(consumer: str, actual: CoordinateSpace, expected: CoordinateSpace):
-    """Fail explicitly if a caller attempts an incompatible coordinate handoff."""
-    if actual != expected:
-        raise ValueError(
-            f"{consumer} requires {expected.value} coordinates, "
-            f"received {actual.value}"
-        )
-
-
-def msd_source_space(has_separate_reader: bool) -> CoordinateSpace:
-    """The membrane MSD source must never be a protein-fitted coordinate array."""
-    return CoordinateSpace.MSD_SOURCE if has_separate_reader else CoordinateSpace.SOURCE
+    ordinal: int
+    source_index: int
+    time_ps: float
+    positions: NDArray
+    box: NDArray | None
+    coordinate_role: Literal["source", "fitted"]
+    valid: bool
