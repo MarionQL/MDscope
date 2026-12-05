@@ -298,7 +298,9 @@ class MeasurementRequest:
     grouping: tuple[str, ...]
     coordinate_role: CoordinateRole
     dependencies: tuple[MeasurementKey, ...] = ()
-
+    # Computational settings (scratch budgets). They bound execution, never
+    # change a result, and stay outside the scientific fingerprint.
+    resources: tuple[tuple[str, str], ...] = ()
 
     def scientific_fingerprint(self) -> str:
         """Derive the configured scientific identity from this request's inputs."""
@@ -326,17 +328,21 @@ CONTACT_ESTIMATORS = PAIR_ESTIMATORS | COORDINATION_ESTIMATORS | {"shared_entity
 HBOND_PAIR_ESTIMATORS = frozenset({"hydrogen_bond_occupancy", "hydrogen_bond_count", "hbonds_per_reference_entity",
                                    "hbonded_neighbors_per_entity"})
 HBOND_ESTIMATORS = HBOND_PAIR_ESTIMATORS | {"unique_hbonded_partner_count"}
+# Selection-wide totals and residue/type participation profiles: a union partner axis.
+_PARTICIPATION_ESTIMATORS = frozenset({"hydrogen_bond_count"})
 _TYPE_PAIR_ESTIMATORS = frozenset({"contact_neighbors_per_entity", "contact_pair_enrichment",
                                    "hbonds_per_reference_entity", "hbonded_neighbors_per_entity"})
 
 
-def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=()):
+def _encoded(values):
+    return tuple((key, json.dumps(value, sort_keys=True, allow_nan=False)) for key, value in sorted(values.items()))
+
+
+def _measurement_request(estimator_id, run_id, selections, criterion, grouping, dependencies=(), resources=None):
     definition = estimator_definition(estimator_id)
-    criteria = tuple((key, json.dumps(value, sort_keys=True, allow_nan=False))
-                     for key, value in sorted(criterion.items()))
     request = MeasurementRequest(
-        MeasurementKey(estimator_id, run_id, ""), selections, criteria, grouping,
-        definition.coordinate_role, dependencies,
+        MeasurementKey(estimator_id, run_id, ""), selections, _encoded(criterion), grouping,
+        definition.coordinate_role, dependencies, _encoded(resources or {}),
     )
     return replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
 
@@ -387,9 +393,10 @@ def _geometry_requests(runs):
             modes = options.setdefault("endpoints", ["atom" if torsion else "cog"] * expected)
             if len(modes) != expected or set(modes) - ({"atom"} if torsion else {"atom", "cog", "com"}):
                 raise ValueError(f"{name}: invalid endpoint modes")
+        resources = {}
         if estimator == "minimum_distance_proximity":
-            budget = options.setdefault("budget_bytes", 1 << 20)
-            if type(budget) is not int or budget < 256:
+            resources["budget_bytes"] = options.pop("budget_bytes", 1 << 20)
+            if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 256:
                 raise ValueError(f"{name}: invalid nearest-distance scratch budget")
         if "axis" in _GEOMETRY_OPTIONS[estimator]:
             axis = np.asarray(options.setdefault("axis", [0, 0, 1]), dtype=float)
@@ -417,7 +424,7 @@ def _geometry_requests(runs):
         selections = tuple(SelectionInput(f"site_{index}", expr, "source",
                                          required=estimator != "minimum_distance_proximity")
                            for index, expr in enumerate(expressions))
-        yield _measurement_request(estimator, name, selections, options, definition.group_axes)
+        yield _measurement_request(estimator, name, selections, options, definition.group_axes, resources=resources)
 
 
 def _contact_requests(runs, family="contacts"):
@@ -439,7 +446,7 @@ def _contact_requests(runs, family="contacts"):
         estimator = spec["estimator"]
         if estimator not in supported:
             raise ValueError(f"{name}: unsupported {family} estimator")
-        options = {k: v for k, v in spec.items() if k not in {"estimator", *roles}}
+        options = {k: v for k, v in spec.items() if k not in {"estimator", "reference", *roles}}
         if set(options) - allowed:
             raise ValueError(f"{name}: unknown {family} criterion option")
         if hbonds:
@@ -452,8 +459,8 @@ def _contact_requests(runs, family="contacts"):
             raise ValueError(f"{name}: contact detection requires a positive finite cutoff in Å")
         if type(options.setdefault("inclusive", True)) is not bool:
             raise ValueError(f"{name}: inclusive must be boolean")
-        budget = options.setdefault("budget_bytes", 1 << 20)
-        if type(budget) is not int or budget < 4096:
+        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 20)}
+        if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 4096:
             raise ValueError(f"{name}: contact scratch budget must be at least 4096 bytes")
         if options.setdefault("chemistry", "hydrogen_bond" if hbonds else "geometric") not in (
                 {"hydrogen_bond"} if hbonds else {"geometric", "salt_bridge"}):
@@ -461,16 +468,22 @@ def _contact_requests(runs, family="contacts"):
         grouping = estimator_definition(estimator).group_axes
         if estimator in pair_estimators:
             kinds = options.setdefault("axis_kinds", ["residue", "residue"])
-            if len(kinds) != 2 or set(kinds) - {"residue", "molecular_type"}:
-                raise ValueError(f"{name}: use residue or bonded molecular-type axes")
+            participation = estimator in _PARTICIPATION_ESTIMATORS and len(kinds) == 2 and kinds[1] == "union"
+            if len(kinds) != 2 or set(kinds) - {"residue", "molecular_type", "union"} or (
+                    "union" in kinds and not participation):
+                raise ValueError(f"{name}: use residue or bonded molecular-type axes, or a union partner axis "
+                                 "for a participation count")
             if estimator in _TYPE_PAIR_ESTIMATORS and list(kinds) != ["molecular_type"] * 2:
                 raise ValueError(f"{name}: the estimator requires two molecular-type axes")
             neighbors = options.setdefault("exclude_neighbors", 0)
-            if type(neighbors) is not int or neighbors < 0 or (neighbors and list(kinds) != ["residue"] * 2):
+            if type(neighbors) is not int or neighbors < 0 or (neighbors and set(kinds) - {"residue", "union"}):
                 raise ValueError(f"{name}: exclude_neighbors is a nonnegative residue-axis sequence separation")
         else:
+            # A bonded molecular-type target is a population: its normalized count is a per-entity mean.
             targets = {"residue_occlusion": ("residue",), "composition_enrichment": ("union",),
-                       "shared_entity_bridge_occupancy": ("residue",)}.get(estimator, ("union", "residue"))
+                       "shared_entity_bridge_occupancy": ("residue",),
+                       "normalized_coordination_count": ("union", "residue", "molecular_type"),
+                       }.get(estimator, ("union", "residue"))
             partners = (("molecular_type", "union") if estimator in COORDINATION_ESTIMATORS | HBOND_ESTIMATORS
                         and estimator != "composition_enrichment" else ("molecular_type",))
             kinds = options.setdefault("axis_kinds", [targets[0], "molecular_type"])
@@ -482,7 +495,12 @@ def _contact_requests(runs, family="contacts"):
             if estimator == "composition_enrichment":
                 grouping = ("molecular_type", "region")
         selections = tuple(SelectionInput(role, spec[role], "source", required=False) for role in roles)
-        yield _measurement_request(estimator, name, selections, options, grouping)
+        if "reference" in spec:
+            # Matched local reference: the reference region's local composition is the availability.
+            if estimator != "composition_enrichment" or not isinstance(spec["reference"], str):
+                raise ValueError(f"{name}: only composition enrichment takes a matched local reference selection")
+            selections += (SelectionInput("reference", spec["reference"], "source"),)
+        yield _measurement_request(estimator, name, selections, options, grouping, resources=resources)
 
 
 def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:

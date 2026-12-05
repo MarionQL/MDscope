@@ -6,17 +6,25 @@ both under the request's equality convention. The donor of each declared
 hydrogen is its single bonded heavy atom in the topology, never a distance
 guess. Each distinct triplet is one left × right row, whichever side donates:
 ``PairReduction`` keeps triplet multiplicity apart from distinct physical
-pairs, and ``CoordinationReduction`` counts distinct H-bonded partners.
+pairs and participation profiles, and ``CoordinationReduction`` counts
+distinct H-bonded partners. Both receive the donor and acceptor role of every
+atom, so only physical entity pairs with a donor facing an acceptor, outside
+their self and intramolecular exclusions, are eligible.
 """
 
 import numpy as np
 
-from .contacts.pairs import ContactSearch, PairReduction, contact_pairs
-
-_DONOR, _ACCEPTOR = 1, 2
+from .contacts.pairs import ACCEPTOR, DONOR, ContactSearch, UndefinedGeometry, contact_pairs
 
 
-def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, chunk):
+# Element symbols, compared case-insensitively, that may donate or accept.
+DONOR_ELEMENTS = frozenset({"N", "O", "S"})
+ACCEPTOR_ELEMENTS = frozenset({"N", "O", "S", "F", "CL"})
+# A D–H or H···A arm no longer than this (Å) has no defined direction.
+ARM_TOLERANCE_A = 1e-6
+
+
+def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, scratch_bytes):
     """Yield every D–H···A triplet whose donor–acceptor distance is within ``cutoff`` Å, inclusive.
 
     ``donors`` and ``hydrogens`` are aligned topology indices of validated
@@ -24,11 +32,16 @@ def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cut
     topology indices. Each chunk is ``(donor, hydrogen, acceptor, d2,
     angle)``: atom indices, float64 squared minimum-image D···A distances in
     Å² and D–H···A angles at the hydrogen in degrees, each triplet once. A
-    donor never accepts its own hydrogen.
+    donor never accepts its own hydrogen. The donor–acceptor search runs
+    within ``scratch_bytes``. A D–H bond or candidate H···A arm of at most
+    ``ARM_TOLERANCE_A`` has no angle: the frame raises ``UndefinedGeometry``.
     """
+    bonds = np.linalg.norm(cell.minimum_image(positions[donors] - positions[hydrogens]), axis=1)
+    if (bonds <= ARM_TOLERANCE_A).any():
+        raise UndefinedGeometry("A donor and its hydrogen coincide; the D–H···A angle is undefined")
     order = np.argsort(donors, kind="stable")
     sites, first, size = np.unique(donors[order], return_index=True, return_counts=True)
-    for si, ai, d2 in contact_pairs(cell, positions, sites, acceptors, cutoff=cutoff, chunk=chunk):
+    for si, ai, d2 in contact_pairs(cell, positions, sites, acceptors, cutoff=cutoff, scratch_bytes=scratch_bytes):
         # Expand each donor–acceptor hit to the donor's bonded hydrogens.
         rows = np.repeat(np.arange(len(si)), size[si])
         offset = np.arange(len(rows)) - np.repeat(np.cumsum(size[si]) - size[si], size[si])
@@ -36,8 +49,10 @@ def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cut
         donor, acceptor = sites[si][rows], acceptors[ai][rows]
         to_donor = cell.minimum_image(positions[donor] - positions[hydrogen])
         to_acceptor = cell.minimum_image(positions[acceptor] - positions[hydrogen])
-        norms = np.linalg.norm(to_donor, axis=1) * np.linalg.norm(to_acceptor, axis=1)
-        cosine = np.einsum("ij,ij->i", to_donor, to_acceptor) / np.where(norms > 0, norms, np.inf)
+        arm = np.linalg.norm(to_acceptor, axis=1)
+        if (arm <= ARM_TOLERANCE_A).any():
+            raise UndefinedGeometry("A hydrogen coincides with an acceptor; the D–H···A angle is undefined")
+        cosine = np.einsum("ij,ij->i", to_donor, to_acceptor) / (np.linalg.norm(to_donor, axis=1) * arm)
         yield donor, hydrogen, acceptor, d2[rows], np.degrees(np.arccos(np.clip(cosine, -1., 1.)))
 
 
@@ -46,17 +61,22 @@ def chemical_roles(table, left, right, hydrogens, acceptors):
 
     ``hydrogens`` and ``acceptors`` declare chemistry and may cover more
     atoms than the populations; only the atoms of a population take part.
-    Each taking-part hydrogen must be bonded to exactly one heavy donor in
-    its own population, and every acceptor must be heavy. Hydrogen identity
-    uses the element, else the atom name.
+    Every taking-part hydrogen must have the topology element H and exactly
+    one bond, to a donor of an element in ``DONOR_ELEMENTS`` within its own
+    population; every acceptor must have an element in ``ACCEPTOR_ELEMENTS``.
+    Atom names never stand in for missing elements.
     """
     size = table.atom_index.size
-    element = np.where(table.atom_element != "", table.atom_element, table.atom_name)
-    is_hydrogen = np.char.startswith(np.char.upper(element.astype(str)), "H")
+    element = np.char.upper(np.char.strip(table.atom_element.astype(str)))
     population = np.union1d(left, right)
-    hydrogens, acceptors = np.intersect1d(hydrogens, population), np.intersect1d(acceptors, population)
-    if not is_hydrogen[hydrogens].all() or is_hydrogen[acceptors].any():
-        raise ValueError("Unverified hydrogen-bond roles: hydrogens must be H and acceptors heavy atoms")
+    hydrogens = np.intersect1d(hydrogens, population).astype(np.int64)
+    acceptors = np.intersect1d(acceptors, population).astype(np.int64)
+    if (element[np.r_[hydrogens, acceptors]] == "").any():
+        raise ValueError("Unverified hydrogen-bond roles: declared hydrogens and acceptors need topology elements")
+    if (element[hydrogens] != "H").any():
+        raise ValueError("Unverified hydrogen-bond roles: declared hydrogens must have element H")
+    if not np.isin(element[acceptors], sorted(ACCEPTOR_ELEMENTS)).all():
+        raise ValueError(f"Unverified hydrogen-bond roles: acceptors must be {sorted(ACCEPTOR_ELEMENTS)} atoms")
     ends = np.concatenate([table.bonds, table.bonds[:, ::-1]])
     ends = ends[np.isin(ends[:, 0], hydrogens)]
     if (np.bincount(ends[:, 0], minlength=size)[hydrogens] != 1).any():
@@ -64,25 +84,13 @@ def chemical_roles(table, left, right, hydrogens, acceptors):
     donor_of = np.full(size, -1, dtype=np.int64)
     donor_of[ends[:, 0]] = ends[:, 1]
     donors = donor_of[hydrogens]
-    if is_hydrogen[donors].any():
-        raise ValueError("Unverified hydrogen-bond roles: a hydrogen's bonded donor must be a heavy atom")
+    if not np.isin(element[donors], sorted(DONOR_ELEMENTS)).all():
+        raise ValueError(f"Unverified hydrogen-bond roles: a hydrogen's bonded donor must be "
+                         f"{sorted(DONOR_ELEMENTS)}")
     sided = (np.isin(hydrogens, left) & np.isin(donors, left)) | (np.isin(hydrogens, right) & np.isin(donors, right))
     if not sided.all():
         raise ValueError("A donor and its hydrogen must belong to the same population")
-    return donors, hydrogens.astype(np.int64), acceptors.astype(np.int64)
-
-
-def _label_roles(codes, roles, n):
-    """Per-label union of donor and acceptor role bits."""
-    labels = np.zeros(n, dtype=np.int64)
-    np.bitwise_or.at(labels, codes, roles)
-    return labels
-
-
-def _facing(left, right):
-    """Label pairs where either side has a donor facing an acceptor on the other."""
-    return (((left[:, None] & _DONOR) > 0) & ((right & _ACCEPTOR) > 0)) | (
-        ((left[:, None] & _ACCEPTOR) > 0) & ((right & _DONOR) > 0))
+    return donors, hydrogens, acceptors
 
 
 class HydrogenBondSearch(ContactSearch):
@@ -91,38 +99,28 @@ class HydrogenBondSearch(ContactSearch):
     ``entries`` are as for ``ContactSearch``, on selections ``left``,
     ``right``, ``hydrogens`` and ``acceptors``. Each criterion filters the
     shared triplets, searched at the largest D–A cutoff, at its own
-    distance, angle and equality convention. Groups with no donor facing an
-    acceptor in either direction are unavailable, never measured zeros.
+    distance, angle and equality convention. Reductions receive each atom's
+    donor/acceptor role, so groups without an eligible facing entity pair
+    are unavailable, never measured zeros.
     """
 
-    def __init__(self, entries, table):
-        super().__init__(entries, table)
-        _, _, hydrogens, acceptors = (selection.atom_indices for selection in entries[0][2].selections)
-        self.donors, self.hydrogens, self.acceptors = chemical_roles(table, self.left, self.right,
-                                                                     hydrogens, acceptors)
+    def _bind(self, table, selections):
+        self.donors, self.hydrogens, self.acceptors = chemical_roles(
+            table, self.left, self.right, selections["hydrogens"], selections["acceptors"])
+        roles = np.zeros(table.atom_index.size, dtype=np.int64)
+        roles[self.donors] |= DONOR
+        roles[self.acceptors] |= ACCEPTOR
         self.slot = {}
         for side, atoms in (("left", self.left), ("right", self.right)):
             self.slot[side] = np.full(table.atom_index.size, -1, dtype=np.int64)
             self.slot[side][atoms] = np.arange(len(atoms))
-        roles = np.zeros(table.atom_index.size, dtype=np.int64)
-        roles[self.donors] |= _DONOR
-        roles[self.acceptors] |= _ACCEPTOR
-        for _, reduction, _, _ in self.reductions:
-            if isinstance(reduction, PairReduction):
-                facing = _facing(_label_roles(reduction.left_code, roles[self.left], reduction.lookup.shape[0]),
-                                 _label_roles(reduction.right_code, roles[self.right], reduction.lookup.shape[1]))
-                feasible = np.zeros(len(reduction.groups), dtype=bool)
-                np.logical_or.at(feasible, reduction.lookup.ravel(), facing.ravel())
-                reduction.possible = np.where(feasible, reduction.possible, 0)
-            else:
-                facing = _facing(_label_roles(reduction.target_code, roles[self.left], len(reduction.targets)),
-                                 _label_roles(reduction.partner_code, roles[self.right], len(reduction.partners)))
-                reduction.eligible = reduction.eligible & facing.ravel()
+        return {"roles": (roles[self.left], roles[self.right])}
 
     def _hits(self, cell, positions):
         """Triplets as left × right rows in either chemical direction; one-sided triplets are not pairs."""
         for donor, _, acceptor, d2, angle in hydrogen_bond_triplets(
-                cell, positions, self.donors, self.hydrogens, self.acceptors, cutoff=self.cutoff, chunk=self.chunk):
+                cell, positions, self.donors, self.hydrogens, self.acceptors, cutoff=self.cutoff,
+                scratch_bytes=self.budget // 4):
             forward = self.slot["left"][donor], self.slot["right"][acceptor]
             reverse = self.slot["left"][acceptor], self.slot["right"][donor]
             # On identical populations both directions map; take the donor-left one once.

@@ -7,9 +7,9 @@ import pytest
 
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
-from mdscope.contracts.statistics import InferencePolicy
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
 from mdscope.core.evidence_io import write_evidence
-from mdscope.statistics.dispatch import ReplicaEvidence, infer_measurement
+from mdscope.statistics.dispatch import infer_measurement
 
 REQUEST, = measurement_requests({"analyses": {"membrane": {"enabled": True, "headgroup_selection": "name P"}}})
 SYSTEMS = (("project-a", "A"), ("project-b", "B"))
@@ -21,11 +21,12 @@ ROWS = (
 )
 
 
-def saved_replica(tmp_path, system, number, rows):
+def saved_replica(tmp_path, system, number, rows, selected=180):
     replica = (*system, str(number))
     root = tmp_path / f"{system[1]}-{number}"
     identity = f"{number:064x}"
-    binding = EvidenceBinding(REQUEST.key, identity, identity, identity, True, ("leaflet",), (("lipid", 180),), (("lipid", 180),))
+    binding = EvidenceBinding(REQUEST.key, identity, identity, identity, True, ("leaflet",), (("lipid", 180),),
+                              (("lipid", selected),))
     data = np.asarray(rows, dtype=float)
     n = len(rows)
     grid = FrameGrid(replica, np.arange(n), np.arange(n), data[:, 0], np.ones(n, bool),
@@ -38,7 +39,7 @@ def saved_replica(tmp_path, system, number, rows):
                           for role, unit, values in (("projected_area", "Å²", area),
                                                      ("eligible_lipid_count", "lipids", counts))),
                    REQUEST, encoding="npy")
-    return replica, ReplicaEvidence(root, binding, (("lipid", 180),), (("lipid", 180),), "fixture", system[1])
+    return replica, ReplicaSource(root, binding, SystemDefinition((("lipid", 180),), "fixture", system[1]))
 
 
 def test_physical_window_and_frame_first_scalar(tmp_path):
@@ -50,7 +51,7 @@ def test_physical_window_and_frame_first_scalar(tmp_path):
     assert [r.sample_windows_ps for r in upper[:3]] == [((1, 4),), ((.5, 4.5),), ((.5, 4.5),)]
     assert all(r.confidence_interval is None for r in upper)
     key = (*SYSTEMS[0], "2")
-    saved[key] = replace(saved[key], composition=(("lipid", 181),))
+    saved[key] = replace(saved[key], system=replace(saved[key].system, condition="other"))
     with pytest.raises(ValueError, match="Incompatible scientific replica definitions"):
         list(infer_measurement(REQUEST, saved, contrast=SYSTEMS))
 
@@ -136,9 +137,15 @@ def test_scalar_engine_reuses_summary_without_apl_evidence():
     assert all(row.uncertainty_status == "unsupported" for row in records)
 
 
-def test_matching_caller_declarations_cannot_override_bound_populations(tmp_path):
+def test_declared_systems_must_match_bound_populations(tmp_path):
     saved = dict(saved_replica(tmp_path, SYSTEMS[0], number, ROWS[0]) for number in (1, 2))
-    saved = {key: replace(value, selected_population=(("lipid", 179),))
-             for key, value in saved.items()}
-    with pytest.raises(ValueError, match="differ from bound molecular populations"):
-        list(infer_measurement(REQUEST, saved))
+    declared = {key: replace(value, system=SystemDefinition((("lipid", 181),), "fixture", "A"))
+                for key, value in saved.items()}
+    with pytest.raises(ValueError, match="Declared composition differs from the bound molecular population"):
+        list(infer_measurement(REQUEST, declared))
+    # Equal declarations cannot hide replicas that bound different selected populations.
+    key, value = saved_replica(tmp_path / "other", SYSTEMS[0], 2, ROWS[0], selected=179)
+    with pytest.raises(ValueError, match="Bound molecular populations differ between replicas"):
+        list(infer_measurement(REQUEST, {**saved, key: value}))
+    with pytest.raises(ValueError, match="positive species counts"):
+        SystemDefinition((("lipid", 0),), "fixture", "A")
