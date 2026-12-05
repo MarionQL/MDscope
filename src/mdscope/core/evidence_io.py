@@ -358,6 +358,9 @@ def load_evidence_manifest(root: Path) -> EvidenceManifest:
 def _load_manifest(root):
     data = json.loads((Path(root) / "manifest.json").read_text())
     binding = data["binding"]
+    for name in ("marker_population", "eligible_population"):
+        if name in binding:
+            binding[name] = tuple(map(tuple, binding[name]))
     data["binding"] = EvidenceBinding(**{**binding, "key": MeasurementKey(**binding["key"]),
                                           "grouping_axes": tuple(binding["grouping_axes"])})
     data["replica"] = tuple(data["replica"])

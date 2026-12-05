@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 import yaml
 
-from mdscope.analyses.membrane import leaflet_apl, projected_area
+from mdscope.analyses.membrane import _periodic_upper, projected_area
+from mdscope.core.membrane import leaflet_apl
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
 from mdscope.core.evidence_io import iter_evidence
@@ -84,6 +85,8 @@ def test_whole_leaflet_apl_execution_and_recovery(tmp_path, monkeypatch):
                                    chunk_frames=2, encoding="npy")
     assert len(opens) == 2
     manifest = result[request.key]
+    assert manifest.binding.marker_population == (("LIP", 180), ("REF", 4))
+    assert manifest.binding.eligible_population == (("LIP", 180),)
     root = evidence_root(tmp_path, request.key)
     read = {}
     for role in ("projected_area", "eligible_lipid_count"):
@@ -104,3 +107,23 @@ def test_whole_leaflet_apl_execution_and_recovery(tmp_path, monkeypatch):
     assert streaming.run_replica(ready, build_observers(ready), open_reader, tmp_path,
                                  chunk_frames=2, encoding="npy") == {}
     assert len(opens) == 2
+
+
+def test_asymmetric_bands_keep_identity_under_fluctuation_and_periodic_translation():
+    # Analytically disjoint bands. The original seeded circular clustering
+    # misassigns 0.927 to the three-member upper band for this marker order.
+    lower = np.array([.810, .800, .901, .903, .786, .877, .785, .915,
+                      .907, .792, .859, .854, .927, .869, .850])
+    upper = np.array([.035, .030, .017])
+    membership = np.r_[np.zeros(len(lower), bool), np.ones(len(upper), bool)]
+    rng = np.random.default_rng(460)
+    for frame in range(24):
+        z = np.r_[lower, upper] + rng.uniform(-.004, .004, len(membership)) + frame * .071
+        order = rng.permutation(len(z))
+        if frame == 0:
+            order = np.array([0, 1, 2, 15, 3, 4, 16, 17, *range(5, 15)])
+        z += rng.integers(-3, 4, len(z))
+        np.testing.assert_equal(_periodic_upper(z[order]), membership[order])
+
+    # With no distinct solvent gap, the leaflet orientation is unresolved.
+    assert _periodic_upper(np.array([.1, .1, .6, .6])) is None

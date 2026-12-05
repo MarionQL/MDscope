@@ -25,7 +25,7 @@ def saved_replica(tmp_path, system, number, rows):
     replica = (*system, str(number))
     root = tmp_path / f"{system[1]}-{number}"
     identity = f"{number:064x}"
-    binding = EvidenceBinding(REQUEST.key, identity, identity, identity, True, ("leaflet",))
+    binding = EvidenceBinding(REQUEST.key, identity, identity, identity, True, ("leaflet",), (("lipid", 180),), (("lipid", 180),))
     data = np.asarray(rows, dtype=float)
     n = len(rows)
     grid = FrameGrid(replica, np.arange(n), np.arange(n), data[:, 0], np.ones(n, bool),
@@ -77,21 +77,68 @@ def test_hierarchical_bootstrap_is_deterministic_and_reverses_direct_interval(tm
         assert direct.interval_method == "direct_hierarchical_moving_block"
 
 
-def test_prescribed_moving_block_starts_preserve_tail_and_quantiles():
-    from mdscope.statistics.common import interval, moving_block_mean
+def test_fixed_hierarchical_reference_draws_and_intervals():
+    from mdscope.statistics.common import hierarchical_mean, interval, moving_blocks
 
-    class FixedStarts:
-        def __init__(self, starts):
-            self.starts = starts
+    # Complete bc10d53 fixture, including repeated occurrences and valid
+    # shortened tails. A2's missing frame stays in the prescribed grid.
+    a = (np.array([40., 40., 80., 80.]), np.array([60., np.nan, 120.]))
+    b = np.array([80., 100., 100., 120., 100.])
+    draws = (
+        (((0, (0, 0)), (0, (0, 0))), (0, 0, 0)),
+        (((0, (2, 2)), (1, (1, 2))), (2, 2, 3)),
+        (((1, (0, 0)), (1, (1, 2))), (1, 1, 4)),
+        (((0, (0, 2)), (1, (0, 2))), (3, 3, 4)),
+    )
 
-        def integers(self, low, high, *, size):
-            assert (low, high, size) == (0, 4, 3)
-            return np.array(self.starts)
+    class Prescribed:
+        def __init__(self, numbers):
+            self.numbers = iter(numbers)
 
-    # Adapt the explicit B draws from bc10d53. A is fixed at 75 for this
-    # block arithmetic check; system resampling is exercised separately.
-    prefix = np.r_[0, np.cumsum([80, 100, 100, 120, 100])]
-    starts = ((0, 0, 0), (2, 2, 3), (1, 1, 3), (3, 3, 3))
-    direct = [moving_block_mean(prefix, 2, FixedStarts(draw)) - 75 for draw in starts]
-    assert direct == [13, 37, 29, 37]
-    assert interval(direct) == pytest.approx((14.2, 37))
+        def integers(self, low, high=None, size=None):
+            high, low = (low, 0) if high is None else (high, low)
+            draw = next(self.numbers)
+            assert np.all((low <= np.asarray(draw)) & (np.asarray(draw) < high))
+            assert size is None or len(draw) == size
+            return draw if size is None else np.asarray(draw)
+
+    def sampled(values, rng):
+        starts, stops = moving_blocks(len(values), 2, rng)
+        return np.nanmean(np.concatenate([values[i:j] for i, j in zip(starts, stops)]))
+
+    direct = []
+    for occurrences, b_starts in draws:
+        script = [tuple(index for index, _ in occurrences)]
+        for index, starts in occurrences:
+            script.append(starts[:len(a[index]) // 2])
+            if len(a[index]) % 2:
+                script.append(starts[-1])
+        rng = Prescribed(script)
+        a_draw = hierarchical_mean(2, rng, lambda index: sampled(a[index], rng))
+        direct.append(sampled(b, Prescribed([b_starts[:2], b_starts[2]])) - a_draw)
+    assert direct == [48, 12, 10, 33]
+    assert interval(direct) == pytest.approx((10.15, 46.875))
+    assert interval(-np.array(direct)) == pytest.approx((-46.875, -10.15))
+
+
+def test_scalar_engine_reuses_summary_without_apl_evidence():
+    from mdscope.contracts.measurements import MeasurementKey
+    from mdscope.contracts.outputs import PhysicalWindow
+    from mdscope.statistics.scalar import infer_scalar
+
+    times = np.array([0., 1., 3.])
+    state = np.zeros(3, dtype=np.uint8)
+    rows = [((*SYSTEMS[0], "1"), times, np.array([2., 3., 4.]), state, "grid-1", "fixture-1"),
+            ((*SYSTEMS[0], "2"), times, np.array([1., 2., 3.]), state, "grid-2", "fixture-2")]
+    records = list(infer_scalar(MeasurementKey("synthetic", "default", "fixture"), ("group",),
+                                 "Å", PhysicalWindow(0, 3), rows, InferencePolicy(), "fixture"))
+    assert [row.value for row in records] == [3., 2., 2.5]
+    assert all(row.uncertainty_status == "unsupported" for row in records)
+
+
+def test_matching_caller_declarations_cannot_override_bound_populations(tmp_path):
+    saved = dict(saved_replica(tmp_path, SYSTEMS[0], number, ROWS[0]) for number in (1, 2))
+    saved = {key: replace(value, selected_population=(("lipid", 179),))
+             for key, value in saved.items()}
+    with pytest.raises(ValueError, match="differ from bound molecular populations"):
+        list(infer_measurement(REQUEST, saved))

@@ -33,14 +33,29 @@ def temporal_support(times, values, policy):
     return block, float(len(values) / g)
 
 
-def moving_block_mean(prefix, block, rng):
-    """Draw contiguous starts and shorten the final sampled block to length."""
-    n = len(prefix) - 1
-    count = (n + block - 1) // block
-    starts = rng.integers(0, n - block + 1, size=count)
+def moving_blocks(n, block, rng):
+    """Return contiguous block boundaries for exactly n sampled positions."""
+    full, tail = divmod(n, block)
+    starts = rng.integers(0, n - block + 1, size=full)
     stops = starts + block
-    stops[-1] = starts[-1] + n - (count - 1) * block
+    if tail:
+        start = rng.integers(0, n - tail + 1)
+        starts = np.r_[starts, start]
+        stops = np.r_[stops, start + tail]
+    return starts, stops
+
+
+def moving_block_mean(prefix, block, rng):
+    """Mean of a complete supported series resampled in moving blocks."""
+    n = len(prefix) - 1
+    starts, stops = moving_blocks(n, block, rng)
     return float(np.sum(prefix[stops] - prefix[starts]) / n)
+
+
+def hierarchical_mean(size, rng, sample_replica):
+    """Resample replica occurrences, giving each its own temporal draw."""
+    chosen = rng.integers(size, size=size)
+    return float(np.mean([sample_replica(index) for index in chosen]))
 
 
 def interval(draws):
