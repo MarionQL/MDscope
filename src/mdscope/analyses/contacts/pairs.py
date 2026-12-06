@@ -7,11 +7,15 @@ cutoff can be filtered exactly to any smaller cutoff or either equality
 convention. ``PairReduction`` keeps atom-pair multiplicity, distinct physical
 entity pairs and possible-pair exposures apart on one topology-bound grouping.
 
-Scratch is bounded before allocation. ``candidate_bounds`` gives every left
-atom an upper bound on its grid candidates from a periodic bin census of the
-right atoms, and the search proceeds in chunks whose summed bound fits the
-search share (a quarter) of the budget. Reductions hold their groups and
-distinct pairs in half of it; a chunk's transient hits fit the remainder.
+Scratch is bounded before allocation. One search owns its budget and
+divides it among the allocations that are live together (``budget_shares``):
+the grid candidates and each chunk's transient hits, the search's per-site
+structures, the frame rows retained until a flush with their flush payload,
+and an equal share for each reduction's groups, accumulators and own
+scratch. Every share is checked before the allocation it covers.
+``candidate_bounds`` gives every left atom an upper bound on its grid
+candidates from a periodic bin census of the right atoms, and the search
+proceeds in chunks whose summed bound fits the candidate share.
 """
 
 from collections import Counter
@@ -30,16 +34,59 @@ _NEGATIVE = {("ASP", "OD1"), ("ASP", "OD2"), ("GLU", "OE1"), ("GLU", "OE2")}
 _POSITIVE = {("LYS", "NZ"), ("ARG", "NH1"), ("ARG", "NH2")}
 
 
-def _guard(cell, positions, cutoff):
+def _guard(cell, positions, cutoff, atoms):
     # Grid candidates are computed in float32. The band exceeds that rounding
-    # at the coordinate and cell scale; it widens candidates, never hits.
-    scale = max(float(np.abs(positions).max(initial=0.)), float(np.abs(cell.box).max()))
+    # at the searched atoms' coordinate and cell scale; it widens candidates,
+    # never hits. Only the searched atoms are read, never the whole frame.
+    scale = max(*(float(np.abs(positions[a]).max(initial=0.)) for a in atoms), float(np.abs(cell.box).max()))
     return cutoff * 1e-6 + 1e-3 + 1e-5 * scale
 
 
 # Bytes held per grid candidate: FastNS pair indices and distance, the exact
 # float64 re-measurement and the reduction's transient copies.
 CANDIDATE_BYTES = 160
+# Bytes per searched atom: fractional coordinates, bin indices, candidate
+# bounds and their running sum, the bin census and the native grid's float32
+# coordinates and cell lists.
+SITE_BYTES = 384
+# Bytes per reduction group (labels, lookup, possible pairs, self-pair
+# counts) and per accumulated identity row (its int64 code and the
+# concatenation and deduplication copies made when a chunk is added).
+GROUP_BYTES, ROW_BYTES = 256, 64
+# Bytes per group per retained frame: its row until the flush and the flush
+# payload built from it (counts, states, eligibility and per-role copies).
+FRAME_BYTES = 96
+
+
+def budget_shares(budget_bytes, n_reductions):
+    """One search's budget, divided among the allocations that are live together.
+
+    ``candidates`` (a quarter) holds the grid candidates and each chunk's
+    transient hits; ``sites`` (an eighth) the per-atom search structures;
+    ``retained`` (an eighth) every reduction's frame rows until a flush and
+    the flush payload; each of ``n_reductions`` reductions gets an equal part
+    of the remaining half for its groups, accumulators and own scratch.
+    """
+    return {"candidates": budget_bytes // 4, "sites": budget_bytes // 8, "retained": budget_bytes // 8,
+            "reduction": budget_bytes // 2 // max(1, n_reductions)}
+
+
+def retained_frames(shares, group_counts):
+    """Frames whose rows and flush payload fit the retained share, refusing if not even one does."""
+    per_frame = FRAME_BYTES * max(1, sum(group_counts))
+    frames = shares["retained"] // per_frame
+    if frames < 1:
+        raise ValueError(f"One frame of contact evidence needs {per_frame} bytes; the retained share of the budget "
+                         f"is {shares['retained']}. Raise budget_bytes")
+    return frames
+
+
+def retain(rows, row, limit):
+    """Keep one frame row unless the retained share is already full."""
+    if len(rows) >= limit:
+        raise ValueError(f"Retaining more than {limit} frames of contact evidence before a flush exceeds the "
+                         f"budget; lower trajectory.chunk_frames to at most {limit} or raise budget_bytes")
+    rows.append(row)
 
 
 def _widths(box):
@@ -58,14 +105,19 @@ def candidate_bounds(cell, positions, left, right, radius):
     limit = max(len(right), 27)
     while np.prod(bins) > limit:
         bins[np.argmax(bins)] //= 2
-    fractional = positions @ np.linalg.inv(cell.box)
-    index = np.minimum(((fractional - np.floor(fractional)) * bins).astype(np.int64), bins - 1)
+    inverse = np.linalg.inv(cell.box)
+
+    def bin_of(atoms):
+        # Only the searched atoms are binned, never the whole frame.
+        fractional = positions[atoms] @ inverse
+        return np.minimum(((fractional - np.floor(fractional)) * bins).astype(np.int64), bins - 1)
+
     census = np.zeros(bins, dtype=np.int64)
-    np.add.at(census, tuple(index[right].T), 1)
+    np.add.at(census, tuple(bin_of(right).T), 1)
     for axis, size in enumerate(bins):
         census = (np.repeat(census.sum(axis=axis, keepdims=True), size, axis=axis) if size < 3 else
                   census + np.roll(census, 1, axis=axis) + np.roll(census, -1, axis=axis))
-    return census[tuple(index[left].T)]
+    return census[tuple(bin_of(left).T)]
 
 
 def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, unordered=False):
@@ -83,7 +135,7 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, unorde
     """
     if not len(left) or not len(right):
         return
-    radius = cutoff + _guard(cell, positions, cutoff)
+    radius = cutoff + _guard(cell, positions, cutoff, (left, right))
     if radius >= _widths(cell.box).min() / 2:
         raise ValueError(f"A {cutoff} Å contact cutoff needs a periodic cell wider than {2 * radius:.3f} Å")
     dimensions = triclinic_box(*cell.box)
@@ -181,8 +233,8 @@ class PairReduction:
             for molecule in owners[0].keys() & owners[1].keys():
                 self.self_pairs.update((a, b) for a in owners[0][molecule] for b in owners[1][molecule])
         n_left, n_right = len(left_names), len(right_names)
-        if (n_left * (n_left + 1) // 2 if self.unordered else n_left * n_right) * 128 > budget_bytes // 2:
-            raise ValueError("Eligible pair groups exceed the frame budget")
+        if (n_left * (n_left + 1) // 2 if self.unordered else n_left * n_right) * GROUP_BYTES > budget_bytes:
+            raise ValueError("Eligible pair groups exceed the reduction's share of the frame budget")
         self.groups = tuple((a, b) for a in left_names for b in right_names if not self.unordered or a <= b)
         self.index = {group: i for i, group in enumerate(self.groups)}
         lookup = np.full((n_left, n_right), -1, dtype=np.int64)
@@ -192,7 +244,7 @@ class PairReduction:
         self.lookup = lookup
         self.possible = np.array([self._possible(a, b) for a, b in self.groups], dtype=np.int64)
         self.span = int(table.atom_index.size) + 1
-        self.max_pairs = max(1, (budget_bytes // 2 - len(self.groups) * 128) // 64)
+        self.max_pairs = max(1, (budget_bytes - len(self.groups) * GROUP_BYTES) // ROW_BYTES)
 
     def _possible(self, a, b):
         n_a, n_b = self.left_counts[a], self.right_counts[b]
@@ -230,7 +282,7 @@ class PairReduction:
         tally[0] += np.bincount(groups, minlength=len(self.groups))
         codes, first = np.unique(np.concatenate([tally[1], a * self.span + b]), return_index=True)
         if len(codes) > self.max_pairs:
-            raise ValueError("Observed physical pair identities exceed the frame budget")
+            raise ValueError("Observed physical pair identities exceed the reduction's share of the frame budget")
         tally[1], tally[2] = codes, np.concatenate([tally[2], groups])[first]
 
     def counts(self, tally):
@@ -286,6 +338,10 @@ class ContactPairs:
         members = {}
         for entry in entries:
             members.setdefault(entry[0].criterion_values, []).append(entry)
+        self.shares = budget_shares(self.budget, len(members))
+        if (len(self.left) + len(self.right)) * SITE_BYTES > self.shares["sites"]:
+            raise ValueError(f"Contact search structures for {len(self.left) + len(self.right)} atoms exceed the "
+                             f"site share ({self.shares['sites']} bytes) of the budget")
         self.reductions = []
         for criterion, grouped in members.items():
             options = {key: json.loads(value) for key, value in criterion}
@@ -293,8 +349,10 @@ class ContactPairs:
                 _require_salt_bridge(table, self.left, self.right)
             reduction = PairReduction(table, self.left, self.right, tuple(options["axis_kinds"]),
                                       options.get("axis_groups", ((), ())),
-                                      exclude_neighbors=options["exclude_neighbors"], budget_bytes=self.budget)
+                                      exclude_neighbors=options["exclude_neighbors"],
+                                      budget_bytes=self.shares["reduction"])
             self.reductions.append((options, reduction, grouped, []))
+        self.max_frames = retained_frames(self.shares, [len(r.groups) for _, r, _, _ in self.reductions])
         self.keys = tuple(request.key for _, _, grouped, _ in self.reductions for request, _, _ in grouped)
         self.cutoff = max(options["cutoff_A"] for options, *_ in self.reductions)
         self.unordered = np.array_equal(self.left, self.right)
@@ -309,18 +367,18 @@ class ContactPairs:
                 pass
         if cell is None:
             for *_, rows in self.reductions:
-                rows.append(None)
+                retain(rows, None, self.max_frames)
             return
         tallies = [reduction.tally() for _, reduction, _, _ in self.reductions]
         for li, ri, d2 in contact_pairs(cell, frame.positions, self.left, self.right,
-                                        cutoff=self.cutoff, scratch_bytes=self.budget // 4,
+                                        cutoff=self.cutoff, scratch_bytes=self.shares["candidates"],
                                         unordered=self.unordered):
             for (options, reduction, _, _), tally in zip(self.reductions, tallies):
                 square = options["cutoff_A"] ** 2
                 keep = d2 <= square if options["inclusive"] else d2 < square
                 reduction.add(tally, li[keep], ri[keep])
         for (_, reduction, _, rows), tally in zip(self.reductions, tallies):
-            rows.append(reduction.counts(tally))
+            retain(rows, reduction.counts(tally), self.max_frames)
 
     def flush(self, grid):
         """Emit each estimator's roles on its shared eligible pair axes."""

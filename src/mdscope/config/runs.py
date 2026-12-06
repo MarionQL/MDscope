@@ -538,7 +538,8 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             raise ValueError(f"{name}: use residue or bonded molecular-type axes")
         if estimator in {"contact_neighbors_per_entity", "contact_pair_enrichment"} and list(kinds) != ["molecular_type"] * 2:
             raise ValueError(f"{name}: the estimator requires two molecular-type axes")
-        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 20)}
+        # A search's own frame budget, divided among its live allocations (contacts.pairs.budget_shares).
+        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 26)}
         if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 1024:
             raise ValueError(f"{name}: pair scratch budget must be at least 1024 bytes")
         if options.setdefault("chemistry", "geometric") not in {"geometric", "salt_bridge"}:
