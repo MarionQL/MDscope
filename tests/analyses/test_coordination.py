@@ -95,8 +95,13 @@ def test_unique_partners_touched_sites_and_one_shared_search(tmp_path, monkeypat
     assert values["residue", "unique_partner_count", ("A:GLY:1", "CHL")] == ([None, None], [ABSENT] * 2)
     assert values["normalized", "site_population", ("A:GLY:1", "SOL")] == ([2, 2], [OBSERVED] * 2)
     assert values["connected", "partner_population", ("union", "SOL")] == ([2, 2], [OBSERVED] * 2)
-    assert values["occupancy", "target_presence", ("A:GLY:2", "SOD")] == ([0, 0], [OBSERVED] * 2)
-    assert values["occupancy", "target_presence", ("A:GLY:2", "SOL")] == ([1, 1], [OBSERVED] * 2)
+    # A residue target is one target unit: occupancy is its 0/1 occupied count over one eligible target.
+    assert values["occupancy", "occupied_target_count", ("A:GLY:2", "SOD")] == ([0, 0], [OBSERVED] * 2)
+    assert values["occupancy", "occupied_target_count", ("A:GLY:2", "SOL")] == ([1, 1], [OBSERVED] * 2)
+    assert values["occupancy", "target_population", ("A:GLY:2", "SOL")] == ([1, 1], [OBSERVED] * 2)
+    # The union's one connected fraction: 1 of 2 eligible waters, then both.
+    assert values["connected", "connected_fraction_sum", ("union", "SOL")] == ([.5, 1.], [OBSERVED] * 2)
+    assert values["connected", "target_population", ("union", "SOL")] == ([1, 1], [OBSERVED] * 2)
     assert values["occlusion", "touched_site_count", ("A:GLY:1", "union")] == ([2, 2], [OBSERVED] * 2)
     assert values["occlusion", "touched_site_count", ("A:GLY:2", "union")] == ([1, 1], [OBSERVED] * 2)
     assert values["occlusion", "site_population", ("A:GLY:1", "union")] == ([2, 2], [OBSERVED] * 2)
@@ -141,12 +146,14 @@ def test_empty_populations_publish_unavailable_evidence_not_zeros(tmp_path):
 
 def test_population_variants_are_explicit(tmp_path):
     population = ["molecular_type", "molecular_type"]
-    for estimator, reason in (("coordination_count", "normalized_coordination_count"),
-                              ("coordination_occupancy", "#347 role-contract amendment"),
-                              ("connected_partner_fraction", "#347 role-contract amendment")):
-        with pytest.raises(ValueError, match=reason):
-            measurement_requests({"analyses": {"contacts": {"runs": {
-                "population": _run_spec(estimator, axis_kinds=population)}}}})
+    with pytest.raises(ValueError, match="normalized_coordination_count"):
+        measurement_requests({"analyses": {"contacts": {"runs": {
+            "population": _run_spec("coordination_count", axis_kinds=population)}}}})
+    # The approved population means (#347 amendment) are accepted.
+    for estimator in ("coordination_occupancy", "connected_partner_fraction"):
+        request, = measurement_requests({"analyses": {"contacts": {"runs": {
+            "population": _run_spec(estimator, axis_kinds=population)}}}})
+        assert request.key.estimator_id == estimator
 
 
 def test_overlapping_occlusion_requires_explicit_sequence_exclusion(tmp_path):
@@ -268,9 +275,10 @@ def test_matched_local_reference_composition(tmp_path):
     fold = (values["matched", "local_count", sod][0] / values["matched", "local_total", sod][0]) / (
         values["matched", "available_count", sod][0] / values["matched", "available_total", sod][0])
     assert fold == pytest.approx(.5)
-    # No lipid contacts the reference region: only the lipid fold has an invalid denominator.
-    assert values["matched", "local_count", lip][1] == ObservationState.INVALID_DENOMINATOR
-    assert values["matched", "available_count", lip][1] == ObservationState.INVALID_DENOMINATOR
+    # No lipid contacts the reference region in this frame: a measured zero, kept with the
+    # frame's matched counts; inference judges the pooled fold, never this one frame.
+    assert values["matched", "local_count", lip] == (1, OBSERVED)
+    assert values["matched", "available_count", lip] == (0, OBSERVED)
     with pytest.raises(ValueError, match="only composition enrichment"):
         measurement_requests({"analyses": {"contacts": {"runs": {"bad": {**spec, "estimator": "coordination_count"}}}}})
 
@@ -311,3 +319,133 @@ def test_bridge_groups_and_joins_are_sized_within_the_reduction_share(tmp_path):
     manifest, = streaming.run_replica(plan, build_observers(plan), reader, tmp_path / "fits", chunk_frames=1,
                                       encoding="npy").values()
     assert len(manifest.streams) == 435
+
+
+def _population_topology():
+    """L0 (two residues, bonded), L1, L2 lipids; one cholesterol C0; three waters."""
+    topo = mda.Universe.empty(8, n_residues=8, atom_resindex=np.arange(8), trajectory=True)
+    topo.add_TopologyAttr("bonds", [(0, 1)])
+    topo.add_TopologyAttr("names", ["C1", "C2", "C1", "C1", "O3", "OW", "OW", "OW"])
+    topo.add_TopologyAttr("resnames", ["LIA", "LIB", "LIA", "LIA", "CHL", "SOL", "SOL", "SOL"])
+    topo.add_TopologyAttr("resids", [1, 2, 3, 4, 1, 1, 2, 3])
+    topo.add_TopologyAttr("chainIDs", ["L", "L", "L", "L", "C", "W", "W", "W"])
+    molecule = np.array([0, 0, 1, 2, 3, 4, 5, 6])
+    kind = np.array(["LIP"] * 4 + ["CHL"] + ["SOL"] * 3)
+    return topo, {"LIP": np.array([0, 2, 3]), "CHL": np.array([4]), "SOL": np.array([5, 6, 7])}, molecule, kind
+
+
+def _population_oracle(frame, box, target, partner, cutoff):
+    """Brute-force per-target-entity coordination of one frame, independent of the reduction.
+
+    Each target molecule's eligible partners are the partner molecules other
+    than itself; its connected partners are eligible molecules with any atom
+    within ``cutoff`` Å (minimum image, inclusive).
+    """
+    _, _, molecule, kind = _population_topology()
+    frame = np.asarray(frame, float)
+    out = {}
+    for t_type in sorted(set(kind[target])):
+        for p_type in sorted(set(kind[partner])):
+            units = sorted({molecule[a] for a in target if kind[a] == t_type})
+            sums = dict(count=0, occupied=0, fraction=0., targets=0)
+            eligible_partners = set()
+            for unit in units:
+                atoms = [a for a in target if molecule[a] == unit]
+                candidates = {molecule[b] for b in partner if kind[b] == p_type and molecule[b] != unit}
+                eligible_partners |= candidates
+                touched = set()
+                for b in partner:
+                    if molecule[b] in candidates:
+                        d = frame[b] - frame[atoms]
+                        d -= box * np.round(d / box)
+                        if (np.linalg.norm(d, axis=1) <= cutoff).any():
+                            touched.add(molecule[b])
+                if candidates:
+                    sums["targets"] += 1
+                    sums["fraction"] += len(touched) / len(candidates)
+                sums["count"] += len(touched)
+                sums["occupied"] += bool(touched)
+            out[t_type, p_type] = (sums, len(eligible_partners))
+    return out
+
+
+def test_population_means_divide_per_target_evidence_by_eligible_targets(tmp_path):
+    # Targets L0, L1 and C0; partners L1, L2 and three waters. L1 is both a target and a partner, so it
+    # never counts itself: L0 and C0 have two eligible lipid partners, L1 only one (unequal per-target
+    # denominators), and the lipid group has two targets while the cholesterol group has one.
+    topo, anchors, molecule, kind = _population_topology()
+    target, partner = [0, 1, 2, 4], [2, 3, 5, 6, 7]
+    box, cutoff = 9., 3.
+    frames = np.random.default_rng(11).uniform(0, box, (6, 8, 3))
+    spec = {"left": "index 0 1 2 4", "right": "index 2 3 5 6 7", "cutoff_A": cutoff, "exclude_neighbors": 0,
+            "axis_kinds": ["molecular_type", "molecular_type"]}
+    runs = {name: {**spec, "estimator": estimator} for name, estimator in (
+        ("occupancy", "coordination_occupancy"), ("fraction", "connected_partner_fraction"),
+        ("mean", "normalized_coordination_count"))}
+    runs["union"] = {**spec, "estimator": "connected_partner_fraction", "left": "index 0 1 2",
+                     "axis_kinds": ["union", "molecular_type"]}
+    requests = measurement_requests({"analyses": {"contacts": {"runs": runs}}})
+    plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="population", species_anchors=anchors)
+    manifests = streaming.run_replica(
+        plan, build_observers(plan), lambda: topo.copy().load_new(frames, format=MemoryReader,
+                                                                   dimensions=np.tile([box] * 3 + [90] * 3, (6, 1))),
+        tmp_path, chunk_frames=4, encoding="npy")
+    values = {}
+    for key, manifest in manifests.items():
+        for stream in manifest.streams:
+            cells = np.ma.concatenate([b.values[:, 0] for b in iter_evidence(
+                manifest, evidence_root(tmp_path, key), replica=REPLICA, key=key, window=manifest.window,
+                groups=(stream.group,), roles=(stream.role,), budget_bytes=4 << 20)])
+            values[key.run_id, stream.role, stream.group] = cells
+    oracle = [_population_oracle(frame, box, target, partner, cutoff) for frame in frames]
+    checked = set()
+    for group in (("LIP", "LIP"), ("LIP", "SOL"), ("CHL", "LIP"), ("CHL", "SOL")):
+        sums = [o[group][0] for o in oracle]
+        np.testing.assert_array_equal(values["occupancy", "occupied_target_count", group], [s["occupied"] for s in sums])
+        np.testing.assert_array_equal(values["occupancy", "target_population", group], [s["targets"] for s in sums])
+        np.testing.assert_allclose(values["fraction", "connected_fraction_sum", group], [s["fraction"] for s in sums])
+        np.testing.assert_array_equal(values["fraction", "unique_partner_count", group], [s["count"] for s in sums])
+        np.testing.assert_array_equal(values["fraction", "partner_population", group], [o[group][1] for o in oracle])
+        np.testing.assert_array_equal(values["mean", "site_population", group], [s["targets"] for s in sums])
+        checked.add(group)
+    # The lipid group's denominators differ by target: L1 has one eligible lipid partner, L0 two.
+    lipids = oracle[0]["LIP", "LIP"]
+    assert lipids[0]["targets"] == 2 and lipids[1] == 2
+    # The population mean is not the union's single connected fraction over the same atoms.
+    population = np.asarray(values["fraction", "connected_fraction_sum", ("LIP", "LIP")]) / 2
+    union = values["union", "connected_fraction_sum", ("union", "LIP")]
+    assert checked and not np.allclose(population, union)
+
+
+def test_unit_partner_reach_is_charged_before_it_is_allocated(tmp_path):
+    # 4000 single-atom residues × 4000 waters: the eligibility pass keeps a 16 MB residue × water
+    # reach until every class row is seen. It used to be allocated uncharged (a 19.6 MB construction
+    # peak against a 12.5 MB reduction share at a 25 MB budget); it is now refused before allocation
+    # with guidance, and at the default budget the construction peak stays within the share.
+    import tracemalloc
+
+    n = 4000
+    topo = mda.Universe.empty(2 * n, n_residues=2 * n, atom_resindex=np.arange(2 * n), trajectory=True)
+    topo.add_TopologyAttr("bonds", [])
+    topo.add_TopologyAttr("names", ["CA"] * n + ["OW"] * n)
+    topo.add_TopologyAttr("resnames", ["GLY"] * n + ["SOL"] * n)
+    topo.add_TopologyAttr("resids", [*range(1, n + 1), *range(1, n + 1)])
+    topo.add_TopologyAttr("chainIDs", ["A"] * n + ["W"] * n)
+
+    def build(budget):
+        runs = {"c": {"estimator": "coordination_count", "left": "chainID A", "right": "name OW", "cutoff_A": 3.,
+                      "axis_kinds": ["residue", "molecular_type"], "budget_bytes": budget}}
+        plan = plan_replica(measurement_requests({"analyses": {"contacts": {"runs": runs}}}), topo,
+                            tmp_path / str(budget), replica=REPLICA, trajectory_id="reach",
+                            species_anchors={"SOL": np.arange(n, 2 * n)})
+        tracemalloc.start()
+        try:
+            observer, = build_observers(plan)
+            return observer, tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    with pytest.raises(ValueError, match="4000 target units × 4000 partner entities.*raise budget_bytes"):
+        build(25_000_000)
+    observer, peak = build(1 << 26)
+    assert peak <= observer.shares["reduction"]

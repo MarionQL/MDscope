@@ -232,7 +232,8 @@ _DEFINITIONS = (
         'unique_hbonded_partner_count', 'hydrogen_bonds', ('reference', 'partner'), (),
         'Entities', 'source', 'hydrogen_bond',
         'Mean unique H-bonded partner entities per target or union; explicit per-entity mean for population grouping.',
-        ('unique_partner_count',), 'valid_eligible_observations', ('scalar', 'categorical', 'profile', 'pairwise'),
+        ('unique_partner_count', 'target_population'), 'positive_target_population',
+        ('scalar', 'categorical', 'profile', 'pairwise'),
     ),
     EstimatorDefinition(
         'hbonds_per_reference_entity', 'hydrogen_bonds', ('reference_type', 'partner_type'), (),
@@ -250,7 +251,8 @@ _DEFINITIONS = (
         'connected_partner_fraction', 'contacts', ('reference', 'partner'), (),
         'Fraction', 'source', 'contact',
         'Mean per-frame fraction of eligible partners connected by selected contact criterion.',
-        ('unique_partner_count', 'partner_population'), 'positive_partner_population', ('scalar', 'categorical', 'profile', 'pairwise'),
+        ('unique_partner_count', 'partner_population', 'connected_fraction_sum', 'target_population'),
+        'positive_partner_population', ('scalar', 'categorical', 'profile', 'pairwise'),
     ),
     EstimatorDefinition(
         'residue_occlusion', 'contacts', ('residue', 'partner'), (),
@@ -274,7 +276,8 @@ _DEFINITIONS = (
         'coordination_occupancy', 'contacts', ('target', 'molecular_type'), (),
         'Fraction', 'source', 'contact',
         'Fraction of eligible frames with any partner per target; explicit mean of target occupancies for population grouping.',
-        ('target_presence',), 'valid_eligible_observations', ('scalar', 'categorical', 'profile'),
+        ('occupied_target_count', 'target_population'), 'positive_target_population',
+        ('scalar', 'categorical', 'profile'),
     ),
     EstimatorDefinition(
         'shared_entity_bridge_occupancy', 'contacts', ('reference', 'partner', 'bridge_type'), (),
@@ -408,12 +411,17 @@ _EVIDENCE_ROLES = {
     'partner_population': EvidenceRoleContract('entities', 'iu', 'positive'),
     'touched_site_count': EvidenceRoleContract('sites', 'iu', 'nonnegative'),
     'site_population': EvidenceRoleContract('sites', 'iu', 'positive'),
-    'target_presence': EvidenceRoleContract('indicator', 'biu', 'binary'),
+    # Eligible target units of a group (one for an eligible union or residue target, the
+    # eligible entities of a population target), its occupied units and the sum of its
+    # units' connected partner fractions.
+    'target_population': EvidenceRoleContract('targets', 'iu', 'positive'),
+    'occupied_target_count': EvidenceRoleContract('targets', 'iu', 'nonnegative'),
+    'connected_fraction_sum': EvidenceRoleContract('targets', 'f', 'nonnegative'),
     'shared_presence': EvidenceRoleContract('indicator', 'biu', 'binary', omitted_zero=True),
     'local_count': EvidenceRoleContract('molecules', 'iu', 'nonnegative'),
-    'available_count': EvidenceRoleContract('molecules', 'iu', 'positive'),
+    'available_count': EvidenceRoleContract('molecules', 'iu', 'nonnegative'),
     'local_total': EvidenceRoleContract('molecules', 'iu', 'nonnegative'),
-    'available_total': EvidenceRoleContract('molecules', 'iu', 'positive'),
+    'available_total': EvidenceRoleContract('molecules', 'iu', 'nonnegative'),
     'unique_partner_count': EvidenceRoleContract('entities', 'iu', 'nonnegative'),
     'residue_or_lipid_area': EvidenceRoleContract('nm²', 'f', 'nonnegative'),
     'isolated_sasa': EvidenceRoleContract('nm²', 'f', 'nonnegative'),

@@ -60,11 +60,12 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
             distributions[replica] = [_draw_mean(prefixes[replica], block, rng, circular, nonlinear)
                                       for _ in range(policy.draws)]
         point = float(estimate(values[valid])) if n else np.nan
-        # A population absent, or a denominator invalid, on every frame stays that state.
-        uniform = states.size and np.all(states == states.flat[0]) and states.flat[0] in (
-            ObservationState.ABSENT_POPULATION, ObservationState.INVALID_DENOMINATOR)
+        # A uniform unobserved state (absent, invalid or missing) is kept; observed
+        # frames without a defined estimate have an invalid denominator.
         state = (ObservationState.OBSERVED if np.isfinite(point)
-                 else ObservationState(states.flat[0]) if uniform else ObservationState.MISSING_OBSERVATION)
+                 else ObservationState(states[0]) if states.size and np.all(states == states[0])
+                 and states[0] != ObservationState.OBSERVED
+                 else ObservationState.INVALID_DENOMINATOR if n else ObservationState.MISSING_OBSERVATION)
         record = StatisticalRecord(
             measurement, group, coordinate, units, window, "replica", replica[:2], replica, None,
             point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
@@ -148,11 +149,24 @@ def _draw_mean(prefix, block, rng, circular, nonlinear):
 
 
 def _with_interval(record, draws, policy, method):
+    """Attach a percentile interval only when every draw and both bounds are finite.
+
+    A draw without a defined estimate (a resample whose ratio denominator sums
+    to zero, or a circular mean without direction) has no value to rank.
+    Dropping it would condition the interval on defined resamples, so any such
+    draw leaves the record's uncertainty unsupported.
+    """
     if record.value is None:
+        return record
+    draws = np.asarray(draws, dtype=float)
+    if not np.isfinite(draws).all():
         return record
     if record.circular_period is not None:
         draws = circular_offsets(record.value, draws)
         if draws is None:
             return record
-    return replace(record, confidence_interval=interval(draws), confidence_level=.95, interval_method=method,
+    bounds = interval(draws)
+    if not np.isfinite(bounds).all():
+        return record
+    return replace(record, confidence_interval=bounds, confidence_level=.95, interval_method=method,
                    uncertainty_status="supported", bootstrap_draws=policy.draws)

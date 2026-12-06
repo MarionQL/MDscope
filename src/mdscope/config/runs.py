@@ -323,16 +323,15 @@ COORDINATION_ESTIMATORS = frozenset({"composition_enrichment", "connected_partne
                                      "coordination_count", "normalized_coordination_count",
                                      "coordination_occupancy"})
 CONTACT_ESTIMATORS = PAIR_ESTIMATORS | COORDINATION_ESTIMATORS | {"shared_entity_bridge_occupancy"}
-# Population (bonded molecular-type) targets of these estimators are approved
-# variants that the current single-role evidence contracts cannot carry.
+# A bonded molecular-type target is a population. Its per-entity mean coordination is
+# normalized_coordination_count with that target; the other population means divide
+# their summed per-target evidence by the eligible target population.
 _POPULATION_VARIANTS = {
     "coordination_count": "the per-entity mean coordination of a molecular-type population is "
                           "normalized_coordination_count with a molecular_type target",
-    "coordination_occupancy": "the population mean of target occupancies needs occupied-target and "
-                              "eligible-target evidence roles, pending the #347 role-contract amendment",
-    "connected_partner_fraction": "the population mean of per-target connected fractions needs a per-target "
-                                  "fraction evidence role, pending the #347 role-contract amendment",
 }
+_POPULATION_TARGETS = frozenset({"normalized_coordination_count", "coordination_occupancy",
+                                 "connected_partner_fraction", "unique_hbonded_partner_count"})
 
 
 def _encoded(values):
@@ -499,8 +498,8 @@ def _contact_requests(runs):
             # A bonded molecular-type target is a population: its normalized count is a per-entity mean.
             targets = {"residue_occlusion": ("residue",), "composition_enrichment": ("union",),
                        "shared_entity_bridge_occupancy": ("residue",),
-                       "normalized_coordination_count": ("union", "residue", "molecular_type"),
-                       }.get(estimator, ("union", "residue"))
+                       }.get(estimator, ("union", "residue", "molecular_type") if estimator in _POPULATION_TARGETS
+                             else ("union", "residue"))
             partners = (("molecular_type", "union") if estimator in COORDINATION_ESTIMATORS
                         and estimator != "composition_enrichment" else ("molecular_type",))
             kinds = options.setdefault("axis_kinds", [targets[0], "molecular_type"])
