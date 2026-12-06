@@ -475,14 +475,31 @@ at liquid density (4.5 Å) under the default budget:
 
 | Residues (atoms) | Criteria | Groups per criterion | Frames per flush | Traced peak | Peak RSS growth |
 |---|---|---|---|---|---|
-| 120 (360) | 1 | 7,260 | 12 | 7.6 MB | 12.4 MB |
-| 250 (750) | 2 | 31,375 | 1 | 12.8 MB | 31.1 MB |
-| 360 (1,080) | 1 | 64,980 | 1 | 14.4 MB | 33.5 MB |
+| 120 (360) | 1 | 7,260 | 12 | 7.7 MB | 12.5 MB |
+| 250 (750) | 2 | 31,375 | 1 | 12.6 MB | 31.1 MB |
+| 360 (1,080) | 1 | 64,980 | 1 | 14.4 MB | 33.1 MB |
 
-The enforced ledger is the guarantee; traced peaks are observations within
-it, and peak RSS also counts MDAnalysis' native grid (untraced), allocator
-arenas and tracemalloc's own bookkeeping, so it is not bounded by the
-ledger. Retained frame rows are dense over every group, which makes them the
+Each chunk's search releases its candidate pair array and displacement
+vectors before the reductions consume the exact hits, so only the hits
+(`li`, `ri`, `d2`) and one reduction's transient copies are live together.
+In an adversarial cluster (ten 60-atom residues within 2 Å, every bounded
+candidate an exact hit, 8 MB budget) one frame's traced peak is 1.6 MB
+against the 2.0 MB candidate share; it was 2.2 MB while the search kept
+those arrays (`test_dense_chunk_transients_stay_within_the_candidate_share`).
+
+The enforced ledger is the guarantee for allocations Python can see; traced
+peaks are observations within it. There is no enforceable total-memory
+guarantee. Process peak RSS also counts allocations outside the ledger's
+reach:
+
+| Allocation | Scale | Characterization | Enforced |
+|---|---|---|---|
+| FastNS native result buffers | per candidate pair of one chunk | 81–92 B per pair beyond the returned array (`contact_budget_evidence.py --native`, 1–16 million pairs); released when the search returns, before any reduction runs | no; estimated within `CANDIDATE_BYTES`, so chunking bounds it in proportion |
+| FastNS native cell grid | per searched atom and grid cell | float32 coordinates and cell lists | no; estimated within `SITE_BYTES` |
+| Allocator arenas, capacity growth and fragmentation | process | not attributable to one allocation | no |
+
+Peak RSS growth in the table above therefore exceeds the traced peak and is
+not bounded by the ledger. Retained frame rows are dense over every group, which makes them the
 binding share for large residue × residue axes at the default
 `trajectory.chunk_frames`; sparse retained rows, a native-grid accounting
 term and a whole-run peak-RSS benchmark are documented optimization
