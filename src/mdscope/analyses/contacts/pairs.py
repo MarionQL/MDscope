@@ -43,7 +43,10 @@ def _guard(cell, positions, cutoff, atoms):
 
 
 # Bytes held per grid candidate: FastNS pair indices and distance, the exact
-# float64 re-measurement and the reduction's transient copies.
+# float64 re-measurement and the reduction's transient copies (search
+# temporaries are released before reductions run). FastNS's native result
+# buffers (about 90 B per pair, untraced and released when its search
+# returns) are estimated here, not enforced.
 CANDIDATE_BYTES = 160
 # Bytes per searched atom: fractional coordinates, bin indices, candidate
 # bounds and their running sum, the bin census and the native grid's float32
@@ -155,12 +158,17 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, unorde
         pairs = grid.search(positions[left[start:stop]].astype(np.float32)).get_pairs()
         li = pairs[:, 0].astype(np.int64) + start
         ri = pairs[:, 1].astype(np.int64)
+        del pairs
         keep = left[li] < right[ri] if unordered else left[li] != right[ri]
         li, ri = li[keep], ri[keep]
         vectors = cell.minimum_image(positions[right[ri]] - positions[left[li]])
         d2 = np.einsum("ij,ij->i", vectors, vectors)
+        del vectors
         keep = d2 <= square
-        yield li[keep], ri[keep], d2[keep]
+        li, ri, d2 = li[keep], ri[keep], d2[keep]
+        del keep
+        # Only the chunk's exact hits stay alive while reductions consume them.
+        yield li, ri, d2
         start = stop
 
 
