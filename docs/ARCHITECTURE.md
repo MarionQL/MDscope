@@ -210,6 +210,12 @@ initial positive autocorrelation sequence and a two-times-g block heuristic
 with a manual override. A gap or inadequate support leaves intervals
 unavailable. Independent contrasts use direct draws and exact sign/bound
 reversal; pairing and optional hypothesis tests belong to later slices.
+A replica whose observed frames give no defined estimate (a nonlinear
+estimand with an undefined denominator) is an invalid denominator, not a
+missing observation; a uniform unobserved state is kept. A draw without a
+defined estimate is never dropped: any such draw leaves the record's
+uncertainty unsupported, so the interval is never conditioned on defined
+resamples, while valid zero draws rank as values.
 
 ## Pair occupancy screen and pair inference
 
@@ -604,14 +610,31 @@ at liquid density (4.5 Å) under the default budget:
 
 | Residues (atoms) | Criteria | Groups per criterion | Frames per flush | Traced peak | Peak RSS growth |
 |---|---|---|---|---|---|
-| 120 (360) | 1 | 7,260 | 12 | 7.6 MB | 12.4 MB |
-| 250 (750) | 2 | 31,375 | 1 | 12.8 MB | 31.1 MB |
-| 360 (1,080) | 1 | 64,980 | 1 | 14.4 MB | 33.5 MB |
+| 120 (360) | 1 | 7,260 | 12 | 7.7 MB | 12.5 MB |
+| 250 (750) | 2 | 31,375 | 1 | 12.6 MB | 31.1 MB |
+| 360 (1,080) | 1 | 64,980 | 1 | 14.4 MB | 33.1 MB |
 
-The enforced ledger is the guarantee; traced peaks are observations within
-it, and peak RSS also counts MDAnalysis' native grid (untraced), allocator
-arenas and tracemalloc's own bookkeeping, so it is not bounded by the
-ledger. Retained frame rows are dense over every group, which makes them the
+Each chunk's search releases its candidate pair array and displacement
+vectors before the reductions consume the exact hits, so only the hits
+(`li`, `ri`, `d2`) and one reduction's transient copies are live together.
+In an adversarial cluster (ten 60-atom residues within 2 Å, every bounded
+candidate an exact hit, 8 MB budget) one frame's traced peak is 1.6 MB
+against the 2.0 MB candidate share; it was 2.2 MB while the search kept
+those arrays (`test_dense_chunk_transients_stay_within_the_candidate_share`).
+
+The enforced ledger is the guarantee for allocations Python can see; traced
+peaks are observations within it. There is no enforceable total-memory
+guarantee. Process peak RSS also counts allocations outside the ledger's
+reach:
+
+| Allocation | Scale | Characterization | Enforced |
+|---|---|---|---|
+| FastNS native result buffers | per candidate pair of one chunk | 81–92 B per pair beyond the returned array (`contact_budget_evidence.py --native`, 1–16 million pairs); released when the search returns, before any reduction runs | no; estimated within `CANDIDATE_BYTES`, so chunking bounds it in proportion |
+| FastNS native cell grid | per searched atom and grid cell | float32 coordinates and cell lists | no; estimated within `SITE_BYTES` |
+| Allocator arenas, capacity growth and fragmentation | process | not attributable to one allocation | no |
+
+Peak RSS growth in the table above therefore exceeds the traced peak and is
+not bounded by the ledger. Retained frame rows are dense over every group, which makes them the
 binding share for large residue × residue axes at the default
 `trajectory.chunk_frames`; sparse retained rows, a native-grid accounting
 term and a whole-run peak-RSS benchmark are documented optimization
@@ -664,44 +687,89 @@ identical selections, pairs included, reduces the one shared search, within
 the smallest declared budget. `CoordinationReduction` counts distinct
 partner entities per target group, so a partner touching several sites
 counts once and a union is not a sum of residues. It also counts distinct
-touched target sites. Targets group as a `union`, per `residue` or, for the
-site-normalized count, as a bonded `molecular_type` population. Partners are
-bonded molecular types or a `union` of residues.
+touched target sites. Targets group as a `union`, per `residue` or as a
+bonded `molecular_type` population. Partners are bonded molecular types or a
+`union` of residues.
 
 A target atom never counts its own partner entity: its own molecule for
 molecular-type partners, its own residue for residue partners.
 `exclude_neighbors` also drops partner residues of one labelled chain within
 that biological resid separation, validated as for pairs. Target and partner
 atoms may overlap only with `exclude_neighbors`. Denominators are exact after
-these exclusions. A partner entity counts toward a group's partner
-population only if some pair of their atoms is not excluded, and a target
-site counts toward the site population only if some partner of that type can
-reach it. Eligibility is evaluated once at construction, on residue-level
-classes in row chunks sized, at `ELIGIBILITY_BYTES` per class pair, to the
-reduction share left after its groups; that scratch is freed before the
-first frame, and the same remainder then bounds the accumulated partner and
-site identities at `ROW_BYTES` each. A group with no
-eligible site or partner is an absent population, never a zero; an empty
-target or partner selection makes every group absent.
+these exclusions, per target unit: a union or residue group is one unit, a
+population group's units are its bonded entities. A partner entity is
+eligible for a unit only if some pair of their atoms is not excluded. A
+group's partner population is the partners eligible for any of its units,
+its target population the units with at least one eligible partner (one for
+an eligible union or residue), and its site population the target atoms
+some partner of that type can reach (for a population, its eligible
+entities). A group with no eligible site or partner is an absent
+population, never a zero; an empty target or partner selection makes every
+group absent.
 
-A population target counts distinct target-entity × partner-entity pairs,
-and its site population is the number of target entities with an eligible
-partner. Its normalized count is therefore the explicit per-entity mean,
-which is also the population form of the coordination count; a
-`coordination_count` with a population target is refused with that pointer.
-Population coordination occupancy and connected partner fraction are refused
-explicitly until their evidence roles exist (table below).
+Per frame a group saves the sum of its units' distinct partners (for a
+population, its distinct target-entity × partner-entity pairs), its occupied
+units, the sum of its units' connected fractions, each over that unit's own
+eligible partners, and its distinct touched sites. The approved population
+means (the #347 role-contract amendment, owner-approved) divide these
+per-target sums by `target_population`:
+
+| Estimator | Evidence roles | Frame estimate | Union or residue target |
+|---|---|---|---|
+| `coordination_occupancy` | `occupied_target_count`, `target_population` | occupied / eligible targets: the equal-target mean occupancy | 0/1 over 1, the target's presence |
+| `connected_partner_fraction` | `unique_partner_count`, `partner_population`, `connected_fraction_sum`, `target_population` | summed per-target fractions / eligible targets | the one target's connected partners over its eligible partners |
+| `unique_hbonded_partner_count` (#351) | `unique_partner_count`, `target_population` | summed per-target partners / eligible targets | the union's or residue's distinct partners over 1 |
+| `normalized_coordination_count` | `unique_partner_count`, `site_population` | per-site (union, residue) or per-entity (population) mean | unchanged |
+
+`target_population` is topology-fixed, so the mean of these frame estimates
+is the equal-target mean, not presence or partners pooled across the target
+union. The population form of `coordination_count` is the normalized count
+with a population target and stays refused with that pointer.
+
+Every allocation of the reduction is charged to its share before it is
+made: its groups (`GROUP_BYTES`), then the per-unit denominators kept for
+the run and the frame's per-unit partner counts (`UNIT_BYTES` per unit ×
+partner group), then, at construction only, the eligibility class tables
+(`CLASS_BYTES` per target or partner atom), the unit × partner-entity reach
+(one byte each, kept until every class row is seen) and the chunked
+exclusion scratch (`ELIGIBILITY_BYTES` per class pair). Per-type counts of
+the reach are taken one partner type's column block at a time, never by
+widening the whole reach. The construction scratch is freed before the
+first frame, and the remainder after the groups and run denominators bounds
+the accumulated partner and site identities at `ROW_BYTES` each. An
+oversized configuration is refused before the allocation with the quantity
+that exceeded the share and the guidance to raise `budget_bytes` or narrow
+the selections. For 4,000 residues × 4,000 waters the 16 MB reach is
+refused at a 25 MB budget (it used to be allocated uncharged, a 19.6 MB
+construction peak against a 12.5 MB share), and at the default budget the
+construction peak is 20.3 MB within the 33.6 MB share
+(`test_unit_partner_reach_is_charged_before_it_is_allocated`).
 
 Composition enrichment saves the union target's local counts and the
-matched availability, so inference recomputes `(C_s/ΣC)/(A_s/ΣA)` from
-matched exposures. The global reference is the eligible molecules of each
-type in the same population. With a `reference` selection (matched local
-reference) the target and reference regions are searched together and must
-be disjoint. Availability is then the distinct molecules of each type
-contacting the reference region in the same frame. Both totals sum every
-observed type before any ratio is judged. A type whose reference count is
-zero, or a frame whose reference total is zero, is an invalid denominator for
-that type alone, and the type still counts in the other types' totals.
+matched availability per frame. The global reference is the eligible
+molecules of each type in the same population. With a `reference` selection
+(matched local reference) the target and reference regions are searched
+together and must be disjoint. Availability is then the distinct molecules
+of each type contacting the reference region in the same frame. Both totals
+sum every observed type. Every observed frame keeps its matched counts,
+including a reference region without a type in that frame: that is a
+measured zero, not an invalid frame, because the fold is judged on pooled
+counts (below), and dropping such frames would bias the fold toward frames
+whose reference holds the type.
+
+`statistics/composition.py` infers it from saved evidence only. A replica's
+fold for a type is the matched composition fold of its pooled observed
+frames, `(ΣC_s/ΣΣC)/(ΣA_s/ΣΣA)`. An entirely empty local composition
+(`ΣΣC = 0`) or a reference without the type (`ΣA_s = 0`) is undefined, an
+invalid denominator; a type absent from a nonempty local composition has
+fold zero, and its all-zero draws are valid. Temporal draws resample whole
+frames, so the four counts stay paired, in moving blocks sized from the
+fold's linearized influence, and recompute the fold in each draw; a draw
+whose resampled fold is undefined leaves the interval unsupported instead of
+conditioning it on defined draws, and a missing frame leaves the replica
+point-only. Equal-replica system means and direct contrasts are the shared
+scalar engine's. Composition types are categorical, so no occupancy screen
+applies.
 
 `BridgeReduction` joins exact (target residue, partner entity) contacts of
 one frame on an identical partner entity. It stores sparse shared presence
@@ -721,14 +789,12 @@ Deferred variants of rows 16 and 27–32, with their dependencies:
 |---|---|
 | Leaflet-resolved composition enrichment (`leaflet` axis) | Per-molecule leaflet assignment from membrane surface geometry, #353 |
 | Spatial (non-contact) composition regions | Region membership from density and radial evidence, #367 |
-| Population mean of coordination occupancy | Proposed #347 amendment: roles `occupied_target_count` (entities, nonnegative) and `target_population` (entities, positive), which also carry the union and residue forms as 0/1 over 1 |
-| Population mean of connected partner fraction | Proposed #347 amendment: a per-frame role holding the sum of per-target connected fractions beside the eligible target count |
 
 ## Hydrogen-bond triplets
 
 `analyses.hydrogen_bonds.runs` expands H-bond occupancy, counts, unique
-H-bonded partners, bonds per reference entity and H-bonded neighbors per
-entity. Each run names `left`/`right` populations as contacts do, plus
+H-bonded partners, bonds per reference entity, H-bonded neighbors per
+entity and the H-bond-qualified connected partner fraction. Each run names `left`/`right` populations as contacts do, plus
 `hydrogens` and `acceptors` chemistry selections; only their atoms within the
 populations take part. Chemistry is validated from topology elements before
 any frame is read; atom names never stand in for a missing element. Each
@@ -769,6 +835,27 @@ bonds per reference as `2 H_AA / N_A`. The directed reference population
 B entity other than themselves, so entities that cannot donate to or accept
 from B are not in the denominator. Without roles (geometric contacts) every
 A entity with a B partner counts.
+
+`PairReduction` counts possible pairs from each label's census of entity
+role classes and enumerates only excluded entity pairs (a residue with its
+own molecule, or sequence neighbors within `exclude_neighbors`). Their count
+is fixed before any pair array is built (at most one molecule's residues per
+entity, or `2 exclude_neighbors + 1` neighbors per residue), and they are
+removed in chunks of `EXCLUSION_BYTES` per pair within the reduction share,
+after its groups and the per-entity index arrays. The directed references
+are built only when an incidence estimator first reads them, as one label
+× label matrix within the groups' share; participation profiles never build
+them. A 2000-residue participation profile measured a 1.6 MB construction
+peak (289 MB before, against a 16.8 MB share), and a 10000-residue union
+total excluding 200 sequence neighbors 5.4 MB (248 MB before, against
+67.1 MB).
+
+H-bond runs also take `unique_hbonded_partner_count` and
+`connected_partner_fraction` population targets (`molecular_type` target
+axis): `CoordinationReduction` applies the same facing-role eligibility to
+each target entity's own partner denominator, so the saved
+`target_population` and `connected_fraction_sum` follow the coordination
+roles above with H-bond-qualified connections.
 
 `hydrogen_bond_count` also takes a `union` partner axis. `["union", "union"]`
 is the selection-wide total, each triplet once. `["residue", "union"]` or
