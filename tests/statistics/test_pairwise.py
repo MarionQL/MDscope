@@ -2,6 +2,8 @@
 
 from dataclasses import asdict, replace
 from fractions import Fraction
+import hashlib
+import json
 
 import MDAnalysis as mda
 from MDAnalysis.coordinates.memory import MemoryReader
@@ -15,7 +17,8 @@ from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemD
 from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, write_evidence
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
-from mdscope.statistics.common import interval, moving_block_mean, selected_rng
+from mdscope.statistics.common import draw_key, draw_rng, interval, moving_block_mean
+from mdscope.statistics import pairwise
 from mdscope.statistics.pairwise import infer_pairwise
 from mdscope.statistics.scalar import ordered_contrast
 from mdscope.statistics.selection import occupancy_union
@@ -28,6 +31,15 @@ HBONDS = {"left": "chainID A", "right": "chainID A", "hydrogens": "name H", "acc
 COUNT, = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {
     "count": {"estimator": "hydrogen_bond_count", **HBONDS}}}}})
 N = 20
+
+
+def _generator(seed, ordinal, *coordinate):
+    """Independent statement of the canonical draw coordinate: a 128-bit identity key, one stream per ordinal."""
+    payload = json.dumps([seed, *coordinate], separators=(",", ":"), ensure_ascii=True).encode()
+    key = int.from_bytes(hashlib.blake2b(payload, digest_size=16).digest(), "little")
+    bits = np.random.Philox(key=key)
+    bits.state = {**bits.state, "state": {**bits.state["state"], "counter": np.array([0, 0, ordinal, 0], np.uint64)}}
+    return np.random.Generator(bits)
 
 
 def test_union_screen_is_exact_inclusive_and_separates_unresolved_support():
@@ -138,7 +150,7 @@ def test_screen_skips_only_inference_and_keeps_every_unfiltered_point(tmp_path):
     assert gap["replica", (*X, "1")].value == 0. and gap["replica", (*X, "1")].eligible_count == N - 1
 
 
-def test_tiles_and_reversal_reuse_canonical_draws_and_exact_percentiles(tmp_path):
+def test_tiles_and_reversal_reuse_canonical_draws_and_exact_percentiles(tmp_path, monkeypatch):
     sources = _sources(tmp_path)
     reference = list(infer_pairwise(COUNT, sources, POLICY, contrast=(X, Y)))
     assert list(infer_pairwise(COUNT, sources, POLICY, contrast=(X, Y), tile_groups=1)) == reference
@@ -151,6 +163,12 @@ def test_tiles_and_reversal_reuse_canonical_draws_and_exact_percentiles(tmp_path
         if forward.confidence_interval is not None:
             assert backward.value == -forward.value
             assert backward.confidence_interval == (-forward.confidence_interval[1], -forward.confidence_interval[0])
+    # Each replica decodes only the scheduled tile, one replica at a time.
+    tiles = []
+    read = pairwise._read_tile
+    monkeypatch.setattr(pairwise, "_read_tile", lambda *a, **k: tiles.append(len(a[5])) or read(*a, **k))
+    assert list(infer_pairwise(COUNT, sources, POLICY, contrast=(X, Y), tile_groups=2)) == reference
+    assert max(tiles) == 2 and sum(tiles) == len(sources) * len(PRESENT)
     # Independent replica draws for one qualifying group: exact linear percentiles of all draws.
     replica = (*X, "1")
     manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
@@ -158,10 +176,15 @@ def test_tiles_and_reversal_reuse_canonical_draws_and_exact_percentiles(tmp_path
                 [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
     record = next(r for r in reference if r.group == ("exact", "p") and r.replica == replica)
     series = _count_series(sources[replica])
-    rng = selected_rng(POLICY.seed, identity, ("exact", "p"), replica, "temporal")
     prefix = np.r_[0., np.cumsum(series)]
-    draws = [moving_block_mean(prefix, 2, rng) for _ in range(POLICY.draws)]
+    draws = [moving_block_mean(prefix, 2, _generator(POLICY.seed, j, identity, ("exact", "p"), replica, "temporal"))
+             for j in range(POLICY.draws)]
     assert record.confidence_interval == interval(draws)
+    # Each ordinal is seekable: computing the draws in two batches, the later one first, changes nothing.
+    batches = [moving_block_mean(prefix, 2, draw_rng(draw_key(POLICY.seed, identity, ("exact", "p"), replica,
+                                                               "temporal"), j))
+               for j in (*range(100, 200), *range(100))]
+    assert batches[100:] + batches[:100] == draws
     assert record.value == series.mean()
 
 
@@ -182,10 +205,17 @@ def test_budget_and_identity_refusals(tmp_path):
     sources[key] = replace(sources[key], system=_system(key, "another chemistry"))
     with pytest.raises(ValueError, match="Incompatible scientific replica definitions"):
         list(infer_pairwise(COUNT, sources, POLICY))
-    occupancy, = measurement_requests({"analyses": {"contacts": {"runs": {
+    # Composition enrichment is a categorical matched-reference fold, not a pair or coordination product.
+    composition, = measurement_requests({"analyses": {"contacts": {"runs": {
+        "x": {"estimator": "composition_enrichment", "left": "all", "right": "all", "cutoff_A": 3.,
+              "axis_kinds": ["union", "molecular_type"]}}}}})
+    with pytest.raises(ValueError, match="pair or coordination request"):
+        list(infer_pairwise(composition, sources, POLICY))
+    # Evidence of another measurement is refused at admission, before any read.
+    coordination, = measurement_requests({"analyses": {"contacts": {"runs": {
         "x": {"estimator": "coordination_count", "left": "all", "right": "all", "cutoff_A": 3.}}}}})
-    with pytest.raises(ValueError, match="screened pair request"):
-        list(infer_pairwise(occupancy, sources, POLICY))
+    with pytest.raises(ValueError, match="Incompatible saved coordination_count identity"):
+        list(infer_pairwise(coordination, sources, POLICY))
 
 
 # Positive end-to-end fixture: one N-H donor residue (SER 1) and one O acceptor residue (ALA 2).
@@ -208,7 +238,8 @@ def _hbond_replica(tmp_path, replica, pattern, *, acceptor_first=False, resids=(
     topo.add_TopologyAttr("resnames", ["ALA", "SER"] if acceptor_first else ["SER", "ALA"])
     requests = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {
         "occupancy": {"estimator": "hydrogen_bond_occupancy", **HBONDS},
-        "count": {"estimator": "hydrogen_bond_count", **HBONDS}}}}})
+        "count": {"estimator": "hydrogen_bond_count", **HBONDS},
+        "participation": {"estimator": "hydrogen_bond_count", **HBONDS, "axis_kinds": ["residue", "union"]}}}}})
     root = tmp_path / "-".join(replica)
     plan = plan_replica(requests, topo, root, replica=replica, trajectory_id="-".join(replica))
     frames = np.array([np.array(ON if on else OFF)[order] for on in pattern], dtype=float)
@@ -246,6 +277,25 @@ def test_hydrogen_bond_evidence_reaches_screened_pair_rows(tmp_path):
         for group in (("A:ALA:2", "A:ALA:2"), ("A:SER:1", "A:SER:1")):
             assert {r.screening_status for r in records[group]} == {"unavailable"}
             assert {r.observation_status for r in records[group] if r.record_kind != "contrast"} == {ABSENT}
+
+
+def test_participation_profiles_are_not_screened_as_pair_identities(tmp_path):
+    runs = {replica: _hbond_replica(tmp_path, replica, pattern) for replica, pattern in PATTERNS.items()}
+    inferred = {}
+    for run_id in ("count", "participation"):
+        request = runs[(*X, "1")][run_id][0]
+        sources = {replica: run[run_id][1] for replica, run in runs.items()}
+        # A threshold above every occupancy screens each residue pair out of inference.
+        inferred[run_id] = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y), threshold=.9))
+    assert {r.screening_status for r in inferred["count"][PAIR]} == {"screened"}
+    assert all(r.confidence_interval is None for r in inferred["count"][PAIR])
+    # A residue's participation (every incident triplet, whatever its partner) is a residue profile,
+    # not an interaction identity: no occupancy screen, and its inference runs.
+    for residue in ("A:SER:1", "A:ALA:2"):
+        rows = {(r.record_kind, r.system): r for r in inferred["participation"][residue, "union"]}
+        assert {r.screening_status for r in rows.values()} == {"not_applicable"}
+        assert rows["system", X].value == pytest.approx((6 / 12 + 5 / 12) / 2)
+        assert rows["system", X].confidence_interval is not None
 
 
 def test_pair_correspondence_is_canonical_not_topology_local(tmp_path):
@@ -334,6 +384,26 @@ def test_same_type_and_disjoint_directional_normalization_match_hand_references(
             assert rows["contrast", Y].value == pytest.approx(systems[Y] - systems[X])
 
 
+def test_unique_hbonded_partners_are_screened_per_residue_type_identity(tmp_path):
+    runs = {"unique": {"estimator": "unique_hbonded_partner_count", "left": "resname SOL", "right": "resname TIP",
+                       "axis_kinds": ["residue", "molecular_type"], **WATERS}}
+    patterns = {(*X, "1"): [1, 1, 0, 1, 0, 1, 1, 0, 1, 1], (*X, "2"): [1, 0, 1, 1, 1, 0, 1, 1, 0, 1],
+                (*Y, "1"): [0, 0, 1, 0, 0, 0, 1, 0, 0, 0], (*Y, "2"): [0, 1, 0, 0, 0, 0, 0, 0, 1, 0]}
+    built = {replica: _water_replica(tmp_path, replica, pattern, runs) for replica, pattern in patterns.items()}
+    request = built[(*X, "1")]["unique"][0]
+    sources = {replica: run["unique"][1] for replica, run in built.items()}
+    records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
+    bonded = {replica: np.mean(pattern) for replica, pattern in patterns.items()}
+    # Per bonded frame SOL 2 donates to TIP 4 and TIP 5 donates to SOL 3; SOL 1 bonds only SOL 2.
+    for residue, per_frame, status in (("W:SOL:2", 1., "qualified"), ("W:SOL:3", 1., "qualified"),
+                                       ("W:SOL:1", 0., "screened")):
+        rows = {(r.record_kind, r.replica or r.system): r for r in records[residue, "TIP"]}
+        assert {r.screening_status for r in rows.values()} == {status}
+        for replica in patterns:
+            assert rows["replica", replica].value == pytest.approx(bonded[replica] * per_frame)
+        assert (rows["contrast", Y].confidence_interval is None) == (status == "screened")
+
+
 def _enrichment_sources(tmp_path, counts, possible):
     """Synthetic enrichment evidence: ``counts[replica]`` are per-frame C_ab over GROUPS, ``possible`` P_ab."""
     request, = measurement_requests({"analyses": {"contacts": {"runs": {"e": {
@@ -393,14 +463,15 @@ def _reference_blocks(n, block, rng):
 
 
 def _reference_system_draws(rows_by_replica, identity, system):
-    rng = selected_rng(POLICY.seed, identity, GROUPS[GROUP], system, "hierarchical")
     replicas = sorted(rows_by_replica)
     draws = []
-    for _ in range(POLICY.draws):
-        chosen = rng.integers(len(replicas), size=len(replicas))
+    for j in range(POLICY.draws):
+        chosen = _generator(POLICY.seed, j, identity, GROUPS[GROUP], system, "occurrences").integers(
+            len(replicas), size=len(replicas))
         values = []
-        for index in chosen:
+        for occurrence, index in enumerate(chosen):
             rows = rows_by_replica[replicas[index]]
+            rng = _generator(POLICY.seed, j, identity, GROUPS[GROUP], system, occurrence, replicas[index], "temporal")
             spans = _reference_blocks(len(rows), POLICY.block_frames, rng)
             values.append(_reference_ratio(np.concatenate([rows[a:b] for a, b in spans])))
         draws.append(np.mean(values))
@@ -464,3 +535,81 @@ def test_empty_window_projection_is_refused_explicitly(tmp_path):
         list(infer_pairwise(COUNT, sources, replace(POLICY, window_ps=(2.25, 2.75))))
     with pytest.raises(ValueError, match="share no physical coverage"):
         list(infer_pairwise(COUNT, sources, replace(POLICY, window_ps=(N + 1., N + 2.))))
+
+
+# Three single-site protein residues and two single-site waters. W1 touches residues 1 and 2 (a bridge) on
+# its pattern's frames; W2 touches residue 3 on its frames. Nothing else is within 3 Å.
+SITES = {"W1": ([2, 0, 0], [2, 0, 8]), "W2": ([12, 12, 14], [12, 12, 20])}
+CONTACT_SYSTEM = SystemDefinition((("protein", 1), ("SOL", 2)), "fixture solvent", "water")
+
+
+def _solvated_replica(tmp_path, replica, w1, w2, runs):
+    topo = mda.Universe.empty(5, n_residues=5, atom_resindex=np.arange(5), trajectory=True)
+    topo.add_TopologyAttr("bonds", [])
+    topo.add_TopologyAttr("names", ["CA"] * 3 + ["OW"] * 2)
+    topo.add_TopologyAttr("resnames", ["GLY"] * 3 + ["SOL"] * 2)
+    topo.add_TopologyAttr("resids", [1, 2, 3, 1, 2])
+    topo.add_TopologyAttr("chainIDs", ["A"] * 3 + ["W"] * 2)
+    requests = measurement_requests({"analyses": {"contacts": {"runs": runs}}})
+    root = tmp_path / "-".join(replica)
+    plan = plan_replica(requests, topo, root, replica=replica, trajectory_id="-".join(replica),
+                        species_anchors={"SOL": np.array([3, 4])})
+    frames = np.array([[[0, 0, 0], [4, 0, 0], [12, 12, 12], SITES["W1"][1 - a], SITES["W2"][1 - b]]
+                       for a, b in zip(w1, w2)], dtype=float)
+
+    def reader():
+        return topo.copy().load_new(frames, format=MemoryReader,
+                                    dimensions=np.tile([30, 30, 30, 90, 90, 90], (len(frames), 1)))
+
+    manifests = streaming.run_replica(plan, build_observers(plan), reader, root, chunk_frames=5, encoding="npy")
+    return {key.run_id: (requests[[r.key for r in requests].index(key)],
+                         ReplicaSource(evidence_root(root, key), manifest.binding,
+                                       replace(CONTACT_SYSTEM, condition=replica[1])))
+            for key, manifest in manifests.items()}
+
+
+def test_coordination_products_and_bridges_reach_inference_with_shape_aware_screening(tmp_path):
+    contact = {"left": "chainID A", "right": "resname SOL", "cutoff_A": 3.}
+    typed = {**contact, "axis_kinds": ["residue", "molecular_type"]}
+    runs = {"coordination": {"estimator": "coordination_count", **typed},
+            "union": {"estimator": "normalized_coordination_count", **contact,
+                      "axis_kinds": ["union", "molecular_type"]},
+            "fraction": {"estimator": "connected_partner_fraction", **typed},
+            "occlusion": {"estimator": "residue_occlusion", **typed},
+            "bridge": {"estimator": "shared_entity_bridge_occupancy", **typed}}
+    # W2 meets residue 3 on exactly 1 of 10 frames in every replica: below 0.20 everywhere.
+    w1 = {(*X, "1"): [1, 1, 0, 1, 0, 1, 1, 0, 1, 0], (*X, "2"): [0, 1, 1, 0, 1, 1, 0, 1, 1, 0],
+          (*Y, "1"): [0, 1, 0, 0, 0, 0, 1, 0, 0, 0], (*Y, "2"): [1, 0, 0, 0, 0, 0, 0, 0, 1, 0]}
+    w2 = {replica: [0] * index + [1] + [0] * (9 - index) for index, replica in enumerate(w1)}
+    built = {replica: _solvated_replica(tmp_path, replica, w1[replica], w2[replica], runs) for replica in w1}
+    mean = {replica: (np.mean(w1[replica]), np.mean(w2[replica])) for replica in w1}
+
+    def system(s, f):
+        return np.mean([f(*mean[r]) for r in w1 if r[:2] == s])
+
+    # Per-frame references: one site per residue, two waters, three union sites; W1 counts once in the union.
+    expected = {
+        ("coordination", ("A:GLY:1", "SOL")): lambda a, b: a, ("coordination", ("A:GLY:3", "SOL")): lambda a, b: b,
+        ("union", ("union", "SOL")): lambda a, b: (a + b) / 3,
+        ("fraction", ("A:GLY:2", "SOL")): lambda a, b: a / 2, ("fraction", ("A:GLY:3", "SOL")): lambda a, b: b / 2,
+        ("occlusion", ("A:GLY:1", "SOL")): lambda a, b: a, ("occlusion", ("A:GLY:3", "SOL")): lambda a, b: b,
+        ("bridge", ("A:GLY:1", "A:GLY:2", "SOL")): lambda a, b: a,
+        ("bridge", ("A:GLY:1", "A:GLY:3", "SOL")): lambda a, b: 0.,
+    }
+    status = {("A:GLY:1", "SOL"): "qualified", ("A:GLY:2", "SOL"): "qualified", ("A:GLY:3", "SOL"): "screened",
+              ("union", "SOL"): "not_applicable", ("A:GLY:1", "A:GLY:2", "SOL"): "qualified",
+              ("A:GLY:1", "A:GLY:3", "SOL"): "screened"}
+    for run_id in runs:
+        request = built[(*X, "1")][run_id][0]
+        sources = {replica: run[run_id][1] for replica, run in built.items()}
+        records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
+        for (name, group), f in expected.items():
+            if name != run_id:
+                continue
+            rows = {(r.record_kind, r.replica or r.system): r for r in records[group]}
+            assert {r.screening_status for r in rows.values()} == {status[group]}
+            for replica in w1:
+                assert rows["replica", replica].value == pytest.approx(f(*mean[replica]))
+            assert rows["contrast", Y].value == pytest.approx(system(Y, f) - system(X, f))
+            # Screened identities keep every point and skip only their draws.
+            assert (rows["system", X].confidence_interval is None) == (status[group] == "screened")

@@ -8,7 +8,8 @@ import numpy as np
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import StatisticalRecord
 from .circular import circular_mean, circular_offsets, wrap_degrees
-from .common import hierarchical_mean, interval, moving_block_mean, moving_blocks, selected_rng, temporal_support
+from .common import (draw_key, draw_rng, hierarchical_mean, interval, moving_block_mean, moving_blocks,
+                     temporal_support)
 
 
 def ordered_contrast(canonical, *, reference, target):
@@ -62,9 +63,9 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
                 and len(values) // block >= policy.min_blocks):
             prefixes[replica] = (values if nonlinear is not None else
                                  np.r_[0., np.cumsum(phasors if circular else values)])
-            rng = selected_rng(policy.seed, identity, group, replica, "temporal")
-            distributions[replica] = [_draw_mean(prefixes[replica], block, rng, circular, nonlinear)
-                                      for _ in range(policy.draws)]
+            key = draw_key(policy.seed, identity, group, replica, "temporal")
+            distributions[replica] = [_draw_mean(prefixes[replica], block, draw_rng(key, ordinal), circular, nonlinear)
+                                      for ordinal in range(policy.draws)]
         point = float(estimate(values[valid])) if n else np.nan
         # A uniform unobserved state (absent, invalid or missing) is kept; observed
         # frames without a defined estimate have an invalid denominator.
@@ -90,13 +91,23 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
     for system, records in by_system.items():
         record = replace(_aggregate(records, "system"), small_replica_warning=len(records) < 5)
         if len(records) >= 2 and all(r.replica in prefixes for r in records):
-            rng = selected_rng(policy.seed, identity, group, system, "hierarchical")
-            def sample_replica(index):
-                replica = records[index]
-                return _draw_mean(prefixes[replica.replica], replica.block_lengths[0], rng, circular, nonlinear)
+            # Draw coordinate (ordinal, occurrence, system, replica, temporal role): the occurrence
+            # choice and each occurrence's blocks are seekable per ordinal, never a shared sequence.
+            choice = draw_key(policy.seed, identity, group, system, "occurrences")
+            temporal = {(occurrence, index): draw_key(policy.seed, identity, group, system, occurrence,
+                                                      records[index].replica, "temporal")
+                        for occurrence in range(len(records)) for index in range(len(records))}
 
-            draws = np.fromiter((hierarchical_mean(len(records), rng, sample_replica, reducer=aggregate)
-                                 for _ in range(policy.draws)), dtype=float, count=policy.draws)
+            def system_draw(ordinal):
+                def sample_replica(occurrence, index):
+                    replica = records[index]
+                    return _draw_mean(prefixes[replica.replica], replica.block_lengths[0],
+                                      draw_rng(temporal[occurrence, index], ordinal), circular, nonlinear)
+
+                return hierarchical_mean(len(records), draw_rng(choice, ordinal), sample_replica, reducer=aggregate)
+
+            draws = np.fromiter((system_draw(ordinal) for ordinal in range(policy.draws)), dtype=float,
+                                count=policy.draws)
             distributions[system] = draws
             record = _with_interval(record, draws, policy, "hierarchical_moving_block")
         systems[system] = record

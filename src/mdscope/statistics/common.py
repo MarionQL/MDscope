@@ -1,4 +1,4 @@
-"""Shared replica admission and deterministic moving-block draws.
+"""Shared replica admission and deterministic, coordinate-keyed moving-block draws.
 
 ``admit_replicas`` is the one admission of saved evidence for every inference
 family: exact request and binding receipts, equivalent system definitions and
@@ -69,11 +69,25 @@ def common_window(manifests, policy):
     return PhysicalWindow(max(starts), min(stops))
 
 
-def selected_rng(seed, *identity):
-    """Use the validated identity-keyed seed recipe from the historical engine."""
-    payload = json.dumps([seed, *identity], separators=(",", ":"), ensure_ascii=True)
-    entropy = int.from_bytes(hashlib.blake2b(payload.encode(), digest_size=8).digest(), "little")
-    return np.random.default_rng(entropy)
+def draw_key(seed, *coordinate):
+    """128-bit stream key of one canonical draw coordinate, without its draw ordinal.
+
+    ``coordinate`` is the identity recipe of the historical engine: the
+    measurement, window, policy and admitted receipts, then group, system or
+    replica slot and role. It never contains a contrast orientation, tile or
+    batch number.
+    """
+    payload = json.dumps([seed, *coordinate], separators=(",", ":"), ensure_ascii=True)
+    return int.from_bytes(hashlib.blake2b(payload.encode(), digest_size=16).digest(), "little")
+
+
+def draw_rng(key, ordinal):
+    """The generator of draw ``ordinal`` at one coordinate, seekable without earlier draws.
+
+    Each ordinal owns a disjoint Philox stream (2**128 outputs apart), so a
+    draw is identical whichever batch, worker, tile or order computes it.
+    """
+    return np.random.Generator(np.random.Philox(key=key).jumped(ordinal))
 
 
 def temporal_support(times, values, policy):
@@ -118,9 +132,9 @@ def moving_block_mean(prefix, block, rng):
 
 
 def hierarchical_mean(size, rng, sample_replica, *, reducer=np.mean):
-    """Resample replica occurrences, giving each its own temporal draw."""
+    """Resample replica occurrences; ``sample_replica(occurrence, index)`` draws each one temporally."""
     chosen = rng.integers(size, size=size)
-    return float(reducer([sample_replica(index) for index in chosen]))
+    return float(reducer([sample_replica(occurrence, int(index)) for occurrence, index in enumerate(chosen)]))
 
 
 def interval(draws):
