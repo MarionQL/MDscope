@@ -514,11 +514,16 @@ population only if some pair of their atoms is not excluded, and a target
 site counts toward the site population only if some partner of that type can
 reach it. Eligibility is evaluated once at construction, on residue-level
 classes in row chunks sized to a quarter of the budget. A group with no
-eligible site or partner is an absent population, never a zero.
+eligible site or partner is an absent population, never a zero; an empty
+target or partner selection makes every group absent.
 
 A population target counts distinct target-entity × partner-entity pairs,
 and its site population is the number of target entities with an eligible
-partner. Its normalized count is therefore the explicit per-entity mean.
+partner. Its normalized count is therefore the explicit per-entity mean,
+which is also the population form of the coordination count; a
+`coordination_count` with a population target is refused with that pointer.
+Population coordination occupancy and connected partner fraction are refused
+explicitly until their evidence roles exist (table below).
 
 Composition enrichment saves the union target's local counts and the
 matched availability, so inference recomputes `(C_s/ΣC)/(A_s/ΣA)` from
@@ -526,15 +531,19 @@ matched exposures. The global reference is the eligible molecules of each
 type in the same population. With a `reference` selection (matched local
 reference) the target and reference regions are searched together and must
 be disjoint. Availability is then the distinct molecules of each type
-contacting the reference region in the same frame. A supported frame with a
-zero reference count or total is an invalid denominator.
+contacting the reference region in the same frame. Both totals sum every
+observed type before any ratio is judged. A type whose reference count is
+zero, or a frame whose reference total is zero, is an invalid denominator for
+that type alone, and the type still counts in the other types' totals.
 
 `BridgeReduction` joins exact (target residue, partner entity) contacts of
 one frame on an identical partner entity. It stores sparse shared presence
 per unordered target-residue pair and bridge type. The quadratic group grid
 is sized before it is built. Each frame's join expansion is the sum of the
 squared touching counts per bridge entity, and it is checked against a
-quarter of the budget before allocation.
+quarter of the budget before allocation. Bridges are geometric: the salt-bridge
+criterion is approved only for occupancy, counts, coordination, neighbors and
+episodes, so a `salt_bridge` bridge is refused.
 
 Deferred variants of rows 16 and 27–32, with their dependencies:
 
@@ -542,7 +551,8 @@ Deferred variants of rows 16 and 27–32, with their dependencies:
 |---|---|
 | Leaflet-resolved composition enrichment (`leaflet` axis) | Per-molecule leaflet assignment from membrane surface geometry, #353 |
 | Spatial (non-contact) composition regions | Region membership from density and radial evidence, #367 |
-| Population mean of coordination occupancy | A per-entity occupancy evidence role, an amendment to the accepted #349 role contract under #347 |
+| Population mean of coordination occupancy | Proposed #347 amendment: roles `occupied_target_count` (entities, nonnegative) and `target_population` (entities, positive), which also carry the union and residue forms as 0/1 over 1 |
+| Population mean of connected partner fraction | Proposed #347 amendment: a per-frame role holding the sum of per-target connected fractions beside the eligible target count |
 | Hydrogen-bond-qualified bridges | The accepted #351 triplet detector; the bridge join is reused unchanged |
 
 ## Adding a measurement producer

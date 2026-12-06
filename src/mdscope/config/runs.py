@@ -323,6 +323,16 @@ COORDINATION_ESTIMATORS = frozenset({"composition_enrichment", "connected_partne
                                      "coordination_count", "normalized_coordination_count",
                                      "coordination_occupancy"})
 CONTACT_ESTIMATORS = PAIR_ESTIMATORS | COORDINATION_ESTIMATORS | {"shared_entity_bridge_occupancy"}
+# Population (bonded molecular-type) targets of these estimators are approved
+# variants that the current single-role evidence contracts cannot carry.
+_POPULATION_VARIANTS = {
+    "coordination_count": "the per-entity mean coordination of a molecular-type population is "
+                          "normalized_coordination_count with a molecular_type target",
+    "coordination_occupancy": "the population mean of target occupancies needs occupied-target and "
+                              "eligible-target evidence roles, pending the #347 role-contract amendment",
+    "connected_partner_fraction": "the population mean of per-target connected fractions needs a per-target "
+                                  "fraction evidence role, pending the #347 role-contract amendment",
+}
 
 
 def _encoded(values):
@@ -493,6 +503,8 @@ def _contact_requests(runs):
             partners = (("molecular_type", "union") if estimator in COORDINATION_ESTIMATORS
                         and estimator != "composition_enrichment" else ("molecular_type",))
             kinds = options.setdefault("axis_kinds", [targets[0], "molecular_type"])
+            if len(kinds) == 2 and kinds[0] == "molecular_type" and estimator in _POPULATION_VARIANTS:
+                raise ValueError(f"{name}: {_POPULATION_VARIANTS[estimator]}")
             if len(kinds) != 2 or kinds[0] not in targets or kinds[1] not in partners:
                 raise ValueError(f"{name}: invalid target or partner axis for {estimator}")
             neighbors = options.setdefault("exclude_neighbors", None)

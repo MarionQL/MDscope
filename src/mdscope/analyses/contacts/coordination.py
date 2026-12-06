@@ -84,6 +84,10 @@ class CoordinationReduction:
         chunks whose scratch is sized before allocation.
         """
         n_targets, n_partners = len(self.targets), len(self.partners)
+        if not len(target) or not len(partner):
+            # An empty population has no eligible group: every group is published as absent.
+            empty = np.zeros(n_targets * n_partners, dtype=np.int64)
+            return empty, empty.copy()
         zeros = (np.zeros(len(target), np.int64), np.zeros(len(partner), np.int64))
         if self.exclude is not None:
             chains = {chain: i for i, chain in enumerate(np.unique(table.chain_id[np.union1d(target, partner)]))}
@@ -203,19 +207,22 @@ def reduce_composition(local, available, state, binding, grid, types):
     ``s`` within the union target's contact region. ``A_s`` is either the
     eligible molecules of that type in the same population (global
     reference, one row) or the distinct molecules of that type contacting
-    the matched local reference region in the same frame. A supported frame
-    whose reference count or total is zero has an invalid denominator.
+    the matched local reference region in the same frame. Both totals cover
+    every observed type before any ratio is judged, so a type whose own
+    reference count is zero (an invalid denominator for that type alone)
+    still belongs to the other types' local and available totals.
     """
     definition = estimator_definition("composition_enrichment")
     groups = tuple((t, REGION) for t in types)
     available = np.broadcast_to(available, local.shape)
     observed = state == ObservationState.OBSERVED
+    local_total = np.where(observed, local, 0).sum(axis=1)[:, None]
     available_total = np.where(observed, available, 0).sum(axis=1)[:, None]
     state = np.where(observed & ((available == 0) | (available_total == 0)),
                      ObservationState.INVALID_DENOMINATOR, state).astype(np.uint8)
     support = state == ObservationState.OBSERVED
     totals = {"local_count": local, "available_count": available,
-              "local_total": np.broadcast_to(np.where(support, local, 0).sum(axis=1)[:, None], local.shape),
+              "local_total": np.broadcast_to(local_total, local.shape),
               "available_total": np.broadcast_to(available_total, local.shape)}
     for role in definition.required_evidence_roles:
         yield EvidenceBatch(binding, grid, role, definition.evidence_role(role).unit, groups, totals[role],
