@@ -13,7 +13,7 @@ distributions, displacement, derived) own numerical kernels, not scheduling.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -27,6 +27,7 @@ from ..config.runs import (CONTACT_ESTIMATORS, HBOND_ESTIMATORS, HBOND_PAIR_ESTI
 from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import EvidenceBinding
 from ..core.evidence_io import load_evidence_manifest
+from ..core.molecules import residue_keys
 from ..core.periodic import RECONSTRUCTION
 from .persisted_inputs import validate_saved_evidence
 
@@ -128,6 +129,26 @@ def evidence_root(repout: Path, key: MeasurementKey) -> Path:
     return Path(repout) / "evidence" / key.estimator_id / key.run_id
 
 
+def _fit_correspondence(table, fit) -> str:
+    """Canonical identity of the fit: each site's residue key and atom name with its reference coordinates.
+
+    It is independent of topology atom order, so replicas of different
+    topologies correspond only when they fit the same canonical sites onto the
+    same reference coordinates. Sites without unique canonical identities
+    leave it undefined ("").
+    """
+    try:
+        keys = residue_keys(table, table.residue_index[fit.atom_indices])
+    except ValueError:
+        return ""
+    sites = sorted(((keys[int(table.residue_index[atom])], str(table.atom_name[atom])), position.tolist())
+                   for atom, position in zip(fit.atom_indices, fit.positions))
+    labels = [label for label, _ in sites]
+    if any(not name for _, name in labels) or len(set(labels)) != len(labels):
+        return ""
+    return _digest({"sites": sites, "reconstruction": RECONSTRUCTION})
+
+
 def _digest(identity) -> str:
     return sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
@@ -186,6 +207,10 @@ def plan_replica(
                 raise ValueError("Measurement reference must cover the ordered replica topology")
             fit_identity["measurement_positions"] = fit.measurement_positions.tolist()
         fit_reference_id = _digest(fit_identity)
+        correspondence = _fit_correspondence(table, fit)
+        for request in frame_requests:
+            if request.coordinate_role == "fitted":
+                bindings[request.key] = replace(bindings[request.key], fit_correspondence=correspondence)
     ready, invalid = set(), {}
     saved_grid = None
     for request in frame_requests:
