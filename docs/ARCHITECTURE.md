@@ -234,16 +234,29 @@ The exact numerical export is copied without decoding.
 Named `analyses.geometry.runs` select an estimator and ordered MDAnalysis
 `sites`. Each estimator accepts only the options it reads: atom,
 center-of-geometry or mass-weighted endpoints; an explicit source-frame
-`axis` for projection, span, relative position and orientation; `planar`;
-an angular `convention` and `output`. The molecular axis is the
-minimum-image vector between two ordered endpoint centers. Principal axes,
-fitted reference frames and surface normals are out of scope. Relative
-position is the signed component along the declared axis.
+`axis` for projection, span and orientation; `planar`; an angular
+`convention` and `output`. A molecular axis (`vector`) is either the
+minimum-image vector between two ordered endpoint centers (`endpoints`,
+default) or the sequence-oriented principal axis of one reconstructed
+selection (`principal`: the largest-eigenvalue direction of its weighted
+covariance, signed from its first toward its last site; degenerate or
+order-ambiguous selections are unsupported). Crossing uses two such axes,
+their centers' minimum-image separation and right-handedness. Orientation
+measures one axis against a fixed `axis` or, with `reference: sites`, against
+a second endpoint vector from two further sites. Relative position is the
+selection center minus its reference center at their nearest image, one
+component per named axis of an explicit orthonormal source `frame` (default
+x, y, z). Membrane-normal references belong to #353; fitted reference frames
+are out of scope.
 
 A source periodic cell is required. `core.periodic.SelectionImage` owns the
 one declared reconstruction policy (`RECONSTRUCTION`). Each bonded topology
 fragment holding selected sites is made whole along the breadth-first tree
 paths joining those sites. Each tree bond is taken as its minimum image.
+A non-tree bond closing a ring through any kept tree path is a closure:
+its member paths are kept and the reconstructed bond must also lie below the
+image limit, otherwise the frame is unsupported, since that ring winds
+through a periodic image. Rings off every selected path are ignored.
 Fragments, including unbonded single sites, are then placed around the
 first fragment at the minimum image of their selected-site centers. Each
 image is unique only below half the narrowest cell width (`PeriodicCell.width`).

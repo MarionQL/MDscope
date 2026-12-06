@@ -34,6 +34,30 @@ def projected_displacement(displacement, axis, *, planar=False):
     return float(np.linalg.norm(displacement - component * unit)) if planar else component
 
 
+def principal_axis(sites, weights=None):
+    """Unit principal axis of reconstructed sites, oriented from the first site toward the last.
+
+    The axis is the covariance eigenvector of the largest eigenvalue, with
+    equal (COG) or mass (COM) weights. Selection order is ascending topology
+    order, which is sequence order for polymers, so the axis is
+    sequence-oriented. A degenerate largest eigenvalue, or a last-minus-first
+    displacement with no component along the axis, has no defined axis.
+    """
+    if len(sites) < 2:
+        return None
+    weights = np.ones(len(sites)) if weights is None else np.asarray(weights, dtype=float)
+    center = np.average(sites, axis=0, weights=weights)
+    centered = sites - center
+    values, vectors = np.linalg.eigh((centered * weights[:, None]).T @ centered / weights.sum())
+    if values[2] <= 0 or values[2] - values[1] <= 1e-12 * values[2]:
+        return None
+    axis = vectors[:, 2]
+    sign = float((sites[-1] - sites[0]) @ axis)
+    if abs(sign) <= 1e-12 * max(float(np.linalg.norm(sites[-1] - sites[0])), 1e-300):
+        return None
+    return axis if sign > 0 else -axis
+
+
 def nearest_distance(cell, target, partner, *, budget_bytes):
     """Complete minimum over all eligible site pairs with bounded scratch."""
     tile = budget_bytes // 256
@@ -110,7 +134,10 @@ class Geometry:
         elif self.estimator == "conformational_categories":
             self.groups = tuple((tag, interval[0]) for interval in self.options["bins"])
         elif self.estimator == "relative_position":
-            self.groups = ((tag, "reference"),)
+            # One signed component of selection − reference per named orthonormal frame axis.
+            self.frame = np.asarray([vector for _, vector in self.options["frame"]], dtype=float)
+            self.frame /= np.linalg.norm(self.frame, axis=1)[:, None]
+            self.groups = tuple((tag, component) for component, _ in self.options["frame"])
         else:
             self.groups = ((tag,),)
         self.unit = ("dimensionless" if self.options.get("output") == "cosine" else
@@ -151,23 +178,49 @@ class Geometry:
         if estimator == "spatial_span":
             return [float(np.ptp(placed[0] @ (self.axis / np.linalg.norm(self.axis))))]
         points = [np.average(sites, axis=0, weights=weights) for sites, weights in zip(placed, self.weights)]
-        # The estimand between reconstructed endpoint centers is their exact nearest image.
-        delta = cell.minimum_image(points[1] - points[0])
+        if estimator == "relative_position":
+            # The selection's displacement from its reference, as their exact nearest image.
+            return [float(c) for c in self.frame @ cell.minimum_image(points[0] - points[1])]
+        vectors, centers = self._vectors(cell, placed, points)
+        if any(vector is None for vector in vectors):
+            return [None]
         if estimator == "signed_axis_crossing_angle":
-            return [signed_crossing(delta, cell.minimum_image(points[3] - points[2]),
-                                    cell.minimum_image(points[2] - points[0]))]
+            return [signed_crossing(vectors[0], vectors[1], cell.minimum_image(centers[1] - centers[0]))]
+        delta = vectors[0]
         if estimator == "endpoint_distance":
             return [float(np.linalg.norm(delta))]
-        if estimator in {"projected_endpoint_displacement", "relative_position"}:
+        if estimator == "projected_endpoint_displacement":
             # One declared component per request: the signed axial or the planar component.
             return [projected_displacement(delta, self.axis, planar=self.options.get("planar", False))]
-        norm = np.linalg.norm(delta) * np.linalg.norm(self.axis)
+        reference = vectors[1] if len(vectors) > 1 else self.axis
+        norm = np.linalg.norm(delta) * np.linalg.norm(reference)
         if norm == 0:
             return [None]
-        cosine = float(np.clip(delta @ self.axis / norm, -1, 1))
+        cosine = float(np.clip(delta @ reference / norm, -1, 1))
         if self.options["convention"] == "axial":
             cosine = abs(cosine)
         return [cosine if self.options["output"] == "cosine" else float(np.degrees(np.arccos(cosine)))]
+
+    def _vectors(self, cell, placed, points):
+        """Ordered vectors and their centers: endpoint pairs head − tail, or principal axes of single sites.
+
+        Endpoint vectors are their exact nearest image; a vector's center is
+        its tail. For orientation, a site-defined reference vector (two sites)
+        follows the measured vector.
+        """
+        vectors, centers, index = [], [], 0
+        principal = self.options.get("vector") == "principal"
+        count = 2 if self.estimator == "signed_axis_crossing_angle" else 1
+        for slot in range(count + (self.options.get("reference") == "sites")):
+            if principal and slot < count:
+                vectors.append(principal_axis(placed[index], self.weights[index]))
+                centers.append(points[index])
+                index += 1
+            else:
+                vectors.append(cell.minimum_image(points[index + 1] - points[index]))
+                centers.append(points[index])
+                index += 2
+        return vectors, centers
 
     def flush(self, grid):
         """Publish frame values with explicit unsupported cells."""
