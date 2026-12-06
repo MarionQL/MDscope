@@ -9,13 +9,11 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from ...contracts.measurements import DSSP_STATES
 from ...contracts.outputs import EvidenceBatch, ObservationState
 from ...core.molecules import residue_keys
 from ...core.periodic import PeriodicCell, SelectionImage
 
-# Saved state codes. "C" encodes the blank (loop) column; mkdssp emits only
-# the blank and the eight secondary-structure letters below.
-DSSP_STATES = "CHBEGITSP"
 _EMITTED = {" ": "C", **{code: code for code in "HBEGITSP"}}
 _BACKBONE = ("N", "CA", "C", "O")
 _CHAINS = string.ascii_uppercase + string.ascii_lowercase + string.digits
@@ -86,18 +84,23 @@ class DSSP:
         self.groups, self.complete = tuple(groups), complete
         if len(complete) * 4 > 99999:
             raise ValueError("DSSP PDB atom-index limit exceeded")
-        # Consecutive residues of one chain form a backbone segment joined by
-        # peptide C-N bonds; within a residue N-CA, CA-C and C-O are bonded.
-        # Segments, and so chains, are placed relative to each other by the
-        # shared reconstruction policy before mkdssp sees any coordinates.
+        # A backbone segment is a run of residues joined by topology peptide
+        # bonds, C of one residue to N of the next; a chain break, a gap or an
+        # unbonded neighbour starts a new segment. Within a residue N-CA, CA-C
+        # and C-O are bonded. Segments, and so chains, are placed relative to
+        # each other by the shared reconstruction policy before mkdssp sees any
+        # coordinates.
+        if len(complete) > 1 and not len(table.bonds):
+            raise ValueError("DSSP needs topology bonds to join backbone segments")
+        peptide = {(int(a), int(b)) for a, b in table.bonds}
         self.segment = np.zeros(len(complete), dtype=np.int64)
         bonds = []
-        for index, (_, chain, residue, _, _) in enumerate(complete):
+        for index, (_, chain, _, _, sites) in enumerate(complete):
             base = 4 * index
             bonds += [(base, base + 1), (base + 1, base + 2), (base + 2, base + 3)]
             if index:
-                previous = complete[index - 1]
-                joined = previous[1] == chain and previous[2] + 1 == residue
+                link = complete[index - 1][4][2], sites[0]
+                joined = complete[index - 1][1] == chain and (min(link), max(link)) in peptide
                 self.segment[index] = self.segment[index - 1] + (not joined)
                 if joined:
                     bonds.append((base - 2, base))

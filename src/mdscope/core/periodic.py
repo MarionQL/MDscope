@@ -6,8 +6,11 @@ taken as its unique minimum image, and the fragments are assembled around
 the first fragment at the unique minimum image of their selected-site
 centers. An image is unique only below half the narrowest cell width; a
 bond or a fragment placement at or beyond it leaves the frame unsupported.
-Unbonded sites are single-site fragments, so a selection without bonds must
-be compact around its first site.
+A bond that closes a ring through the traversed paths gives a second route
+between its atoms: the reconstructed ring must close on that bond's own
+minimum image, otherwise the bonded graph spans a periodic image and the
+frame is unsupported. Unbonded sites are single-site fragments, so a
+selection without bonds must be compact around its first site.
 """
 
 from math import ceil, floor, sqrt
@@ -82,6 +85,8 @@ class SelectionImage:
     fragment, only the breadth-first tree paths joining its selected sites
     are traversed, from its first selected site, so each frame needs one
     minimum-image call for those bonds and one vectorized step per depth.
+    Every ring that shares a traversed bond is traversed too, to a fixed
+    point, and its closing bond is checked after placement.
     """
 
     def __init__(self, bonds, atoms, n_atoms):
@@ -95,7 +100,7 @@ class SelectionImage:
         self.fragment = rank[np.searchsorted(unique, label[self.atoms])]
         self.n_fragments = len(unique)
         keep = np.zeros(n_atoms, dtype=bool)
-        nodes, parents = [], []
+        nodes, parents, closures = [], [], []
         for index, root in enumerate(self.atoms[np.sort(first)].tolist()):
             members = self.atoms[self.fragment == index]
             if len(members) == 1:
@@ -107,6 +112,7 @@ class SelectionImage:
                 while atom >= 0 and not keep[atom]:
                     keep[atom] = True
                     atom = int(predecessor[atom])
+            closures.extend(_rings(bonds[label[bonds[:, 0]] == label[root]], order, predecessor, keep))
             kept = order[keep[order]]
             nodes.extend(kept.tolist())
             parents.extend(np.where(kept == root, -1, predecessor[kept]).tolist())
@@ -123,6 +129,7 @@ class SelectionImage:
         bounds = np.searchsorted(depth[edge], np.arange(1, depth.max(initial=0) + 2))
         self.levels = [slice(a, b) for a, b in zip(bounds[:-1], bounds[1:])]
         self.selected = local[self.atoms]
+        self.closures = local[np.asarray(closures, dtype=np.int64).reshape(-1, 2)]
 
     def place(self, cell, positions):
         """The selection's float64 sites in one coherent image, or ``None`` when an image is ambiguous."""
@@ -133,6 +140,10 @@ class SelectionImage:
             return None
         for level in self.levels:
             whole[self.child[level]] = whole[self.parent[level]] + bond[level]
+        # Below half the narrowest width a ring bond is its own unique minimum image.
+        ring = whole[self.closures[:, 1]] - whole[self.closures[:, 0]]
+        if np.any(np.einsum("ij,ij->i", ring, ring) >= limit):
+            return None
         sites = whole[self.selected]
         if self.n_fragments > 1:
             counts = np.bincount(self.fragment, minlength=self.n_fragments)[:, None]
@@ -143,3 +154,38 @@ class SelectionImage:
                 return None
             sites += (centers[0] + offsets - centers)[self.fragment]
         return sites
+
+
+def _rings(bonds, order, predecessor, keep):
+    """Ring-closing bonds whose ring shares a kept tree bond; marks their rings kept, to a fixed point.
+
+    ``bonds`` are the fragment's own bond rows. A non-tree bond ``(a, b)``
+    closes the ring formed with the tree paths from ``a`` and ``b`` to their
+    lowest common ancestor. The ring is relevant when one of its tree bonds is
+    kept; a kept atom's tree path to the root is kept, so the marked rings
+    stay connected to the traversal.
+    """
+    depth = {int(order[0]): 0}
+    for atom in order[1:].tolist():
+        depth[atom] = depth[int(predecessor[atom])] + 1
+    pending = [(a, b) for a, b in bonds.tolist()
+               if a != b and predecessor[a] != b and predecessor[b] != a]
+    closures, changed = [], True
+    while changed:
+        changed, remaining = False, []
+        for a, b in pending:
+            path, x, y = [], a, b
+            while x != y:
+                if depth[x] < depth[y]:
+                    x, y = y, x
+                path.append(x)
+                x = int(predecessor[x])
+            # Each path atom names its tree bond to its parent; the ancestor is not on the path.
+            if keep[path].any():
+                keep[path] = True
+                closures.append((a, b))
+                changed = True
+            else:
+                remaining.append((a, b))
+        pending = remaining
+    return closures
