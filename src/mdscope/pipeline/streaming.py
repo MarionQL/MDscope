@@ -426,12 +426,17 @@ def _prune_parts(root, committed):
 
 
 def _committed_batches(repout, key, checkpoint):
-    """Re-read one measurement's committed parts in ordinal order, one stripe at a time."""
+    """Re-read one measurement's committed parts in ordinal order, one stripe at a time.
+
+    Each part is verified and projected once over all of its streams, so
+    receipt verification is linear rather than quadratic in its streams.
+    """
     for index, physical_id in enumerate(checkpoint["parts"][_label(key)]):
         root = _part_root(repout, key, index)
         manifest = load_evidence_manifest(root)
         if manifest.physical_id != physical_id:
             raise ValueError(f"Committed evidence part {root} changed before publication")
-        for stream in manifest.streams:
-            yield from iter_evidence(manifest, root, replica=manifest.replica, key=key, window=manifest.window,
-                                     groups=(stream.group,), roles=(stream.role,), budget_bytes=_READ_BUDGET)
+        yield from iter_evidence(manifest, root, replica=manifest.replica, key=key, window=manifest.window,
+                                 groups=tuple(dict.fromkeys(stream.group for stream in manifest.streams)),
+                                 roles=tuple(dict.fromkeys(stream.role for stream in manifest.streams)),
+                                 budget_bytes=_READ_BUDGET)
