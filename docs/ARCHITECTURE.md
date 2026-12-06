@@ -95,10 +95,10 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
    represents the source selection as a range and allocates indices one
    chunk at a time. For each sampled frame, every
    source observer receives a read-only view of the decoded coordinates and
-   cell; then, if fitted measurements are pending, the fit and fitted sites
-   are placed in one reconstructed periodic image, the frame is rigidly fitted
-   (`core/alignment.py`) onto the fit reference and every fitted observer
-   receives the fitted copy without a cell. Non-finite coordinates mark the
+   cell; then, if fitted measurements are pending, the fit sites are placed
+   in one reconstructed periodic image, the frame's one rigid fit onto the
+   fit reference is computed (`core/alignment.py`), and each fitted observer
+   receives its own fitted copy, without a cell. Non-finite coordinates mark the
    frame invalid; observers record it as a missing observation. After each
    chunk of `chunk_frames` frames every observer is flushed with the chunk's
    frame grid and `commit_evidence_part` commits the batches.
@@ -235,16 +235,29 @@ The exact numerical export is copied without decoding.
 Named `analyses.geometry.runs` select an estimator and ordered MDAnalysis
 `sites`. Each estimator accepts only the options it reads: atom,
 center-of-geometry or mass-weighted endpoints; an explicit source-frame
-`axis` for projection, span, relative position and orientation; `planar`;
-an angular `convention` and `output`. The molecular axis is the
-minimum-image vector between two ordered endpoint centers. Principal axes,
-fitted reference frames and surface normals are out of scope. Relative
-position is the signed component along the declared axis.
+`axis` for projection, span and orientation; `planar`; an angular
+`convention` and `output`. A molecular axis (`vector`) is either the
+minimum-image vector between two ordered endpoint centers (`endpoints`,
+default) or the sequence-oriented principal axis of one reconstructed
+selection (`principal`: the largest-eigenvalue direction of its weighted
+covariance, signed from its first toward its last site; degenerate or
+order-ambiguous selections are unsupported). Crossing uses two such axes,
+their centers' minimum-image separation and right-handedness. Orientation
+measures one axis against a fixed `axis` or, with `reference: sites`, against
+a second endpoint vector from two further sites. Relative position is the
+selection center minus its reference center at their nearest image, one
+component per named axis of an explicit orthonormal source `frame` (default
+x, y, z). Membrane-normal references belong to #353; fitted reference frames
+are out of scope.
 
 A source periodic cell is required. `core.periodic.SelectionImage` owns the
 one declared reconstruction policy (`RECONSTRUCTION`). Each bonded topology
 fragment holding selected sites is made whole along the breadth-first tree
 paths joining those sites. Each tree bond is taken as its minimum image.
+A non-tree bond closing a ring through any kept tree path is a closure:
+its member paths are kept and the reconstructed bond must also lie below the
+image limit, otherwise the frame is unsupported, since that ring winds
+through a periodic image. Rings off every selected path are ignored.
 Fragments, including unbonded single sites, are then placed around the
 first fragment at the minimum image of their selected-site centers. Each
 image is unique only below half the narrowest cell width (`PeriodicCell.width`).
@@ -314,12 +327,17 @@ and the potentially separate measurement reference in each topology's
 order and reads the shared fitted phase. Collinear fit references are
 refused. Degenerate current fit geometry yields missing RMSD.
 
-The fitted phase has one coordinate preparation. With a source cell, the
-fit sites and every planned fitted measurement site are first placed by the
-shared reconstruction policy (`SelectionImage`). Then the rigid fit is
-computed and applied. A frame whose image is ambiguous is invalid for every
-fitted observer. RMSD and RMSF therefore share one reconstruction, and the
-fit reference identity records the policy.
+The fitted phase has one coordinate preparation and one fit per frame. With
+a source cell, the fit sites are placed by the shared reconstruction policy
+(`SelectionImage`) and the rigid fit is computed from that image. Each fitted
+observer's own sites are placed together with the fit sites only, then
+translated so that those fit sites coincide with the shared fit image, and
+the shared fit is applied. A frame whose fit image is ambiguous is invalid
+for every fitted observer; one whose observer image is ambiguous, or places
+the fit sites differently, only for that observer. Adding, removing or
+replaying another fitted measurement therefore never changes a measurement's
+coordinates, values or support. RMSD and RMSF share this preparation, and
+the fit reference identity records the policy.
 
 Periodic gyration places its selection with the same policy and records it
 as the `reconstruction` criterion. It uses positive topology masses by
@@ -332,12 +350,17 @@ Install the backend and its required chemical-component data. The temporary
 PDB mapping gives each complete backbone segment a separate chain identity
 and preserves topology-local chain and residue keys in saved evidence.
 Before writing the PDB, the observer places the backbone sites with the shared
-reconstruction policy. Within a residue it binds N–CA, CA–C and C–O. It joins
-consecutive residues of one chain by the peptide C–N bond. Segments and
+reconstruction policy. Within a residue it binds N–CA, CA–C and C–O. A
+segment is a run of residues of one chain joined by topology C–N peptide
+bonds; a missing bond starts a new segment whatever the residue numbering,
+and multi-residue DSSP needs topology bonds. Segments and
 chains are placed relative to each other at the minimum image of their
 centers, so interchain bridges see one coherent image. An ambiguous image
 leaves the frame unassigned. Only the blank loop column and the letters
 `HBEGITSP` are admitted from mkdssp. The saved code `C` encodes the blank.
+The canonical code alphabet (`contracts.measurements.DSSP_STATES`) is the
+`residue_state` evidence domain, so a code outside it is refused when
+evidence is written, read or admitted.
 Incomplete backbone or omitted assignments remain missing. Configurable
 state fractions are reduced from the full saved codes. The backend uses one
 temporary frame at a time and the classic DSSP/PDB numbering limits apply.
@@ -358,11 +381,15 @@ the requested canonical `(chain, chain:RESNAME:resid)` residue:
 - the configured site mode's required population (one `:CA` site in Cα
   mode, distinct named sites otherwise) and exact site chemistry/name
   correspondence;
-- one exact fit reference among replicas that share a topology.
+- one exact fit reference among replicas that share a topology;
+- one canonical fit correspondence among all replicas
+  (`EvidenceBinding.fit_correspondence`): the fit sites' canonical residue
+  keys and atom names with their reference coordinates, independent of
+  topology atom order. Fits without unique canonical site identities have
+  none and are refused.
 
-The caller names the configured fit (`fit_definition`); reference
-coordinates are topology-local, so cross-topology fit equivalence remains
-that declaration. A frame supports a residue only when every required site is
+The caller's `fit_definition` names the fit in the result identity; it is
+never the evidence of correspondence. A frame supports a residue only when every required site is
 observed. A frame missing any site is a missing observation. Each draw
 recomputes weighted site variance, takes site square roots and then
 averages sites. One replica can support a temporal interval; hierarchical
