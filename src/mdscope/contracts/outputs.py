@@ -520,6 +520,9 @@ class EvidenceBinding:
     grouping_axes: tuple[str, ...]
     marker_population: tuple[tuple[str, int], ...] = ()
     eligible_population: tuple[tuple[str, int], ...] = ()
+    # Fitted measurements: the canonical, topology-independent identity of the
+    # fit sites and their reference coordinates ("" when it is undefined).
+    fit_correspondence: str = ""
 
     @property
     def requires_bonded_population(self) -> bool:

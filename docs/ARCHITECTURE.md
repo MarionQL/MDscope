@@ -381,11 +381,15 @@ the requested canonical `(chain, chain:RESNAME:resid)` residue:
 - the configured site mode's required population (one `:CA` site in Cα
   mode, distinct named sites otherwise) and exact site chemistry/name
   correspondence;
-- one exact fit reference among replicas that share a topology.
+- one exact fit reference among replicas that share a topology;
+- one canonical fit correspondence among all replicas
+  (`EvidenceBinding.fit_correspondence`): the fit sites' canonical residue
+  keys and atom names with their reference coordinates, independent of
+  topology atom order. Fits without unique canonical site identities have
+  none and are refused.
 
-The caller names the configured fit (`fit_definition`); reference
-coordinates are topology-local, so cross-topology fit equivalence remains
-that declaration. A frame supports a residue only when every required site is
+The caller's `fit_definition` names the fit in the result identity; it is
+never the evidence of correspondence. A frame supports a residue only when every required site is
 observed. A frame missing any site is a missing observation. Each draw
 recomputes weighted site variance, takes site square roots and then
 averages sites. One replica can support a temporal interval; hierarchical
