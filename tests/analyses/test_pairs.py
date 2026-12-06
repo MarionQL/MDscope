@@ -353,6 +353,80 @@ def test_dense_contacts_are_chunked_before_allocation_or_refused(monkeypatch):
     assert not _RecordingNS.calls  # Refused before any search allocated candidates.
 
 
+def test_search_budget_shares_bound_concurrent_reductions_sites_and_retained_frames(tmp_path):
+    # 20 one-atom residues on one chain: 210 unordered residue-pair groups per reduction.
+    topo = _topology(20, list(range(20)), chains=["A"] * 20)
+    frames = [np.random.default_rng(1).uniform(0, 10, (20, 3))] * 3
+    run = {"estimator": "contact_count", "left": "all", "right": "all", "axis_kinds": ["residue", "residue"]}
+    groups, budget = 210, 170_000
+    assert budget // 2 >= groups * pairs.GROUP_BYTES > budget // 4
+    assert budget // 8 >= groups * pairs.FRAME_BYTES > budget // 16
+    one = {"a": {**run, "cutoff_A": 3., "budget_bytes": budget}}
+    _run(tmp_path / "one", topo, frames, one)
+    # A second criterion on the same search is a second live reduction: each gets half the share.
+    two = {**one, "b": {**run, "cutoff_A": 4., "budget_bytes": budget}}
+    with pytest.raises(ValueError, match="reduction's share of the frame budget"):
+        _run(tmp_path / "two", topo, frames, two)
+    # The retained share holds one frame of rows and flush payload, so a two-frame chunk is refused
+    # before its second row is kept.
+    with pytest.raises(ValueError, match="lower trajectory.chunk_frames to at most 1"):
+        _run(tmp_path / "chunk", topo, frames, one, chunk=2)
+    # Per-atom search structures have their own share, checked before any frame.
+    with pytest.raises(ValueError, match="Contact search structures for 40 atoms"):
+        _run(tmp_path / "sites", topo, frames, {"a": {**one["a"], "budget_bytes": 100_000}})
+
+
+def test_candidate_census_bins_only_the_searched_atoms():
+    import tracemalloc
+
+    rng = np.random.default_rng(4)
+    cell = PeriodicCell(np.eye(3) * 40)
+    positions = rng.uniform(0, 40, (500_000, 3))
+    atoms = np.arange(64)
+    tracemalloc.start()
+    try:
+        found = _hits(cell, positions, atoms, atoms, 4., True, scratch=1 << 16)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert found.keys() == _oracle(cell.box, positions[:64], atoms, atoms, 4., True).keys()
+    # A whole-frame fractional transform would allocate 12 MB; the searched atoms need a few kB.
+    assert peak < 1 << 20
+
+
+def test_measured_frame_allocations_stay_within_the_declared_budget(tmp_path):
+    import tracemalloc
+
+    from mdscope.contracts.outputs import FrameGrid
+    from mdscope.core.coordinate_contracts import FrameView
+
+    rng = np.random.default_rng(6)
+    n = 120
+    topo = _topology(n, list(range(n)), chains=["A"] * n)
+    budget = 1 << 24
+    runs = {name: {"estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": cutoff,
+                   "axis_kinds": ["residue", "residue"], "budget_bytes": budget}
+            for name, cutoff in (("near", 3.), ("far", 6.))}
+    plan = plan_replica(measurement_requests({"analyses": {"contacts": {"runs": runs}}}), topo, tmp_path,
+                        replica=REPLICA, trajectory_id="measured")
+    observer, = build_observers(plan)
+    box = np.eye(3) * 20
+    frames = observer.max_frames
+    tracemalloc.start()
+    try:
+        for index in range(frames):
+            positions = rng.uniform(0, 20, (n, 3))
+            positions.flags.writeable = False
+            observer.update(FrameView(index, index, float(index), positions, box, "source", True))
+        grid = FrameGrid(REPLICA, np.arange(frames), np.arange(frames), np.arange(frames, dtype=float),
+                         np.ones(frames, bool), "x", "source", "trajectory")
+        batches = list(observer.flush(grid))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert frames >= 1 and batches and peak <= budget
+
+
 def test_contact_budget_is_a_resource_outside_scientific_identity():
     small, large = (measurement_requests({"analyses": {"contacts": {"runs": {"pair": {
         "estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": 4., "budget_bytes": budget,

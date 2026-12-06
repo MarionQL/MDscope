@@ -158,7 +158,7 @@ def _check_observers(plan, observers):
 def _stream(plan, observers, universe, indices, repout, checkpoint):
     """Update observers frame by frame, then flush and commit each chunk."""
     phases = {phase: [o for o in observers if o.coordinate_role == phase] for phase in FRAME_PHASES}
-    image = _fitted_image(plan) if phases["fitted"] else None
+    images = _fitted_images(plan, phases["fitted"]) if phases["fitted"] else None
     chunk = checkpoint["chunk_frames"]
     last_time = checkpoint["last_time_ps"]
     for part in range(checkpoint["next_part"], checkpoint["n_parts"]):
@@ -186,12 +186,8 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
             for observer in phases["source"]:
                 observer.update(view)
             if phases["fitted"]:
-                fitted, supported = _fitted_positions(plan, image, positions, box) if valid[row] else (
-                    positions.astype(np.float64), False)
-                fitted.flags.writeable = False
-                view = FrameView(view.ordinal, view.source_index, time, fitted, None, "fitted", supported)
-                for observer in phases["fitted"]:
-                    observer.update(view)
+                for observer, fitted in zip(phases["fitted"], _fitted_views(plan, images, view)):
+                    observer.update(fitted)
         if read != len(sources):
             raise ValueError("The trajectory ended before the expected chunk coverage")
         # Immutable backing prevents an observer from rewriting its own expected grid.
@@ -204,37 +200,68 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
     return checkpoint
 
 
-def _fitted_image(plan):
-    """The reconstruction policy over the fit sites and every fitted measurement site.
+def _fitted_images(plan, observers):
+    """The fit-site image, and per fitted observer the image of the fit sites with its own sites.
 
-    The site set covers every planned fitted request, ready or pending, so a
-    resumed run certifies exactly the frames a complete run would.
+    An observer's image covers only the fit sites and its own measurement
+    sites, so adding, removing or replaying another fitted measurement never
+    changes its coordinates or support. Observers on one site set share an image.
     """
-    atoms = plan.fit.atom_indices
-    for key, request in plan.requests.items():
-        if request.coordinate_role == "fitted":
+    n_atoms, fit = len(plan.table.atom_index), plan.fit.atom_indices
+    shared, assigned = {}, []
+    for observer in observers:
+        atoms = fit
+        for key in observer.keys:
             for selection in plan.bound[key].selections:
                 atoms = np.union1d(atoms, selection.atom_indices)
-    return SelectionImage(plan.table.bonds, atoms, len(plan.table.atom_index))
+        if atoms.tobytes() not in shared:
+            image = SelectionImage(plan.table.bonds, atoms, n_atoms)
+            shared[atoms.tobytes()] = image, np.searchsorted(image.atoms, fit)
+        assigned.append(shared[atoms.tobytes()])
+    return SelectionImage(plan.table.bonds, fit, n_atoms), assigned
 
 
-def _fitted_positions(plan, image, positions, box):
-    """Fit one coherent periodic image; the one preparation for every fitted observer.
+def _fitted_views(plan, images, view):
+    """The fitted view of each fitted observer, all under the frame's one fit transform.
 
-    Periodic frames place the fit and measurement sites with the declared
-    reconstruction policy before the superposition. A frame whose image is
-    ambiguous is unsupported for every fitted observer.
+    The transform superposes the fit sites, placed by the declared
+    reconstruction policy, onto the fit reference. Each observer's sites are
+    placed with the fit sites and translated so that those fit sites coincide
+    with the shared fit image. A frame whose fit image is ambiguous is
+    unsupported for every fitted observer; one whose observer image is
+    ambiguous, or places the fit sites differently, only for that observer.
     """
-    fitted = positions.astype(np.float64)
-    if box is not None:
-        try:
-            placed = image.place(PeriodicCell(box), positions)
-        except (ValueError, np.linalg.LinAlgError):
-            placed = None
-        if placed is None:
-            return fitted, False
-        fitted[image.atoms] = placed
-    return apply_transform(fitted, fit_transform(fitted[plan.fit.atom_indices], plan.fit.positions)), True
+    fit_image, assigned = images
+    source = view.positions.astype(np.float64)
+    anchor, cell = source[plan.fit.atom_indices], None
+    if view.valid and view.box is not None:
+        cell = PeriodicCell(view.box)
+        anchor = _place(fit_image, cell, view.positions)
+    transform = fit_transform(anchor, plan.fit.positions) if view.valid and anchor is not None else None
+    views = {}
+    for image, fit_rows in assigned:
+        if id(image) in views:
+            continue
+        fitted, supported = source.copy(), transform is not None
+        if supported and cell is not None:
+            placed = _place(image, cell, view.positions)
+            # The fit sites of both images differ by one lattice translation when they agree.
+            shift = None if placed is None else placed[fit_rows] - anchor
+            supported = shift is not None and np.allclose(shift, shift[0], rtol=0, atol=1e-6)
+            if supported:
+                fitted[image.atoms] = placed - shift[0]
+        if supported:
+            fitted = apply_transform(fitted, transform)
+        fitted.flags.writeable = False
+        views[id(image)] = FrameView(view.ordinal, view.source_index, view.time_ps, fitted, None, "fitted", supported)
+    return [views[id(image)] for image, _ in assigned]
+
+
+def _place(image, cell, positions):
+    try:
+        return image.place(cell, positions)
+    except (ValueError, np.linalg.LinAlgError):
+        return None
 
 
 def commit_evidence_part(
@@ -399,12 +426,17 @@ def _prune_parts(root, committed):
 
 
 def _committed_batches(repout, key, checkpoint):
-    """Re-read one measurement's committed parts in ordinal order, one stripe at a time."""
+    """Re-read one measurement's committed parts in ordinal order, one stripe at a time.
+
+    Each part is verified and projected once over all of its streams, so
+    receipt verification is linear rather than quadratic in its streams.
+    """
     for index, physical_id in enumerate(checkpoint["parts"][_label(key)]):
         root = _part_root(repout, key, index)
         manifest = load_evidence_manifest(root)
         if manifest.physical_id != physical_id:
             raise ValueError(f"Committed evidence part {root} changed before publication")
-        for stream in manifest.streams:
-            yield from iter_evidence(manifest, root, replica=manifest.replica, key=key, window=manifest.window,
-                                     groups=(stream.group,), roles=(stream.role,), budget_bytes=_READ_BUDGET)
+        yield from iter_evidence(manifest, root, replica=manifest.replica, key=key, window=manifest.window,
+                                 groups=tuple(dict.fromkeys(stream.group for stream in manifest.streams)),
+                                 roles=tuple(dict.fromkeys(stream.role for stream in manifest.streams)),
+                                 budget_bytes=_READ_BUDGET)

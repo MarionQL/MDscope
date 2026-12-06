@@ -332,6 +332,18 @@ HBOND_ESTIMATORS = HBOND_PAIR_ESTIMATORS | {"unique_hbonded_partner_count"}
 _PARTICIPATION_ESTIMATORS = frozenset({"hydrogen_bond_count"})
 _TYPE_PAIR_ESTIMATORS = frozenset({"contact_neighbors_per_entity", "contact_pair_enrichment",
                                    "hbonds_per_reference_entity", "hbonded_neighbors_per_entity"})
+# Population (bonded molecular-type) targets of these estimators are approved
+# variants that the current single-role evidence contracts cannot carry.
+_POPULATION_VARIANTS = {
+    "coordination_count": "the per-entity mean coordination of a molecular-type population is "
+                          "normalized_coordination_count with a molecular_type target",
+    "coordination_occupancy": "the population mean of target occupancies needs occupied-target and "
+                              "eligible-target evidence roles, pending the #347 role-contract amendment",
+    "connected_partner_fraction": "the population mean of per-target connected fractions needs a per-target "
+                                  "fraction evidence role, pending the #347 role-contract amendment",
+    "unique_hbonded_partner_count": "the per-entity mean of a molecular-type population needs an eligible "
+                                    "target-entity evidence role, pending the #347 role-contract amendment",
+}
 
 
 def _encoded(values):
@@ -363,9 +375,9 @@ def area_per_lipid_enabled(cfg: dict) -> bool:
 _GEOMETRY_OPTIONS = {
     "endpoint_distance": {"endpoints"},
     "projected_endpoint_displacement": {"endpoints", "axis", "planar"},
-    "relative_position": {"endpoints", "axis"},
-    "orientation_relative_to_reference": {"endpoints", "axis", "convention", "output"},
-    "signed_axis_crossing_angle": {"endpoints"},
+    "relative_position": {"endpoints", "frame"},
+    "orientation_relative_to_reference": {"endpoints", "axis", "convention", "output", "vector", "reference"},
+    "signed_axis_crossing_angle": {"endpoints", "vector"},
     "spatial_span": {"axis"},
     "dihedral_angle": {"endpoints"},
     "conformational_categories": {"endpoints", "bins"},
@@ -380,25 +392,55 @@ def _geometry_requests(runs):
         definition = estimator_definition(estimator)
         if estimator not in _GEOMETRY_OPTIONS:
             raise ValueError(f"{name}: expected a supported geometry estimator")
-        expected = (4 if estimator in {"signed_axis_crossing_angle", "dihedral_angle", "conformational_categories"}
-                    else 1 if estimator == "spatial_span" else 2)
-        expressions = run["sites"]
-        if not isinstance(expressions, (list, tuple)) or len(expressions) != expected:
-            raise ValueError(f"{name}: expected {expected} ordered site selections")
         options = {key: value for key, value in run.items() if key not in {"estimator", "sites"}}
         if set(options) - _GEOMETRY_OPTIONS[estimator]:
             raise ValueError(f"{name}: {estimator} does not use {sorted(set(options) - _GEOMETRY_OPTIONS[estimator])}")
+        # A vector is two ordered endpoints (tail, head) or one selection's sequence-oriented principal axis.
+        per_vector = 2
+        if "vector" in _GEOMETRY_OPTIONS[estimator]:
+            if options.setdefault("vector", "endpoints") not in {"endpoints", "principal"}:
+                raise ValueError(f"{name}: vector must be endpoints or principal")
+            per_vector = 1 if options["vector"] == "principal" else 2
+        expected = (2 * per_vector if estimator == "signed_axis_crossing_angle"
+                    else 4 if estimator in {"dihedral_angle", "conformational_categories"}
+                    else 1 if estimator == "spatial_span" else 2)
+        if estimator == "orientation_relative_to_reference":
+            if options.setdefault("reference", "axis") not in {"axis", "sites"}:
+                raise ValueError(f"{name}: the reference is a fixed axis or two reference sites")
+            if options["reference"] == "sites" and "axis" in options:
+                raise ValueError(f"{name}: a site-defined reference takes no fixed axis")
+            expected = per_vector + (2 if options["reference"] == "sites" else 0)
+        expressions = run["sites"]
+        if not isinstance(expressions, (list, tuple)) or len(expressions) != expected:
+            raise ValueError(f"{name}: expected {expected} ordered site selections")
         torsion = estimator in {"dihedral_angle", "conformational_categories"}
         if "endpoints" in _GEOMETRY_OPTIONS[estimator]:
             modes = options.setdefault("endpoints", ["atom" if torsion else "cog"] * expected)
             if len(modes) != expected or set(modes) - ({"atom"} if torsion else {"atom", "cog", "com"}):
                 raise ValueError(f"{name}: invalid endpoint modes")
+            axes = 2 if estimator == "signed_axis_crossing_angle" else 1
+            if options.get("vector") == "principal" and "atom" in modes[:axes]:
+                raise ValueError(f"{name}: a principal axis weighs its sites as cog or com")
         resources = {}
         if estimator == "minimum_distance_proximity":
             resources["budget_bytes"] = options.pop("budget_bytes", 1 << 20)
             if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 256:
                 raise ValueError(f"{name}: invalid nearest-distance scratch budget")
-        if "axis" in _GEOMETRY_OPTIONS[estimator]:
+        if estimator == "relative_position":
+            frame = options.setdefault("frame", [["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]]])
+            try:
+                names = [str(item[0]) for item in frame]
+                vectors = np.asarray([item[1] for item in frame], dtype=float)
+                units = vectors / np.linalg.norm(vectors, axis=1)[:, None]
+                valid = (len(frame) in {1, 2, 3} and all(isinstance(item[0], str) and item[0] for item in frame)
+                         and len(set(names)) == len(names) and vectors.shape == (len(frame), 3)
+                         and np.isfinite(units).all()
+                         and np.allclose(units @ units.T, np.eye(len(frame)), rtol=0, atol=1e-9))
+            except (TypeError, ValueError, IndexError):
+                valid = False
+            if not valid:
+                raise ValueError(f"{name}: frame is one to three named orthogonal nonzero source-frame axes")
+        if "axis" in _GEOMETRY_OPTIONS[estimator] and options.get("reference") != "sites":
             axis = np.asarray(options.setdefault("axis", [0, 0, 1]), dtype=float)
             if axis.shape != (3,) or not np.isfinite(axis).all() or not np.any(axis):
                 raise ValueError(f"{name}: expected a finite nonzero source-frame axis")
@@ -410,7 +452,8 @@ def _geometry_requests(runs):
         if type(options.setdefault("planar", False) if estimator == "projected_endpoint_displacement"
                 else False) is not bool:
             raise ValueError(f"{name}: planar must be boolean")
-        if estimator == "spatial_span" or set(options.get("endpoints", ())) & {"cog", "com"}:
+        if (estimator == "spatial_span" or options.get("vector") == "principal"
+                or set(options.get("endpoints", ())) & {"cog", "com"}):
             options["reconstruction"] = RECONSTRUCTION
         if estimator == "conformational_categories":
             bins = options.get("bins", ())
@@ -437,8 +480,9 @@ def _contact_requests(runs, family="contacts"):
     to both thresholds.
     """
     hbonds = family == "hydrogen_bonds"
-    supported, pair_estimators = ((HBOND_ESTIMATORS, HBOND_PAIR_ESTIMATORS) if hbonds
-                                  else (CONTACT_ESTIMATORS, PAIR_ESTIMATORS))
+    # A hydrogen-bond bridge is the shared-entity bridge under the water-bridge criterion.
+    supported, pair_estimators = ((HBOND_ESTIMATORS | {"shared_entity_bridge_occupancy"}, HBOND_PAIR_ESTIMATORS)
+                                  if hbonds else (CONTACT_ESTIMATORS, PAIR_ESTIMATORS))
     roles = ("left", "right", "hydrogens", "acceptors") if hbonds else ("left", "right")
     allowed = {"axis_kinds", "axis_groups", "exclude_neighbors", "cutoff_A", "inclusive", "budget_bytes"}
     allowed |= {"angle_deg"} if hbonds else {"chemistry"}
@@ -459,7 +503,8 @@ def _contact_requests(runs, family="contacts"):
             raise ValueError(f"{name}: contact detection requires a positive finite cutoff in Å")
         if type(options.setdefault("inclusive", True)) is not bool:
             raise ValueError(f"{name}: inclusive must be boolean")
-        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 20)}
+        # A search's own frame budget, divided among its live allocations (contacts.pairs.budget_shares).
+        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 26)}
         if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 4096:
             raise ValueError(f"{name}: contact scratch budget must be at least 4096 bytes")
         if options.setdefault("chemistry", "hydrogen_bond" if hbonds else "geometric") not in (
@@ -487,6 +532,8 @@ def _contact_requests(runs, family="contacts"):
             partners = (("molecular_type", "union") if estimator in COORDINATION_ESTIMATORS | HBOND_ESTIMATORS
                         and estimator != "composition_enrichment" else ("molecular_type",))
             kinds = options.setdefault("axis_kinds", [targets[0], "molecular_type"])
+            if len(kinds) == 2 and kinds[0] == "molecular_type" and estimator in _POPULATION_VARIANTS:
+                raise ValueError(f"{name}: {_POPULATION_VARIANTS[estimator]}")
             if len(kinds) != 2 or kinds[0] not in targets or kinds[1] not in partners:
                 raise ValueError(f"{name}: invalid target or partner axis for {estimator}")
             neighbors = options.setdefault("exclude_neighbors", None)

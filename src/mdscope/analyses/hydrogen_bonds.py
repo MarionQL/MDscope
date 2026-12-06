@@ -14,7 +14,8 @@ their self and intramolecular exclusions, are eligible.
 
 import numpy as np
 
-from .contacts.pairs import ACCEPTOR, DONOR, ContactSearch, UndefinedGeometry, contact_pairs
+from .contacts.bridges import BridgeReduction
+from .contacts.pairs import ACCEPTOR, CANDIDATE_BYTES, DONOR, ContactSearch, UndefinedGeometry, contact_pairs
 
 
 # Element symbols, compared case-insensitively, that may donate or accept.
@@ -22,6 +23,9 @@ DONOR_ELEMENTS = frozenset({"N", "O", "S"})
 ACCEPTOR_ELEMENTS = frozenset({"N", "O", "S", "F", "CL"})
 # A D–H or H···A arm no longer than this (Å) has no defined direction.
 ARM_TOLERANCE_A = 1e-6
+# Bytes per expanded triplet: its three indices, three gathered positions,
+# both minimum-image arms with their intermediates, the arm lengths and angle.
+TRIPLET_BYTES = 320
 
 
 def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, scratch_bytes):
@@ -32,16 +36,21 @@ def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cut
     topology indices. Each chunk is ``(donor, hydrogen, acceptor, d2,
     angle)``: atom indices, float64 squared minimum-image D···A distances in
     Å² and D–H···A angles at the hydrogen in degrees, each triplet once. A
-    donor never accepts its own hydrogen. The donor–acceptor search runs
-    within ``scratch_bytes``. A D–H bond or candidate H···A arm of at most
-    ``ARM_TOLERANCE_A`` has no angle: the frame raises ``UndefinedGeometry``.
+    donor never accepts its own hydrogen. The donor–acceptor search and the
+    expansion of its hits to every bonded hydrogen fit ``scratch_bytes``
+    together: search chunks are sized for the donor with the most hydrogens
+    before any candidate is expanded. A D–H bond or candidate H···A arm of
+    at most ``ARM_TOLERANCE_A`` has no angle: the frame raises
+    ``UndefinedGeometry``.
     """
     bonds = np.linalg.norm(cell.minimum_image(positions[donors] - positions[hydrogens]), axis=1)
     if (bonds <= ARM_TOLERANCE_A).any():
         raise UndefinedGeometry("A donor and its hydrogen coincide; the D–H···A angle is undefined")
     order = np.argsort(donors, kind="stable")
     sites, first, size = np.unique(donors[order], return_index=True, return_counts=True)
-    for si, ai, d2 in contact_pairs(cell, positions, sites, acceptors, cutoff=cutoff, scratch_bytes=scratch_bytes):
+    expansion = int(size.max(initial=1))
+    search = scratch_bytes * CANDIDATE_BYTES // (CANDIDATE_BYTES + expansion * TRIPLET_BYTES)
+    for si, ai, d2 in contact_pairs(cell, positions, sites, acceptors, cutoff=cutoff, scratch_bytes=search):
         # Expand each donor–acceptor hit to the donor's bonded hydrogens.
         rows = np.repeat(np.arange(len(si)), size[si])
         offset = np.arange(len(rows)) - np.repeat(np.cumsum(size[si]) - size[si], size[si])
@@ -114,13 +123,17 @@ class HydrogenBondSearch(ContactSearch):
         for side, atoms in (("left", self.left), ("right", self.right)):
             self.slot[side] = np.full(table.atom_index.size, -1, dtype=np.int64)
             self.slot[side][atoms] = np.arange(len(atoms))
-        return {"roles": (roles[self.left], roles[self.right])}
+        return {"roles": (roles[self.left], roles[self.right]), "hydrogens": self.hydrogens}
 
     def _hits(self, cell, positions):
-        """Triplets as left × right rows in either chemical direction; one-sided triplets are not pairs."""
-        for donor, _, acceptor, d2, angle in hydrogen_bond_triplets(
+        """Triplets as left × right rows in either chemical direction; one-sided triplets are not pairs.
+
+        Each row also carries its hydrogen when the right (partner) side
+        donates, and -1 when the left side donates.
+        """
+        for donor, hydrogen, acceptor, d2, angle in hydrogen_bond_triplets(
                 cell, positions, self.donors, self.hydrogens, self.acceptors, cutoff=self.cutoff,
-                scratch_bytes=self.budget // 4):
+                scratch_bytes=self.shares["candidates"]):
             forward = self.slot["left"][donor], self.slot["right"][acceptor]
             reverse = self.slot["left"][acceptor], self.slot["right"][donor]
             # On identical populations both directions map; take the donor-left one once.
@@ -128,11 +141,19 @@ class HydrogenBondSearch(ContactSearch):
             keep = use | ((reverse[0] >= 0) & (reverse[1] >= 0))
             li = np.where(use, forward[0], reverse[0])[keep]
             ri = np.where(use, forward[1], reverse[1])[keep]
-            yield li, ri, (d2[keep], angle[keep])
+            yield li, ri, (d2[keep], angle[keep], np.where(use, -1, hydrogen)[keep])
+
+    @staticmethod
+    def _reduce(reduction, tally, li, ri, qualification, keep):
+        # Only the water-bridge criterion reads which partner hydrogen donated.
+        if isinstance(reduction, BridgeReduction):
+            reduction.add(tally, li, ri, arm=qualification[2][keep])
+        else:
+            reduction.add(tally, li, ri)
 
     @staticmethod
     def _qualifies(options, qualification):
-        d2, angle = qualification
+        d2, angle, _ = qualification
         square = options["cutoff_A"] ** 2
         if options["inclusive"]:
             return (d2 <= square) & (angle >= options["angle_deg"])

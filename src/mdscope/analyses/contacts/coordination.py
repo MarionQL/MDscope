@@ -12,9 +12,12 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import _ANY, FACING, _axis, _require_salt_bridge, sequence_positions
+from .pairs import _ANY, FACING, GROUP_BYTES, ROW_BYTES, _axis, _require_salt_bridge, sequence_positions
 
 REGION = "contact"
+# Bytes per class-pair element of the exclusion eligibility: the exclusion
+# mask and the comparison and reduction temporaries built from it.
+ELIGIBILITY_BYTES = 8
 
 
 class CoordinationReduction:
@@ -40,6 +43,8 @@ class CoordinationReduction:
     facing an acceptor in either direction.
     """
 
+    context = ("reference", "roles")
+
     def __init__(self, table, target, partner, options, *, budget_bytes, reference=None, roles=None):
         target_kind, partner_kind = options["axis_kinds"]
         if options["chemistry"] == "salt_bridge":
@@ -64,8 +69,11 @@ class CoordinationReduction:
             sequence_positions(table, np.union1d(target, partner))
             self.sites = {"target": sequence_positions(table, target), "partner": sequence_positions(table, partner)}
         n_targets, n_partners = len(self.targets), len(self.partners)
-        if n_targets * n_partners * 128 > budget_bytes // 2:
-            raise ValueError("Eligible coordination groups exceed the frame budget")
+        # The reduction's share holds its groups, then its accumulated identities;
+        # construction-time eligibility scratch is freed before the first frame.
+        free = budget_bytes - n_targets * n_partners * GROUP_BYTES
+        if free < 0:
+            raise ValueError("Eligible coordination groups exceed the reduction's share of the frame budget")
         self.groups = tuple((t, p) for t in self.targets for p in self.partners)
         self.population = target_kind == "molecular_type"
         # A population target counts entity pairs; others count distinct partners per group.
@@ -74,21 +82,27 @@ class CoordinationReduction:
         self.roles = roles if roles is not None else (np.zeros(len(target), np.int64),
                                                       np.zeros(len(partner), np.int64))
         self.site_population, self.partner_population = self._eligible(
-            table, target, partner, population, budget_bytes // 4)
+            table, target, partner, population, free)
         self.eligible = (self.site_population > 0) & (self.partner_population > 0)
         self.span = int(table.atom_index.size) + 1
         if len(self.groups) * self.span ** (2 + self.population) >= 1 << 62:
             raise ValueError("Coordination identity codes exceed 64-bit integers")
-        self.max_rows = max(1, (budget_bytes // 2 - len(self.groups) * 128) // 64)
+        self.max_rows = max(1, free // ROW_BYTES)
 
     def _eligible(self, table, target, partner, population, scratch):
         """Exact eligible site and partner-entity populations of every group after exclusions.
+
+        ``scratch`` is in bytes.
 
         Exclusions depend only on each atom's group, own entity, sequence
         position and role bits, so pairs are evaluated on those classes, in
         target row chunks whose scratch is sized before allocation.
         """
         n_targets, n_partners = len(self.targets), len(self.partners)
+        if not len(target) or not len(partner):
+            # An empty population has no eligible group: every group is published as absent.
+            empty = np.zeros(n_targets * n_partners, dtype=np.int64)
+            return empty, empty.copy()
         zeros = (np.zeros(len(target), np.int64), np.zeros(len(partner), np.int64))
         if self.exclude is not None:
             chains = {chain: i for i, chain in enumerate(np.unique(table.chain_id[np.union1d(target, partner)]))}
@@ -107,12 +121,14 @@ class CoordinationReduction:
         type_start = np.flatnonzero(np.r_[True, np.diff(entity_type) != 0])
         types = entity_type[type_start]
         width = 2 * len(p_rows) + len(entity_start) + len(type_start)
-        if width > scratch:
-            raise ValueError("Coordination exclusion eligibility exceeds the frame budget")
+        # Each target class row holds ``width`` booleans and their comparison temporaries.
+        capacity = scratch // ELIGIBILITY_BYTES
+        if width > capacity:
+            raise ValueError("Coordination exclusion eligibility exceeds the reduction's share of the frame budget")
         reached = np.zeros((n_targets, len(entity_start)), dtype=bool)
         sites = np.zeros((n_targets, n_partners), dtype=np.int64)
         entity_sites = {}
-        chunk = max(1, scratch // width)
+        chunk = max(1, capacity // width)
         for start in range(0, len(t_rows), chunk):
             rows = t_rows[start:start + chunk]
             excluded = ((rows[:, 2, None] >= 0) & (rows[:, 2, None] == p_rows[None, :, 1])
@@ -157,8 +173,8 @@ class CoordinationReduction:
             group = group * self.span + self.target_entity[ti]
         tally[0] = np.unique(np.concatenate([tally[0], group * self.span + self.partner_entity[pi]]))
         tally[1] = np.unique(np.concatenate([tally[1], ti * len(self.partners) + self.partner_code[pi]]))
-        if max(map(len, tally)) > self.max_rows:
-            raise ValueError("Observed coordination identities exceed the frame budget")
+        if sum(map(len, tally)) > self.max_rows:
+            raise ValueError("Observed coordination identities exceed the reduction's share of the frame budget")
 
     def counts(self, tally):
         """Distinct partner entities and distinct touched target sites per group."""
@@ -209,19 +225,22 @@ def reduce_composition(local, available, state, binding, grid, types):
     ``s`` within the union target's contact region. ``A_s`` is either the
     eligible molecules of that type in the same population (global
     reference, one row) or the distinct molecules of that type contacting
-    the matched local reference region in the same frame. A supported frame
-    whose reference count or total is zero has an invalid denominator.
+    the matched local reference region in the same frame. Both totals cover
+    every observed type before any ratio is judged, so a type whose own
+    reference count is zero (an invalid denominator for that type alone)
+    still belongs to the other types' local and available totals.
     """
     definition = estimator_definition("composition_enrichment")
     groups = tuple((t, REGION) for t in types)
     available = np.broadcast_to(available, local.shape)
     observed = state == ObservationState.OBSERVED
+    local_total = np.where(observed, local, 0).sum(axis=1)[:, None]
     available_total = np.where(observed, available, 0).sum(axis=1)[:, None]
     state = np.where(observed & ((available == 0) | (available_total == 0)),
                      ObservationState.INVALID_DENOMINATOR, state).astype(np.uint8)
     support = state == ObservationState.OBSERVED
     totals = {"local_count": local, "available_count": available,
-              "local_total": np.broadcast_to(np.where(support, local, 0).sum(axis=1)[:, None], local.shape),
+              "local_total": np.broadcast_to(local_total, local.shape),
               "available_total": np.broadcast_to(available_total, local.shape)}
     for role in definition.required_evidence_roles:
         yield EvidenceBatch(binding, grid, role, definition.evidence_role(role).unit, groups, totals[role],

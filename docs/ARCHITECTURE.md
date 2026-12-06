@@ -95,10 +95,10 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
    represents the source selection as a range and allocates indices one
    chunk at a time. For each sampled frame, every
    source observer receives a read-only view of the decoded coordinates and
-   cell; then, if fitted measurements are pending, the fit and fitted sites
-   are placed in one reconstructed periodic image, the frame is rigidly fitted
-   (`core/alignment.py`) onto the fit reference and every fitted observer
-   receives the fitted copy without a cell. Non-finite coordinates mark the
+   cell; then, if fitted measurements are pending, the fit sites are placed
+   in one reconstructed periodic image, the frame's one rigid fit onto the
+   fit reference is computed (`core/alignment.py`), and each fitted observer
+   receives its own fitted copy, without a cell. Non-finite coordinates mark the
    frame invalid; observers record it as a missing observation. After each
    chunk of `chunk_frames` frames every observer is flushed with the chunk's
    frame grid and `commit_evidence_part` commits the batches.
@@ -118,8 +118,10 @@ replica and provenance). The evidence writer checks role schemas and support.
 The pipeline writes one immutable
 `write_evidence` generation per measurement, checks role/group schema continuity with the
 previous committed chunk, then replaces the checkpoint
-atomically with their physical IDs. When every chunk is committed the parts
-are re-read stripe by stripe, written as one published generation per
+atomically with their physical IDs. When every chunk is committed each part
+is verified once and projected over all of its streams, decoding one stripe
+at a time, so receipt verification is linear rather than quadratic in a
+part's streams; the stripes are written as one published generation per
 measurement, and `stream/` is removed. The writer encoding is an explicit
 argument; no storage default is selected.
 
@@ -307,16 +309,29 @@ The exact numerical export is copied without decoding.
 Named `analyses.geometry.runs` select an estimator and ordered MDAnalysis
 `sites`. Each estimator accepts only the options it reads: atom,
 center-of-geometry or mass-weighted endpoints; an explicit source-frame
-`axis` for projection, span, relative position and orientation; `planar`;
-an angular `convention` and `output`. The molecular axis is the
-minimum-image vector between two ordered endpoint centers. Principal axes,
-fitted reference frames and surface normals are out of scope. Relative
-position is the signed component along the declared axis.
+`axis` for projection, span and orientation; `planar`; an angular
+`convention` and `output`. A molecular axis (`vector`) is either the
+minimum-image vector between two ordered endpoint centers (`endpoints`,
+default) or the sequence-oriented principal axis of one reconstructed
+selection (`principal`: the largest-eigenvalue direction of its weighted
+covariance, signed from its first toward its last site; degenerate or
+order-ambiguous selections are unsupported). Crossing uses two such axes,
+their centers' minimum-image separation and right-handedness. Orientation
+measures one axis against a fixed `axis` or, with `reference: sites`, against
+a second endpoint vector from two further sites. Relative position is the
+selection center minus its reference center at their nearest image, one
+component per named axis of an explicit orthonormal source `frame` (default
+x, y, z). Membrane-normal references belong to #353; fitted reference frames
+are out of scope.
 
 A source periodic cell is required. `core.periodic.SelectionImage` owns the
 one declared reconstruction policy (`RECONSTRUCTION`). Each bonded topology
 fragment holding selected sites is made whole along the breadth-first tree
 paths joining those sites. Each tree bond is taken as its minimum image.
+A non-tree bond closing a ring through any kept tree path is a closure:
+its member paths are kept and the reconstructed bond must also lie below the
+image limit, otherwise the frame is unsupported, since that ring winds
+through a periodic image. Rings off every selected path are ignored.
 Fragments, including unbonded single sites, are then placed around the
 first fragment at the minimum image of their selected-site centers. Each
 image is unique only below half the narrowest cell width (`PeriodicCell.width`).
@@ -386,12 +401,17 @@ and the potentially separate measurement reference in each topology's
 order and reads the shared fitted phase. Collinear fit references are
 refused. Degenerate current fit geometry yields missing RMSD.
 
-The fitted phase has one coordinate preparation. With a source cell, the
-fit sites and every planned fitted measurement site are first placed by the
-shared reconstruction policy (`SelectionImage`). Then the rigid fit is
-computed and applied. A frame whose image is ambiguous is invalid for every
-fitted observer. RMSD and RMSF therefore share one reconstruction, and the
-fit reference identity records the policy.
+The fitted phase has one coordinate preparation and one fit per frame. With
+a source cell, the fit sites are placed by the shared reconstruction policy
+(`SelectionImage`) and the rigid fit is computed from that image. Each fitted
+observer's own sites are placed together with the fit sites only, then
+translated so that those fit sites coincide with the shared fit image, and
+the shared fit is applied. A frame whose fit image is ambiguous is invalid
+for every fitted observer; one whose observer image is ambiguous, or places
+the fit sites differently, only for that observer. Adding, removing or
+replaying another fitted measurement therefore never changes a measurement's
+coordinates, values or support. RMSD and RMSF share this preparation, and
+the fit reference identity records the policy.
 
 Periodic gyration places its selection with the same policy and records it
 as the `reconstruction` criterion. It uses positive topology masses by
@@ -404,12 +424,17 @@ Install the backend and its required chemical-component data. The temporary
 PDB mapping gives each complete backbone segment a separate chain identity
 and preserves topology-local chain and residue keys in saved evidence.
 Before writing the PDB, the observer places the backbone sites with the shared
-reconstruction policy. Within a residue it binds N–CA, CA–C and C–O. It joins
-consecutive residues of one chain by the peptide C–N bond. Segments and
+reconstruction policy. Within a residue it binds N–CA, CA–C and C–O. A
+segment is a run of residues of one chain joined by topology C–N peptide
+bonds; a missing bond starts a new segment whatever the residue numbering,
+and multi-residue DSSP needs topology bonds. Segments and
 chains are placed relative to each other at the minimum image of their
 centers, so interchain bridges see one coherent image. An ambiguous image
 leaves the frame unassigned. Only the blank loop column and the letters
 `HBEGITSP` are admitted from mkdssp. The saved code `C` encodes the blank.
+The canonical code alphabet (`contracts.measurements.DSSP_STATES`) is the
+`residue_state` evidence domain, so a code outside it is refused when
+evidence is written, read or admitted.
 Incomplete backbone or omitted assignments remain missing. Configurable
 state fractions are reduced from the full saved codes. The backend uses one
 temporary frame at a time and the classic DSSP/PDB numbering limits apply.
@@ -430,11 +455,15 @@ the requested canonical `(chain, chain:RESNAME:resid)` residue:
 - the configured site mode's required population (one `:CA` site in Cα
   mode, distinct named sites otherwise) and exact site chemistry/name
   correspondence;
-- one exact fit reference among replicas that share a topology.
+- one exact fit reference among replicas that share a topology;
+- one canonical fit correspondence among all replicas
+  (`EvidenceBinding.fit_correspondence`): the fit sites' canonical residue
+  keys and atom names with their reference coordinates, independent of
+  topology atom order. Fits without unique canonical site identities have
+  none and are refused.
 
-The caller names the configured fit (`fit_definition`); reference
-coordinates are topology-local, so cross-topology fit equivalence remains
-that declaration. A frame supports a residue only when every required site is
+The caller's `fit_definition` names the fit in the result identity; it is
+never the evidence of correspondence. A frame supports a residue only when every required site is
 observed. A frame missing any site is a missing observation. Each draw
 recomputes weighted site variance, takes site square roots and then
 averages sites. One replica can support a temporal interval; hierarchical
@@ -488,15 +517,48 @@ in float64 and filters it exactly; each criterion then filters those hits at
 its own cutoff and equality, which equals a direct search. A cutoff must stay
 below half the narrowest cell width, where the minimum image is unique.
 
-The contact `budget_bytes` is a computational resource outside the
-scientific identity; one shared search uses the smallest declared budget.
-Before any grid search, `candidate_bounds` counts the right atoms in a
-periodic fractional bin grid whose bins are at least the search radius wide
+The contact `budget_bytes` (default 64 MiB) is a computational resource
+outside the scientific identity; one shared search uses the smallest
+declared budget and holds it for every allocation that is live during one
+of its frames. `budget_shares` divides it once, at construction:
+
+| Share | Holds | Accounting | Enforced |
+|---|---|---|---|
+| candidates, ¼ | grid candidates, exact re-measurement, one chunk's hits | `CANDIDATE_BYTES` per bounded candidate | left atoms are chunked to fit; a single site above it is refused |
+| sites, ⅛ | per-atom bins, bounds, census and native grid coordinates | `SITE_BYTES` per searched atom | refused at construction |
+| retained, ⅛ | every reduction's frame rows until a flush and the flush payload | `FRAME_BYTES` per group per frame | `max_frames`; the first frame beyond it is refused before it is kept |
+| reduction, ½ ÷ reductions | each reduction's groups, accumulators, deduplication copies and frame joins | `GROUP_BYTES` per group, `ROW_BYTES` per accumulated row | groups refused at construction; distinct pairs refused once they exceed it; each chunk's incoming copies are in the candidate share |
+
+Concurrently active reductions (one per criterion and reduction kind:
+pairs, coordination or bridges) therefore divide the reduction half rather
+than each assuming the whole budget, and separate searches (different
+atom sets or chemistries) each hold their own budget. Before any grid search,
+`candidate_bounds` bins only the searched atoms, never the whole frame, in
+a periodic fractional grid whose bins are at least the search radius wide
 along every cell normal, so each left atom's 3×3×3 bin block bounds its
-candidates. Left atoms are chunked so the summed bound fits a quarter of the
-budget at `CANDIDATE_BYTES` per candidate; a single site whose bound exceeds
-it is refused. Groups and distinct physical pairs hold half of the budget,
-and one chunk's transient hits fit the remainder.
+candidates. A frame whose retained rows do not fit is refused with the
+largest admissible `trajectory.chunk_frames`.
+
+The constants are upper bounds calibrated with `tracemalloc`: resident
+groups measured about 150 bytes, retained rows 16 and flush payload about
+36 bytes per group per frame. `scripts/contact_budget_evidence.py` builds,
+updates one full retained chunk and flushes a dense residue × residue search
+at liquid density (4.5 Å) under the default budget:
+
+| Residues (atoms) | Criteria | Groups per criterion | Frames per flush | Traced peak | Peak RSS growth |
+|---|---|---|---|---|---|
+| 120 (360) | 1 | 7,260 | 12 | 7.6 MB | 12.4 MB |
+| 250 (750) | 2 | 31,375 | 1 | 12.8 MB | 31.1 MB |
+| 360 (1,080) | 1 | 64,980 | 1 | 14.4 MB | 33.5 MB |
+
+The enforced ledger is the guarantee; traced peaks are observations within
+it, and peak RSS also counts MDAnalysis' native grid (untraced), allocator
+arenas and tracemalloc's own bookkeeping, so it is not bounded by the
+ledger. Retained frame rows are dense over every group, which makes them the
+binding share for large residue × residue axes at the default
+`trajectory.chunk_frames`; sparse retained rows, a native-grid accounting
+term and a whole-run peak-RSS benchmark are documented optimization
+opportunities, not implemented here.
 
 MDAnalysis is pinned at ≥ 2.11. `scripts/fastns_triclinic_evidence.py`
 compares FastNS self-search pairs with exhaustive lattice minimum images for
@@ -558,12 +620,20 @@ these exclusions. A partner entity counts toward a group's partner
 population only if some pair of their atoms is not excluded, and a target
 site counts toward the site population only if some partner of that type can
 reach it. Eligibility is evaluated once at construction, on residue-level
-classes in row chunks sized to a quarter of the budget. A group with no
-eligible site or partner is an absent population, never a zero.
+classes in row chunks sized, at `ELIGIBILITY_BYTES` per class pair, to the
+reduction share left after its groups; that scratch is freed before the
+first frame, and the same remainder then bounds the accumulated partner and
+site identities at `ROW_BYTES` each. A group with no
+eligible site or partner is an absent population, never a zero; an empty
+target or partner selection makes every group absent.
 
 A population target counts distinct target-entity × partner-entity pairs,
 and its site population is the number of target entities with an eligible
-partner. Its normalized count is therefore the explicit per-entity mean.
+partner. Its normalized count is therefore the explicit per-entity mean,
+which is also the population form of the coordination count; a
+`coordination_count` with a population target is refused with that pointer.
+Population coordination occupancy and connected partner fraction are refused
+explicitly until their evidence roles exist (table below).
 
 Composition enrichment saves the union target's local counts and the
 matched availability, so inference recomputes `(C_s/ΣC)/(A_s/ΣA)` from
@@ -571,15 +641,22 @@ matched exposures. The global reference is the eligible molecules of each
 type in the same population. With a `reference` selection (matched local
 reference) the target and reference regions are searched together and must
 be disjoint. Availability is then the distinct molecules of each type
-contacting the reference region in the same frame. A supported frame with a
-zero reference count or total is an invalid denominator.
+contacting the reference region in the same frame. Both totals sum every
+observed type before any ratio is judged. A type whose reference count is
+zero, or a frame whose reference total is zero, is an invalid denominator for
+that type alone, and the type still counts in the other types' totals.
 
 `BridgeReduction` joins exact (target residue, partner entity) contacts of
 one frame on an identical partner entity. It stores sparse shared presence
 per unordered target-residue pair and bridge type. The quadratic group grid
-is sized before it is built. Each frame's join expansion is the sum of the
-squared touching counts per bridge entity, and it is checked against a
-quarter of the budget before allocation.
+is sized at `GROUP_BYTES` per group against the reduction share before it is
+built. Each frame's join expansion is the sum of the squared touching counts
+per bridge entity; it and the accumulated contacts split the rest of the
+share (`JOIN_BYTES`, `ROW_BYTES`) and the expansion is checked before it is
+allocated. A contacts bridge is geometric: the
+salt-bridge criterion is approved only for occupancy, counts, coordination,
+neighbors and episodes, so a `salt_bridge` bridge is refused. The
+hydrogen-bond water bridge reuses this join (Hydrogen-bond triplets).
 
 Deferred variants of rows 16 and 27–32, with their dependencies:
 
@@ -587,8 +664,8 @@ Deferred variants of rows 16 and 27–32, with their dependencies:
 |---|---|
 | Leaflet-resolved composition enrichment (`leaflet` axis) | Per-molecule leaflet assignment from membrane surface geometry, #353 |
 | Spatial (non-contact) composition regions | Region membership from density and radial evidence, #367 |
-| Population mean of coordination occupancy | A per-entity occupancy evidence role, an amendment to the accepted #349 role contract under #347 |
-| Hydrogen-bond-qualified bridges | The accepted #351 triplet detector; the bridge join is reused unchanged |
+| Population mean of coordination occupancy | Proposed #347 amendment: roles `occupied_target_count` (entities, nonnegative) and `target_population` (entities, positive), which also carry the union and residue forms as 0/1 over 1 |
+| Population mean of connected partner fraction | Proposed #347 amendment: a per-frame role holding the sum of per-target connected fractions beside the eligible target count |
 
 ## Hydrogen-bond triplets
 
@@ -602,9 +679,20 @@ declared hydrogen must have element H and exactly one bond, to a donor of
 element N, O or S in its own population (`IdentityTable.bonds`); each
 acceptor must be N, O, S, F or Cl (`DONOR_ELEMENTS`, `ACCEPTOR_ELEMENTS`).
 
+The user declares which atoms act as hydrogens and acceptors; MDscope does not
+infer chemistry. Validation proves only that the declarations are physically
+admissible: elements present and in the allowed sets, and a single covalent
+donor per hydrogen taken from topology bonds. It does not judge protonation
+states, tautomers, charge, or whether an admissible atom is a chemically
+sensible acceptor (a carbonyl and an ether oxygen are both O). Those choices
+stay with the declaration, which is part of the request's scientific identity.
+
 `hydrogen_bond_triplets` reuses `contact_pairs` for exact donor–acceptor
-distances within the contact scratch budget and measures the D–H···A angle
-at the hydrogen from minimum-image vectors. `cutoff_A` (default 3.0 Å) and
+distances and measures the D–H···A angle at the hydrogen from minimum-image
+vectors. The search and its expansion to every bonded hydrogen share the
+candidate share of the search budget: donor–acceptor chunks are sized for
+the donor with the most hydrogens (`CANDIDATE_BYTES` plus that many
+`TRIPLET_BYTES` per candidate) before any hit is expanded. `cutoff_A` (default 3.0 Å) and
 `angle_deg` (default 150°) share one `inclusive` convention. A D–H bond or
 candidate H···A arm of at most `ARM_TOLERANCE_A` (10⁻⁶ Å) has no direction:
 the detector raises `UndefinedGeometry` and the shared search leaves that
@@ -619,7 +707,11 @@ possible only when one entity holds a donor facing an acceptor of the other,
 after the self, intramolecular and sequence exclusions of its axes; a group
 with no such pair is an absent population, distinct from an eligible
 event-free zero. Identical populations count each triplet once and normalize
-bonds per reference as `2 H_AA / N_A`, with `N_A` the bound type population.
+bonds per reference as `2 H_AA / N_A`. The directed reference population
+`N_A` of a type pair (A, B) counts the A entities that hold a role facing some
+B entity other than themselves, so entities that cannot donate to or accept
+from B are not in the denominator. Without roles (geometric contacts) every
+A entity with a B partner counts.
 
 `hydrogen_bond_count` also takes a `union` partner axis. `["union", "union"]`
 is the selection-wide total, each triplet once. `["residue", "union"]` or
@@ -629,6 +721,15 @@ bond between two reported residues counts for both and the profile is not
 summed to a total. On disjoint populations it counts each label's triplets
 with any partner. These are `PairReduction` groupings of the same triplets,
 not a separate detector.
+
+`shared_entity_bridge_occupancy` under `hydrogen_bonds` is the water-bridge
+criterion on the same triplets: the bridge entity must donate two different
+hydrogens to acceptors of the two target residues in one frame. The search
+passes each hit's donated hydrogen to `BridgeReduction`, whose join also
+requires distinct hydrogens; a bifurcated single hydrogen or a one-sided
+(accepted then donated) path is not a bridge. Target residues without an
+acceptor, and bridge types without an entity holding two declared hydrogens,
+are absent populations. Other bridge orientations are not covered.
 
 ## Adding a measurement producer
 

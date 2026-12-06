@@ -64,7 +64,8 @@ def test_saved_aligned_rmsf_chain_profiles_and_temporal_ci(tmp_path):
 PROTEIN = SystemDefinition((("protein", 1),), "fixture chemistry", "fixture condition")
 
 
-def _rmsf_replica(root, request, replica, amplitude, *, offset=0., resname="GLY", fit_positions=None, leading=0):
+def _rmsf_replica(root, request, replica, amplitude, *, offset=0., resname="GLY", fit_positions=None, leading=0,
+                  fit_chain="FIT"):
     """Save one aligned replica whose Cα alternates by 2·amplitude, so its RMSF is amplitude.
 
     ``leading`` unrelated water residues shift every topology index.
@@ -73,7 +74,7 @@ def _rmsf_replica(root, request, replica, amplitude, *, offset=0., resname="GLY"
     topology = mda.Universe.empty(n, n_residues=leading + 2, atom_resindex=[*range(leading), *[leading] * 3, leading + 1],
                                   trajectory=True)
     topology.add_TopologyAttr("names", ["OW"] * leading + ["N", "CA", "C", "CA"])
-    topology.add_TopologyAttr("chainIDs", ["W"] * leading + ["FIT", "FIT", "FIT", "A"])
+    topology.add_TopologyAttr("chainIDs", ["W"] * leading + [fit_chain] * 3 + ["A"])
     topology.add_TopologyAttr("resnames", ["HOH"] * leading + ["ALA", resname])
     topology.add_TopologyAttr("resids", [*range(100, 100 + leading), 1, 2])
     reference = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.]]) if fit_positions is None else fit_positions
@@ -144,3 +145,13 @@ def test_rmsf_admission_refuses_site_and_fit_mismatches(tmp_path):
     rows = list(infer_rmsf(request, {("p", "P", "1"): base, ("p", "P", "3"): shifted_index}, GROUP,
                            InferencePolicy(draws=16, block_frames=2), fit_definition="matched fit"))
     assert [row.value for row in rows if row.record_kind == "replica"] == pytest.approx([1., 1.])
+    # Across topologies the canonical fit sites and their reference coordinates must
+    # correspond, whatever fit label the caller supplies.
+    other_sites = _rmsf_replica(tmp_path / "e", request, ("p", "P", "4"), 1., leading=2, fit_chain="FIX")
+    other_reference = _rmsf_replica(tmp_path / "f", request, ("p", "P", "5"), 1., leading=2,
+                                    fit_positions=np.array([[0, 0, 0], [2, 0, 0], [0, 1, 0.]]))
+    for replica, other in ((("p", "P", "4"), other_sites), (("p", "P", "5"), other_reference)):
+        assert other.binding.fit_correspondence and other.binding.topology_id != base.binding.topology_id
+        with pytest.raises(ValueError, match="fit correspondence"):
+            list(infer_rmsf(request, {("p", "P", "1"): base, replica: other}, GROUP,
+                            InferencePolicy(draws=16, block_frames=2), fit_definition="matched fit"))

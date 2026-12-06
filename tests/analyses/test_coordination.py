@@ -118,6 +118,37 @@ def test_composition_counts_are_matched_exposures(tmp_path):
     np.testing.assert_allclose(fold, [1.5, 1.5])
 
 
+def test_empty_populations_publish_unavailable_evidence_not_zeros(tmp_path):
+    # A partner (or target) selection matching no atoms has no eligible group: every
+    # cell is an absent population, never a measured zero, for every estimator.
+    estimators = {"coordination_count": {}, "composition_enrichment": {}, "connected_partner_fraction": {},
+                  "normalized_coordination_count": {"axis_kinds": ["residue", "molecular_type"]},
+                  "coordination_occupancy": {"axis_kinds": ["residue", "molecular_type"]},
+                  "residue_occlusion": {"axis_kinds": ["residue", "union"], "axis_groups": [[], []]},
+                  "shared_entity_bridge_occupancy": {"axis_kinds": ["residue", "molecular_type"]}}
+    for side in ("right", "left"):
+        runs = {estimator: _run_spec(estimator, **options, **{side: "name XYZ"})
+                for estimator, options in estimators.items()
+                if not (side == "left" and estimator == "shared_entity_bridge_occupancy")}
+        _, values = _run(tmp_path / side, runs)
+        assert {run for run, _, _ in values} == set(runs)
+        for (run, role, group), (cells, states) in values.items():
+            assert cells == [None, None] and states == [ABSENT] * 2, (side, run, role, group)
+    with pytest.raises(ValueError, match="at least two target residues"):
+        _run(tmp_path / "bridge", {"bridge": _run_spec("shared_entity_bridge_occupancy", left="name XYZ",
+                                                       axis_kinds=["residue", "molecular_type"])})
+
+
+def test_population_variants_are_explicit(tmp_path):
+    population = ["molecular_type", "molecular_type"]
+    for estimator, reason in (("coordination_count", "normalized_coordination_count"),
+                              ("coordination_occupancy", "#347 role-contract amendment"),
+                              ("connected_partner_fraction", "#347 role-contract amendment")):
+        with pytest.raises(ValueError, match=reason):
+            measurement_requests({"analyses": {"contacts": {"runs": {
+                "population": _run_spec(estimator, axis_kinds=population)}}}})
+
+
 def test_overlapping_occlusion_requires_explicit_sequence_exclusion(tmp_path):
     spec = {"estimator": "residue_occlusion", "left": TARGETS, "right": TARGETS, "cutoff_A": 3.,
             "axis_kinds": ["residue", "union"]}
@@ -228,29 +259,55 @@ def test_matched_local_reference_composition(tmp_path):
             "reference": "index 6", "cutoff_A": 1.5, "axis_kinds": ["union", "molecular_type"]}
     values = _mixed_run(tmp_path, {"matched": spec}, frame)
     lip, sod = (("LIP", "contact"), ("SOD", "contact"))
-    # Both regions hold one ion: the matched ion fold is (1/1)/(1/1).
+    # Local: one lipid and one ion; reference: no lipid and one ion. The local total
+    # counts every observed type, so the ion fold is (1/2)/(1/1) = 0.5.
     assert values["matched", "local_count", sod] == (1, OBSERVED)
-    assert values["matched", "local_total", sod] == (1, OBSERVED)
+    assert values["matched", "local_total", sod] == (2, OBSERVED)
     assert values["matched", "available_count", sod] == (1, OBSERVED)
     assert values["matched", "available_total", sod] == (1, OBSERVED)
-    # No lipid contacts the reference region: the lipid fold has an invalid denominator,
-    # and its local contact is not added to the supported local total.
+    fold = (values["matched", "local_count", sod][0] / values["matched", "local_total", sod][0]) / (
+        values["matched", "available_count", sod][0] / values["matched", "available_total", sod][0])
+    assert fold == pytest.approx(.5)
+    # No lipid contacts the reference region: only the lipid fold has an invalid denominator.
     assert values["matched", "local_count", lip][1] == ObservationState.INVALID_DENOMINATOR
+    assert values["matched", "available_count", lip][1] == ObservationState.INVALID_DENOMINATOR
     with pytest.raises(ValueError, match="only composition enrichment"):
         measurement_requests({"analyses": {"contacts": {"runs": {"bad": {**spec, "estimator": "coordination_count"}}}}})
 
 
-def test_bridge_groups_are_sized_before_construction(tmp_path):
-    topo = mda.Universe.empty(9, n_residues=9, atom_resindex=np.arange(9), trajectory=True)
+def _crowd(tmp_path, budget):
+    """30 target residues around one water: 435 residue-pair groups, 900 joins in the bridged frame."""
+    topo = mda.Universe.empty(31, n_residues=31, atom_resindex=np.arange(31), trajectory=True)
     topo.add_TopologyAttr("bonds", [])
-    topo.add_TopologyAttr("names", ["CA"] * 8 + ["OW"])
-    topo.add_TopologyAttr("resnames", ["GLY"] * 8 + ["SOL"])
-    topo.add_TopologyAttr("resids", [*range(1, 9), 1])
-    topo.add_TopologyAttr("chainIDs", ["A"] * 8 + ["W"])
+    topo.add_TopologyAttr("names", ["CA"] * 30 + ["OW"])
+    topo.add_TopologyAttr("resnames", ["GLY"] * 30 + ["SOL"])
+    topo.add_TopologyAttr("resids", [*range(1, 31), 1])
+    topo.add_TopologyAttr("chainIDs", ["A"] * 30 + ["W"])
     requests = measurement_requests({"analyses": {"contacts": {"runs": {"bridge": {
         "estimator": "shared_entity_bridge_occupancy", "left": "chainID A", "right": "name OW", "cutoff_A": 3.,
-        "axis_kinds": ["residue", "molecular_type"], "budget_bytes": 4096}}}}})
+        "axis_kinds": ["residue", "molecular_type"], "budget_bytes": budget}}}}})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="bridges",
-                        species_anchors={"SOL": np.array([8])})
-    with pytest.raises(ValueError, match="28 eligible bridge groups exceed the frame budget"):
+                        species_anchors={"SOL": np.array([30])})
+    directions = np.random.default_rng(3).normal(size=(30, 3))
+    frame = np.vstack([10 + 2.5 * directions / np.linalg.norm(directions, axis=1)[:, None], [[10, 10, 10]]])
+
+    def reader():
+        return topo.copy().load_new(frame[None], format=MemoryReader, dimensions=[[20, 20, 20, 90, 90, 90]])
+
+    return plan, reader
+
+
+def test_bridge_groups_and_joins_are_sized_within_the_reduction_share(tmp_path):
+    # 31 atoms fit the site share at every budget here; 435 groups outgrow the reduction half of 128 kB.
+    plan, _ = _crowd(tmp_path / "groups", 1 << 17)
+    with pytest.raises(ValueError, match="435 eligible bridge groups exceed the reduction's share"):
         build_observers(plan)
+    # At 400 kB the groups fit, but the rest of the share admits fewer than the frame's 900 joins,
+    # so the expansion is refused before it is allocated.
+    plan, reader = _crowd(tmp_path / "joins", 400_000)
+    with pytest.raises(ValueError, match="needs 900 joins"):
+        streaming.run_replica(plan, build_observers(plan), reader, tmp_path / "joins", chunk_frames=1, encoding="npy")
+    plan, reader = _crowd(tmp_path / "fits", 1 << 20)
+    manifest, = streaming.run_replica(plan, build_observers(plan), reader, tmp_path / "fits", chunk_frames=1,
+                                      encoding="npy").values()
+    assert len(manifest.streams) == 435

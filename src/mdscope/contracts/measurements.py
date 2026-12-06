@@ -59,16 +59,23 @@ class EvidenceRoleContract:
     """Intermediate frame evidence semantics, distinct from estimator output units.
 
     ``kinds`` are accepted NumPy dtype kinds. ``domain`` constrains observed
-    values: ``real`` (finite), ``nonnegative``, ``positive``, ``binary`` (0 or 1)
-    or ``true``. ``omitted_zero`` allows attested sparse omission of observed
-    eligible zero cells.
+    values: ``real`` (finite), ``nonnegative``, ``positive``, ``binary`` (0 or 1),
+    ``true``, or ``code`` (an index into the canonical ``codes`` alphabet).
+    ``omitted_zero`` allows attested sparse omission of observed eligible zero
+    cells.
     """
 
     unit: str | tuple[str, ...]
     kinds: str
-    domain: Literal['real', 'nonnegative', 'positive', 'binary', 'true']
+    domain: Literal['real', 'nonnegative', 'positive', 'binary', 'true', 'code']
     omitted_zero: bool = False
     intrinsic_rank: int | None = None
+    codes: str = ""
+
+
+# Canonical saved DSSP state codes: the index of each letter. "C" encodes the
+# blank (loop) column; mkdssp emits only the blank and the eight letters after it.
+DSSP_STATES = "CHBEGITSP"
 
 
 @dataclass(frozen=True)
@@ -417,7 +424,7 @@ _EVIDENCE_ROLES = {
     'environment_sasa': EvidenceRoleContract('nm²', 'f', 'nonnegative'),
     'complete_minimum': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'weighted_tensor_reduction': EvidenceRoleContract(('Å', 'dimensionless'), 'f', 'nonnegative'),
-    'residue_state': EvidenceRoleContract('DSSP code', 'iu', 'nonnegative'),
+    'residue_state': EvidenceRoleContract('DSSP code', 'iu', 'code', codes=DSSP_STATES),
     'aligned_positional_evidence': EvidenceRoleContract('Å', 'f', 'real', intrinsic_rank=2),
     'aligned_rmsd': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'separation': EvidenceRoleContract('Å', 'f', 'nonnegative'),

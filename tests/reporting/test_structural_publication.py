@@ -47,7 +47,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
         # an additional required atom outside the SASA target selection.
         resindex = np.r_[[0] * 3, np.arange(1, 9), 5, 9]
         topology = mda.Universe.empty(len(resindex), n_residues=10, atom_resindex=resindex, trajectory=True)
-        topology.add_TopologyAttr("names", ["N", "C", "N"] + ["CA"] * 8 + ["O5", "OX"])
+        topology.add_TopologyAttr("names", ["N", "C", "O"] + ["CA"] * 8 + ["O5", "OX"])
         topology.add_TopologyAttr("chainIDs", ["FIT"] * 3 + ["A"] * 6 + ["B"] * 2 + ["A", "ENV"])
         topology.add_TopologyAttr("resnames", ["ALA"] * 10)
         # Chain B restarts its biological numbering; positions come from resids.
