@@ -211,6 +211,30 @@ def test_identical_molecular_types_normalize_per_reference(tmp_path):
 def test_directional_incidence_denominators_count_chemically_eligible_references(tmp_path):
     # Alcohols R1, R2 donate and accept; R3's roles are undeclared, so it can never H-bond.
     # Ethers E1, E2 only accept; amine M only donates (its N is not an acceptor).
+    topo, anchors, frame, roles = _mixed_chemistry()
+    every = "all"
+    typed = {"axis_kinds": ["molecular_type", "molecular_type"], "cutoff_A": 3.5, "angle_deg": 150.}
+    runs = {"neighbors": {"estimator": "hbonded_neighbors_per_entity", "left": every, "right": every, **roles,
+                          **typed},
+            "per_reference": {"estimator": "hbonds_per_reference_entity", "left": every, "right": every,
+                              **roles, **typed}}
+    values = _single_frame(tmp_path, topo, anchors, frame, runs)
+    # Hand-derived directed references: each entity of the reference type with at least one
+    # facing partner entity of the partner type, never itself.
+    expected = {("ROH", "ROH"): (0, 2), ("ROH", "ETH"): (1, 2), ("ROH", "AMN"): (1, 2),
+                ("ETH", "ROH"): (1, 2), ("ETH", "AMN"): (0, 2), ("AMN", "ROH"): (1, 1), ("AMN", "ETH"): (0, 1)}
+    for group, (incidences, references) in expected.items():
+        assert values["neighbors", "incidence_count", group] == (incidences, OBSERVED), group
+        assert values["neighbors", "incidence_population", group] == (references, OBSERVED), group
+        assert values["per_reference", "triplet_incidence", group] == (incidences, OBSERVED), group
+        assert values["per_reference", "incidence_population", group] == (references, OBSERVED), group
+    # Acceptor-only ethers and the lone donor-only amine have no facing partner of their own type.
+    for group in (("ETH", "ETH"), ("AMN", "AMN")):
+        assert values["neighbors", "incidence_count", group][1] == ABSENT
+
+
+def _mixed_chemistry():
+    """Alcohols R1-R3 (R3 undeclared), acceptor-only ethers E1-E2, donor-only amine M; one frame."""
     names = ["O", "H", "C"] * 3 + ["O", "C", "C"] * 2 + ["N", "H", "C"]
     topo = mda.Universe.empty(18, n_residues=6, atom_resindex=np.repeat(np.arange(6), 3), trajectory=True)
     topo.add_TopologyAttr("names", names)
@@ -221,20 +245,18 @@ def test_directional_incidence_denominators_count_chemically_eligible_references
     topo.add_TopologyAttr("resnames", ["ROH"] * 3 + ["ETH"] * 2 + ["AMN"])
     topo.add_TopologyAttr("chainIDs", ["M"] * 18)
     anchors = {"ROH": np.array([0, 3, 6]), "ETH": np.array([9, 12]), "AMN": np.array([15])}
-    # Frame: R1 O-H···O E1 and M N-H···O R2, both linear at 2.8-2.9 Å; everything else apart.
+    # R1 O-H···O E1 and M N-H···O R2, both linear at 2.8-2.9 Å; everything else apart.
     frame = [[0, 0, 0], [1, 0, 0], [-1.4, 0, 0],
              [12.9, 0, 0], [13.4, .85, 0], [14, -1, 0],
              [0, 10, 0], [1, 10, 0], [-1.4, 10, 0],
              [2.8, 0, 0], [3.5, 1.2, 0], [3.5, -1.2, 0],
              [0, 20, 0], [.7, 21.2, 0], [.7, 18.8, 0],
              [10, 0, 0], [11, 0, 0], [8.6, 0, 0]]
-    every = "all"
     roles = {"hydrogens": "name H and not resid 3", "acceptors": "name O and not resid 3"}
-    typed = {"axis_kinds": ["molecular_type", "molecular_type"], "cutoff_A": 3.5, "angle_deg": 150.}
-    runs = {"neighbors": {"estimator": "hbonded_neighbors_per_entity", "left": every, "right": every, **roles,
-                          **typed},
-            "per_reference": {"estimator": "hbonds_per_reference_entity", "left": every, "right": every,
-                              **roles, **typed}}
+    return topo, anchors, frame, roles
+
+
+def _single_frame(tmp_path, topo, anchors, frame, runs):
     requests = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": runs}}})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="mixed", species_anchors=anchors)
     manifests = streaming.run_replica(
@@ -248,18 +270,46 @@ def test_directional_incidence_denominators_count_chemically_eligible_references
                                    window=manifest.window, groups=(stream.group,), roles=(stream.role,),
                                    budget_bytes=4 << 20)
             values[key.run_id, stream.role, stream.group] = (batch.values[0, 0], int(batch.state[0, 0]))
-    # Hand-derived directed references: each entity of the reference type with at least one
-    # facing partner entity of the partner type, never itself.
-    expected = {("ROH", "ROH"): (0, 2), ("ROH", "ETH"): (1, 2), ("ROH", "AMN"): (1, 2),
-                ("ETH", "ROH"): (1, 2), ("ETH", "AMN"): (0, 2), ("AMN", "ROH"): (1, 1), ("AMN", "ETH"): (0, 1)}
-    for group, (incidences, references) in expected.items():
-        assert values["neighbors", "incidence_count", group] == (incidences, OBSERVED), group
-        assert values["neighbors", "incidence_population", group] == (references, OBSERVED), group
-        assert values["per_reference", "triplet_incidence", group] == (incidences, OBSERVED), group
-        assert values["per_reference", "incidence_population", group] == (references, OBSERVED), group
-    # Acceptor-only ethers and the lone donor-only amine have no facing partner of their own type.
-    for group in (("ETH", "ETH"), ("AMN", "AMN")):
-        assert values["neighbors", "incidence_count", group][1] == ABSENT
+    return values
+
+
+def test_hbond_population_estimators_divide_per_target_evidence_by_eligible_targets(tmp_path):
+    topo, anchors, frame, roles = _mixed_chemistry()
+    every = "all"
+    options = {"cutoff_A": 3.5, "angle_deg": 150., "exclude_neighbors": 0, **roles}
+    runs = {name: {"estimator": estimator, "left": "resname ROH", "right": every,
+                   "axis_kinds": ["molecular_type", partner], **options}
+            for name, estimator, partner in (
+                ("unique", "unique_hbonded_partner_count", "molecular_type"),
+                ("fraction", "connected_partner_fraction", "molecular_type"),
+                ("unique_union", "unique_hbonded_partner_count", "union"),
+                ("fraction_union", "connected_partner_fraction", "union"))}
+    values = _single_frame(tmp_path, topo, anchors, frame, runs)
+    # Independent set oracle: an entity pair is eligible when either side donates to the other's
+    # acceptor (R3 is undeclared) and they differ; the frame's triplets connect R1-E1 and M-R2.
+    kind = {"R1": "ROH", "R2": "ROH", "R3": "ROH", "E1": "ETH", "E2": "ETH", "M": "AMN"}
+    donates, accepts = {"R1", "R2", "M"}, {"R1", "R2", "E1", "E2"}
+    bonded = {frozenset(("R1", "E1")), frozenset(("M", "R2"))}
+    targets = ("R1", "R2", "R3")
+    for partner_kind in ("ETH", "AMN", "ROH", "union"):
+        eligible = {t: {p for p in kind if p != t and (partner_kind == "union" or kind[p] == partner_kind)
+                        and (t in donates and p in accepts or p in donates and t in accepts)} for t in targets}
+        connected = {t: {p for p in eligible[t] if frozenset((t, p)) in bonded} for t in targets}
+        population = sum(bool(eligible[t]) for t in targets)
+        unique = sum(len(connected[t]) for t in targets)
+        fraction = sum(len(connected[t]) / len(eligible[t]) for t in targets if eligible[t])
+        suffix = "_union" if partner_kind == "union" else ""
+        group = ("ROH", partner_kind)
+        assert values["unique" + suffix, "target_population", group] == (population, OBSERVED), group
+        assert values["unique" + suffix, "unique_partner_count", group] == (unique, OBSERVED), group
+        assert values["fraction" + suffix, "target_population", group] == (population, OBSERVED), group
+        assert values["fraction" + suffix, "connected_fraction_sum", group][0] == pytest.approx(fraction), group
+    # The hand-derived figures behind the oracle: R3 never counts, and the targets' own
+    # denominators differ for the union partner axis (R1 and R2 each reach E1, E2, M and the other).
+    assert values["fraction", "connected_fraction_sum", ("ROH", "ETH")][0] == pytest.approx(.5)
+    assert values["fraction", "target_population", ("ROH", "ETH")] == (2, OBSERVED)
+    assert values["fraction_union", "connected_fraction_sum", ("ROH", "union")][0] == pytest.approx(.5)
+    assert values["unique_union", "unique_partner_count", ("ROH", "union")] == (2, OBSERVED)
 
 
 def test_water_bridges_need_two_donated_hydrogens_from_the_shared_detector(tmp_path):
@@ -460,3 +510,54 @@ def test_selection_wide_and_participation_counts_share_the_triplet_detector(tmp_
     # Disjoint populations: protein residues' participation with any water partner.
     assert values["protein", "triplet_count", (GLY, "union")] == ([1, 0], [OBSERVED] * 2)
     assert values["protein", "triplet_count", (SER, "union")] == ([0, 1], [OBSERVED] * 2)
+
+
+def _construction_peak(tmp_path, n, runs, budget):
+    """Python-traced peak of building one H-bond search over ``n`` one-water residues of a chain."""
+    import tracemalloc
+
+    topo = mda.Universe.empty(2 * n, n_residues=n, atom_resindex=np.repeat(np.arange(n), 2), trajectory=True)
+    topo.add_TopologyAttr("bonds", [(2 * i, 2 * i + 1) for i in range(n)])
+    topo.add_TopologyAttr("names", ["OW", "HW"] * n)
+    topo.add_TopologyAttr("elements", ["O", "H"] * n)
+    topo.add_TopologyAttr("resids", np.arange(1, n + 1))
+    topo.add_TopologyAttr("resnames", ["SOL"] * n)
+    topo.add_TopologyAttr("chainIDs", ["W"] * 2 * n)
+    for spec in runs.values():
+        spec.update(hydrogens="name HW", acceptors="name OW", budget_bytes=budget)
+    plan = plan_replica(measurement_requests({"analyses": {"hydrogen_bonds": {"runs": runs}}}), topo, tmp_path,
+                        replica=REPLICA, trajectory_id="construction")
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        observer, = build_observers(plan)
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+    return observer, peak
+
+
+def test_participation_profiles_never_build_directional_reference_arrays(tmp_path):
+    # 2000 residue labels: a participation profile has 2000 groups, but the directional
+    # reference used to be built for every pair reduction as label × label × class arrays
+    # (128 MB each), far above the 16 MB reduction share.
+    runs = {"profile": {"estimator": "hydrogen_bond_count", "left": "all", "right": "all",
+                        "axis_kinds": ["residue", "union"]}}
+    observer, peak = _construction_peak(tmp_path, 2000, runs, 1 << 25)
+    (_, reduction, _, _), = observer.reductions
+    assert reduction.participation and "reference" not in vars(reduction)
+    assert peak <= observer.shares["reduction"]
+
+
+def test_sequence_exclusion_pairs_are_sized_before_they_are_built(tmp_path):
+    # 10000 residues excluding 200 sequence neighbors each: about two million excluded pairs,
+    # once collected as Python tuples (about 0.3 GB), now counted in chunks within the 64 MB
+    # reduction share.
+    n, k = 10000, 200
+    runs = {"total": {"estimator": "hydrogen_bond_count", "left": "all", "right": "all",
+                      "axis_kinds": ["union", "union"], "exclude_neighbors": k}}
+    observer, peak = _construction_peak(tmp_path, n, runs, 1 << 27)
+    (_, reduction, _, _), = observer.reductions
+    # Independent count: every unordered pair of distinct waters, less those within k in sequence.
+    assert reduction.possible.tolist() == [n * (n - 1) // 2 - sum(n - d for d in range(1, k + 1))]
+    assert peak <= observer.shares["reduction"]

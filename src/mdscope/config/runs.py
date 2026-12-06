@@ -332,18 +332,15 @@ HBOND_ESTIMATORS = HBOND_PAIR_ESTIMATORS | {"unique_hbonded_partner_count"}
 _PARTICIPATION_ESTIMATORS = frozenset({"hydrogen_bond_count"})
 _TYPE_PAIR_ESTIMATORS = frozenset({"contact_neighbors_per_entity", "contact_pair_enrichment",
                                    "hbonds_per_reference_entity", "hbonded_neighbors_per_entity"})
-# Population (bonded molecular-type) targets of these estimators are approved
-# variants that the current single-role evidence contracts cannot carry.
+# A bonded molecular-type target is a population. Its per-entity mean coordination is
+# normalized_coordination_count with that target; the other population means divide
+# their summed per-target evidence by the eligible target population.
 _POPULATION_VARIANTS = {
     "coordination_count": "the per-entity mean coordination of a molecular-type population is "
                           "normalized_coordination_count with a molecular_type target",
-    "coordination_occupancy": "the population mean of target occupancies needs occupied-target and "
-                              "eligible-target evidence roles, pending the #347 role-contract amendment",
-    "connected_partner_fraction": "the population mean of per-target connected fractions needs a per-target "
-                                  "fraction evidence role, pending the #347 role-contract amendment",
-    "unique_hbonded_partner_count": "the per-entity mean of a molecular-type population needs an eligible "
-                                    "target-entity evidence role, pending the #347 role-contract amendment",
 }
+_POPULATION_TARGETS = frozenset({"normalized_coordination_count", "coordination_occupancy",
+                                 "connected_partner_fraction", "unique_hbonded_partner_count"})
 
 
 def _encoded(values):
@@ -480,8 +477,10 @@ def _contact_requests(runs, family="contacts"):
     to both thresholds.
     """
     hbonds = family == "hydrogen_bonds"
-    # A hydrogen-bond bridge is the shared-entity bridge under the water-bridge criterion.
-    supported, pair_estimators = ((HBOND_ESTIMATORS | {"shared_entity_bridge_occupancy"}, HBOND_PAIR_ESTIMATORS)
+    # A hydrogen-bond bridge is the shared-entity bridge under the water-bridge criterion, and the
+    # H-bond-qualified connected partner fraction is the contact estimator on qualifying triplets.
+    supported, pair_estimators = ((HBOND_ESTIMATORS | {"shared_entity_bridge_occupancy", "connected_partner_fraction"},
+                                   HBOND_PAIR_ESTIMATORS)
                                   if hbonds else (CONTACT_ESTIMATORS, PAIR_ESTIMATORS))
     roles = ("left", "right", "hydrogens", "acceptors") if hbonds else ("left", "right")
     allowed = {"axis_kinds", "axis_groups", "exclude_neighbors", "cutoff_A", "inclusive", "budget_bytes"}
@@ -527,8 +526,8 @@ def _contact_requests(runs, family="contacts"):
             # A bonded molecular-type target is a population: its normalized count is a per-entity mean.
             targets = {"residue_occlusion": ("residue",), "composition_enrichment": ("union",),
                        "shared_entity_bridge_occupancy": ("residue",),
-                       "normalized_coordination_count": ("union", "residue", "molecular_type"),
-                       }.get(estimator, ("union", "residue"))
+                       }.get(estimator, ("union", "residue", "molecular_type") if estimator in _POPULATION_TARGETS
+                             else ("union", "residue"))
             partners = (("molecular_type", "union") if estimator in COORDINATION_ESTIMATORS | HBOND_ESTIMATORS
                         and estimator != "composition_enrichment" else ("molecular_type",))
             kinds = options.setdefault("axis_kinds", [targets[0], "molecular_type"])

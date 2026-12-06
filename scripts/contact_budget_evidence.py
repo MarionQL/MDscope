@@ -9,6 +9,11 @@ allocator arenas and tracemalloc's own bookkeeping::
 
     python scripts/contact_budget_evidence.py
 
+``--native`` instead measures, without tracemalloc, the process peak RSS
+growth of one FastNS search over a dense cluster per candidate pair, beyond
+the pair array it returns: the native result buffers the ledger can only
+estimate, never trace or enforce.
+
 The result is recorded in docs/ARCHITECTURE.md.
 """
 
@@ -64,8 +69,30 @@ def measure(n_residues, cutoffs):
             "maxrss_growth_bytes": (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - rss) * 1024}
 
 
+NATIVE_ATOMS = (1000, 2000, 4000)
+
+
+def native(n_atoms):
+    import numpy as np
+    from MDAnalysis.lib.nsgrid import FastNS
+
+    positions = (30 + np.random.default_rng(0).uniform(-1, 1, (n_atoms, 3))).astype(np.float32)
+    box = np.array([60, 60, 60, 90, 90, 90], np.float32)
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    pairs = FastNS(4.6, positions, box, pbc=True).search(positions).get_pairs()
+    growth = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - rss) * 1024
+    return {"atoms": n_atoms, "candidate_pairs": len(pairs), "returned_bytes": pairs.nbytes,
+            "maxrss_growth_bytes": growth, "native_bytes_per_pair": round((growth - pairs.nbytes) / len(pairs), 1)}
+
+
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
+    if sys.argv[1:2] == ["--native"]:
+        if len(sys.argv) > 2:
+            print(json.dumps(native(int(sys.argv[2]))))
+        else:
+            for n_atoms in NATIVE_ATOMS:
+                subprocess.run([sys.executable, __file__, "--native", str(n_atoms)], check=True)
+    elif len(sys.argv) > 1:
         print(json.dumps(measure(int(sys.argv[1]), tuple(map(float, sys.argv[2:])))))
     else:
         for residues, cutoffs in CASES:

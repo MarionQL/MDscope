@@ -19,6 +19,7 @@ proceeds in chunks whose summed bound fits the candidate share.
 """
 
 from collections import Counter
+import functools
 import json
 
 from MDAnalysis.lib.mdamath import triclinic_box, triclinic_vectors
@@ -47,7 +48,10 @@ def _guard(cell, positions, cutoff, atoms):
 
 
 # Bytes held per grid candidate: FastNS pair indices and distance, the exact
-# float64 re-measurement and the reduction's transient copies.
+# float64 re-measurement and the reduction's transient copies (search
+# temporaries are released before reductions run). FastNS's native result
+# buffers (about 90 B per pair, untraced and released when its search
+# returns) are estimated here, not enforced.
 CANDIDATE_BYTES = 160
 # Bytes per searched atom: fractional coordinates, bin indices, candidate
 # bounds and their running sum, the bin census and the native grid's float32
@@ -57,6 +61,11 @@ SITE_BYTES = 384
 # counts) and per accumulated identity row (its int64 code and the
 # concatenation and deduplication copies made when a chunk is added).
 GROUP_BYTES, ROW_BYTES = 256, 64
+# Bytes per excluded entity pair while possible pairs are counted at
+# construction (its two entity positions, gathered labels and role classes,
+# compatibility mask and incident groups), and per entity of the index
+# arrays that find those pairs; all are freed before the first frame.
+EXCLUSION_BYTES = 64
 # Bytes per group per retained frame: its row until the flush and the flush
 # payload built from it (counts, states, eligibility and per-role copies).
 FRAME_BYTES = 96
@@ -159,12 +168,17 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, unorde
         pairs = grid.search(positions[left[start:stop]].astype(np.float32)).get_pairs()
         li = pairs[:, 0].astype(np.int64) + start
         ri = pairs[:, 1].astype(np.int64)
+        del pairs
         keep = left[li] < right[ri] if unordered else left[li] != right[ri]
         li, ri = li[keep], ri[keep]
         vectors = cell.minimum_image(positions[right[ri]] - positions[left[li]])
         d2 = np.einsum("ij,ij->i", vectors, vectors)
+        del vectors
         keep = d2 <= square
-        yield li[keep], ri[keep], d2[keep]
+        li, ri, d2 = li[keep], ri[keep], d2[keep]
+        del keep
+        # Only the chunk's exact hits stay alive while reductions consume them.
+        yield li, ri, d2
         start = stop
 
 
@@ -297,7 +311,7 @@ class PairReduction:
             raise ValueError("Physical pair identity codes exceed 64-bit integers")
         bits = roles if roles is not None else (np.zeros(len(left), np.int64), np.zeros(len(right), np.int64))
         self.possible = self._possible(table, (left, right), bits, FACING if roles is not None else _ANY,
-                                       (n_left, n_right))
+                                       (n_left, n_right), budget_bytes - len(self.groups) * GROUP_BYTES)
         self.max_pairs = max(1, (budget_bytes - len(self.groups) * GROUP_BYTES) // ROW_BYTES)
 
     def _incident(self, ga, gb, code):
@@ -307,8 +321,13 @@ class PairReduction:
         other = gb != ga
         return np.concatenate([ga, gb[other]]), np.concatenate([code, code[other]])
 
-    def _possible(self, table, atoms, bits, compatible, sizes):
-        """Exact possible entity pairs per group: compatible role classes, less self and neighbor exclusions."""
+    def _possible(self, table, atoms, bits, compatible, sizes, scratch):
+        """Exact possible entity pairs per group: compatible role classes, less self and neighbor exclusions.
+
+        Counts come from each label's census of entity role classes; only the
+        excluded entity pairs are enumerated, in chunks sized to ``scratch``
+        bytes before they are allocated.
+        """
         sides = [_entities(table, a, e, c, b) for a, e, c, b in (
             (atoms[0], self.left_entity, self.left_code, bits[0]),
             (atoms[1], self.right_entity, self.right_code, bits[1]))]
@@ -316,15 +335,9 @@ class PairReduction:
         for (_, codes, classes, _, _), size in zip(sides, sizes):
             census.append(np.zeros((size, 4), dtype=np.int64))
             np.add.at(census[-1], (codes, classes), 1)
+        # Label × role-class censuses: the directed reference populations are derived from them on use.
+        self._census, self._compatible = census, compatible
         weight = census[0] @ compatible.astype(np.int64)
-        # Directed reference populations: entities of each left label with at least one compatible
-        # partner entity of each right label, other than themselves (type × type incidence denominators).
-        reach = census[1] @ compatible.T.astype(np.int64)
-        if self.unordered:
-            own = np.eye(len(census[0]), len(census[1]), dtype=np.int64)[:, :, None] * np.diag(compatible)
-        else:
-            own = np.zeros((len(census[0]), len(census[1]), 4), dtype=np.int64)
-        self.reference = (census[0][:, None, :] * ((reach[None, :, :] - own) > 0)).sum(axis=2)
         # Same-label unordered pairs of distinct entities.
         same = ((weight * census[0]).sum(axis=1) - census[0] @ np.diag(compatible).astype(np.int64)) // 2
         if self.participation:
@@ -337,30 +350,87 @@ class PairReduction:
             possible = (weight[ga] * census[1][gb]).sum(axis=1)
             if self.unordered:
                 possible = np.where(ga == gb, same[ga], possible)
+        possible = possible.astype(np.int64)
         # Excluded entity pairs that would otherwise be possible.
-        (l_ids, l_codes, l_class, l_owner, l_first), (r_ids, r_codes, r_class, r_owner, r_first) = sides
-        pairs = []
-        if not self.same_kind:
-            right_of = {}
-            for j, owner in enumerate(r_owner.tolist()):
-                if owner >= 0:
-                    right_of.setdefault(owner, []).append(j)
-            pairs = [(i, j) for i, owner in enumerate(l_owner.tolist()) for j in right_of.get(owner, ())]
-        elif self.exclude:
-            right_at = {(c, n): j for j, (c, n) in enumerate(zip(self.right_chain[r_first].tolist(),
-                                                                 self.right_number[r_first].tolist()))}
-            for i, (chain, number) in enumerate(zip(self.left_chain[l_first].tolist(),
-                                                    self.left_number[l_first].tolist())):
-                for offset in range(-self.exclude, self.exclude + 1):
-                    j = right_at.get((chain, number + offset))
-                    if j is not None and l_ids[i] != r_ids[j] and (not self.unordered or l_ids[i] < r_ids[j]):
-                        pairs.append((i, j))
-        if pairs:
-            i, j = np.array(pairs, dtype=np.int64).T
+        (_, l_codes, l_class, _, _), (_, r_codes, r_class, _, _) = sides
+        for i, j in self._exclusion_pairs(sides, scratch):
             keep = compatible[l_class[i], r_class[j]]
             groups, _ = self._incident(l_codes[i][keep], r_codes[j][keep], np.zeros(int(keep.sum()), np.int64))
-            possible = possible - np.bincount(groups, minlength=len(self.groups))
-        return possible.astype(np.int64)
+            possible -= np.bincount(groups, minlength=len(self.groups))
+            del i, j, keep, groups
+        return possible
+
+    def _exclusion_pairs(self, sides, scratch):
+        """Yield ``(left, right)`` entity positions removed by self or sequence exclusions, in bounded chunks.
+
+        A residue × molecule axis pair excludes a residue and its own
+        molecule; a sequence exclusion pairs each left residue with at most
+        ``2 exclude_neighbors + 1`` right residues. Chunk sizes are fixed from
+        these counts before any pair array is built.
+        """
+        if self.same_kind and not self.exclude:
+            return
+        (l_ids, _, _, l_owner, l_first), (r_ids, _, _, r_owner, r_first) = sides
+        capacity = (scratch - (len(l_ids) + len(r_ids)) * EXCLUSION_BYTES) // EXCLUSION_BYTES
+        if not self.same_kind:
+            order = np.argsort(r_owner, kind="stable")
+            ranked = r_owner[order]
+            lo = np.searchsorted(ranked, l_owner, "left")
+            size = np.where(l_owner >= 0, np.searchsorted(ranked, l_owner, "right") - lo, 0)
+            if size.max(initial=0) > capacity:
+                raise ValueError(f"Self-pair exclusions of {int(size.max())} entities of one molecule exceed the "
+                                 "reduction's share of the frame budget; raise budget_bytes or narrow the selections")
+            ends = np.cumsum(size)
+            start = 0 if ends.size and ends[-1] else len(size)
+            while start < len(size):
+                stop = max(start + 1, int(np.searchsorted(ends, (ends[start - 1] if start else 0) + capacity,
+                                                          "right")))
+                counts = size[start:stop]
+                i = np.repeat(np.arange(start, stop), counts)
+                offset = np.arange(len(i)) - np.repeat(np.cumsum(counts) - counts, counts)
+                yield i, order[np.repeat(lo[start:stop], counts) + offset]
+                start = stop
+            return
+        if capacity < 1:
+            raise ValueError("Sequence-neighbor exclusions exceed the reduction's share of the frame budget; "
+                             "raise budget_bytes or narrow the selections")
+        # Residues keyed by (chain, resid): one biological residue per key (sequence_positions).
+        chains, chain_code = np.unique(np.r_[self.left_chain[l_first], self.right_chain[r_first]],
+                                       return_inverse=True)
+        numbers = np.r_[self.left_number[l_first], self.right_number[r_first]].astype(np.int64)
+        width = int(numbers.max() - numbers.min()) + 2 * self.exclude + 1
+        key = chain_code.ravel().astype(np.int64) * width + (numbers - numbers.min() + self.exclude)
+        l_key, r_key = key[:len(l_ids)], key[len(l_ids):]
+        order = np.argsort(r_key, kind="stable")
+        ranked = r_key[order]
+        for offset in range(-self.exclude, self.exclude + 1):
+            for start in range(0, len(l_ids), capacity):
+                i = np.arange(start, min(start + capacity, len(l_ids)))
+                query = l_key[i] + offset
+                at = np.minimum(np.searchsorted(ranked, query), len(ranked) - 1)
+                j = order[at]
+                keep = (ranked[at] == query) & (l_ids[i] != r_ids[j])
+                if self.unordered:
+                    keep &= l_ids[i] < r_ids[j]
+                yield i[keep], j[keep]
+
+    @functools.cached_property
+    def reference(self):
+        """Directed reference populations, ``(left label, right label)``: entities of the left label with a
+        compatible partner entity of the right label other than themselves.
+
+        Only type × type incidence estimators read it, so it is built on first
+        use as one label × label matrix (within the groups' share), never for
+        participation profiles.
+        """
+        left, right = self._census
+        reach = right @ self._compatible.T.astype(np.int64)
+        reference = left @ (reach > 0).T.astype(np.int64)
+        if self.unordered:
+            # A same-label entity is not its own partner: discount its own compatible class.
+            own = (reach - np.diag(self._compatible).astype(np.int64)) > 0
+            reference[np.diag_indices_from(reference)] = (left * own).sum(axis=1)
+        return reference
 
     def _excluded(self, chain_a, a, chain_b, b):
         return (chain_a == chain_b) & (np.abs(a - b) <= self.exclude)

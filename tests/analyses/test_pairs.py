@@ -427,6 +427,46 @@ def test_measured_frame_allocations_stay_within_the_declared_budget(tmp_path):
     assert frames >= 1 and batches and peak <= budget
 
 
+def _cluster_update_peak(tmp_path, runs, residues, per_residue, budget, family="contacts"):
+    """Python-traced peak of one frame update of an adversarial dense cluster, above the observer's baseline.
+
+    Every atom lies within 2 Å of every other, so each grid candidate bound is
+    an exact hit and the candidate chunks fill their share.
+    """
+    import tracemalloc
+
+    from mdscope.core.coordinate_contracts import FrameView
+
+    n = residues * per_residue
+    topo = _topology(n, np.repeat(np.arange(residues), per_residue).tolist(), chains=["A"] * n)
+    for spec in runs.values():
+        spec["budget_bytes"] = budget
+    plan = plan_replica(measurement_requests({"analyses": {family: {"runs": runs}}}), topo, tmp_path,
+                        replica=REPLICA, trajectory_id="cluster")
+    observer, = build_observers(plan)
+    positions = 30 + np.random.default_rng(8).uniform(-1, 1, (n, 3))
+    positions.flags.writeable = False
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        observer.update(FrameView(0, 0, 0., positions, np.eye(3) * 60, "source", True))
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+    return observer, peak
+
+
+def test_dense_chunk_transients_stay_within_the_candidate_share(tmp_path):
+    # Ten residues of 60 atoms in one cluster: about 1.8e5 exact hits in chunks that fill the
+    # candidate share, while only 45 residue pairs accumulate. The search used to keep its pair
+    # array and displacement vectors alive while reductions consumed each chunk (2.18 MB, above
+    # the 2.0 MB share).
+    runs = {"pairs": {"estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": 4.5,
+                      "axis_kinds": ["residue", "residue"]}}
+    observer, peak = _cluster_update_peak(tmp_path, runs, 10, 60, 8_000_000)
+    assert peak <= observer.shares["candidates"]
+
+
 def test_contact_budget_is_a_resource_outside_scientific_identity():
     small, large = (measurement_requests({"analyses": {"contacts": {"runs": {"pair": {
         "estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": 4., "budget_bytes": budget,
