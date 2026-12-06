@@ -318,11 +318,16 @@ on Python 3.11.18, NumPy 2.4.6, 4 CPUs, each tile size in its own process
 
 | `tile_groups` | Records | With interval | Qualified / screened groups | Peak RSS before → after inference | Inference wall time |
 |---|---|---|---|---|---|
-| 256 | 11000 | 550 | 50 / 950 | 160.9 → 239.9 MiB | 45.7 s |
-| 16 | 11000 | 550 | 50 / 950 | 161.2 → 199.2 MiB | 159.2 s |
+| 256 | 11000 | 550 | 50 / 950 | 161.2 → 252.7 MiB | 31.2 s |
+| 16 | 11000 | 550 | 50 / 950 | 161.0 → 199.1 MiB | 131.9 s |
 
-Qualified groups draw in Python, which dominates wall time; smaller tiles
-re-scan the manifest per tile. The representative 2 × 6 × 20,000 × 100,000
+Measured after the coordinate-keyed draws and preallocated tile reads; the
+records, intervals and screen are unchanged from the earlier measurement
+(45.7 s and 239.9 MiB at 256, 159.2 s and 199.2 MiB at 16). Peak RSS also
+counts the fixture writer and interpreter; the enforced contract is the
+`budget_bytes` schedule above. Qualified groups draw in Python, each draw
+coordinate building its own Philox stream, which dominates wall time;
+smaller tiles re-scan the manifest per tile. The representative 2 × 6 × 20,000 × 100,000
 workload has not been run.
 
 | Deferred pair consumer or variant | Owner |

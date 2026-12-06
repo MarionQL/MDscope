@@ -30,10 +30,10 @@
         "qualified": 50,
         "screened": 950
       },
-      "fixture_write_s": 14.7,
-      "inference_s": 45.7,
-      "peak_rss_mib_before_inference": 160.9,
-      "peak_rss_mib_after_inference": 239.9
+      "fixture_write_s": 8.7,
+      "inference_s": 31.2,
+      "peak_rss_mib_before_inference": 161.2,
+      "peak_rss_mib_after_inference": 252.7
     },
     {
       "configuration": {
@@ -64,10 +64,10 @@
         "qualified": 50,
         "screened": 950
       },
-      "fixture_write_s": 14.8,
-      "inference_s": 159.2,
-      "peak_rss_mib_before_inference": 161.2,
-      "peak_rss_mib_after_inference": 199.2
+      "fixture_write_s": 11.3,
+      "inference_s": 131.9,
+      "peak_rss_mib_before_inference": 161.0,
+      "peak_rss_mib_after_inference": 199.1
     }
   ]
 }
