@@ -118,8 +118,10 @@ replica and provenance). The evidence writer checks role schemas and support.
 The pipeline writes one immutable
 `write_evidence` generation per measurement, checks role/group schema continuity with the
 previous committed chunk, then replaces the checkpoint
-atomically with their physical IDs. When every chunk is committed the parts
-are re-read stripe by stripe, written as one published generation per
+atomically with their physical IDs. When every chunk is committed each part
+is verified once and projected over all of its streams, decoding one stripe
+at a time, so receipt verification is linear rather than quadratic in a
+part's streams; the stripes are written as one published generation per
 measurement, and `stream/` is removed. The writer encoding is an explicit
 argument; no storage default is selected.
 
