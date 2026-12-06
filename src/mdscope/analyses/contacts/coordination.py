@@ -12,9 +12,12 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import _axis, _require_salt_bridge, sequence_positions
+from .pairs import GROUP_BYTES, ROW_BYTES, _axis, _require_salt_bridge, sequence_positions
 
 REGION = "contact"
+# Bytes per class-pair element of the exclusion eligibility: the exclusion
+# mask and the comparison and reduction temporaries built from it.
+ELIGIBILITY_BYTES = 8
 
 
 class CoordinationReduction:
@@ -62,22 +65,27 @@ class CoordinationReduction:
             sequence_positions(table, np.union1d(target, partner))
             self.sites = {"target": sequence_positions(table, target), "partner": sequence_positions(table, partner)}
         n_targets, n_partners = len(self.targets), len(self.partners)
-        if n_targets * n_partners * 128 > budget_bytes // 2:
-            raise ValueError("Eligible coordination groups exceed the frame budget")
+        # The reduction's share holds its groups, then its accumulated identities;
+        # construction-time eligibility scratch is freed before the first frame.
+        free = budget_bytes - n_targets * n_partners * GROUP_BYTES
+        if free < 0:
+            raise ValueError("Eligible coordination groups exceed the reduction's share of the frame budget")
         self.groups = tuple((t, p) for t in self.targets for p in self.partners)
         self.population = target_kind == "molecular_type"
         # A population target counts entity pairs; others count distinct partners per group.
         self.target_entity = target_entity if self.population else np.zeros(len(target), np.int64)
         self.site_population, self.partner_population = self._eligible(
-            table, target, partner, population, budget_bytes // 4)
+            table, target, partner, population, free)
         self.eligible = (self.site_population > 0) & (self.partner_population > 0)
         self.span = int(table.atom_index.size) + 1
         if len(self.groups) * self.span ** (2 + self.population) >= 1 << 62:
             raise ValueError("Coordination identity codes exceed 64-bit integers")
-        self.max_rows = max(1, (budget_bytes // 2 - len(self.groups) * 128) // 64)
+        self.max_rows = max(1, free // ROW_BYTES)
 
     def _eligible(self, table, target, partner, population, scratch):
         """Exact eligible site and partner-entity populations of every group after exclusions.
+
+        ``scratch`` is in bytes.
 
         Exclusions depend only on each atom's group, own entity and sequence
         position, so pairs are evaluated on those classes, in target row
@@ -106,12 +114,14 @@ class CoordinationReduction:
         type_start = np.flatnonzero(np.r_[True, np.diff(entity_type) != 0])
         types = entity_type[type_start]
         width = 2 * len(p_rows) + len(entity_start) + len(type_start)
-        if width > scratch:
-            raise ValueError("Coordination exclusion eligibility exceeds the frame budget")
+        # Each target class row holds ``width`` booleans and their comparison temporaries.
+        capacity = scratch // ELIGIBILITY_BYTES
+        if width > capacity:
+            raise ValueError("Coordination exclusion eligibility exceeds the reduction's share of the frame budget")
         reached = np.zeros((n_targets, len(entity_start)), dtype=bool)
         sites = np.zeros((n_targets, n_partners), dtype=np.int64)
         entity_sites = {}
-        chunk = max(1, scratch // width)
+        chunk = max(1, capacity // width)
         for start in range(0, len(t_rows), chunk):
             rows = t_rows[start:start + chunk]
             excluded = (rows[:, 2, None] >= 0) & (rows[:, 2, None] == p_rows[None, :, 1])
@@ -155,8 +165,8 @@ class CoordinationReduction:
             group = group * self.span + self.target_entity[ti]
         tally[0] = np.unique(np.concatenate([tally[0], group * self.span + self.partner_entity[pi]]))
         tally[1] = np.unique(np.concatenate([tally[1], ti * len(self.partners) + self.partner_code[pi]]))
-        if max(map(len, tally)) > self.max_rows:
-            raise ValueError("Observed coordination identities exceed the frame budget")
+        if sum(map(len, tally)) > self.max_rows:
+            raise ValueError("Observed coordination identities exceed the reduction's share of the frame budget")
 
     def counts(self, tally):
         """Distinct partner entities and distinct touched target sites per group."""

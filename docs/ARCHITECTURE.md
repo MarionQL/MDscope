@@ -118,8 +118,10 @@ replica and provenance). The evidence writer checks role schemas and support.
 The pipeline writes one immutable
 `write_evidence` generation per measurement, checks role/group schema continuity with the
 previous committed chunk, then replaces the checkpoint
-atomically with their physical IDs. When every chunk is committed the parts
-are re-read stripe by stripe, written as one published generation per
+atomically with their physical IDs. When every chunk is committed each part
+is verified once and projected over all of its streams, decoding one stripe
+at a time, so receipt verification is linear rather than quadratic in a
+part's streams; the stripes are written as one published generation per
 measurement, and `stream/` is removed. The writer encoding is an explicit
 argument; no storage default is selected.
 
@@ -443,15 +445,48 @@ in float64 and filters it exactly; each criterion then filters those hits at
 its own cutoff and equality, which equals a direct search. A cutoff must stay
 below half the narrowest cell width, where the minimum image is unique.
 
-The contact `budget_bytes` is a computational resource outside the
-scientific identity; one shared search uses the smallest declared budget.
-Before any grid search, `candidate_bounds` counts the right atoms in a
-periodic fractional bin grid whose bins are at least the search radius wide
+The contact `budget_bytes` (default 64 MiB) is a computational resource
+outside the scientific identity; one shared search uses the smallest
+declared budget and holds it for every allocation that is live during one
+of its frames. `budget_shares` divides it once, at construction:
+
+| Share | Holds | Accounting | Enforced |
+|---|---|---|---|
+| candidates, ¼ | grid candidates, exact re-measurement, one chunk's hits | `CANDIDATE_BYTES` per bounded candidate | left atoms are chunked to fit; a single site above it is refused |
+| sites, ⅛ | per-atom bins, bounds, census and native grid coordinates | `SITE_BYTES` per searched atom | refused at construction |
+| retained, ⅛ | every reduction's frame rows until a flush and the flush payload | `FRAME_BYTES` per group per frame | `max_frames`; the first frame beyond it is refused before it is kept |
+| reduction, ½ ÷ reductions | each reduction's groups, accumulators, deduplication copies and frame joins | `GROUP_BYTES` per group, `ROW_BYTES` per accumulated row | groups refused at construction; distinct pairs refused once they exceed it; each chunk's incoming copies are in the candidate share |
+
+Concurrently active reductions (one per criterion and reduction kind:
+pairs, coordination or bridges) therefore divide the reduction half rather
+than each assuming the whole budget, and separate searches (different
+atom sets or chemistries) each hold their own budget. Before any grid search,
+`candidate_bounds` bins only the searched atoms, never the whole frame, in
+a periodic fractional grid whose bins are at least the search radius wide
 along every cell normal, so each left atom's 3×3×3 bin block bounds its
-candidates. Left atoms are chunked so the summed bound fits a quarter of the
-budget at `CANDIDATE_BYTES` per candidate; a single site whose bound exceeds
-it is refused. Groups and distinct physical pairs hold half of the budget,
-and one chunk's transient hits fit the remainder.
+candidates. A frame whose retained rows do not fit is refused with the
+largest admissible `trajectory.chunk_frames`.
+
+The constants are upper bounds calibrated with `tracemalloc`: resident
+groups measured about 150 bytes, retained rows 16 and flush payload about
+36 bytes per group per frame. `scripts/contact_budget_evidence.py` builds,
+updates one full retained chunk and flushes a dense residue × residue search
+at liquid density (4.5 Å) under the default budget:
+
+| Residues (atoms) | Criteria | Groups per criterion | Frames per flush | Traced peak | Peak RSS growth |
+|---|---|---|---|---|---|
+| 120 (360) | 1 | 7,260 | 12 | 7.6 MB | 12.4 MB |
+| 250 (750) | 2 | 31,375 | 1 | 12.8 MB | 31.1 MB |
+| 360 (1,080) | 1 | 64,980 | 1 | 14.4 MB | 33.5 MB |
+
+The enforced ledger is the guarantee; traced peaks are observations within
+it, and peak RSS also counts MDAnalysis' native grid (untraced), allocator
+arenas and tracemalloc's own bookkeeping, so it is not bounded by the
+ledger. Retained frame rows are dense over every group, which makes them the
+binding share for large residue × residue axes at the default
+`trajectory.chunk_frames`; sparse retained rows, a native-grid accounting
+term and a whole-run peak-RSS benchmark are documented optimization
+opportunities, not implemented here.
 
 MDAnalysis is pinned at ≥ 2.11. `scripts/fastns_triclinic_evidence.py`
 compares FastNS self-search pairs with exhaustive lattice minimum images for
@@ -513,7 +548,10 @@ these exclusions. A partner entity counts toward a group's partner
 population only if some pair of their atoms is not excluded, and a target
 site counts toward the site population only if some partner of that type can
 reach it. Eligibility is evaluated once at construction, on residue-level
-classes in row chunks sized to a quarter of the budget. A group with no
+classes in row chunks sized, at `ELIGIBILITY_BYTES` per class pair, to the
+reduction share left after its groups; that scratch is freed before the
+first frame, and the same remainder then bounds the accumulated partner and
+site identities at `ROW_BYTES` each. A group with no
 eligible site or partner is an absent population, never a zero; an empty
 target or partner selection makes every group absent.
 
@@ -539,9 +577,11 @@ that type alone, and the type still counts in the other types' totals.
 `BridgeReduction` joins exact (target residue, partner entity) contacts of
 one frame on an identical partner entity. It stores sparse shared presence
 per unordered target-residue pair and bridge type. The quadratic group grid
-is sized before it is built. Each frame's join expansion is the sum of the
-squared touching counts per bridge entity, and it is checked against a
-quarter of the budget before allocation. Bridges are geometric: the salt-bridge
+is sized at `GROUP_BYTES` per group against the reduction share before it is
+built. Each frame's join expansion is the sum of the squared touching counts
+per bridge entity; it and the accumulated contacts split the rest of the
+share (`JOIN_BYTES`, `ROW_BYTES`) and the expansion is checked before it is
+allocated. Bridges are geometric: the salt-bridge
 criterion is approved only for occupancy, counts, coordination, neighbors and
 episodes, so a `salt_bridge` bridge is refused.
 

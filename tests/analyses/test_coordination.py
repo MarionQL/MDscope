@@ -275,17 +275,39 @@ def test_matched_local_reference_composition(tmp_path):
         measurement_requests({"analyses": {"contacts": {"runs": {"bad": {**spec, "estimator": "coordination_count"}}}}})
 
 
-def test_bridge_groups_are_sized_before_construction(tmp_path):
-    topo = mda.Universe.empty(9, n_residues=9, atom_resindex=np.arange(9), trajectory=True)
+def _crowd(tmp_path, budget):
+    """30 target residues around one water: 435 residue-pair groups, 900 joins in the bridged frame."""
+    topo = mda.Universe.empty(31, n_residues=31, atom_resindex=np.arange(31), trajectory=True)
     topo.add_TopologyAttr("bonds", [])
-    topo.add_TopologyAttr("names", ["CA"] * 8 + ["OW"])
-    topo.add_TopologyAttr("resnames", ["GLY"] * 8 + ["SOL"])
-    topo.add_TopologyAttr("resids", [*range(1, 9), 1])
-    topo.add_TopologyAttr("chainIDs", ["A"] * 8 + ["W"])
+    topo.add_TopologyAttr("names", ["CA"] * 30 + ["OW"])
+    topo.add_TopologyAttr("resnames", ["GLY"] * 30 + ["SOL"])
+    topo.add_TopologyAttr("resids", [*range(1, 31), 1])
+    topo.add_TopologyAttr("chainIDs", ["A"] * 30 + ["W"])
     requests = measurement_requests({"analyses": {"contacts": {"runs": {"bridge": {
         "estimator": "shared_entity_bridge_occupancy", "left": "chainID A", "right": "name OW", "cutoff_A": 3.,
-        "axis_kinds": ["residue", "molecular_type"], "budget_bytes": 4096}}}}})
+        "axis_kinds": ["residue", "molecular_type"], "budget_bytes": budget}}}}})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="bridges",
-                        species_anchors={"SOL": np.array([8])})
-    with pytest.raises(ValueError, match="28 eligible bridge groups exceed the frame budget"):
+                        species_anchors={"SOL": np.array([30])})
+    directions = np.random.default_rng(3).normal(size=(30, 3))
+    frame = np.vstack([10 + 2.5 * directions / np.linalg.norm(directions, axis=1)[:, None], [[10, 10, 10]]])
+
+    def reader():
+        return topo.copy().load_new(frame[None], format=MemoryReader, dimensions=[[20, 20, 20, 90, 90, 90]])
+
+    return plan, reader
+
+
+def test_bridge_groups_and_joins_are_sized_within_the_reduction_share(tmp_path):
+    # 31 atoms fit the site share at every budget here; 435 groups outgrow the reduction half of 128 kB.
+    plan, _ = _crowd(tmp_path / "groups", 1 << 17)
+    with pytest.raises(ValueError, match="435 eligible bridge groups exceed the reduction's share"):
         build_observers(plan)
+    # At 400 kB the groups fit, but the rest of the share admits fewer than the frame's 900 joins,
+    # so the expansion is refused before it is allocated.
+    plan, reader = _crowd(tmp_path / "joins", 400_000)
+    with pytest.raises(ValueError, match="needs 900 joins"):
+        streaming.run_replica(plan, build_observers(plan), reader, tmp_path / "joins", chunk_frames=1, encoding="npy")
+    plan, reader = _crowd(tmp_path / "fits", 1 << 20)
+    manifest, = streaming.run_replica(plan, build_observers(plan), reader, tmp_path / "fits", chunk_frames=1,
+                                      encoding="npy").values()
+    assert len(manifest.streams) == 435
