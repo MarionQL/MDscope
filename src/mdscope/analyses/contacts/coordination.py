@@ -40,6 +40,8 @@ class CoordinationReduction:
     facing an acceptor in either direction.
     """
 
+    context = ("reference", "roles")
+
     def __init__(self, table, target, partner, options, *, budget_bytes, reference=None, roles=None):
         target_kind, partner_kind = options["axis_kinds"]
         if options["chemistry"] == "salt_bridge":

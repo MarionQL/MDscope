@@ -200,6 +200,8 @@ class PairReduction:
     group with none is unavailable rather than a measured zero.
     """
 
+    context = ("roles",)
+
     def __init__(self, table, left, right, options, *, budget_bytes, roles=None):
         kinds, requested = tuple(options["axis_kinds"]), options.get("axis_groups", ((), ()))
         exclude_neighbors = options["exclude_neighbors"]
@@ -263,6 +265,14 @@ class PairReduction:
             census.append(np.zeros((size, 4), dtype=np.int64))
             np.add.at(census[-1], (codes, classes), 1)
         weight = census[0] @ compatible.astype(np.int64)
+        # Directed reference populations: entities of each left label with at least one compatible
+        # partner entity of each right label, other than themselves (type × type incidence denominators).
+        reach = census[1] @ compatible.T.astype(np.int64)
+        if self.unordered:
+            own = np.eye(len(census[0]), len(census[1]), dtype=np.int64)[:, :, None] * np.diag(compatible)
+        else:
+            own = np.zeros((len(census[0]), len(census[1]), 4), dtype=np.int64)
+        self.reference = (census[0][:, None, :] * ((reach[None, :, :] - own) > 0)).sum(axis=2)
         # Same-label unordered pairs of distinct entities.
         same = ((weight * census[0]).sum(axis=1) - census[0] @ np.diag(compatible).astype(np.int64)) // 2
         if self.participation:
@@ -397,8 +407,10 @@ class ContactSearch:
         self.reductions = []
         for (criterion, reduction), grouped in members.items():
             options = {key: json.loads(value) for key, value in criterion}
+            # Each reduction receives the search context it declares.
+            context = {name: value for name, value in extra.items() if name in reduction.context}
             self.reductions.append((options, reduction(table, self.left, self.right, options, budget_bytes=self.budget,
-                                                       **extra), grouped, []))
+                                                       **context), grouped, []))
         self.keys = tuple(request.key for _, _, grouped, _ in self.reductions for request, _, _ in grouped)
         self.cutoff = max(options["cutoff_A"] for options, *_ in self.reductions)
         self.unordered = np.array_equal(self.left, self.right)
@@ -424,7 +436,7 @@ class ContactSearch:
             for li, ri, qualification in self._hits(cell, frame.positions):
                 for (options, reduction, _, _), tally in zip(self.reductions, tallies):
                     keep = self._qualifies(options, qualification)
-                    reduction.add(tally, li[keep], ri[keep])
+                    self._reduce(reduction, tally, li[keep], ri[keep], qualification, keep)
         except UndefinedGeometry:
             # Coordinates that cannot define the criterion leave the frame unobserved.
             for *_, rows in self.reductions:
@@ -437,6 +449,10 @@ class ContactSearch:
         """Exact left × right hits at the largest cutoff, with squared distances."""
         return contact_pairs(cell, positions, self.left, self.right, cutoff=self.cutoff,
                              scratch_bytes=self.budget // 4, unordered=self.unordered)
+
+    @staticmethod
+    def _reduce(reduction, tally, li, ri, qualification, keep):
+        reduction.add(tally, li, ri)
 
     @staticmethod
     def _qualifies(options, d2):
@@ -467,6 +483,8 @@ def _batches(pairs, entries, rows, grid):
                "contact_total": np.broadcast_to(counts.sum(axis=1)[:, None], shape),
                "possible_total": np.full(shape, pairs.possible.sum(), dtype=np.int64),
                "incidence_count": counts * incident, "triplet_incidence": atom_counts * incident}
+    left, right = ({name: i for i, name in enumerate(sorted(counts))} for counts in (pairs.left_counts,
+                                                                                    pairs.right_counts))
     for request, binding, _ in entries:
         estimator = request.key.estimator_id
         roles = estimator_definition(estimator).required_evidence_roles
@@ -484,7 +502,7 @@ def _batches(pairs, entries, rows, grid):
                 yield EvidenceBatch(binding, grid, role, unit, keys, np.ones(len(sparse), np.uint8),
                                     role_state, support, sparse_indices=sparse, omitted_zero=True)
                 continue
-            values = (np.broadcast_to([pairs.left_counts[a] for a, _ in keys], shape[:1] + (len(keys),))
+            values = (np.broadcast_to([pairs.reference[left[a], right[b]] for a, b in keys], shape[:1] + (len(keys),))
                       if role == "incidence_population" else support if role == "pair_eligibility"
                       else payload[role][:, columns])
             yield EvidenceBatch(binding, grid, role, unit, keys, values, role_state, support)

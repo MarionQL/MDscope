@@ -183,6 +183,114 @@ def test_identical_molecular_types_normalize_per_reference(tmp_path):
         assert values["per_reference", "triplet_incidence", direction] == ([None, None], [ABSENT] * 2)
 
 
+def test_directional_incidence_denominators_count_chemically_eligible_references(tmp_path):
+    # Alcohols R1, R2 donate and accept; R3's roles are undeclared, so it can never H-bond.
+    # Ethers E1, E2 only accept; amine M only donates (its N is not an acceptor).
+    names = ["O", "H", "C"] * 3 + ["O", "C", "C"] * 2 + ["N", "H", "C"]
+    topo = mda.Universe.empty(18, n_residues=6, atom_resindex=np.repeat(np.arange(6), 3), trajectory=True)
+    topo.add_TopologyAttr("names", names)
+    topo.add_TopologyAttr("elements", names)
+    topo.add_TopologyAttr("bonds", [(0, 1), (0, 2), (3, 4), (3, 5), (6, 7), (6, 8), (9, 10), (9, 11),
+                                    (12, 13), (12, 14), (15, 16), (15, 17)])
+    topo.add_TopologyAttr("resids", [1, 2, 3, 4, 5, 6])
+    topo.add_TopologyAttr("resnames", ["ROH"] * 3 + ["ETH"] * 2 + ["AMN"])
+    topo.add_TopologyAttr("chainIDs", ["M"] * 18)
+    anchors = {"ROH": np.array([0, 3, 6]), "ETH": np.array([9, 12]), "AMN": np.array([15])}
+    # Frame: R1 O-H···O E1 and M N-H···O R2, both linear at 2.8-2.9 Å; everything else apart.
+    frame = [[0, 0, 0], [1, 0, 0], [-1.4, 0, 0],
+             [12.9, 0, 0], [13.4, .85, 0], [14, -1, 0],
+             [0, 10, 0], [1, 10, 0], [-1.4, 10, 0],
+             [2.8, 0, 0], [3.5, 1.2, 0], [3.5, -1.2, 0],
+             [0, 20, 0], [.7, 21.2, 0], [.7, 18.8, 0],
+             [10, 0, 0], [11, 0, 0], [8.6, 0, 0]]
+    every = "all"
+    roles = {"hydrogens": "name H and not resid 3", "acceptors": "name O and not resid 3"}
+    typed = {"axis_kinds": ["molecular_type", "molecular_type"], "cutoff_A": 3.5, "angle_deg": 150.}
+    runs = {"neighbors": {"estimator": "hbonded_neighbors_per_entity", "left": every, "right": every, **roles,
+                          **typed},
+            "per_reference": {"estimator": "hbonds_per_reference_entity", "left": every, "right": every,
+                              **roles, **typed}}
+    requests = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": runs}}})
+    plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="mixed", species_anchors=anchors)
+    manifests = streaming.run_replica(
+        plan, build_observers(plan), lambda: topo.copy().load_new(np.asarray([frame], float), format=MemoryReader,
+                                                                   dimensions=[[30, 30, 30, 90, 90, 90]]),
+        tmp_path, chunk_frames=1, encoding="npy")
+    values = {}
+    for key, manifest in manifests.items():
+        for stream in manifest.streams:
+            batch, = iter_evidence(manifest, evidence_root(tmp_path, key), replica=REPLICA, key=key,
+                                   window=manifest.window, groups=(stream.group,), roles=(stream.role,),
+                                   budget_bytes=4 << 20)
+            values[key.run_id, stream.role, stream.group] = (batch.values[0, 0], int(batch.state[0, 0]))
+    # Hand-derived directed references: each entity of the reference type with at least one
+    # facing partner entity of the partner type, never itself.
+    expected = {("ROH", "ROH"): (0, 2), ("ROH", "ETH"): (1, 2), ("ROH", "AMN"): (1, 2),
+                ("ETH", "ROH"): (1, 2), ("ETH", "AMN"): (0, 2), ("AMN", "ROH"): (1, 1), ("AMN", "ETH"): (0, 1)}
+    for group, (incidences, references) in expected.items():
+        assert values["neighbors", "incidence_count", group] == (incidences, OBSERVED), group
+        assert values["neighbors", "incidence_population", group] == (references, OBSERVED), group
+        assert values["per_reference", "triplet_incidence", group] == (incidences, OBSERVED), group
+        assert values["per_reference", "incidence_population", group] == (references, OBSERVED), group
+    # Acceptor-only ethers and the lone donor-only amine have no facing partner of their own type.
+    for group in (("ETH", "ETH"), ("AMN", "AMN")):
+        assert values["neighbors", "incidence_count", group][1] == ABSENT
+
+
+def test_water_bridges_need_two_donated_hydrogens_from_the_shared_detector(tmp_path):
+    # SER 1 (O acceptor, N-H donor), GLY 2 (O acceptor), ALA 3 (no acceptor) and one water.
+    names = ["O", "N", "H", "O", "C", "C", "OW", "HW", "HW"]
+    topo = mda.Universe.empty(9, n_residues=4, atom_resindex=[0, 0, 0, 1, 1, 2, 3, 3, 3], trajectory=True)
+    topo.add_TopologyAttr("names", names)
+    topo.add_TopologyAttr("elements", [name[0] for name in names])
+    topo.add_TopologyAttr("bonds", [(0, 1), (1, 2), (3, 4), (6, 7), (6, 8)])
+    topo.add_TopologyAttr("resids", [1, 2, 3, 4])
+    topo.add_TopologyAttr("resnames", ["SER", "GLY", "ALA", "SOL"])
+    topo.add_TopologyAttr("chainIDs", ["A"] * 6 + ["W"] * 3)
+    water = np.array([[10, 10, 10], [10.96, 10, 10], [9.76, 10.93, 10]])
+    along = (water[2] - water[0]) / np.linalg.norm(water[2] - water[0])
+
+    def frame(ser_o, ser_n, ser_h, gly_o):
+        return [ser_o, ser_n, ser_h, gly_o, gly_o + [0, 0, 1.2], [20, 20, 20], *water]
+
+    tilt = 2.9 * np.array([np.cos(np.radians(10)), np.sin(np.radians(10)), 0])
+    frames = [
+        # 0: HW1 donates to SER O and HW2 to GLY O: a water bridge.
+        frame([12.9, 10, 10], [14.2, 10, 10], [15.2, 10, 10], water[0] + 2.9 * along),
+        # 1: one hydrogen donates to both acceptors (bifurcated): not a water bridge.
+        frame(water[0] + tilt, [20, 10, 10], [21, 10, 10], water[0] + tilt * [1, -1, 1]),
+        # 2: SER N-H donates to the water, which donates to GLY: one-sided, not a water bridge.
+        frame([5.8, 10, 10], [7.1, 10, 10], [8.1, 10, 10], water[0] + 2.9 * along)]
+    common = {"estimator": "shared_entity_bridge_occupancy", "left": "chainID A", "right": "resname SOL",
+              "cutoff_A": 3.5, "axis_kinds": ["residue", "molecular_type"]}
+    config = {"hydrogen_bonds": {"runs": {"water": {**common, "hydrogens": "name H HW",
+                                                    "acceptors": "name O OW"}}},
+              "contacts": {"runs": {"geometric": common}}}
+    requests = measurement_requests({"analyses": config})
+    plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="bridges",
+                        species_anchors={"SOL": np.array([6])})
+    manifests = streaming.run_replica(
+        plan, build_observers(plan), lambda: topo.copy().load_new(np.asarray(frames, float), format=MemoryReader,
+                                                                   dimensions=np.tile([30, 30, 30, 90, 90, 90],
+                                                                                      (3, 1))),
+        tmp_path, chunk_frames=3, encoding="npy")
+    values = {}
+    for key, manifest in manifests.items():
+        for stream in manifest.streams:
+            batch, = iter_evidence(manifest, evidence_root(tmp_path, key), replica=REPLICA, key=key,
+                                   window=manifest.window, groups=(stream.group,), roles=(stream.role,),
+                                   budget_bytes=4 << 20)
+            values[key.run_id, stream.group] = (np.ma.asarray(batch.values[:, 0]).tolist(), batch.state[:, 0].tolist())
+    pair = ("A:GLY:2", "A:SER:1", "SOL")
+    assert values["water", pair] == ([1, 0, 0], [OBSERVED] * 3)
+    # The geometric bridge sees one shared water in every frame.
+    assert values["geometric", pair] == ([1, 1, 1], [OBSERVED] * 3)
+    # ALA has no acceptor: its water-bridge groups are unavailable, while geometric ones are measured.
+    for group in (("A:ALA:3", "A:GLY:2", "SOL"), ("A:ALA:3", "A:SER:1", "SOL")):
+        assert values["water", group][1] == [ABSENT] * 3
+        assert values["geometric", group] == ([0, 0, 0], [OBSERVED] * 3)
+
+
 def test_angle_threshold_equality_convention(tmp_path):
     # O of residue 1 at (1, 2.5, 0) sits exactly perpendicular to both N–H and
     # OG–HG at their hydrogens (D–A √7.25 Å); OD is moved out of reach.

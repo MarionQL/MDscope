@@ -541,9 +541,10 @@ one frame on an identical partner entity. It stores sparse shared presence
 per unordered target-residue pair and bridge type. The quadratic group grid
 is sized before it is built. Each frame's join expansion is the sum of the
 squared touching counts per bridge entity, and it is checked against a
-quarter of the budget before allocation. Bridges are geometric: the salt-bridge
-criterion is approved only for occupancy, counts, coordination, neighbors and
-episodes, so a `salt_bridge` bridge is refused.
+quarter of the budget before allocation. A contacts bridge is geometric: the
+salt-bridge criterion is approved only for occupancy, counts, coordination,
+neighbors and episodes, so a `salt_bridge` bridge is refused. The
+hydrogen-bond water bridge reuses this join (Hydrogen-bond triplets).
 
 Deferred variants of rows 16 and 27–32, with their dependencies:
 
@@ -553,7 +554,6 @@ Deferred variants of rows 16 and 27–32, with their dependencies:
 | Spatial (non-contact) composition regions | Region membership from density and radial evidence, #367 |
 | Population mean of coordination occupancy | Proposed #347 amendment: roles `occupied_target_count` (entities, nonnegative) and `target_population` (entities, positive), which also carry the union and residue forms as 0/1 over 1 |
 | Population mean of connected partner fraction | Proposed #347 amendment: a per-frame role holding the sum of per-target connected fractions beside the eligible target count |
-| Hydrogen-bond-qualified bridges | The accepted #351 triplet detector; the bridge join is reused unchanged |
 
 ## Hydrogen-bond triplets
 
@@ -566,6 +566,14 @@ any frame is read; atom names never stand in for a missing element. Each
 declared hydrogen must have element H and exactly one bond, to a donor of
 element N, O or S in its own population (`IdentityTable.bonds`); each
 acceptor must be N, O, S, F or Cl (`DONOR_ELEMENTS`, `ACCEPTOR_ELEMENTS`).
+
+The user declares which atoms act as hydrogens and acceptors; MDscope does not
+infer chemistry. Validation proves only that the declarations are physically
+admissible: elements present and in the allowed sets, and a single covalent
+donor per hydrogen taken from topology bonds. It does not judge protonation
+states, tautomers, charge, or whether an admissible atom is a chemically
+sensible acceptor (a carbonyl and an ether oxygen are both O). Those choices
+stay with the declaration, which is part of the request's scientific identity.
 
 `hydrogen_bond_triplets` reuses `contact_pairs` for exact donor–acceptor
 distances within the contact scratch budget and measures the D–H···A angle
@@ -584,7 +592,11 @@ possible only when one entity holds a donor facing an acceptor of the other,
 after the self, intramolecular and sequence exclusions of its axes; a group
 with no such pair is an absent population, distinct from an eligible
 event-free zero. Identical populations count each triplet once and normalize
-bonds per reference as `2 H_AA / N_A`, with `N_A` the bound type population.
+bonds per reference as `2 H_AA / N_A`. The directed reference population
+`N_A` of a type pair (A, B) counts the A entities that hold a role facing some
+B entity other than themselves, so entities that cannot donate to or accept
+from B are not in the denominator. Without roles (geometric contacts) every
+A entity with a B partner counts.
 
 `hydrogen_bond_count` also takes a `union` partner axis. `["union", "union"]`
 is the selection-wide total, each triplet once. `["residue", "union"]` or
@@ -594,6 +606,15 @@ bond between two reported residues counts for both and the profile is not
 summed to a total. On disjoint populations it counts each label's triplets
 with any partner. These are `PairReduction` groupings of the same triplets,
 not a separate detector.
+
+`shared_entity_bridge_occupancy` under `hydrogen_bonds` is the water-bridge
+criterion on the same triplets: the bridge entity must donate two different
+hydrogens to acceptors of the two target residues in one frame. The search
+passes each hit's donated hydrogen to `BridgeReduction`, whose join also
+requires distinct hydrogens; a bifurcated single hydrogen or a one-sided
+(accepted then donated) path is not a bridge. Target residues without an
+acceptor, and bridge types without an entity holding two declared hydrogens,
+are absent populations. Other bridge orientations are not covered.
 
 ## Adding a measurement producer
 

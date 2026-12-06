@@ -14,6 +14,7 @@ their self and intramolecular exclusions, are eligible.
 
 import numpy as np
 
+from .contacts.bridges import BridgeReduction
 from .contacts.pairs import ACCEPTOR, DONOR, ContactSearch, UndefinedGeometry, contact_pairs
 
 
@@ -114,11 +115,15 @@ class HydrogenBondSearch(ContactSearch):
         for side, atoms in (("left", self.left), ("right", self.right)):
             self.slot[side] = np.full(table.atom_index.size, -1, dtype=np.int64)
             self.slot[side][atoms] = np.arange(len(atoms))
-        return {"roles": (roles[self.left], roles[self.right])}
+        return {"roles": (roles[self.left], roles[self.right]), "hydrogens": self.hydrogens}
 
     def _hits(self, cell, positions):
-        """Triplets as left × right rows in either chemical direction; one-sided triplets are not pairs."""
-        for donor, _, acceptor, d2, angle in hydrogen_bond_triplets(
+        """Triplets as left × right rows in either chemical direction; one-sided triplets are not pairs.
+
+        Each row also carries its hydrogen when the right (partner) side
+        donates, and -1 when the left side donates.
+        """
+        for donor, hydrogen, acceptor, d2, angle in hydrogen_bond_triplets(
                 cell, positions, self.donors, self.hydrogens, self.acceptors, cutoff=self.cutoff,
                 scratch_bytes=self.budget // 4):
             forward = self.slot["left"][donor], self.slot["right"][acceptor]
@@ -128,11 +133,19 @@ class HydrogenBondSearch(ContactSearch):
             keep = use | ((reverse[0] >= 0) & (reverse[1] >= 0))
             li = np.where(use, forward[0], reverse[0])[keep]
             ri = np.where(use, forward[1], reverse[1])[keep]
-            yield li, ri, (d2[keep], angle[keep])
+            yield li, ri, (d2[keep], angle[keep], np.where(use, -1, hydrogen)[keep])
+
+    @staticmethod
+    def _reduce(reduction, tally, li, ri, qualification, keep):
+        # Only the water-bridge criterion reads which partner hydrogen donated.
+        if isinstance(reduction, BridgeReduction):
+            reduction.add(tally, li, ri, arm=qualification[2][keep])
+        else:
+            reduction.add(tally, li, ri)
 
     @staticmethod
     def _qualifies(options, qualification):
-        d2, angle = qualification
+        d2, angle, _ = qualification
         square = options["cutoff_A"] ** 2
         if options["inclusive"]:
             return (d2 <= square) & (angle >= options["angle_deg"])

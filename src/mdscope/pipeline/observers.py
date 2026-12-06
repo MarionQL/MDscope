@@ -281,15 +281,14 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
             observers.append(AlignedRMSF(*args, plan.table, plan.fit))
         elif key.estimator_id == "dssp":
             observers.append(DSSP(*args, plan.table))
-        elif key.estimator_id in CONTACT_ESTIMATORS:
-            # One search per exact left/right atom population; criteria filter it exactly.
-            reduction = (PairReduction if key.estimator_id in PAIR_ESTIMATORS else BridgeReduction
-                         if key.estimator_id == "shared_entity_bridge_occupancy" else CoordinationReduction)
-            contacts.setdefault(tuple(s.fingerprint for s in args[2].selections), []).append((*args, reduction))
-        elif key.estimator_id in HBOND_ESTIMATORS:
-            # One triplet search per exact chemical populations, reduced like contacts.
-            reduction = PairReduction if key.estimator_id in HBOND_PAIR_ESTIMATORS else CoordinationReduction
-            hbonds.setdefault(tuple(s.fingerprint for s in args[2].selections), []).append((*args, reduction))
+        elif key.estimator_id in CONTACT_ESTIMATORS | HBOND_ESTIMATORS:
+            # One search per exact atom populations, geometric or triplet; criteria filter it exactly.
+            reduction = (PairReduction if key.estimator_id in PAIR_ESTIMATORS | HBOND_PAIR_ESTIMATORS
+                         else BridgeReduction if key.estimator_id == "shared_entity_bridge_occupancy"
+                         else CoordinationReduction)
+            chemical = any(item.selection.id == "hydrogens" for item in args[2].selections)
+            (hbonds if chemical else contacts).setdefault(
+                tuple(s.fingerprint for s in args[2].selections), []).append((*args, reduction))
         elif family == "geometry":
             observers.append(Geometry(*args, plan.table))
         else:

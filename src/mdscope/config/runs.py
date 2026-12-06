@@ -480,8 +480,9 @@ def _contact_requests(runs, family="contacts"):
     to both thresholds.
     """
     hbonds = family == "hydrogen_bonds"
-    supported, pair_estimators = ((HBOND_ESTIMATORS, HBOND_PAIR_ESTIMATORS) if hbonds
-                                  else (CONTACT_ESTIMATORS, PAIR_ESTIMATORS))
+    # A hydrogen-bond bridge is the shared-entity bridge under the water-bridge criterion.
+    supported, pair_estimators = ((HBOND_ESTIMATORS | {"shared_entity_bridge_occupancy"}, HBOND_PAIR_ESTIMATORS)
+                                  if hbonds else (CONTACT_ESTIMATORS, PAIR_ESTIMATORS))
     roles = ("left", "right", "hydrogens", "acceptors") if hbonds else ("left", "right")
     allowed = {"axis_kinds", "axis_groups", "exclude_neighbors", "cutoff_A", "inclusive", "budget_bytes"}
     allowed |= {"angle_deg"} if hbonds else {"chemistry"}
