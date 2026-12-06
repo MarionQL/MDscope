@@ -124,12 +124,37 @@ def test_triplets_equal_exhaustive_periodic_oracle(angles):
         positions = np.vstack([heavy, heavy[donors] + bonds / np.linalg.norm(bonds, axis=1)[:, None]])
         acceptors = np.arange(10, 60)  # Donors 10-29 also accept, never from their own hydrogens.
         found = {}
+        # Room for 64 donor–acceptor candidates, each expanded to the two hydrogens of the richest donor.
+        scratch = 64 * (CANDIDATE_BYTES + 2 * hydrogen_bonds.TRIPLET_BYTES)
         for d, h, a, d2, angle in hydrogen_bonds.hydrogen_bond_triplets(
-                cell, positions, donors, hydrogens, acceptors, cutoff=4., scratch_bytes=64 * CANDIDATE_BYTES):
+                cell, positions, donors, hydrogens, acceptors, cutoff=4., scratch_bytes=scratch):
+            # Every chunk's expansion stays within the scratch it was sized for.
+            assert len(d) <= 128
             found.update({key: value for key, value in zip(zip(d.tolist(), h.tolist(), a.tolist()), zip(d2, angle))})
         expected = _oracle(box, positions, donors, hydrogens, acceptors, 4.)
         assert expected and found.keys() == expected.keys()
         np.testing.assert_allclose([found[k] for k in expected], list(expected.values()), rtol=1e-10, atol=1e-9)
+
+
+def test_dense_hydrogen_expansion_is_sized_before_it_is_allocated():
+    # 40 donors with three hydrogens each and 40 acceptors in one 3 Å cluster: every donor–acceptor
+    # candidate is a hit and expands three times.
+    rng = np.random.default_rng(8)
+    cell = PeriodicCell(np.eye(3) * 20)
+    heavy = 10 + rng.uniform(-1.5, 1.5, (80, 3))
+    donors = np.repeat(np.arange(40), 3)
+    bonds = rng.normal(size=(120, 3))
+    positions = np.vstack([heavy, heavy[donors] + bonds / np.linalg.norm(bonds, axis=1)[:, None]])
+    hydrogens, acceptors = 80 + np.arange(120), np.arange(40, 80)
+    scratch = 100 * (CANDIDATE_BYTES + 3 * hydrogen_bonds.TRIPLET_BYTES)
+    sizes, found = [], set()
+    for d, h, a, _, _ in hydrogen_bonds.hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors,
+                                                               cutoff=4.5, scratch_bytes=scratch):
+        sizes.append(len(d))
+        found |= set(zip(d.tolist(), h.tolist(), a.tolist()))
+    # Sized for the raw candidates alone, a chunk would expand to about 2000 triplets.
+    assert len(sizes) > 1 and max(sizes) <= 300
+    assert found == set(_oracle(cell.box, positions, donors, hydrogens, acceptors, 4.5))
 
 
 def test_two_triplets_one_pair_reversal_and_chemical_eligibility(tmp_path, monkeypatch):

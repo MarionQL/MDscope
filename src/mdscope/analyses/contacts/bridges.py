@@ -6,7 +6,11 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import ACCEPTOR, _axis
+from .pairs import ACCEPTOR, GROUP_BYTES, ROW_BYTES, _axis
+
+# Bytes per expanded join: three int64 identities, both row indices and the
+# sorting and deduplication copies.
+JOIN_BYTES = 64
 
 
 def bridge_presence(touching, *, max_joins, arms=False):
@@ -78,17 +82,19 @@ class BridgeReduction:
         if not size:
             raise ValueError("Bridges need at least two target residues and one bridge type")
         # Target pairs grow quadratically: size the grid before building it.
-        if size * 128 > budget_bytes // 2:
-            raise ValueError(f"{size} eligible bridge groups exceed the frame budget")
+        free = budget_bytes - size * GROUP_BYTES
+        if free < 0:
+            raise ValueError(f"{size} eligible bridge groups exceed the reduction's share of the frame budget")
         self.groups = tuple((a, b, t) for a in names for b in names if a < b for t in types)
         self.index = {group: i for i, group in enumerate(self.groups)}
         self.eligible = np.array([counts[a] and counts[b] and partners[t] for a, b, t in self.groups], dtype=bool)
         self.span = int(table.atom_index.size) + 1
         if self.span ** (2 + self.arms) >= 1 << 62:
             raise ValueError("Bridge identity codes exceed 64-bit integers")
-        self.max_rows = max(1, (budget_bytes // 2 - len(self.groups) * 128) // 64)
-        # Each join row holds three int64 identities plus sorting scratch.
-        self.max_joins = max(1, budget_bytes // 4 // 64)
+        # After the groups, accumulated contacts and the frame's join expansion
+        # are live together and split the rest of the reduction's share.
+        self.max_rows = max(1, free // 2 // ROW_BYTES)
+        self.max_joins = max(1, free // 2 // JOIN_BYTES)
 
     def tally(self):
         """Empty frame accumulator of distinct (target entity, partner entity) codes."""
@@ -106,7 +112,7 @@ class BridgeReduction:
             code = code[donates] * self.span + arm[donates]
         tally[0] = np.unique(np.concatenate([tally[0], code]))
         if len(tally[0]) > self.max_rows:
-            raise ValueError("Observed bridge contacts exceed the frame budget")
+            raise ValueError("Observed bridge contacts exceed the reduction's share of the frame budget")
 
     def counts(self, tally):
         """Sorted group columns with a shared bridge partner in this frame."""

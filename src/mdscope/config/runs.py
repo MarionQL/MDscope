@@ -503,7 +503,8 @@ def _contact_requests(runs, family="contacts"):
             raise ValueError(f"{name}: contact detection requires a positive finite cutoff in Å")
         if type(options.setdefault("inclusive", True)) is not bool:
             raise ValueError(f"{name}: inclusive must be boolean")
-        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 20)}
+        # A search's own frame budget, divided among its live allocations (contacts.pairs.budget_shares).
+        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 26)}
         if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 4096:
             raise ValueError(f"{name}: contact scratch budget must be at least 4096 bytes")
         if options.setdefault("chemistry", "hydrogen_bond" if hbonds else "geometric") not in (
