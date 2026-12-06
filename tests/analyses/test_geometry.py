@@ -149,6 +149,50 @@ def test_bonded_reconstruction_policy_on_skew_lattice():
     assert SelectionImage([], [0, 1], 2).place(cell, far * [1, 1, .995]) is not None
 
 
+def _ring(n, radius, center):
+    angles = 2 * np.pi * np.arange(n) / n
+    return center + radius * np.c_[np.cos(angles), np.sin(angles), np.zeros(n)]
+
+
+def test_cyclic_bonded_reconstruction_closes_every_relevant_ring():
+    box = np.array([[11, 0, 0], [2, 10, 0], [1, 3, 9.]])
+    cell = PeriodicCell(box)
+    rng = np.random.default_rng(11)
+    # Fused rings A (0-5) and B (5, 4, 6-9) with a tail 10-11 and a remote ring C (12-16) on the tail.
+    a = _ring(6, 1.4, np.array([5., 5., 5.]))
+    b = np.r_[a[[5, 4]] * 0, _ring(6, 1.4, a[4] + a[5] - np.array([5., 5., 5.]))[[2, 3, 4, 5]]]
+    true = np.r_[a, b[2:], [[8.5, 5., 5.], [9.9, 5., 5.]], _ring(5, 1.2, np.array([9.9, 6.3, 5.]))]
+    bonds = ([(i, (i + 1) % 6) for i in range(6)] + [(4, 6), (6, 7), (7, 8), (8, 9), (9, 5)]
+             + [(0, 10), (10, 11)] + [(12 + i, 12 + (i + 1) % 5) for i in range(5)] + [(11, 12)])
+    wrapped = true + rng.integers(-2, 3, size=(len(true), 3)) @ box
+    # Sites across ring A: the tree path is one side; the other side closes the ring.
+    image = SelectionImage(bonds, [0, 3], len(true))
+    placed = image.place(cell, wrapped)
+    np.testing.assert_allclose(placed - placed[0], true[[0, 3]] - true[0], atol=1e-9)
+    # Ring B shares a bond with ring A, so the fixed point traverses it too; ring C shares none.
+    assert sorted(image.nodes.tolist()) == list(range(10))
+    assert len(image.closures) == 2
+    # Ring C joins the traversal only when a selected path uses one of its bonds.
+    assert set(SelectionImage(bonds, [11, 14], len(true)).nodes.tolist()) == {11, 12, 13, 14, 15, 16}
+
+
+def test_ring_spanning_a_periodic_image_is_unsupported():
+    cell = PeriodicCell(np.diag([12., 12., 12.]))
+    # A bonded loop whose every bond is short but which winds once around x:
+    # its tree path and its closing bond disagree by one lattice vector.
+    n = 8
+    loop = np.c_[np.arange(n) * 12. / n, np.zeros(n), np.zeros(n)]
+    bonds = [(i, (i + 1) % n) for i in range(n)]
+    assert SelectionImage(bonds, [0, 3], n).place(cell, loop) is None
+    # The same open chain (no closing bond) is a valid unwrapped image.
+    open_chain = SelectionImage(bonds[:-1], [0, 3], n).place(cell, loop)
+    np.testing.assert_allclose(open_chain[1] - open_chain[0], [4.5, 0, 0])
+    # A winding ring that the selected paths never use does not affect the selection.
+    tail = np.r_[loop, [[0., 3., 0.], [0., 4.4, 0.]]]
+    side = SelectionImage(bonds + [(0, n), (n, n + 1)], [n, n + 1], n + 2)
+    np.testing.assert_allclose(np.diff(side.place(cell, tail), axis=0), [[0., 1.4, 0.]])
+
+
 def test_geometry_reconstructs_wrapped_bonded_selection(tmp_path):
     chain = np.c_[(6 + np.arange(9)) % 10, np.full(9, 5), np.full(9, 5)]
     coords = np.r_[chain, [[3, 5, 5], [0, 0, 0], [3, 4.5, 0]]].astype(np.float32)
@@ -189,8 +233,21 @@ def test_geometry_options_follow_the_approved_scope():
                         "does not use"),
                        ({"estimator": "dihedral_angle", "sites": [f"index {i}" for i in range(4)],
                          "endpoints": ["cog"] * 4}, "invalid endpoint modes"),
-                       ({"estimator": "relative_position", "sites": ["index 0", "index 1"], "axis": [0, 0, 0]},
-                        "nonzero source-frame axis"),
+                       ({"estimator": "orientation_relative_to_reference", "sites": ["index 0", "index 1"],
+                         "axis": [0, 0, 0]}, "nonzero source-frame axis"),
+                       ({"estimator": "relative_position", "sites": ["index 0", "index 1"], "axis": [0, 0, 1]},
+                        "does not use"),
+                       ({"estimator": "relative_position", "sites": ["index 0", "index 1"],
+                         "frame": [["a", [1, 0, 0]], ["b", [1, 1, 0]]]}, "orthogonal"),
+                       ({"estimator": "relative_position", "sites": ["index 0", "index 1"],
+                         "frame": [["a", [1, 0, 0]], ["a", [0, 1, 0]]]}, "orthogonal"),
+                       ({"estimator": "orientation_relative_to_reference", "sites": ["index 0", "index 1"],
+                         "reference": "sites"}, "expected 4 ordered site selections"),
+                       ({"estimator": "orientation_relative_to_reference",
+                         "sites": ["index 0", "index 1", "index 2", "index 3"], "reference": "sites",
+                         "axis": [1, 0, 0]}, "takes no fixed axis"),
+                       ({"estimator": "signed_axis_crossing_angle", "sites": ["index 0:3", "index 4:7"],
+                         "vector": "principal", "endpoints": ["atom", "cog"]}, "principal axis weighs"),
                        ({"estimator": "projected_endpoint_displacement", "sites": ["index 0", "index 1"],
                          "planar": 1}, "planar must be boolean")):
         with pytest.raises(ValueError, match=match):
@@ -269,11 +326,72 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
     assert values["com"] == pytest.approx([1.25])
     assert values["axial"] == pytest.approx([4 / sqrt(29)])
     assert values["vertical"] == pytest.approx([4])
-    assert values["relative"] == pytest.approx([4])
+    # Selection (9, 0, 0) relative to its reference (1, 3, 4): the nearest image of (8, -3, -4).
+    assert values["relative"] == pytest.approx([-4, -3, -2])
     assert values["span"] == pytest.approx([1])
     assert values["cross"] == pytest.approx([-90])
     assert values["torsion"] == pytest.approx([90])
     assert values["state"] == [0, 1]
+
+
+def test_principal_axes_site_references_and_explicit_frames():
+    from mdscope.analyses.geometry import principal_axis
+
+    rng = np.random.default_rng(5)
+    direction = np.array([2., 1., 2.]) / 3.
+    # A rod of sites along `direction`, in sequence order, with small transverse noise.
+    rod = np.outer(np.linspace(-6, 6, 25), direction) + rng.normal(scale=.05, size=(25, 3))
+    np.testing.assert_allclose(principal_axis(rod), direction, atol=2e-3)
+    # Sequence orientation: reversing the site order reverses the axis.
+    np.testing.assert_allclose(principal_axis(rod[::-1]), -direction, atol=2e-3)
+    # An isotropic cloud has no principal axis; neither has a single site.
+    square = np.array([[1., 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]])
+    assert principal_axis(square) is None and principal_axis(rod[:1]) is None
+
+
+def test_orientation_and_crossing_from_principal_axes_and_site_references(tmp_path):
+    # Helix-like rods: H1 along +x (atoms 0-5), H2 along +y at z = 3 (atoms 6-11); a reference
+    # vector from atom 12 to atom 13 along +z; everything wrapped across a 30 Å cell.
+    h1 = np.c_[np.linspace(-4, 4, 6), np.zeros(6), np.zeros(6)] + [15, 15, 15]
+    h2 = np.c_[np.zeros(6), np.linspace(-4, 4, 6), np.full(6, 3.)] + [15, 15, 15]
+    reference = np.array([[2., 2, 28], [2, 2, 31]])
+    coords = np.r_[h1, h2, reference] + [16, 0, 0]
+    n = len(coords)
+    topology = mda.Universe.empty(n, n_residues=n, atom_resindex=np.arange(n), trajectory=True)
+    topology.add_TopologyAttr("names", ["CA"] * n)
+    topology.add_TopologyAttr("bonds", [(i, i + 1) for i in range(5)] + [(i, i + 1) for i in range(6, 11)])
+    runs = {"tilt": {"estimator": "orientation_relative_to_reference", "sites": ["index 0:5", "index 12", "index 13"],
+                     "vector": "principal", "reference": "sites", "endpoints": ["cog", "atom", "atom"]},
+            "fixed": {"estimator": "orientation_relative_to_reference", "sites": ["index 6:11"],
+                      "vector": "principal", "endpoints": ["cog"], "axis": [0, 1, 0]},
+            "cross": {"estimator": "signed_axis_crossing_angle", "sites": ["index 0:5", "index 6:11"],
+                      "vector": "principal", "endpoints": ["cog", "cog"]},
+            "frame": {"estimator": "relative_position", "sites": ["index 6:11", "index 0:5"],
+                      "frame": [["normal", [0, 0, 2]], ["along", [1, 0, 0]]]}}
+    requests = measurement_requests({"analyses": {"geometry": {"runs": runs}}})
+    replica = ("fixture", "system", "replica")
+    plan = plan_replica(requests, topology, tmp_path, replica=replica, trajectory_id="axes")
+
+    def opener():
+        return topology.copy().load_new(coords[None].astype(np.float32), format=MemoryReader,
+                                        dimensions=np.array([[30, 30, 30, 90, 90, 90]]))
+
+    manifests = streaming.run_replica(plan, build_observers(plan), opener, tmp_path, chunk_frames=1, encoding="npy")
+    values = {}
+    for key, manifest in manifests.items():
+        for stream in manifest.streams:
+            batch, = iter_evidence(manifest, evidence_root(tmp_path, key), replica=replica, key=key,
+                                   window=manifest.window, groups=(stream.group,), roles=(stream.role,),
+                                   budget_bytes=1 << 24)
+            values[key.run_id, stream.group[-1]] = float(batch.values[0, 0])
+    # H1 (+x) against the +z reference vector, and H2 (+y) against a fixed +y axis.
+    assert values["tilt", "tilt"] == pytest.approx(90, abs=1e-6)
+    assert values["fixed", "fixed"] == pytest.approx(0, abs=1e-6)
+    # (+x) × (+y) = +z points along the H1 → H2 separation (+z): right-handed, positive.
+    assert values["cross", "cross"] == pytest.approx(90, abs=1e-6)
+    # H2's center relative to H1's in the explicit frame: 3 Å along the normal, 0 along H1.
+    assert values["frame", "normal"] == pytest.approx(3, abs=1e-6)
+    assert values["frame", "along"] == pytest.approx(0, abs=1e-6)
 
 
 def _labelled_topology(prefix):
