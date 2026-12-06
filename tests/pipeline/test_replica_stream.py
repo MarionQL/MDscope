@@ -225,6 +225,22 @@ def test_shared_stream_matches_independent_references(reference):
     np.testing.assert_allclose(values[valid], [0.25 * f for f in range(FRAMES) if f != INVALID], atol=2e-5)
 
 
+def test_publication_reads_each_committed_part_once(tmp_path, monkeypatch, reference):
+    # A grouped measurement has many streams; re-verifying each part's receipt
+    # once per stream made publication quadratic in the number of groups.
+    calls = []
+    read = streaming.iter_evidence
+    monkeypatch.setattr(streaming, "iter_evidence", lambda *a, **k: calls.append(k["groups"]) or read(*a, **k))
+    manifests = run(tmp_path)
+    parts = -(-FRAMES // CHUNK)
+    assert len(calls) == parts * len(manifests) and {len(groups) for groups in calls} == {1, 2}
+    for key in manifests:
+        assert published(tmp_path, key)[1].keys() == published(reference[0], key)[1].keys()
+        for stream, (values, state, _) in published(tmp_path, key)[1].items():
+            np.testing.assert_array_equal(values, published(reference[0], key)[1][stream][0])
+            np.testing.assert_array_equal(state, published(reference[0], key)[1][stream][1])
+
+
 def _break_at_part_one(kind, monkeypatch, repout):
     """Inject one failure while committing or publishing; return the run's options."""
     write, save = streaming.write_evidence, streaming.atomic_json
