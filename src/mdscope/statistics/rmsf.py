@@ -21,9 +21,11 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
     ``sources`` map replicas to ``ReplicaSource`` and pass the shared
     admission. ``group`` is the canonical (chain, ``chain:RESNAME:resid``)
     identity that every replica must publish; ``fit_definition`` names the
-    configured fit, whose reference coordinates are topology-local. Within
-    one topology every replica must use one exact fit reference, and every
-    replica must publish the same named site population.
+    configured fit. Within one topology every replica must use one exact fit
+    reference, and across topologies every replica must bind the same
+    canonical fit correspondence: the same canonical fit sites with the same
+    reference coordinates. Every replica must publish the same named site
+    population.
 
     A frame supports the residue only when every required site is observed.
     A frame missing any site is a missing observation: the point estimate
@@ -38,8 +40,9 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
     manifests, definitions = admit_replicas(request, sources, budget_bytes=read_budget)
     mode = json.loads(dict(request.criterion_values)["sites"])
     fits, site_axis = {}, None
+    correspondence = {m.binding.fit_correspondence for m in manifests.values()}
     for replica, manifest in manifests.items():
-        if (not manifest.fit_reference_id
+        if (not manifest.fit_reference_id or len(correspondence) != 1 or not manifest.binding.fit_correspondence
                 or fits.setdefault(manifest.binding.topology_id, manifest.fit_reference_id)
                 != manifest.fit_reference_id):
             raise ValueError("Incompatible scientific RMSF fit correspondence")

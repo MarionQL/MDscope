@@ -520,6 +520,9 @@ class EvidenceBinding:
     grouping_axes: tuple[str, ...]
     marker_population: tuple[tuple[str, int], ...] = ()
     eligible_population: tuple[tuple[str, int], ...] = ()
+    # Fitted measurements: the canonical, topology-independent identity of the
+    # fit sites and their reference coordinates ("" when it is undefined).
+    fit_correspondence: str = ""
 
     @property
     def requires_bonded_population(self) -> bool:
@@ -755,5 +758,6 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
     domain = contract.domain
     if ((domain == "nonnegative" and np.any(values < 0)) or (domain == "positive" and np.any(values <= 0))
             or (domain == "binary" and np.any((values != 0) & (values != 1)))
-            or (domain == "true" and not np.all(values))):
+            or (domain == "true" and not np.all(values))
+            or (domain == "code" and np.any((values < 0) | (values >= len(contract.codes))))):
         raise ValueError(f"Evidence role {batch.role!r} requires {contract.domain} observed values")
