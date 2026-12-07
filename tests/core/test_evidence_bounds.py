@@ -246,6 +246,9 @@ def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
     unmatched = groups * frames * _row_dtype(np.int64, ()).itemsize
     assert unmatched > _DEFAULT_ADMISSION_BYTES
     request, batches = _role_major(groups, frames)
+    # A small publication first, so one-time imports and caches made under the writer are not
+    # counted as retention by the measured one.
+    write_evidence(tmp_path / "warm-up", *reversed(_role_major(2, 64)), encoding="npy")
     writer = (tracemalloc.Filter(True, "*/core/evidence_io.py", all_frames=True),)
     marks = []
 
@@ -254,8 +257,7 @@ def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
             # The writer's live allocations only: cyclic garbage and other threads' allocations
             # depend on the test run, not on the writer.
             gc.collect()
-            snapshot = tracemalloc.take_snapshot().filter_traces(writer)
-            marks.append(sum(stat.size for stat in snapshot.statistics("filename")))
+            marks.append(tracemalloc.take_snapshot().filter_traces(writer))
             yield batch
 
     tracemalloc.start(64)
@@ -264,8 +266,9 @@ def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
     tracemalloc.stop()
     # Between the two role batches the writer keeps receipts and digests, not the payload, and
     # its peak is the validation of the caller's own batch, not that plus the unmatched groups.
-    retained = marks[1] - marks[0]
-    assert retained < unmatched / 10, retained
+    growth = marks[1].compare_to(marks[0], "lineno")
+    retained = sum(stat.size_diff for stat in growth)
+    assert retained < unmatched / 10, [str(stat) for stat in growth[:5]]
     assert peak < 1.5 * unmatched, peak
     tracemalloc.start()
     verify_evidence(manifest, tmp_path / "generation")
@@ -280,6 +283,6 @@ def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
     destination = tmp_path / "refused"
     with pytest.raises(ValueError, match="Contradictory evidence: occupied_target_count exceeds target_population"):
         write_evidence(destination, contradictory, request, encoding="npy")
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["generation"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["generation", "warm-up"]
     # The destination stays free, so the same publication can be retried from its source.
     assert write_evidence(destination, batches, request, encoding="npy") == manifest
