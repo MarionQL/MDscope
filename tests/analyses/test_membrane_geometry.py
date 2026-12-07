@@ -509,7 +509,7 @@ def test_frame_scratch_stays_within_the_preflight_bound():
     view = FrameView(0, 0, 0., xyz[2], box, "source", True)
     observer.update(view)  # warm caches outside the measurement
     for run_ in observer.runs:
-        run_.rows.clear()
+        run_.retained()
     declared = max(run_.budget * 3 // 4 for run_ in observer.runs)
     tracemalloc.start()
     observer.update(view)
@@ -529,3 +529,277 @@ def test_frame_scratch_stays_within_the_preflight_bound():
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     assert peak < 160_000 * 3 // 4
+
+
+# ---------------------------------------------------------------------------
+# Independent-review corrections (#391)
+
+
+def _reference_signed(heights, surface, spacing, tolerance=1e-6):
+    """Brute force over explicit periodic images: the nearest offset, NaN when two images tie."""
+    out = []
+    for height in heights:
+        images = sorted((height - surface + k * spacing for k in range(-4, 5)), key=abs)
+        tie = abs(abs(images[0]) - abs(images[1])) <= 2 * tolerance * spacing
+        out.append(np.nan if tie else images[0])
+    return np.array(out)
+
+
+def test_signed_distance_refuses_half_period_images_and_is_periodic():
+    spacing, half = 100., 50.
+    # The review's case: 50, 150 and −50 Å are one periodic position half a period from the surface.
+    assert np.isnan(signed_normal_distance([50., 150., -50., 250.], 0., spacing)).all()
+    # Either side of the boundary keeps an unambiguous sign, equal for every periodic equivalent.
+    for offset, expected in ((-.01, 49.99), (.01, -49.99), (-2e-4, 49.9998), (2e-4, -49.9998)):
+        heights = half + offset + spacing * np.arange(-2, 3)
+        np.testing.assert_allclose(signed_normal_distance(heights, 0., spacing), expected, atol=1e-9)
+    # Within the float32-resolution tolerance the image is still ambiguous.
+    assert np.isnan(signed_normal_distance([half + 5e-5, half - 5e-5], 0., spacing)).all()
+    rng = np.random.default_rng(353)
+    surface = 13.7
+    heights = np.r_[rng.uniform(-300, 300, 200), surface + half + spacing * np.arange(-3, 3)]
+    np.testing.assert_allclose(signed_normal_distance(heights, surface, spacing),
+                               _reference_signed(heights, surface, spacing), atol=1e-9)
+    # Unambiguous distances and the outward convention are unchanged.
+    np.testing.assert_allclose(signed_normal_distance([75., -20., 175.], 70., spacing), [5., -90. + 100., 5.])
+
+
+DEPTH = """
+analyses:
+  membrane:
+    runs:
+      depth_all: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA', surface: upper,
+                  sign: outward}
+      depth_r1: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA and resid 1',
+                 surface: upper, sign: outward}
+      depth_r2: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA and resid 2',
+                 surface: upper, sign: outward}
+      depth_r3: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA and resid 3',
+                 surface: upper, sign: outward}
+"""
+
+
+def mixed_targets():
+    """Residue 1 valid; residue 2 broken (its CA–CB bond exceeds half the cell width) or valid; residue 3 half a period
+    from the upper surface (z = 20 Å, surface 70 Å, spacing 100 Å), translated, or either side of it."""
+    anchors, upper = lattice()
+    out = []
+    for z3, broken in ((20., True), (21., False), (20., True), (19.99, False), (20.01, False)):
+        xyz = coordinates(anchors, upper, np.array([(20., 20., 75.), (30., 30., 60.), (40., 10., z3)]))
+        if broken:
+            xyz[-3] = xyz[-4] + (25., 25., 0.)  # 35.4 Å: beyond half the 60 Å width in every image
+        out.append(xyz)
+    out[2] = (out[2] + (13.7, -21.2, 61.3)) % np.array(BOX[:3])  # a periodic translation of frame 0
+    return np.stack(out).astype(np.float32), np.tile(BOX, (5, 1))
+
+
+def stream(requested, root, xyz, dimensions, chunk_frames=2, **options):
+    planned = plan(requested, root, **options)
+
+    def opened():
+        return UNIVERSE.copy().load_new(xyz, format=MemoryReader, dimensions=dimensions, dt=5.)
+
+    return planned, streaming.run_replica(planned, build_observers(planned), opened, root,
+                                          chunk_frames=chunk_frames, encoding="npy")
+
+
+def test_each_target_is_supported_independently_and_matches_its_standalone_run(tmp_path):
+    xyz, dimensions = mixed_targets()
+    every = requests(DEPTH)
+    _, combined = stream(every, tmp_path / "combined", xyz, dimensions)
+    by_run = {key.run_id: manifest for key, manifest in combined.items()}
+    root = lambda run_id, base=tmp_path / "combined": evidence_root(base, by_run[run_id].binding.key)
+    groups, distance, state = read(by_run["depth_all"], root("depth_all"), "signed_surface_distance")
+    assert groups == [("A:ALA:1", "upper"), ("A:ALA:2", "upper"), ("A:ALA:3", "upper")]
+    # Residue 1 is measured in every frame, whatever happens to the others.
+    np.testing.assert_equal(state[:, 0], OBSERVED)
+    np.testing.assert_allclose(distance[:, 0], 5., atol=1e-4)
+    # Residue 2's own reconstruction fails in frames 0 and 2 (the same frame translated) only.
+    np.testing.assert_equal(state[:, 1], [MISSING, OBSERVED, MISSING, OBSERVED, OBSERVED])
+    np.testing.assert_allclose(distance[[1, 3, 4], 1], -10., atol=1e-4)
+    # Residue 3 half a period away has no sign; just either side it does, with opposite signs.
+    np.testing.assert_equal(state[:, 2], [MISSING, OBSERVED, MISSING, OBSERVED, OBSERVED])
+    np.testing.assert_allclose(distance[[1, 3, 4], 2], [-49., 49.99, -49.99], atol=1e-4)
+    _, anchors, _ = read(by_run["depth_all"], root("depth_all"), "surface_anchor_count")
+    np.testing.assert_equal(anchors[state == OBSERVED], 36)
+    # Every group equals its standalone residue run, run alone and beside the others.
+    for number, group in enumerate(groups, start=1):
+        request, = [r for r in every if r.key.run_id == f"depth_r{number}"]
+        _, alone = stream((request,), tmp_path / f"alone{number}", xyz, dimensions)
+        for manifest, base in ((alone[request.key], tmp_path / f"alone{number}"),
+                               (by_run[f"depth_r{number}"], tmp_path / "combined")):
+            single, value, single_state = read(manifest, evidence_root(base, request.key),
+                                               "signed_surface_distance")
+            assert single == [group]
+            np.testing.assert_equal(single_state[:, 0], state[:, number - 1])
+            np.testing.assert_equal(value[:, 0], distance[:, number - 1])
+
+
+def test_fixed_cohort_is_bound_to_its_axis_and_exact_marker_identities(tmp_path):
+    order_fixed = [r for r in requests() if r.key.run_id == "order_fixed"]
+    along_x = cohort()
+    along_x["axis"] = "x"
+    with pytest.raises(ValueError, match="measures along z, but the fixed leaflet_cohort was resolved along x"):
+        plan(order_fixed, tmp_path, leaflet_cohort=along_x)
+    x_run = requests("analyses: {membrane: {runs: {ox: {estimator: lipid_order, carbons: 'name C1', "
+                     "leaflets: fixed, axis: x}}}}")
+    with pytest.raises(ValueError, match="measures along x, but the fixed leaflet_cohort was resolved along z"):
+        plan(x_run, tmp_path)
+    for broken in ({"lower": cohort()["lower"].astype(float)},           # integral floats are not identities
+                   {"upper": cohort()["upper"] + .5},
+                   {"upper": np.ones(36, bool)},
+                   {"axis": "normal"}):
+        with pytest.raises(ValueError, match="integer bound-marker indices|axis \\(x, y or z\\)"):
+            plan(order_fixed, tmp_path, leaflet_cohort={**cohort(), **broken})
+    with pytest.raises(ValueError, match="maps axis"):
+        plan(order_fixed, tmp_path, leaflet_cohort={k: v for k, v in cohort().items() if k != "axis"})
+    # Plain integer lists bind the same identity as arrays.
+    listed = {"axis": "z", "lower": cohort()["lower"].tolist(), "upper": cohort()["upper"].tolist()}
+    assert plan(order_fixed, tmp_path, leaflet_cohort=listed).bindings == plan(order_fixed, tmp_path).bindings
+    assert plan(order_fixed, tmp_path).leaflet_cohort[0] == "z"
+
+    # Recovery: the same cohort resumes as ready; another membership never reinterprets saved evidence.
+    _, done = run(order_fixed, tmp_path / "saved")
+    again = plan(order_fixed, tmp_path / "saved", leaflet_cohort=listed)
+    assert again.ready == frozenset(done) and not again.pending
+    moved = cohort()
+    moved["lower"], moved["upper"] = moved["lower"][1:], np.sort(np.r_[moved["upper"], moved["lower"][:1]])
+    receipt = load_evidence_manifest(evidence_root(tmp_path / "saved", order_fixed[0].key))
+    with pytest.raises(ValueError, match="Published evidence is invalid .* left unchanged"):
+        plan(order_fixed, tmp_path / "saved", leaflet_cohort=moved)
+    assert load_evidence_manifest(evidence_root(tmp_path / "saved", order_fixed[0].key)) == receipt
+
+
+def test_order_chemistry_uses_elements_or_an_explicit_bonded_name_fallback(tmp_path):
+    head = "analyses: {membrane: {runs: {o: {estimator: lipid_order, carbons: '%s', leaflets: dynamic}}}}"
+    request = requests(head % "name C1 C2 C3")
+    blank = UNIVERSE.copy()
+    blank.atoms.elements = np.full(len(blank.atoms), "", dtype=object)
+    xyz, dimensions = frames()
+    view = FrameView(0, 0, 0., xyz[0], mda.lib.mdamath.triclinic_vectors(dimensions[0]).astype(float), "source",
+                     True)
+    outputs = []
+    for universe in (UNIVERSE, blank):
+        planned = plan_replica(request, universe, tmp_path, replica=REPLICA, trajectory_id="chem",
+                               species_anchors=SPECIES)
+        observer, = build_observers(planned)
+        observer.update(view)
+        run_, = observer.runs
+        outputs.append((run_.carbon.tolist(), run_.hydrogen.tolist(), run_.retained().tolist()))
+    assert outputs[0] == outputs[1]  # the name fallback binds exactly the element-verified C–H sites
+
+    def refused(universe, carbons, match):
+        with pytest.raises(ValueError, match=match):
+            build_observers(plan_replica(requests(head % carbons), universe, tmp_path, replica=REPLICA,
+                                         trajectory_id="chem", species_anchors=SPECIES))
+
+    # A phosphorus without element metadata is not a carbon site, nor is an element-verified oxygen.
+    refused(blank, "name C1 P", "must be carbon atoms")
+    oxygen = UNIVERSE.copy()
+    elements = oxygen.atoms.elements.copy()
+    elements[oxygen.select_atoms("name C3").indices] = "O"
+    oxygen.atoms.elements = elements
+    refused(oxygen, "name C1 C3", "must be carbon atoms")
+    # A hydrogen bonded to two atoms is not a C–H hydrogen.
+    bridged = UNIVERSE.copy()
+    first = bridged.select_atoms("resid 1 and name H1A")[0]
+    bridged.add_bonds([(first.index, bridged.select_atoms("resid 1 and name P")[0].index)])
+    refused(bridged, "name C1", "exactly one topology bond")
+
+
+BUDGETS = {"thick": 60_000, "tilt": 120_000, "order": 400_000, "depth_upper": 100_000}
+
+
+@pytest.mark.parametrize("run_id", BUDGETS)
+def test_retained_frames_and_their_flush_stay_within_the_retained_quarter(run_id):
+    import tracemalloc
+
+    from mdscope.contracts.outputs import FrameGrid
+
+    request, = [replace(r, resources=(("budget_bytes", str(BUDGETS[run_id])),))
+                for r in requests() if r.key.run_id == run_id]
+    observer, = build_observers(plan((request,), "/nonexistent-membrane-root"))
+    run_, = observer.runs
+    xyz, dimensions = frames()
+    view = FrameView(0, 0, 0., xyz[2], mda.lib.mdamath.triclinic_vectors(dimensions[2]).astype(float),
+                     "source", True)
+    n = run_.max_frames
+    assert 16 <= n < 200
+    grid = FrameGrid(REPLICA, np.arange(n), np.arange(n), np.arange(n) * 5., np.ones(n, bool), "membrane-fixture",
+                     "source", "trajectory")
+    one = FrameGrid(REPLICA, np.arange(1), np.arange(1), np.zeros(1), np.ones(1, bool), "membrane-fixture",
+                    "source", "trajectory")
+    for _ in range(2):  # warm every code path, flush included, then measure one full retained share
+        observer.update(view)
+        observer.flush(one)
+    tracemalloc.start()
+    for _ in range(n):
+        observer.update(view)
+    # Compact: the retained frames are exactly their cells, with no per-frame objects.
+    rows = sum(block.nbytes for block in run_.blocks)
+    assert rows == n * 8 * (len(run_.roles) + 1) * len(run_.groups)
+    # Each update's own scratch is charged to the other three quarters; allocator caches it leaves
+    # are the interpreter's, so the flush is measured from the memory live before it.
+    before, _ = tracemalloc.get_traced_memory()
+    tracemalloc.reset_peak()
+    batches = observer.flush(grid)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    # Rows, joined rows and every role payload, held together, fit the quarter they are charged to.
+    assert rows + (peak - before) <= BUDGETS[run_id] // 4
+    assert all(len(batch.grid.ordinals) == n for batch in batches)
+    for _ in range(n):
+        observer.update(view)
+    with pytest.raises(ValueError, match=f"lower chunk_frames to at most {n}"):
+        observer.update(view)
+
+
+def test_many_frame_scalar_stream_is_bounded_or_refused_before_publishing(tmp_path):
+    xyz, dimensions = frames()
+    many = np.repeat(xyz[:1], 120, axis=0)
+    thick, = [replace(r, resources=(("budget_bytes", "60000"),)) for r in requests() if r.key.run_id == "thick"]
+    limit = build_observers(plan((thick,), tmp_path))[0].runs[0].max_frames
+    assert limit == 24
+    _, done = stream((thick,), tmp_path / "bounded", many, np.tile(BOX, (120, 1)), chunk_frames=limit)
+    _, separation, state = read(done[thick.key], evidence_root(tmp_path / "bounded", thick.key), "separation")
+    assert separation.shape == (120, 1) and (state == OBSERVED).all()
+    np.testing.assert_allclose(separation, 40., atol=1e-4)
+    with pytest.raises(ValueError, match="lower chunk_frames to at most 24"):
+        stream((thick,), tmp_path / "oversized", many, np.tile(BOX, (120, 1)), chunk_frames=limit + 1)
+    assert not evidence_root(tmp_path / "oversized", thick.key).exists()
+    # A budget whose retained quarter cannot hold one frame is refused before streaming.
+    small = replace(thick, resources=(("budget_bytes", "16000"),))
+    with pytest.raises(ValueError, match="one retained frame needs .* raise budget_bytes"):
+        build_observers(plan((small,), tmp_path))
+
+
+def test_order_and_target_setup_stay_within_their_selection(tmp_path):
+    import tracemalloc
+
+    n = 40_000  # bonded solvent beside the membrane: three atoms and two bonds per molecule
+    water = mda.Universe.empty(3 * n, n_residues=n, atom_resindex=np.repeat(np.arange(n), 3), trajectory=True)
+    for attribute, values in (("names", ["OW", "HW1", "HW2"] * n), ("elements", ["O", "H", "H"] * n),
+                              ("resnames", ["SOL"] * n), ("resids", np.arange(n) + 1), ("chainIDs", ["W"] * (3 * n)),
+                              ("bonds", [(3 * i, 3 * i + k) for i in range(n) for k in (1, 2)])):
+        water.add_TopologyAttr(attribute, values)
+    solvated = mda.Merge(UNIVERSE.atoms, water.atoms)
+    peaks = {}
+    for name, universe in (("bilayer", UNIVERSE), ("solvated", solvated)):
+        for run_id in ("order", "depth_upper"):
+            request, = [r for r in requests() if r.key.run_id == run_id]
+            planned = plan_replica((request,), universe, tmp_path, replica=REPLICA, trajectory_id=name,
+                                   species_anchors=SPECIES)
+            entries = [(request, planned.bindings[request.key], planned.bound[request.key])]
+            membrane.MembraneGeometry(entries, planned.table)
+            tracemalloc.start()
+            observer = membrane.MembraneGeometry(entries, planned.table)
+            _, peaks[name, run_id] = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+            run_, = observer.runs
+            if run_id == "depth_upper":
+                # Images and every frame's gather hold only the targets' own bonded fragments.
+                assert len(run_.fragment_atoms) == 6
+    # Order binds C–H vectors from blocked bond scans: its scratch does not follow the 120,000 solvent atoms.
+    assert peaks["solvated", "order"] < 64 * membrane.BOND_BLOCK
+    # The target fragments come from one labeling of the topology at construction, not one per target.
+    assert peaks["solvated", "depth_upper"] < 64 * len(solvated.atoms)

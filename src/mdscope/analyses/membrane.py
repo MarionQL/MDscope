@@ -21,13 +21,21 @@ Conventions shared by the #353 estimators:
 * An unresolved frame (invalid coordinates, no cell, normal shear,
   unresolved bands or an ambiguous minimum image) is a missing observation.
   A resolved frame with no eligible support in a group is an invalid
-  denominator, never a measured zero.
+  denominator, never a measured zero. A target whose own reconstruction
+  fails, or which lies half a period from the surface, is a missing
+  observation of that target alone.
+* Carbon and hydrogen sites are established by topology elements. Where an
+  atom has no element, the explicit fallback is its name (``C…`` carbon,
+  ``H…`` or ``<digit>H…`` hydrogen) together with the topology bonds every
+  C–H already requires; every C–H hydrogen has exactly one bond.
 """
 
 from dataclasses import dataclass
 import json
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from ..contracts.outputs import EvidenceBatch, ObservationState
 from ..core.membrane import leaflet_apl
@@ -43,12 +51,22 @@ FIT_CONDITION = 1e-6
 # Per-frame scratch bytes, counted before construction succeeds: per bound
 # marker for one axis's face and leaflets, per neighbor pair of a local-normal
 # block, per C–H bond, carbon site and molecule of an order run, and per
-# reconstructed target atom of a surface-distance run.
+# reconstructed target atom (and gathered fragment atom) of a surface-distance
+# run. Arrays a run keeps for the whole stream are charged at their size.
 MARKER_BYTES, PAIR_BYTES = 128, 192
 BOND_BYTES, SITE_BYTES, MOLECULE_BYTES = 192, 48, 64
-TARGET_BYTES = 256
-# Bytes per group and role per retained frame: the row and its flush payload.
-FRAME_BYTES = 48
+TARGET_BYTES, FRAGMENT_BYTES = 256, 24
+# Retained frames are rows of float64 ``[frame, role + 1, group]`` blocks of
+# this many frames (the last role row holds the states), so a frame carries no
+# per-frame object. A flush builds its role payloads under a fixed overhead.
+FRAME_BLOCK, FLUSH_OVERHEAD = 64, 8192
+# Topology bonds are scanned this many rows at a time while an order run binds
+# its C–H vectors, so construction scratch does not grow with the topology.
+BOND_BLOCK = 1 << 15
+# A target this fraction of the normal spacing from half a period away from
+# the surface has two equally near images: its sign is ambiguous. Float32
+# coordinates resolve about 1e-7 of their magnitude; this keeps a wide margin.
+HALF_PERIOD_TOLERANCE = 1e-6
 
 
 def projected_area(box, axis):
@@ -222,15 +240,16 @@ def resolve_leaflets(face, markers):
 def fixed_leaflet_cohort(positions, box, markers, axis):
     """Fixed leaflet membership of bound markers from one chosen frame.
 
-    Returns ``{"lower": atoms, "upper": atoms}`` for ``plan_replica``'s
-    ``leaflet_cohort``. A frame without a supported face or resolved bands is
-    refused rather than guessed.
+    Returns ``{"axis": "x"|"y"|"z", "lower": atoms, "upper": atoms}`` for
+    ``plan_replica``'s ``leaflet_cohort``: membership is bound to the axis it
+    was resolved along. A frame without a supported face or resolved bands
+    is refused rather than guessed.
     """
     markers = np.asarray(markers, dtype=np.int64)
     leaflets = resolve_leaflets(periodic_face(box, axis), np.asarray(positions, dtype=float)[markers])
     if leaflets is None:
         raise ValueError("The cohort frame does not resolve two periodic leaflets")
-    return {"lower": markers[~leaflets.upper], "upper": markers[leaflets.upper]}
+    return {"axis": "xyz"[axis], "lower": markers[~leaflets.upper], "upper": markers[leaflets.upper]}
 
 
 def leaflet_thickness(height, upper, eligible):
@@ -319,9 +338,17 @@ def grouped_ch_order(vectors, unit_normal, site_ids, site_molecules, molecule_gr
 
 
 def signed_normal_distance(heights, surface, spacing):
-    """Signed Å offsets of ``heights`` from a ``surface`` height along the normal, as nearest periodic images."""
+    """Signed Å offsets of ``heights`` from a ``surface`` height along the normal, as nearest periodic images.
+
+    A height within ``HALF_PERIOD_TOLERANCE`` of the spacing from half a
+    period away has two equally near images of opposite sign: it is NaN
+    (unsupported), never an arbitrary sign. Periodically equivalent heights
+    give equal distances.
+    """
     offset = np.asarray(heights, dtype=float) - surface
-    return offset - spacing * np.rint(offset / spacing)
+    distance = offset - spacing * np.rint(offset / spacing)
+    ambiguous = np.abs(np.abs(distance) - spacing / 2) <= HALF_PERIOD_TOLERANCE * spacing
+    return np.where(ambiguous, np.nan, distance)
 
 
 # ---------------------------------------------------------------------------
@@ -362,7 +389,7 @@ class _Run:
         self.markers = table.anchor_indices
         if not binding.bonded_population_bound or not self.markers.size:
             raise ValueError(f"{self.label}: membrane runs need bound one-per-lipid markers (species_anchors)")
-        self.rows = []
+        self.blocks, self.count = [], 0
 
     @property
     def label(self):
@@ -374,39 +401,70 @@ class _Run:
             raise ValueError(f"{self.label}: anchors must be bound one-per-lipid markers")
         return np.isin(self.markers, selected)
 
-    def preflight(self, scratch, axes):
-        """Refuse a run whose per-frame scratch and retained rows cannot fit its budget."""
-        shared = MARKER_BYTES * len(self.markers) * axes
-        if shared + scratch > self.budget * 3 // 4:
-            raise ValueError(f"{self.label}: one frame needs {shared + scratch} bytes of scratch; three quarters "
-                             f"of budget_bytes ({self.budget}) is available. Raise budget_bytes")
-        per_frame = FRAME_BYTES * len(self.groups) * len(self.roles)
-        self.max_frames = self.budget // 4 // per_frame
-        if self.max_frames < 1:
-            raise ValueError(f"{self.label}: one retained frame needs {per_frame} bytes; raise budget_bytes")
+    def preflight(self, scratch, axes, kept=0):
+        """Refuse a run whose frame scratch, kept arrays and retained frames cannot fit its budget.
 
-    def retain(self, row):
-        if len(self.rows) >= self.max_frames:
+        Three quarters of ``budget_bytes`` bounds the shared face and
+        partition, the run's per-frame ``scratch`` and the ``kept`` bytes of
+        arrays it holds for the whole stream. The last quarter bounds the
+        frames retained between flushes, each charged for its compact row and
+        for the flush payload built from it while every row is still held.
+        """
+        shared = MARKER_BYTES * len(self.markers) * axes
+        if shared + scratch + kept > self.budget * 3 // 4:
+            raise ValueError(f"{self.label}: one frame needs {shared + scratch + kept} bytes of scratch and kept "
+                             f"arrays; three quarters of budget_bytes ({self.budget}) is available. "
+                             "Raise budget_bytes")
+        roles, groups = len(self.roles), len(self.groups)
+        cells = 8 * (roles + 1) * groups
+        # Per frame: its retained row, its copy in the joined rows, and its role payloads, states and
+        # masks, all live together at flush. Fixed: an unfilled block, retained and joined, and the
+        # payload objects.
+        self.frame_bytes = 2 * cells + 16 * roles * groups + 2 * groups
+        fixed = FLUSH_OVERHEAD + 2 * cells * (FRAME_BLOCK - 1)
+        self.max_frames = max(0, self.budget // 4 - fixed) // self.frame_bytes
+        if self.max_frames < 1:
+            raise ValueError(f"{self.label}: one retained frame needs {self.frame_bytes + fixed} bytes of the "
+                             f"retained quarter of budget_bytes ({self.budget}); raise budget_bytes")
+
+    def retain(self, values, state):
+        """Keep one frame as a ``[role + 1, group]`` block row; the last row holds the states."""
+        if self.count >= self.max_frames:
             raise ValueError(f"{self.label}: retaining more than {self.max_frames} frames before a flush exceeds "
-                             "its budget; lower chunk_frames or raise budget_bytes")
-        self.rows.append(row)
+                             f"its budget; lower chunk_frames to at most {self.max_frames} or raise budget_bytes")
+        slot = self.count % FRAME_BLOCK
+        if not slot:
+            size = min(FRAME_BLOCK, self.max_frames - self.count)
+            self.blocks.append(np.empty((size, len(self.roles) + 1, len(self.groups))))
+        row = self.blocks[-1][slot]
+        row[:-1] = values
+        row[-1] = state
+        self.count += 1
+
+    def retained(self):
+        """The retained frames as one ``[frame, role + 1, group]`` array, releasing the blocks."""
+        shape = (0, len(self.roles) + 1, len(self.groups))
+        rows = np.concatenate(self.blocks)[:self.count] if self.blocks else np.empty(shape)
+        self.blocks, self.count = [], 0
+        return rows
 
     def missing(self):
+        """Every group missing: an unresolved frame."""
         n = len(self.groups)
-        return tuple(np.zeros(n) for _ in self.roles), np.full(n, ObservationState.MISSING_OBSERVATION, np.uint8)
+        return np.zeros((len(self.roles), n)), np.full(n, ObservationState.MISSING_OBSERVATION, np.uint8)
 
     def flush(self, grid):
         """One time-first batch per role; unsupported cells keep their state and a zero payload."""
-        state = np.array([row[1] for row in self.rows], dtype=np.uint8).reshape(len(self.rows), len(self.groups))
+        rows = self.retained()
+        state = rows[:, -1].astype(np.uint8)
         eligible = state == ObservationState.OBSERVED
         batches = []
         for index, (role, unit) in enumerate(self.roles):
-            values = np.array([row[0][index] for row in self.rows]).reshape(state.shape)
+            values = rows[:, index]
             if unit in {"anchors", "molecules", "sites"}:
                 values = values.astype(np.int64)
             batches.append(EvidenceBatch(self.binding, grid, role, unit, self.groups,
                                          np.where(eligible, values, 0), state, eligible))
-        self.rows.clear()
         return tuple(batches)
 
 
@@ -428,10 +486,9 @@ class _Thickness(_Run):
     def update(self, shared):
         leaflets = shared.leaflets(self.axis)
         if leaflets is None:
-            return self.retain(self.missing())
+            return self.retain(*self.missing())
         separation, (lower, upper) = leaflet_thickness(leaflets.height, leaflets.upper, self.eligible)
-        self.retain(((np.array([separation or 0.]), np.array([lower]), np.array([upper])),
-                     _states(np.array([separation is not None]))))
+        self.retain([[separation or 0.], [lower], [upper]], _states(np.array([separation is not None])))
 
 
 class _BilayerNormal(_Run):
@@ -453,7 +510,7 @@ class _BilayerNormal(_Run):
     def update(self, shared):
         leaflets = shared.leaflets(self.axis)
         if leaflets is None or self.radius >= leaflets.face.cell.width / 2:
-            return self.retain(self.missing())
+            return self.retain(*self.missing())
         face = leaflets.face
         frame = np.vstack([face.lateral, face.normal])
         positions = shared.frame.positions[self.markers]
@@ -467,17 +524,34 @@ class _BilayerNormal(_Run):
                 valid = np.isfinite(angle)
                 fitted[side] = int(valid.sum())
                 means[side] = angle[valid].mean() if fitted[side] else 0.
-        self.retain(((means, fitted, members), _states(fitted > 0)))
+        self.retain([means, fitted, members], _states(fitted > 0))
 
 
-def _hydrogens(table):
-    """Hydrogen atoms by element, or by name where the topology has no element."""
-    element = np.char.upper(np.char.strip(table.atom_element.astype(str)))
-    name = np.char.upper(table.atom_name.astype(str))
-    by_name = np.char.startswith(name, "H") | (
-        (np.char.str_len(name) > 1) & np.isin([n[:1] for n in name], list("0123456789"))
-        & np.array([n[1:2] == "H" for n in name], dtype=bool))
-    return np.where(element != "", element == "H", by_name)
+def _named_element(table, atoms, symbol):
+    """Atoms of ``atoms`` whose topology element is ``symbol``, or, without an element, whose name says so.
+
+    The name fallback (CHARMM/GROMACS naming: ``C…`` carbon, ``H…`` or
+    ``<digit>H…`` hydrogen) applies only to atoms with no element; callers
+    pair it with topology bonds, so an unbonded ion named ``CA`` never passes.
+    """
+    element = np.char.upper(np.char.strip(table.atom_element[atoms].astype(str)))
+    name = np.char.upper(np.char.strip(table.atom_name[atoms].astype(str)))
+    named = np.char.startswith(name, symbol)
+    if symbol == "H":
+        named |= np.array([n[:1].isdigit() and n[1:2] == "H" for n in name.tolist()], dtype=bool)
+    return np.where(element != "", element == symbol, named)
+
+
+def _bonded_partners(bonds, atoms):
+    """``[pair, 2]`` (atom, partner) rows of every topology bond touching sorted ``atoms``, scanned in blocks."""
+    found = []
+    for start in range(0, len(bonds) if len(atoms) else 0, BOND_BLOCK):
+        block = bonds[start:start + BOND_BLOCK]
+        for side in (0, 1):
+            ends = block[:, side]
+            hit = atoms[np.minimum(np.searchsorted(atoms, ends), len(atoms) - 1)] == ends
+            found.append(block[hit][:, [side, 1 - side]])
+    return np.concatenate(found) if found else np.empty((0, 2), dtype=np.int64)
 
 
 class _LipidOrder(_Run):
@@ -493,22 +567,26 @@ class _LipidOrder(_Run):
         molecule = table.molecule_id[carbons]
         if np.any(molecule < 0):
             raise ValueError(f"{label}: order carbons must belong to bound bonded lipids")
-        element = np.char.upper(np.char.strip(table.atom_element[carbons].astype(str)))
-        if np.any((element != "") & (element != "C")):
-            raise ValueError(f"{label}: order sites must be carbon atoms")
+        if not _named_element(table, carbons, "C").all():
+            raise ValueError(f"{label}: order sites must be carbon atoms (element C, or a C… name without one)")
         if not len(table.bonds):
             raise ValueError(f"{label}: lipid order requires topology bonds for its C–H vectors")
-        site = np.full(table.atom_index.size, -1, dtype=np.int64)
-        site[carbons] = np.arange(len(carbons))
-        hydrogen = _hydrogens(table)
-        pairs = np.concatenate([table.bonds, table.bonds[:, ::-1]])
-        pairs = pairs[(site[pairs[:, 0]] >= 0) & hydrogen[pairs[:, 1]]]
-        pairs = pairs[np.lexsort((pairs[:, 1], site[pairs[:, 0]]))]
-        bare = np.setdiff1d(np.arange(len(carbons)), site[pairs[:, 0]])
+        # Only bonds touching the selected carbons and then their hydrogens are ever held.
+        pairs = _bonded_partners(table.bonds, carbons)
+        pairs = pairs[_named_element(table, pairs[:, 1], "H")]
+        hydrogens = np.unique(pairs[:, 1])
+        degree = np.zeros(len(hydrogens), dtype=np.int64)
+        if len(hydrogens):
+            np.add.at(degree, np.searchsorted(hydrogens, _bonded_partners(table.bonds, hydrogens)[:, 0]), 1)
+        if np.any(degree != 1):
+            raise ValueError(f"{label}: every C–H hydrogen must have exactly one topology bond")
+        site_ids = np.searchsorted(carbons, pairs[:, 0])
+        order = np.lexsort((pairs[:, 1], site_ids))
+        bare = np.setdiff1d(np.arange(len(carbons)), site_ids)
         if bare.size:
             names = sorted({f"{table.molecule_type[carbons[i]]}:{table.atom_name[carbons[i]]}" for i in bare})
             raise ValueError(f"{label}: order carbons without a bonded hydrogen: {', '.join(names[:8])}")
-        self.carbon, self.hydrogen, self.site_ids = pairs[:, 0], pairs[:, 1], site[pairs[:, 0]]
+        self.carbon, self.hydrogen, self.site_ids = pairs[order, 0], pairs[order, 1], site_ids[order]
         molecules, self.site_molecules = np.unique(molecule, return_inverse=True)
         by_molecule = {int(m): row for row, m in enumerate(table.molecule_id[self.markers])}
         self.molecule_marker = np.array([by_molecule[int(m)] for m in molecules], dtype=np.int64)
@@ -521,9 +599,16 @@ class _LipidOrder(_Run):
         if self.options["leaflets"] == "fixed":
             if cohort is None:
                 raise ValueError(f"{label}: fixed order leaflets need the replica's leaflet_cohort")
-            self.fixed = cohort[self.molecule_marker]
+            axis, upper = cohort
+            if axis != self.options["axis"]:
+                raise ValueError(f"{label}: the fixed leaflet cohort was resolved along {axis}; "
+                                 f"this run measures along {self.options['axis']}")
+            self.fixed = upper[self.molecule_marker]
+        kept = sum(array.nbytes for array in (self.carbon, self.hydrogen, self.site_ids, self.site_molecules,
+                                              self.molecule_marker, self.molecule_type, self.present))
         n_bonds, n_molecules = len(self.carbon), len(molecules)
-        self.preflight(BOND_BYTES * n_bonds + SITE_BYTES * len(carbons) + MOLECULE_BYTES * n_molecules, axes)
+        self.preflight(BOND_BYTES * n_bonds + SITE_BYTES * len(carbons) + MOLECULE_BYTES * n_molecules, axes,
+                       kept + (0 if self.fixed is None else self.fixed.nbytes))
 
     def unresolved(self, shared):
         """Missing geometry; a declared absent species stays absent on a valid frame."""
@@ -539,16 +624,16 @@ class _LipidOrder(_Run):
             leaflets = shared.leaflets(self.axis)
             upper = None if leaflets is None else leaflets.upper[self.molecule_marker]
         if face is None or upper is None:
-            return self.retain(self.unresolved(shared))
+            return self.retain(*self.unresolved(shared))
         positions = shared.frame.positions
         vectors = positions[self.hydrogen].astype(float) - positions[self.carbon]
         vectors -= np.rint(vectors @ face.cell.inverse) @ face.cell.box
         if np.any(np.einsum("ij,ij->i", vectors, vectors) >= (face.cell.width / 2) ** 2):
-            return self.retain(self.unresolved(shared))
+            return self.retain(*self.unresolved(shared))
         total, molecules, sites = grouped_ch_order(vectors, face.normal, self.site_ids, self.site_molecules,
                                                    2 * self.molecule_type + upper, len(self.groups))
         state = np.where(~self.present, ObservationState.ABSENT_POPULATION, _states(molecules > 0)).astype(np.uint8)
-        self.retain(((total, molecules, sites), state))
+        self.retain([total, molecules, sites], state)
 
 
 class _SurfaceDistance(_Run):
@@ -561,8 +646,6 @@ class _SurfaceDistance(_Run):
         anchors, target = (selection.atom_indices for selection in bound.selections)
         self.eligible = self.eligible_markers(anchors)
         self.surface, self.sign = self.options["surface"], self.options["sign"]
-        # Each group is made whole on its own (the shared reconstruction policy): the distance
-        # itself takes the nearest image along the normal, so groups need no common image.
         if request.grouping == ("residue", "surface"):
             residues = table.residue_index[target]
             unique = np.unique(residues)
@@ -572,30 +655,51 @@ class _SurfaceDistance(_Run):
         else:
             self.groups = ((self.surface,),)
             members = [target]
-        self.images = [SelectionImage(table.bonds, atoms, table.atom_index.size) for atoms in members]
+        # Each group is made whole on its own by the shared reconstruction policy, in the local index
+        # space of the bonded fragments holding the target: one labeling of the topology at
+        # construction, then every image and every frame's gather stay within those fragments.
+        bonds = table.bonds
+        graph = coo_matrix((np.ones(len(bonds), dtype=np.int8), (bonds[:, 0], bonds[:, 1])),
+                           shape=(table.atom_index.size,) * 2).tocsr()
+        _, label = connected_components(graph, directed=False)
+        del graph
+        self.fragment_atoms = np.flatnonzero(np.isin(label, label[target]))
+        local = bonds[np.isin(label[bonds[:, 0]], label[target])]
+        del label
+        local = np.searchsorted(self.fragment_atoms, local)
+        size = len(self.fragment_atoms)
+        self.images = [SelectionImage(local, np.searchsorted(self.fragment_atoms, atoms), size) for atoms in members]
         nodes = sum(len(image.nodes) for image in self.images)
-        self.preflight(TARGET_BYTES * (nodes + len(target)) + 64 * len(self.groups), axes)
+        kept = self.fragment_atoms.nbytes + sum(
+            sum(np.asarray(value).nbytes for value in vars(image).values() if isinstance(value, np.ndarray))
+            for image in self.images)
+        self.preflight(TARGET_BYTES * (nodes + len(target)) + FRAGMENT_BYTES * size + 64 * len(self.groups),
+                       axes, kept)
 
     def update(self, shared):
         leaflets = shared.leaflets(self.axis)
-        centers = None
-        if leaflets is not None:
-            placed = [image.place(leaflets.face.cell, shared.frame.positions) for image in self.images]
-            if all(sites is not None for sites in placed):
-                centers = np.stack([sites.mean(axis=0) for sites in placed])
-        if centers is None:
-            return self.retain(self.missing())
+        if leaflets is None:
+            return self.retain(*self.missing())
         face, n = leaflets.face, len(self.groups)
         sides = {"lower": (False,), "upper": (True,), "midplane": (False, True)}[self.surface]
         chosen = [self.eligible & (leaflets.upper == side) for side in sides]
         count = int(sum(mask.sum() for mask in chosen))
         if not all(mask.any() for mask in chosen):
-            return self.retain(((np.zeros(n), np.full(n, count)), _states(np.zeros(n, bool))))
+            # The shared surface has no comparable anchor: every target lacks its reference.
+            return self.retain([np.zeros(n), np.full(n, count)], _states(np.zeros(n, bool)))
         surface = leaflets.origin + np.mean([leaflets.height[mask].mean() for mask in chosen])
-        distance = signed_normal_distance(centers @ face.normal, surface, face.spacing)
+        whole = shared.frame.positions[self.fragment_atoms]
+        heights = np.full(n, np.nan)
+        for index, image in enumerate(self.images):
+            sites = image.place(face.cell, whole)
+            if sites is not None:  # a failed reconstruction leaves only this target unsupported
+                heights[index] = sites.mean(axis=0) @ face.normal
+        distance = signed_normal_distance(heights, surface, face.spacing)
         if self.sign == "outward" and self.surface == "lower":
             distance = -distance
-        self.retain(((distance, np.full(n, count)), _states(np.ones(n, bool))))
+        supported = np.isfinite(distance)
+        state = np.where(supported, ObservationState.OBSERVED, ObservationState.MISSING_OBSERVATION)
+        self.retain([np.where(supported, distance, 0.), np.full(n, count)], state.astype(np.uint8))
 
 
 MEMBRANE_ESTIMATORS = {"thickness": _Thickness, "bilayer_normal": _BilayerNormal,
@@ -606,10 +710,11 @@ class MembraneGeometry:
     """Every configured #353 membrane run on one shared source frame.
 
     ``entries`` are ``(request, binding, bound)`` triples. ``cohort`` is the
-    replica's fixed leaflet membership as an upper-leaflet mask over the bound
-    markers, required only by fixed-leaflet order runs. Each frame resolves
-    one face and one leaflet partition per configured axis and hands them to
-    every run; runs keep no coordinates and no state across a flush.
+    replica's fixed leaflet membership, ``(axis, upper)`` with ``upper`` an
+    upper-leaflet mask over the bound markers, required only by
+    fixed-leaflet order runs on that axis. Each frame resolves one face and
+    one leaflet partition per configured axis and hands them to every run;
+    runs keep no coordinates and no state across a flush.
     """
 
     coordinate_role = "source"

@@ -16,6 +16,8 @@ OBSERVED, MISSING = ObservationState.OBSERVED, ObservationState.MISSING_OBSERVAT
 SYSTEMS = (("project", "apo"), ("project", "holo"))
 POLICY = InferencePolicy(seed=11, draws=200, block_frames=4, min_effective=5, min_blocks=4)
 COMPOSITION = (("DPPC", 36), ("POPC", 36))
+# The order runs' bound tail mapping: each species' per-molecule carbon sites and molecules.
+TAILS = (("DPPC=C1,C2", 36), ("POPC=C1,C2", 36))
 REQUESTS = {request.key.run_id: request for request in measurement_requests(yaml.safe_load("""
 analyses:
   membrane:
@@ -31,8 +33,9 @@ def saved(tmp_path, request, system, number, groups, roles, missing=()):
     """Write one replica's evidence: ``roles`` maps role -> (unit, [frame, group] values)."""
     replica = (*system, str(number))
     identity = f"{abs(hash(replica)):064x}"[-64:]
+    eligible = TAILS if request.key.estimator_id == "lipid_order" else COMPOSITION
     binding = EvidenceBinding(request.key, identity, identity, identity, True, request.grouping,
-                              COMPOSITION, COMPOSITION)
+                              COMPOSITION, eligible)
     n = len(next(iter(roles.values()))[1])
     grid = FrameGrid(replica, np.arange(n), np.arange(n), np.arange(n) * 5., np.ones(n, bool), identity, "source",
                      "trajectory")

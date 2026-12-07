@@ -229,14 +229,23 @@ analyses:
   - A resolved frame without eligible support in a group is an invalid
     denominator, never a measured zero.
   - A declared species with no molecule is an absent population.
+  - A target whose own reconstruction fails, or whose distance lies half a
+    period from the surface, is a missing observation of that target only.
+    A surface without comparable anchors invalidates every target.
 
 Every run's criterion records `leaflet_geometry`. A fixed cohort is a plan
 input rather than observer state, because resume rebuilds observers:
-- `plan_replica(..., leaflet_cohort={"lower": ..., "upper": ...})` takes the
-  cohort. `fixed_leaflet_cohort` derives it from a chosen frame.
+- `plan_replica(..., leaflet_cohort={"axis": "z", "lower": ..., "upper": ...})`
+  takes the cohort. `fixed_leaflet_cohort` derives it from a chosen frame.
+- Membership is bound to the axis it was resolved along. A fixed run on
+  another axis is refused.
+- Marker identities must be integer arrays or lists. Float or boolean arrays
+  are refused, never truncated.
 - It must partition the bound markers exactly.
-- It is folded into the fixed runs' bound scientific identity; the
-  `EvidenceBinding` fields are unchanged.
+- Its axis and upper markers are folded into the fixed runs' bound
+  scientific identity; the `EvidenceBinding` fields are unchanged. Saved
+  evidence from another membership is refused at planning, never
+  reinterpreted.
 - A fixed run without a cohort is refused before streaming.
 
 | Estimator | Groups | Evidence roles | Definition |
@@ -244,13 +253,17 @@ input rather than observer state, because resume rebuilds observers:
 | `thickness` | `(bilayer,)` | `separation` Å; `lower_anchor_count`, `upper_anchor_count` anchors | Mean upper minus mean lower comparable-anchor height along the normal, unwrapped across the solvent gap. Invalid denominator if either leaflet has no comparable anchor. |
 | `bilayer_normal` | `(lower,)`, `(upper,)` | `normal_deviation` °; `fitted_anchor_count` ≤ `leaflet_anchor_count` anchors | Each comparable anchor fits `h = a·u + b·v + c` to its same-leaflet comparable neighbors within `radius_A` (minimum image, self excluded). Tilt is `atan(hypot(a, b))`. A fit needs `min_neighbors` and a lateral scatter condition `λmin/λmax ≥ 1e-6`. The value is the leaflet mean of valid fits. A radius of at least half the narrowest width is a missing frame. No curvature or local thickness. |
 | `lipid_order` | `(type, lower)`, `(type, upper)` for each present or declared-absent species | `molecule_order_sum` dimensionless; `ordered_molecule_count` ≤ `ordered_site_count` | Signed −S_CH = −(3cos²θ−1)/2 of every topology-bonded C–H of the configured carbons against the face normal. Bonds average to their site, sites equally within their molecule, then molecules sum per type and leaflet. The frame value is `sum / molecules`, never site-weighted. Leaflets are `dynamic` (each frame's partition) or `fixed` (the replica cohort). |
-| `signed_surface_distance` | `(residue key, surface)` or `(surface,)` | `signed_surface_distance` Å; `surface_anchor_count` anchors | The center of each target residue (or of the whole selection), made whole by the shared reconstruction. Its signed normal distance to the `lower`, `upper` or `midplane` surface (mean comparable-anchor height) takes the nearest periodic image along the normal. `sign: axis` is along the oriented normal. `outward` is positive away from the bilayer at a leaflet surface. |
+| `signed_surface_distance` | `(residue key, surface)` or `(surface,)` | `signed_surface_distance` Å; `surface_anchor_count` anchors | The center of each target residue (or of the whole selection), made whole on its own by the shared reconstruction. Its signed normal distance to the `lower`, `upper` or `midplane` surface (mean comparable-anchor height) takes the nearest periodic image along the normal. Within `1e-6` of the spacing from half a period, the two images tie and the target is unsupported rather than given an arbitrary sign. `sign: axis` is along the oriented normal. `outward` is positive away from the bilayer at a leaflet surface. |
 
 **Validation before streaming:**
 - Order carbons must be carbon atoms of bound bonded lipids, each with at
   least one bonded hydrogen.
 - Topologies without bonds are refused.
-- Hydrogens come from elements, or from names where the topology has none.
+- Carbon and hydrogen identities come from topology elements. The explicit
+  fallback, only for an atom without an element, is its name (`C…` carbon;
+  `H…` or `<digit>H…` hydrogen), always together with the topology bond each
+  C–H requires.
+- Every C–H hydrogen must have exactly one topology bond.
 
 **Population evidence.** The binding records the comparable-anchor census by
 species. For order, it records the tail mapping: each species' per-molecule
@@ -258,20 +271,52 @@ carbon-site names with molecule counts. Unequal C–H counts per site and
 unequal site counts per molecule therefore stay visible in the saved
 evidence.
 
+**Evidence domains.** The canonical role contracts in
+`contracts/measurements.py` declare these. Publication and saved admission
+both enforce them, through `validate_evidence_batch` and `_Bounds`:
+
+| Role | Bound |
+|---|---|
+| `normal_deviation` | Between 0° and 90° |
+| `molecule_order_sum` | Between −M and +M/2 for M `ordered_molecule_count`, within the shared float rounding allowance |
+| `fitted_anchor_count` | ≤ `leaflet_anchor_count` |
+| `ordered_molecule_count` | ≤ `ordered_site_count` |
+| Anchor counts | ≤ the binding's comparable anchors |
+| Order molecule and site counts | ≤ the molecules and carbon sites of the group's type in the bound tail mapping |
+
+Order groups must name a bound species. `leaflet`, `surface` and `bilayer`
+group labels must come from their closed vocabularies.
+
 **Resource bounds.**
 - `budget_bytes` is per run. Three quarters bounds one frame's scratch, and
   the rest bounds the rows retained between flushes.
 - Charges are made before construction: 128 B per bound marker and axis for
-  the shared face and partition, plus the run's own scratch:
+  the shared face and partition, plus the run's own scratch and the arrays it
+  keeps for the whole stream, at their size:
   - 192 B per neighbor pair of a local-normal block;
   - 192 B per C–H bond, 48 B per site and 64 B per molecule for order;
-  - 256 B per reconstructed target node for distances.
+  - 256 B per reconstructed target node, plus 24 B per gathered fragment atom,
+    for distances.
 - Local normals process blocks of anchors sized from the budget, so pair
   scratch never grows with the square of the leaflet.
+- Retained frames are rows of float64 `[frame, role + 1, group]` blocks of 64
+  frames, with no per-frame object.
+  - Each frame is charged for its row, its copy when the rows are joined at
+    flush, and its role payloads, states and masks. All of these are live
+    together.
+  - Fixed charges cover one unfilled block and the payload objects.
+  - A chunk of more frames than fit is refused at the first frame beyond it,
+    before anything is committed.
 - Runs execute one after another inside a frame, so at most one run's scratch
   is live beside the shared partition. Retained rows of all runs coexist and
   are each bounded by their own run.
 - Oversized configurations fail before streaming with guidance.
+- **Construction allocations are not frame scratch:**
+  - An order run scans topology bonds in blocks of 32,768 rows, then holds
+    only the selected carbons' bonds and hydrogens.
+  - A distance run labels the topology's bonded fragments once, at
+    construction. It then builds every target image, and gathers every frame,
+    in the local index space of the targets' own fragments.
 
 **Inference.** `statistics/membrane.py` handles inference:
 - Thickness, normal deviation and signed distance go to the shared scalar

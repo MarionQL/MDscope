@@ -771,3 +771,41 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
             or (domain == "true" and not np.all(values))
             or (domain == "code" and np.any((values < 0) | (values >= len(contract.codes))))):
         raise ValueError(f"Evidence role {batch.role!r} requires {contract.domain} observed values")
+    if contract.maximum is not None and np.any(
+            values > contract.maximum * (1 + 1024 * np.finfo(np.float64).eps)):
+        raise ValueError(f"Evidence role {batch.role!r} requires observed values at most {contract.maximum}")
+    if contract.population:
+        _require_population(batch, contract.population, observed)
+
+
+# Group labels of scientific axes with a closed vocabulary.
+_AXIS_LABELS = {"leaflet": {"lower", "upper"}, "surface": {"lower", "upper", "midplane"}, "bilayer": {"bilayer"}}
+
+
+def _require_population(batch, population, observed):
+    """Bound each group's observed values by its eligible population in the binding."""
+    import numpy as np
+
+    binding, axes = batch.binding, batch.binding.grouping_axes
+    for group in batch.groups:
+        for axis, label in zip(axes, group):
+            if label not in _AXIS_LABELS.get(axis, {label}):
+                raise ValueError(f"Evidence group {group!r} has no {axis} {label!r}")
+    if population == "anchors":
+        bounds = np.full(len(batch.groups), sum(count for _, count in binding.eligible_population))
+    else:
+        # The tail mapping: species=site,names → molecules carrying that per-molecule site set.
+        species = {}
+        for entry, count in binding.eligible_population:
+            name, _, sites = entry.partition("=")
+            molecules, total = species.get(name, (0, 0))
+            species[name] = (molecules + count, total + count * (len(sites.split(",")) if sites else 0))
+        column, chosen = axes.index("molecular_type"), int(population == "type_sites")
+        missing = sorted({group[column] for group in batch.groups} - set(species))
+        if missing:
+            raise ValueError(f"Evidence groups of {missing} are not in the bound population")
+        bounds = np.array([species[group[column]][chosen] for group in batch.groups])
+    exceeds = observed & (batch.values > bounds.reshape((1, -1) + (1,) * (batch.values.ndim - 2)))
+    if np.any(exceeds):
+        raise ValueError(f"Contradictory evidence: {batch.role} exceeds its bound eligible population "
+                         f"in {int(np.count_nonzero(exceeds))} observed cells")

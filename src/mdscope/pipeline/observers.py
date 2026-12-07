@@ -122,9 +122,9 @@ class ReplicaPlan:
     ready: frozenset[MeasurementKey]
     pending: frozenset[MeasurementKey]
     ready_grid_sha256: str | None
-    # Fixed leaflet membership (upper-leaflet mask over ``table.anchor_indices``)
-    # when a fixed-cohort membrane run is configured.
-    leaflet_cohort: NDArray[np.bool_] | None = None
+    # Fixed leaflet membership as (axis, upper-leaflet mask over
+    # ``table.anchor_indices``) when a fixed-cohort membrane run is configured.
+    leaflet_cohort: tuple[str, NDArray[np.bool_]] | None = None
 
 
 def evidence_root(repout: Path, key: MeasurementKey) -> Path:
@@ -170,7 +170,7 @@ def plan_replica(
     requests: tuple[MeasurementRequest, ...], topology: mda.Universe, repout: Path, *,
     replica: ReplicaKey, trajectory_id: str, frames: slice = slice(None),
     fit: FitReference | None = None, species_anchors: Mapping[str, NDArray[np.int64]] | None = None,
-    leaflet_cohort: Mapping[str, NDArray[np.int64]] | None = None,
+    leaflet_cohort: Mapping[str, object] | None = None,
 ) -> ReplicaPlan:
     """Bind frame measurements to ``topology`` and classify their published evidence.
 
@@ -183,10 +183,12 @@ def plan_replica(
     plan, naming each measurement, before anything is written: it is never
     replaced or reinterpreted.
 
-    ``leaflet_cohort`` maps ``lower`` and ``upper`` to the bound markers of
-    each fixed leaflet (``analyses.membrane.fixed_leaflet_cohort`` derives it
-    from a chosen frame). It must partition ``species_anchors`` exactly and
-    is required by, and part of the bound identity of, fixed-leaflet order runs.
+    ``leaflet_cohort`` maps ``axis`` to the axis its membership was resolved
+    along and ``lower`` and ``upper`` to integer bound-marker indices of each
+    fixed leaflet (``analyses.membrane.fixed_leaflet_cohort`` derives it from
+    a chosen frame). It must partition ``species_anchors`` exactly. Fixed
+    order runs require it on their own axis, and it is part of their bound
+    identity; a run on another axis is refused.
     """
     frame_requests = tuple(request for request in requests if request.coordinate_role != "saved")
     for request in frame_requests:
@@ -222,13 +224,19 @@ def plan_replica(
                 bindings[request.key] = replace(bindings[request.key], fit_correspondence=correspondence)
     cohort = _leaflet_cohort(table, leaflet_cohort)
     for request in frame_requests:
-        if json.loads(dict(request.criterion_values).get("leaflets", '""')) == "fixed":
+        criteria = dict(request.criterion_values)
+        if json.loads(criteria.get("leaflets", '""')) == "fixed":
+            label = f"{request.key.estimator_id}/{request.key.run_id}"
             if cohort is None:
-                raise ValueError(f"{request.key.estimator_id}/{request.key.run_id} needs the replica's fixed "
-                                 "leaflet_cohort")
+                raise ValueError(f"{label} needs the replica's fixed leaflet_cohort")
+            axis = json.loads(criteria["axis"])
+            if cohort[0] != axis:
+                raise ValueError(f"{label} measures along {axis}, but the fixed leaflet_cohort was resolved "
+                                 f"along {cohort[0]}")
             binding = bindings[request.key]
             bindings[request.key] = replace(binding, bound_scientific_id=_digest({
-                "bound": binding.bound_scientific_id, "upper_markers": table.anchor_indices[cohort].tolist()}))
+                "bound": binding.bound_scientific_id, "cohort_axis": axis,
+                "upper_markers": table.anchor_indices[cohort[1]].tolist()}))
     ready, invalid = set(), {}
     saved_grid = None
     for request in frame_requests:
@@ -265,20 +273,24 @@ def plan_replica(
 
 
 def _leaflet_cohort(table, cohort):
-    """Upper-leaflet mask over the bound markers from an exact two-leaflet partition."""
+    """``(axis, upper-leaflet mask over the bound markers)`` from an exact two-leaflet partition."""
     if cohort is None:
         return None
     markers = table.anchor_indices
-    if set(cohort) != {"lower", "upper"}:
-        raise ValueError("A leaflet cohort maps exactly lower and upper to bound markers")
-    lower, upper = (np.asarray(cohort[name], dtype=np.int64) for name in ("lower", "upper"))
+    if set(cohort) != {"axis", "lower", "upper"} or cohort["axis"] not in ("x", "y", "z"):
+        raise ValueError("A leaflet cohort maps axis (x, y or z), lower and upper to bound markers")
+    arrays = [np.asarray(cohort[name]) for name in ("lower", "upper")]
+    if any(array.ndim != 1 or not np.issubdtype(array.dtype, np.integer) for array in arrays):
+        # Marker identities are exact integers: a float or boolean array is never truncated.
+        raise ValueError("A leaflet cohort lists integer bound-marker indices")
+    lower, upper = (array.astype(np.int64) for array in arrays)
     if (not lower.size or not upper.size or np.intersect1d(lower, upper).size
             or len(np.unique(np.r_[lower, upper])) != len(lower) + len(upper)
             or not np.array_equal(np.sort(np.r_[lower, upper]), markers)):
         raise ValueError("A leaflet cohort must partition every bound marker into two nonempty leaflets")
     mask = np.isin(markers, upper)
     mask.flags.writeable = False
-    return mask
+    return cohort["axis"], mask
 
 
 def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:

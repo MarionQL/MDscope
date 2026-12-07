@@ -180,6 +180,7 @@ class _Bounds:
         roles = definition.required_evidence_roles
         self.pairs = tuple((role, bound) for role in roles
                            if (bound := definition.evidence_role(role).at_most) in roles)
+        self.scale = {(role, bound): definition.evidence_role(role).bound_scale for role, bound in self.pairs}
         self.roles = {role for pair in self.pairs for role in pair}
         self.partners = {role: tuple(pair for pair in self.pairs if role in pair) for role in self.roles}
         self.load, self.start, self.groups = load, None, {}
@@ -196,7 +197,8 @@ class _Bounds:
             other = upper if role == lower else lower
             if other in seen:
                 stored = self.load(*held[other])
-                _require_bound(*((rows, stored) if role == lower else (stored, rows)), lower, upper)
+                _require_bound(*((rows, stored) if role == lower else (stored, rows)), lower, upper,
+                               self.scale[lower, upper])
                 del stored
         seen.add(role)
         held[role] = (part, rows.dtype)
@@ -206,17 +208,25 @@ class _Bounds:
             del self.groups[group]
 
 
-def _require_bound(lower, upper, lower_role, upper_role):
+def _require_bound(lower, upper, lower_role, upper_role, scale=None):
+    """``value ≤ bound`` on the aligned observed cells, or ``lo·bound ≤ value ≤ hi·bound`` with ``scale``."""
     observed = lower["state"] == ObservationState.OBSERVED
     low, high = lower["value"][observed], upper["value"][observed]
     kinds = {low.dtype.kind, high.dtype.kind}
-    if "f" in kinds:
-        eps = max(np.finfo(a.dtype).eps for a in (low, high) if a.dtype.kind == "f")
-        exceeds = low > high + _BOUND_ULPS * eps * np.abs(high)
+    if scale is None:
+        if "f" in kinds:
+            eps = max(np.finfo(a.dtype).eps for a in (low, high) if a.dtype.kind == "f")
+            exceeds = low > high + _BOUND_ULPS * eps * np.abs(high)
+        else:
+            exceeds = low > high
     else:
-        exceeds = low > high
+        eps = max((np.finfo(a.dtype).eps for a in (low, high) if a.dtype.kind == "f"), default=0.)
+        bound = high.astype(np.float64)
+        slack = _BOUND_ULPS * eps * np.abs(bound) * max(abs(scale[0]), abs(scale[1]))
+        exceeds = (low > scale[1] * bound + slack) | (low < scale[0] * bound - slack)
     if np.any(exceeds):
-        raise ValueError(f"Contradictory evidence: {lower_role} exceeds {upper_role} "
+        where = "exceeds" if scale is None else "lies outside the bound of"
+        raise ValueError(f"Contradictory evidence: {lower_role} {where} {upper_role} "
                          f"in {int(np.count_nonzero(exceeds))} observed cells")
 
 
