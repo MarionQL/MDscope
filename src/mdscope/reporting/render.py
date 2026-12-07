@@ -90,13 +90,18 @@ def render_figure(plan, rows, systems, *, formats, destination):
                 ax.set_title("B", loc="left", fontweight="bold", fontsize=10)
             ax.grid(axis="x", alpha=.2)
             ax.set_axisbelow(True)
-        outputs = []
-        for format in formats:
-            path = destination / f"{plan.id}.{format}"
-            metadata = {"Date": None} if format == "svg" else {"CreationDate": None} if format == "pdf" else {}
-            figure.savefig(path, format=format, dpi=160, metadata=metadata)
-            outputs.append(path)
-        return tuple(outputs)
+        return save_figure(figure, plan.id, destination, formats)
+
+
+def save_figure(figure, identifier, destination, formats):
+    """Encode one prepared figure in the configured formats."""
+    outputs = []
+    for format in formats:
+        path = destination / f"{identifier}.{format}"
+        metadata = {"Date": None} if format == "svg" else {"CreationDate": None} if format == "pdf" else {}
+        figure.savefig(path, format=format, dpi=160, metadata=metadata)
+        outputs.append(path)
+    return tuple(outputs)
 
 
 def _label(row):

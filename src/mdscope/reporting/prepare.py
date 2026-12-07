@@ -65,7 +65,7 @@ def prepare_figure(plan, records):
         if row.record_kind == "replica":
             continue
         definition = estimator_definition(row.measurement.estimator_id)
-        if (row.system not in rank or "scalar" not in definition.allowed_figure_families
+        if (row.system not in rank or plan.family not in definition.allowed_figure_families
                 or row.record_kind not in {"system", "contrast"}
                 or row.screening_status not in {"not_applicable", "unscreened"}):
             raise ValueError("Unsupported or unconfigured saved scalar row")

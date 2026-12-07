@@ -48,9 +48,9 @@ def composition_eligibility(cfg, identifier):
             "reason": prefix + "Requires completed saved statistics, a current evidence receipt and compatible saved numerical products; validated during publication."}
 
 
-def scalar_publication_plan(cfg):
+def scalar_publication_plan(cfg, *, section="scalar_publication"):
     """Validate configured system order, scalar membership and output formats."""
-    spec = cfg["scalar_publication"]
+    spec = cfg[section]
     systems = {}
     for item in spec["systems"]:
         key = (item["project"], item["system"])

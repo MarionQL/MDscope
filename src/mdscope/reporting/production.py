@@ -6,9 +6,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..config.reporting import scalar_publication_plan
+from ..contracts.sequence_annotations import sequence_annotations
 from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
 from .prepare import plan_figures, prepare_figure
+from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
 from .saved_products import iter_statistical_records, read_statistics_inventory
 
@@ -18,13 +20,21 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20)
     statistics_root, destination = Path(statistics_root), Path(destination)
     if destination.exists():
         raise FileExistsError(destination)
-    systems, compositions, formats, mode = scalar_publication_plan(cfg)
+    structural = "structural_publication" in cfg
+    if structural and "scalar_publication" in cfg:
+        raise ValueError("Choose one publication composition per generation")
+    section = "structural_publication" if structural else "scalar_publication"
+    systems, compositions, formats, mode = scalar_publication_plan(cfg, section=section)
+    annotations = sequence_annotations(cfg[section]) if structural else ()
+    if structural and compositions:
+        raise ValueError("Structural figures follow exact saved estimator/run profiles")
     if type(budget_bytes) is not int or budget_bytes < 16:
         raise ValueError("Publication needs a positive metadata and record budget")
     read_budget = budget_bytes // 2
     manifest_digest, statistics_digest, inventory = read_statistics_inventory(
         statistics_root, budget_bytes=read_budget)
-    planned = tuple(plan_figures(inventory, systems, compositions, mode))
+    planned = tuple(plan_structural_figures(inventory, systems) if structural
+                    else plan_figures(inventory, systems, compositions, mode))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".publication-", dir=destination.parent) as temporary:
         stage = Path(temporary) / "generation"
@@ -38,7 +48,10 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20)
         for plan in planned:
             rows = prepare_figure(plan, iter_statistical_records(statistics_root, inventory, plan,
                                                                  budget_bytes=read_budget))
-            paths = render_figure(plan, rows, systems, formats=formats, destination=stage)
+            if structural:
+                paths = render_structural(plan, rows, systems, annotations, formats=formats, destination=stage)
+            else:
+                paths = render_figure(plan, rows, systems, formats=formats, destination=stage)
             generated.extend(paths)
             figures.append({"plan": asdict(plan), "artifacts": [path.name for path in paths]})
         if (file_digest(statistics_root / "manifest.json") != manifest_digest
@@ -47,6 +60,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20)
         atomic_json(stage / "manifest.json", {
             "version": 1, "complete": True, "statistics_manifest_sha256": manifest_digest,
             "statistics_records_sha256": statistics_digest, "mode": mode, "figures": figures,
+            "sequence_annotations": annotations,
             "systems": [{"key": key, "label": label, "color": color} for key, (label, color) in systems.items()],
             "artifacts": {path.name: file_digest(path) for path in generated},
         })
