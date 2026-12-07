@@ -123,6 +123,8 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
     exact = (statistics_root / "records.jsonl").read_bytes()
     assert (combined / "records.jsonl").read_bytes() == (separate / "records.jsonl").read_bytes() == exact
     receipt = json.loads((combined / "manifest.json").read_text())
+    # A version 3 generation records its own recipe; no attestation is made or recorded.
+    assert receipt["statistics_resampling_attestation"] is None
     for artifact, digest in receipt["artifacts"].items():
         assert file_digest(combined / artifact) == digest
 

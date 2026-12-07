@@ -342,9 +342,11 @@ def verified_unit(unit):
 
 
 # Recorded resampling recipes. Statistics manifest version 3 records the
-# coordinate-keyed Philox draws (statistics.common.draw_key); version 2 receipts were written by the
-# earlier identity-seeded sequential PCG64 recipe, whose records are read and
-# labelled as such, never redrawn or rewritten.
+# coordinate-keyed Philox draws (statistics.common.draw_key). Version 2
+# receipts record none and were written both by the earlier identity-seeded
+# sequential PCG64 recipe and by draft Philox generations, so their intervals
+# are read only under an explicit per-generation attestation
+# (reporting.saved_products), never relabelled, redrawn or rewritten.
 RESAMPLING_ALGORITHM = "coordinate_keyed_philox_v1"
 LEGACY_RESAMPLING_ALGORITHM = "identity_seeded_pcg64_sequential_v1"
 STATISTICS_VERSION = 3
