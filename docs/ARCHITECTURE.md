@@ -97,8 +97,8 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
    source observer receives a read-only view of the decoded coordinates and
    cell; then, if fitted measurements are pending, the fit sites are placed
    in one reconstructed periodic image, the frame's one rigid fit onto the
-   fit reference is computed (`core/alignment.py`), and each fitted observer
-   receives its own fitted copy, without a cell. Non-finite coordinates mark the
+   fit reference is computed (`core/alignment.py`), and each fitted site set
+   is given its own fitted copy, without a cell, in turn. Non-finite coordinates mark the
    frame invalid; observers record it as a missing observation. After each
    chunk of `chunk_frames` frames every observer is flushed with the chunk's
    frame grid and `commit_evidence_part` commits the batches.
@@ -339,7 +339,11 @@ for every fitted observer; one whose observer image is ambiguous, or places
 the fit sites differently, only for that observer. Adding, removing or
 replaying another fitted measurement therefore never changes a measurement's
 coordinates, values or support. RMSD and RMSF share this preparation, and
-the fit reference identity records the policy.
+the fit reference identity records the policy. Observers on one site set
+share one fitted view. Views are built one site set at a time and released
+before the next is fitted, so a frame holds one full fitted coordinate array
+and the transform's two temporaries, however many fitted site sets are
+pending.
 
 Periodic gyration places its selection with the same policy and records it
 as the `reconstruction` criterion. It uses positive topology masses by
