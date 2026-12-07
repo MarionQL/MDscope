@@ -1,6 +1,7 @@
 """Resolved YAML validation, dispatched in the established rule order."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -39,7 +40,7 @@ def validate_config(cfg: dict, base: Path = Path("."), *, check_paths: bool = Tr
 
 def validate_measurement_requests(requests: tuple[MeasurementRequest, ...]) -> None:
     """Reject incompatible scientific roles, scope and dependency identities."""
-    from ..contracts.measurements import estimator_definition
+    from ..contracts.measurements import diffusion_fit_window, estimator_definition
     from .runs import _validate_path_component
 
     seen = set()
@@ -77,6 +78,19 @@ def validate_measurement_requests(requests: tuple[MeasurementRequest, ...]) -> N
             request.grouping != ("leaflet",) or criterion.get("axis") not in {'"x"', '"y"', '"z"'}
         ):
             raise ValueError(f"{slot}: APL requires a source axis and whole-leaflet grouping")
+        if definition.family == "displacement":
+            fit = definition.id == "diffusion_coefficient"
+            keys = {"axis", "leaflets", "fit_window_ps"} if fit else {"axis", "leaflets"}
+            if (selection_ids != {"anchors"} or set(criterion) != keys
+                    or criterion.get("axis") not in {'"x"', '"y"', '"z"'}
+                    or criterion.get("leaflets") != '"fixed"'
+                    or request.grouping not in (("leaflet",), ("molecular_type", "leaflet"))):
+                raise ValueError(f"{slot}: displacement requires anchors, a lateral axis and fixed leaflet grouping")
+            if fit:
+                diffusion_fit_window(json.loads(criterion["fit_window_ps"]))
+            budget = json.loads(dict(request.resources).get("budget_bytes", "null"))
+            if type(budget) is not int or budget < 4096:
+                raise ValueError(f"{slot}: displacement budget_bytes must be an integer of at least 4096")
         if len(set(request.dependencies)) != len(request.dependencies) or any(
             dependency not in by_key or dependency == key for dependency in request.dependencies
         ):
