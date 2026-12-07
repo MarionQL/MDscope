@@ -432,7 +432,7 @@ def write_evidence(
     Incoming grids must arrive in ordinal order per stream, with aligned stripes.
     Publication is refused unless ``verify_evidence`` could admit the result
     under ``admission_budget_bytes`` (see ``_admission_plan``); that check uses
-    receipts only.
+    receipts only. Distribution manifests must also fit the saved reload budget.
     """
     if encoding not in _CODECS or type(max_part_bytes) is not int or max_part_bytes < _GRID.itemsize:
         raise ValueError("Unsupported evidence encoding or part size")
@@ -501,11 +501,11 @@ def write_evidence(
                   for (role, group), (digest, schema, _) in sorted(streams.items())),
             tuple(parts), "", "",
         )
-        byte_budget = DEFAULT_ADMISSION_BYTES if admission_budget_bytes is None else admission_budget_bytes
-        payload_budget = _budget_after_metadata(byte_budget, profile_metadata_bytes(manifest, validation=True))
+        admission_budget = DEFAULT_ADMISSION_BYTES if admission_budget_bytes is None else admission_budget_bytes
+        payload_budget = _budget_after_metadata(admission_budget, profile_metadata_bytes(manifest, validation=True))
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
         validate_profile_streams(request, manifest.streams, budget_bytes=payload_budget)
-        admitted, byte_budget = _admission_plan(manifest, admission_budget_bytes)
+        admitted, byte_budget = _admission_plan(manifest, admission_budget)
         del rows, grid
         bounds.check_partitions(manifest.binding, *admitted, byte_budget)
         bounds.check_profiles(manifest.binding, *admitted, byte_budget)
@@ -514,6 +514,11 @@ def write_evidence(
         if expected_scientific_id is not None and manifest.scientific_id != expected_scientific_id:
             raise ValueError("Lossless conversion changed scientific evidence identity")
         atomic_json(root / "manifest.json", _manifest_data(manifest))
+        if definition.family == "distributions":
+            # Planning reloads the persisted manifest while retaining one typed copy.
+            _budget_after_metadata(
+                admission_budget, profile_manifest_read_bytes(root) + profile_metadata_bytes(manifest),
+            )
         # A competing successful writer has a nonempty destination; rename fails
         # rather than replacing that generation.
         root.rename(destination)

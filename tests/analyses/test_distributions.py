@@ -399,10 +399,10 @@ def test_grid_stripe_projected_byte_budget(tmp_path):
     np.testing.assert_array_equal(batch.values.sum(axis=(1, 2, 3, 4)), [3, 3])
 
 
-def _batches(root, request, manifest):
+def _batches(root, request, manifest, *, budget_bytes=12 << 20):
     return list(iter_evidence(manifest, evidence_root(root, request.key), replica=manifest.replica, key=request.key,
                               window=manifest.window, groups=tuple(sorted({s.group for s in manifest.streams})),
-                              roles=tuple(sorted({s.role for s in manifest.streams})), budget_bytes=12 << 20))
+                              roles=tuple(sorted({s.role for s in manifest.streams})), budget_bytes=budget_bytes))
 
 
 def _changed(batches, group, role, change):
@@ -826,14 +826,32 @@ def test_reload_and_conversion_preflight_use_explicit_budget(tmp_path, monkeypat
     assert (root / "manifest.json").read_bytes() == original
 
 
-def test_recovery_preflight_preserves_checkpoint_and_sibling(tmp_path, monkeypatch):
+def test_publication_refuses_a_manifest_too_large_to_reload(tmp_path):
+    req, = requests(d=density("density_1d", [np.linspace(-10, 10, 2049).tolist()]))
+    _, done = stream((req,), tmp_path)
+    root = evidence_root(tmp_path, req.key)
+    manifest = done[req.key]
+    reload_cost = evidence_io.profile_manifest_read_bytes(root) + evidence_io.profile_metadata_bytes(manifest)
+    original = (root / "manifest.json").read_bytes()
+    destination = tmp_path / "unreloadable"
+    batches = _batches(tmp_path, req, manifest, budget_bytes=16 << 20)
+    with pytest.raises(ValueError, match=f"metadata exceeds byte budget: needs {reload_cost} bytes"):
+        write_evidence(destination, batches, req, encoding="npy", admission_budget_bytes=reload_cost - 1)
+    assert not destination.exists()
+    assert not list(tmp_path.glob(".evidence-*"))
+    assert (root / "manifest.json").read_bytes() == original
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_recovery_preflight_preserves_checkpoint_and_sibling(tmp_path, monkeypatch, retained):
     sibling, pending = requests(sibling=density("density_1d", [[-10, 10]]), pending=rdf())
-    xyz = np.repeat(POSITIONS[None], 4, axis=0)
+    refused_part = int(retained)
+    xyz = np.repeat(POSITIONS[None], 2 * (refused_part + 2), axis=0)
     stream((sibling,), tmp_path, xyz=xyz)
     save = streaming.atomic_json
 
     def interrupt(path, data):
-        if data.get("next_part") == 2:
+        if data.get("next_part") == refused_part + 2:
             raise RuntimeError("interrupted evidence commit")
         return save(path, data)
 
@@ -841,9 +859,18 @@ def test_recovery_preflight_preserves_checkpoint_and_sibling(tmp_path, monkeypat
         patch.setattr(streaming, "atomic_json", interrupt)
         with pytest.raises(RuntimeError, match="interrupted evidence"):
             stream((sibling, pending), tmp_path, xyz=xyz)
-    part_root = streaming._part_root(tmp_path, pending.key, 0)
+    part_root = streaming._part_root(tmp_path, pending.key, refused_part)
     part_manifest = part_root / "manifest.json"
-    original = _enlarge_manifest(part_manifest)
+    if retained:
+        previous = evidence_io.load_evidence_manifest(streaming._part_root(tmp_path, pending.key, 0))
+        original = part_manifest.read_bytes()
+        budget = evidence_io.DEFAULT_ADMISSION_BYTES
+        padding = (budget - evidence_io.profile_manifest_read_bytes(part_root)) // 24 - 1
+        part_manifest.write_bytes(original + b" " * padding)
+        assert (evidence_io.profile_manifest_read_bytes(part_root) < budget
+                <= evidence_io.profile_manifest_read_bytes(part_root) + evidence_io.profile_metadata_bytes(previous))
+    else:
+        original = _enlarge_manifest(part_manifest)
     planned = plan_replica((sibling, pending), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
 
     def snapshot():

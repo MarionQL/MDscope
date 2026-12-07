@@ -433,7 +433,9 @@ and every committed stripe has an independent byte limit. Saved validation
 preflights physical axis arrays with its stripe budget. Planning, saved
 reload, checkpoint recovery and conversion check profile manifest bytes
 before JSON decoding and inventory construction. Concurrently retained
-profile manifests count against that allowance. Inference reserves decoded
+profile manifests count against that allowance. Before publishing, the
+writer also checks that the serialized distribution manifest can be reloaded
+under the admission budget. Inference reserves decoded
 manifests, criterion metadata and bin centers before dividing the
 remaining budget between the reader and one inference tile. Lower
 `chunk_frames` or use a smaller grid if a stripe cannot fit. RDF uses the
