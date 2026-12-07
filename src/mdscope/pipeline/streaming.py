@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, flock
 import json
@@ -68,7 +69,7 @@ def _part_root(repout: Path, key: MeasurementKey, part: int) -> Path:
 
 def run_replica(
     plan: ReplicaPlan, observers: tuple[Observer, ...], open_trajectory: Callable[[], mda.Universe],
-    repout: Path, *, chunk_frames: int, encoding: str,
+    repout: Path, *, chunk_frames: int, encoding: str, open_msd_trajectory: Callable[[], mda.Universe] | None = None,
 ) -> dict[MeasurementKey, EvidenceManifest]:
     """Produce and publish evidence for every pending measurement of ``plan``.
 
@@ -94,30 +95,44 @@ def run_replica(
             flock(fd, LOCK_EX | LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError(f"Another writer is active for {repout}") from exc
-        return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding)
+        return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory)
     finally:
         os.close(fd)
 
 
-def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding):
+def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory):
     if any(evidence_root(repout, key).exists() != (key in plan.ready) for key in plan.requests):
         raise ValueError("Published evidence changed since planning; rebuild the replica plan")
     header = {"version": 1, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
               "grouping_id": plan.table.grouping_id, "source_id": plan.source_id,
               "fit_reference_id": plan.fit_reference_id, "chunk_frames": chunk_frames, "encoding": encoding}
     root = repout / "stream"
+    if plan.msd_trajectory_id is not None:
+        header["msd_trajectory_id"] = plan.msd_trajectory_id
     checkpoint, committed = _restore(repout, header, plan)
     if checkpoint is None and not plan.pending:
         return {}
     if checkpoint is None or checkpoint["next_part"] < checkpoint["n_parts"]:
-        universe = open_trajectory()
-        try:
+        with ExitStack() as readers:
+            use_msd = any(o.coordinate_role == "validated_msd_source" for o in observers)
+            if use_msd and (open_msd_trajectory is None) != (plan.msd_trajectory_id is None):
+                raise ValueError("An alternate MSD reader requires its planned msd_trajectory_id and opener")
+            universe = open_trajectory()
+            readers.callback(universe.trajectory.close)
             topology_id, _ = topology_identity(universe)
             if topology_id != plan.table.topology_id:
                 raise ValueError("The trajectory does not match the planned topology identity or atom order")
             indices = range(len(universe.trajectory))[slice(*plan.frames)]
             if not indices:
                 raise ValueError("The frame selection contains no frames")
+            msd = None
+            if use_msd and open_msd_trajectory is not None:
+                msd = open_msd_trajectory()
+                readers.callback(msd.trajectory.close)
+                if topology_identity(msd)[0] != topology_id:
+                    raise ValueError("Alternate MSD topology identity or atom order differs")
+                if len(msd.trajectory) != len(universe.trajectory):
+                    raise ValueError("Alternate MSD trajectory has different frame coverage")
             if checkpoint is None:
                 checkpoint = {**header, "keys": sorted([[k.estimator_id, k.run_id, k.scientific_id]
                                                         for k in plan.pending]),
@@ -128,9 +143,7 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
             elif checkpoint["n_frames"] != len(indices):
                 raise ValueError("The trajectory has a different number of sampled frames than its interrupted stream")
             _prune_parts(root, committed)
-            checkpoint = _stream(plan, observers, universe, indices, repout, checkpoint)
-        finally:
-            universe.trajectory.close()
+            checkpoint = _stream(plan, observers, universe, indices, repout, checkpoint, msd=msd)
     else:
         _prune_parts(root, committed)
     for key in plan.pending:
@@ -158,7 +171,7 @@ def _check_observers(plan, observers):
             raise ValueError(f"{type(observer).__name__} must observe its measurements' coordinate phase")
 
 
-def _stream(plan, observers, universe, indices, repout, checkpoint):
+def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None):
     """Update observers frame by frame, then flush and commit each chunk."""
     phases = {phase: [o for o in observers if o.coordinate_role == phase] for phase in FRAME_PHASES}
     images = _fitted_images(plan, phases["fitted"]) if phases["fitted"] else None
@@ -170,7 +183,14 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
         times = np.empty(len(ordinals))
         valid = np.empty(len(ordinals), dtype=bool)
         read = 0
-        for row, ts in enumerate(universe.trajectory[sources]):
+        source_frames = universe.trajectory[sources]
+        if msd is None:
+            frames = ((ts, None) for ts in source_frames)
+        else:
+            from ..analyses.displacement import paired_source_frames
+
+            frames = paired_source_frames(source_frames, msd.trajectory[sources])
+        for row, (ts, raw) in enumerate(frames):
             if row >= len(sources) or ts.frame != sources[row]:
                 raise ValueError("The trajectory reader returned an unexpected source frame")
             read += 1
@@ -188,6 +208,17 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
             view = FrameView(int(ordinals[row]), int(sources[row]), time, positions, box, "source", bool(valid[row]))
             for observer in phases["source"]:
                 observer.update(view)
+            if phases["validated_msd_source"]:
+                msd_view = replace(view, coordinate_role="validated_msd_source")
+                if raw is not None:
+                    raw_positions = raw.positions.view()
+                    raw_positions.flags.writeable = False
+                    raw_box = raw.triclinic_dimensions if np.isfinite(raw_positions).all() else None
+                    if raw_box is not None:
+                        raw_box.flags.writeable = False
+                    msd_view = replace(msd_view, positions=raw_positions, box=raw_box)
+                for observer in phases["validated_msd_source"]:
+                    observer.update(msd_view)
             if phases["fitted"]:
                 for fitted, members in _fitted_views(plan, images, view):
                     for observer in members:
@@ -200,6 +231,8 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
         rows = tuple(np.frombuffer(array.tobytes(), dtype=array.dtype)
                      for array in (ordinals, sources, times, valid))
         grids = {"source": FrameGrid(plan.replica, *rows, plan.source_id, "source", "trajectory"),
+                 "validated_msd_source": FrameGrid(plan.replica, *rows, plan.source_id,
+                                                    "validated_msd_source", "trajectory"),
                  "fitted": FrameGrid(plan.replica, *rows, plan.source_id, "fitted", "none", plan.fit_reference_id)}
         batches = tuple(batch for observer in observers for batch in observer.flush(grids[observer.coordinate_role]))
         checkpoint = commit_evidence_part(repout, part, batches, checkpoint=checkpoint, plan=plan, grids=grids)
@@ -309,7 +342,7 @@ def commit_evidence_part(
                 raise ValueError(f"Evidence frame grid differs from the expected chunk for {_label(key)}")
     parts = {label: list(ids) for label, ids in checkpoint["parts"].items()}
     for key in sorted(keys, key=_label):
-        profile = estimator_definition(key.estimator_id).family == "distributions"
+        profile = estimator_definition(key.estimator_id).family in {"distributions", "displacement"}
         previous = load_evidence_manifest(_part_root(repout, key, part - 1), key=key) if part and profile else None
         budget = DEFAULT_ADMISSION_BYTES - profile_metadata_bytes(previous) if previous is not None else None
         manifest = write_evidence(_part_root(repout, key, part), grouped[key], plan.requests[key],
@@ -421,7 +454,7 @@ def _require_matching_schema(current, previous):
 
 def _verify_part(path, manifest, physical_id, plan, key, frames, *, budget_bytes=None):
     role = plan.requests[key].coordinate_role
-    box, fit = ("trajectory", None) if role == "source" else ("none", plan.fit_reference_id)
+    box, fit = ("trajectory", None) if role != "fitted" else ("none", plan.fit_reference_id)
     if (manifest.physical_id != physical_id or manifest.binding != plan.bindings[key]
             or manifest.frames != frames or manifest.dependencies
             or (manifest.replica, manifest.source_id, manifest.coordinate_role,

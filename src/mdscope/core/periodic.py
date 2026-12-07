@@ -22,6 +22,16 @@ from scipy.sparse.csgraph import breadth_first_order, connected_components
 RECONSTRUCTION = "bonded-whole-fragments/compact-assembly"
 
 
+def orthorhombic_lengths(box):
+    """Positive axis-aligned Cartesian periods, allowing roundoff in right angles."""
+    if box is None or not np.isfinite(box).all():
+        return None
+    lengths = np.diag(box)
+    if np.any(lengths <= 0) or np.any(np.abs(box - np.diag(lengths)) > lengths.max() * 1e-7):
+        return None
+    return lengths
+
+
 class PeriodicCell:
     """Row-vector cell and its factorization for exact nearest lattice images."""
 

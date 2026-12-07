@@ -7,7 +7,8 @@ from ...contracts.measurements import radial_shell_volumes
 from ...contracts.outputs import ObservationState
 from ...core.periodic import PeriodicCell
 from ..contacts.pairs import CANDIDATE_BYTES, SITE_BYTES, _guard, contact_pairs
-from . import ProfileBuffer, orthorhombic_lengths
+from . import ProfileBuffer
+from ...core.periodic import orthorhombic_lengths
 
 
 def radial_exposure(edges_A, reference_density_A3, eligible_target_count):

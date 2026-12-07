@@ -30,7 +30,7 @@ from ..contracts.measurements import MeasurementKey, cartesian_bin_measure, esti
 from ..contracts.outputs import (
     EvidenceBatch, EvidenceBinding, EvidenceManifest, EvidencePart, EvidenceRole,
     EvidenceRequest, EvidenceStream, FrameGrid, FrameRange, GroupKey, ObservationState, PhysicalWindow,
-    ReplicaKey, density_profile_groups, population_limits, validate_evidence_batch, validate_profile_group,
+    ReplicaKey, density_profile_groups, displacement_groups, population_limits, validate_evidence_batch, validate_profile_group,
     validate_profile_streams,
 )
 from .persistence import atomic_json, ensure_dir
@@ -70,7 +70,7 @@ def _row_dtype(dtype, axes):
 
 def _manifest_data(manifest):
     data = asdict(manifest)
-    for field in ("profile_population", "radial_population"):
+    for field in ("profile_population", "radial_population", "displacement_cohorts", "displacement_source_id"):
         if not data["binding"][field]:
             del data["binding"][field]
     return data
@@ -158,6 +158,17 @@ def _support(rows, axes):
     digest.update(rows["state"].tobytes())
     digest.update(rows["eligible"].tobytes())
     return digest.digest()
+
+
+def _require_displacement_grid(supports, start, rows, axes):
+    """All populated cohorts use the same lateral periods on the source grid."""
+    if axes[0] == ("absent",):
+        return
+    observed = rows["state"][:, 0, 0] == ObservationState.OBSERVED
+    periods = np.where(observed[:, None], rows["value"][:, 0, 2:], 0.)
+    digest = sha256(periods.tobytes()).digest()
+    if supports.setdefault((start, ()), digest) != digest:
+        raise ValueError("Displacement cohorts disagree on supported lateral cell periods")
 
 
 def _require_aligned(supports, start, group, support):
@@ -432,7 +443,7 @@ def write_evidence(
     Incoming grids must arrive in ordinal order per stream, with aligned stripes.
     Publication is refused unless ``verify_evidence`` could admit the result
     under ``admission_budget_bytes`` (see ``_admission_plan``); that check uses
-    receipts only. Distribution manifests must also fit the saved reload budget.
+    receipts only. Profile and displacement manifests must also fit the saved reload budget.
     """
     if encoding not in _CODECS or type(max_part_bytes) is not int or max_part_bytes < _GRID.itemsize:
         raise ValueError("Unsupported evidence encoding or part size")
@@ -486,6 +497,8 @@ def write_evidence(
                     raise ValueError("Incompatible stream schema or repeated/missing ordinal coverage")
                 rows = _group_rows(batch, group_index)
                 _require_aligned(supports, start, group, _support(rows, batch.intrinsic_axes))
+                if definition.family == "displacement":
+                    _require_displacement_grid(supports, start, rows, batch.intrinsic_axes)
                 _write_part(root, parts, rows, grid, encoding, *stream)
                 bounds.add(start, group, batch.role, rows, parts[-1])
                 digest.update(_bytes(rows))
@@ -514,7 +527,7 @@ def write_evidence(
         if expected_scientific_id is not None and manifest.scientific_id != expected_scientific_id:
             raise ValueError("Lossless conversion changed scientific evidence identity")
         atomic_json(root / "manifest.json", _manifest_data(manifest))
-        if definition.family == "distributions":
+        if definition.family in {"distributions", "displacement"}:
             # Planning reloads the persisted manifest while retaining one typed copy.
             _budget_after_metadata(
                 admission_budget, profile_manifest_read_bytes(root) + profile_metadata_bytes(manifest),
@@ -546,6 +559,8 @@ def _inventory(manifest):
             raise ValueError(f"Missing required density groups: {sorted(missing)}")
         if extra := groups - expected:
             raise ValueError(f"Unknown density groups: {sorted(extra)}")
+    if definition.family == "displacement" and groups != displacement_groups(manifest.binding).keys():
+        raise ValueError("Missing or unknown required displacement cohort groups")
     if (len(streams) != len(manifest.streams) or not groups
             or set(streams) != {(role, group) for role in roles for group in groups}):
         raise ValueError("Incomplete or duplicate role/group evidence")
@@ -614,26 +629,27 @@ def profile_manifest_read_bytes(root):
     try:
         return 16_384 + 24 * (Path(root) / "manifest.json").stat().st_size
     except OSError as exc:
-        raise ValueError("Missing committed distribution evidence manifest") from exc
+        raise ValueError("Missing committed profile evidence manifest") from exc
 
 
 def profile_metadata_bytes(manifest, *, validation=False):
     """Charge logical metadata and one physical grid before constructing inventory or axes."""
-    if estimator_definition(manifest.binding.key.estimator_id).family != "distributions":
+    if estimator_definition(manifest.binding.key.estimator_id).family not in {"distributions", "displacement"}:
         return 0
     axes = sum(512 + sum(96 + 8 * (len(label) if isinstance(label, str) else 8)
                            for axis in stream.intrinsic_axes for label in axis)
                for stream in manifest.streams)
     grid = (max((prod(map(len, stream.intrinsic_axes)) for stream in manifest.streams), default=0)
             if validation else 0)
-    return 16_384 + 768 * len(manifest.parts) + axes + 32 * grid
+    cohorts = sum(256 + 48 * len(atoms) for _, atoms in manifest.binding.displacement_cohorts)
+    return 16_384 + 768 * len(manifest.parts) + axes + 32 * grid + cohorts
 
 
 def _budget_after_metadata(budget_bytes, charge):
     if type(budget_bytes) is not int or budget_bytes <= 0:
         raise ValueError("Invalid evidence byte budget")
     if charge and charge >= budget_bytes:
-        raise ValueError(f"Distribution grid metadata exceeds byte budget: needs {charge} bytes "
+        raise ValueError(f"Evidence grid metadata exceeds byte budget: needs {charge} bytes "
                          f"before opening evidence, budget {budget_bytes}. Raise the budget or use fewer bins")
     return budget_bytes - charge
 
@@ -669,7 +685,7 @@ def load_evidence_manifest(
     An expected distribution key enables preflight before JSON decoding.
     Charge already retained profile manifests against the same caller budget.
     """
-    if key is not None and estimator_definition(key.estimator_id).family == "distributions":
+    if key is not None and estimator_definition(key.estimator_id).family in {"distributions", "displacement"}:
         budget = DEFAULT_ADMISSION_BYTES if budget_bytes is None else budget_bytes
         charge = profile_manifest_read_bytes(root) + sum(profile_metadata_bytes(m) for m in retained)
         _budget_after_metadata(budget, charge)
@@ -685,6 +701,9 @@ def _load_manifest(root):
     for name in ("marker_population", "eligible_population", "profile_population"):
         if name in binding:
             binding[name] = tuple(map(tuple, binding[name]))
+    if "displacement_cohorts" in binding:
+        binding["displacement_cohorts"] = tuple((tuple(group), tuple(atoms))
+                                                 for group, atoms in binding["displacement_cohorts"])
     if "radial_population" in binding:
         binding["radial_population"] = tuple(binding["radial_population"])
     data["binding"] = EvidenceBinding(**{**binding, "key": MeasurementKey(**binding["key"]),
@@ -783,7 +802,7 @@ def iter_evidence(
         raise ValueError("Invalid evidence projection or byte budget")
     root = Path(root).resolve()
     definition = estimator_definition(key.estimator_id)
-    if definition.family == "distributions":
+    if definition.family in {"distributions", "displacement"}:
         budget_bytes = _budget_after_metadata(
             budget_bytes, profile_metadata_bytes(manifest) + profile_manifest_read_bytes(root),
         )
@@ -874,6 +893,8 @@ def verify_evidence(
             rows = _admit_stripe(root, manifest, definition, stream, inventory[role, group][index], grid,
                                  stream_digests[role, group])
             _require_aligned(supports, start, group, _support(rows, stream.intrinsic_axes))
+            if definition.family == "displacement":
+                _require_displacement_grid(supports, start, rows, stream.intrinsic_axes)
             bounds.add(start, group, role, rows, inventory[role, group][index])
             del rows
     if (grid_digest.hexdigest() != manifest.grid_sha256
@@ -894,7 +915,7 @@ def convert_evidence(source: Path, destination: Path, request: EvidenceRequest, 
         roles=tuple(sorted({stream.role for stream in manifest.streams})), budget_bytes=budget_bytes,
     )
     write_budget = None
-    if estimator_definition(request.key.estimator_id).family == "distributions":
+    if estimator_definition(request.key.estimator_id).family in {"distributions", "displacement"}:
         write_budget = _budget_after_metadata(budget_bytes, profile_metadata_bytes(manifest))
     return write_evidence(
         destination, batches, request, encoding=encoding, dependencies=manifest.dependencies,

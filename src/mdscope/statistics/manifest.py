@@ -37,7 +37,10 @@ def write_statistics(destination, records):
                 if record.resampling_algorithm not in ((RESAMPLING_ALGORITHM,) if record.bootstrap_draws
                                                       else (None,)):
                     raise ValueError("A statistics generation records one resampling algorithm for its draws")
-                payload = (json.dumps(asdict(record), allow_nan=False, sort_keys=True) + "\n").encode()
+                row = asdict(record)
+                if record.diffusion_fit is None:
+                    del row["diffusion_fit"]
+                payload = (json.dumps(row, allow_nan=False, sort_keys=True) + "\n").encode()
                 stream.write(payload)
                 digest.update(payload)
                 entry["bytes"] += len(payload)

@@ -621,6 +621,38 @@ def _contact_requests(runs, family="contacts"):
         yield _measurement_request(estimator, name, selections, options, grouping, resources=resources)
 
 
+def _displacement_requests(runs):
+    for name, run in runs.items():
+        if not isinstance(run, dict):
+            raise ValueError(f"{name}: expected a displacement run mapping")
+        estimator = run.get("estimator")
+        if estimator not in ("single_origin_msd", "multi_origin_msd", "diffusion_coefficient"):
+            raise ValueError(f"{name}: unknown displacement estimator")
+        diffusion = estimator == "diffusion_coefficient"
+        allowed = {"estimator", "anchors", "axis", "grouping", "budget_bytes"}
+        if diffusion:
+            allowed.add("fit_window_ps")
+        if set(run) - allowed:
+            raise ValueError(f"{name}: unsupported displacement options {sorted(set(run) - allowed)}")
+        axis, grouping = run.get("axis", "z"), run.get("grouping", "leaflet")
+        if axis not in ("x", "y", "z") or grouping not in ("leaflet", "molecular_type"):
+            raise ValueError(f"{name}: expected axis x, y or z and leaflet or molecular_type grouping")
+        anchors = run.get("anchors")
+        if not isinstance(anchors, str) or not anchors.strip():
+            raise ValueError(f"{name}: displacement requires a bound anchors selection")
+        budget = run.get("budget_bytes", 64 << 20)
+        if type(budget) is not int or budget < 4096:
+            raise ValueError(f"{name}: budget_bytes must be an integer of at least 4096")
+        options = {"axis": axis, "leaflets": "fixed"}
+        if diffusion:
+            from ..contracts.measurements import diffusion_fit_window
+
+            options["fit_window_ps"] = diffusion_fit_window(run.get("fit_window_ps"))
+        groups = ("leaflet",) if grouping == "leaflet" else ("molecular_type", "leaflet")
+        yield _measurement_request(estimator, name, (SelectionInput("anchors", anchors, "validated_msd_source", False),),
+                                   options, groups, resources={"budget_bytes": budget})
+
+
 def _distribution_requests(runs):
     """Bind ordered physical grids and explicitly named reference/selection roles."""
     from math import prod
@@ -799,6 +831,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
     requests.extend(_membrane_requests(analysis_spec(cfg, "membrane")))
+    requests.extend(_displacement_requests(analysis_spec(cfg, "displacement").get("runs", {})))
     requests.extend(_distribution_requests(analysis_spec(cfg, "distributions").get("runs", {})))
     requests.extend(_contact_requests(analysis_spec(cfg, "contacts").get("runs", {})))
     requests.extend(_contact_requests(analysis_spec(cfg, "hydrogen_bonds").get("runs", {}), "hydrogen_bonds"))

@@ -527,11 +527,15 @@ class EvidenceBinding:
     # Replica-local profile membership. Kept apart from system composition.
     profile_population: tuple[tuple[str, int, float], ...] = ()
     radial_population: tuple[int, int, int] = ()  # target, partner, overlap
+    displacement_cohorts: tuple[tuple[GroupKey, tuple[int, ...]], ...] = ()
+    displacement_source_id: str = ""
 
     @property
     def requires_bonded_population(self) -> bool:
         """APL and #353 membrane runs count physical lipids; SASA depends on the declared grouping."""
         return self.key.estimator_id in _MEMBRANE_POPULATIONS or (
+            self.key.estimator_id in {"single_origin_msd", "multi_origin_msd", "diffusion_coefficient"}
+        ) or (
             self.key.estimator_id in {"sasa", "sasa_burial", "density_1d", "density_2d", "density_3d"}
             and "molecular_type" in self.grouping_axes
         )
@@ -558,7 +562,7 @@ class EvidenceBinding:
             return _profile_binding(cls, request, table, receipt, census)
         if request.key.estimator_id in _MEMBRANE_GEOMETRY and table.bonded_population_bound:
             _check_membrane_binding_budget(request, table, receipt.selections[0].atom_indices)
-        membrane = request.key.estimator_id in _MEMBRANE_GEOMETRY
+        membrane = request.key.estimator_id in _MEMBRANE_GEOMETRY or request.coordinate_role == "validated_msd_source"
         markers = table.anchor_indices if membrane else set(table.anchor_indices.tolist())
         eligible = ()
         if request.key.estimator_id in _ANCHORED_POPULATIONS and table.bonded_population_bound:
@@ -569,6 +573,13 @@ class EvidenceBinding:
                 eligible = census(np.intersect1d(markers, receipt.selections[0].atom_indices, assume_unique=True))
             else:
                 eligible = census(markers.intersection(receipt.selections[0].atom_indices.tolist()))
+        elif request.coordinate_role == "validated_msd_source":
+            selected = dict(census(receipt.selections[0].atom_indices))
+            if request.grouping == ("molecular_type", "leaflet"):
+                declared = table.absent_species if selected else (*table.absent_species, *dict(census(markers)))
+                for species in declared:
+                    selected.setdefault(species, 0)
+            eligible = tuple(sorted(selected.items()))
         elif request.key.estimator_id == "lipid_order":
             # The tail mapping: each species' per-molecule carbon-site names with their molecule counts.
             eligible = _surface_population(table, receipt.selections[0].atom_indices, ("molecular_type",))
@@ -771,6 +782,46 @@ class EvidenceManifest:
     physical_id: str
 
 
+DISPLACEMENT_COMPONENTS = ("lateral_first", "lateral_second", "period_first", "period_second")
+
+
+def displacement_axes(atoms):
+    return (tuple(map(str, atoms)) or ("absent",), DISPLACEMENT_COMPONENTS)
+
+
+def displacement_groups(binding):
+    """Validate the immutable atom identities and complete two-leaflet inventory."""
+    cohorts = binding.displacement_cohorts
+    groups = dict(cohorts)
+    axes = binding.grouping_axes
+    if (not groups or len(groups) != len(cohorts) or not isinstance(binding.displacement_source_id, str)
+            or not binding.displacement_source_id.strip()
+            or axes not in (("leaflet",), ("molecular_type", "leaflet"))):
+        raise ValueError("Invalid fixed displacement cohort inventory")
+    used = set()
+    composition = dict(binding.marker_population)
+    populations = {}
+    for group, atoms in cohorts:
+        if (len(group) != len(axes) or group[-1] not in ("lower", "upper")
+                or any(type(label) is not str or not label for label in group)
+                or any(type(atom) is not int or atom < 0 for atom in atoms)
+                or any(a >= b for a, b in zip(atoms, atoms[1:])) or not used.isdisjoint(atoms)):
+            raise ValueError("Invalid or repeated fixed displacement cohort members")
+        used.update(atoms)
+        populations[group[:-1]] = populations.get(group[:-1], 0) + len(atoms)
+    selected = dict(binding.eligible_population)
+    if (len(selected) != len(binding.eligible_population)
+            or any(type(n) is not int or not 0 <= n <= composition.get(name, 0) for name, n in selected.items())):
+        raise ValueError("Invalid bound displacement population")
+    expected = {(name,): count for name, count in selected.items()} if len(axes) == 2 else {(): sum(selected.values())}
+    if populations != expected:
+        raise ValueError("Fixed displacement cohorts disagree with their bound population")
+    for prefix in populations:
+        if any((*prefix, side) not in groups for side in ("lower", "upper")):
+            raise ValueError("Incomplete or oversized fixed displacement cohort")
+    return groups
+
+
 def validate_profile_streams(request, streams, *, budget_bytes=None):
     """Refuse a saved or staged profile with incompatible bins, units or identity."""
     from .measurements import estimator_definition, profile_axes, profile_criteria_bytes
@@ -921,6 +972,8 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
                 raise ValueError(f"Nonempty distribution population {group!r} cannot be absent")
             if not size and np.any(observed[:, column]):
                 raise ValueError(f"Observed bins for an absent distribution population {group!r}")
+    if definition.family == "displacement":
+        _validate_displacement_batch(batch, valid)
     kind = batch.values.dtype.kind
     units = (contract.unit,) if isinstance(contract.unit, str) else contract.unit
     if (batch.unit not in units or kind not in contract.kinds or batch.values.dtype.itemsize > 8
@@ -961,6 +1014,35 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
         raise ValueError("Number-density bin weights must count whole selected sites")
     if contract.population:
         _require_population(batch, contract.population, observed)
+
+
+def _validate_displacement_batch(batch, valid):
+    import numpy as np
+
+    if len(batch.groups) != 1 or batch.sparse_indices is not None or batch.grid.box_provenance != "trajectory":
+        raise ValueError("Displacement requires one dense source cohort with periodic provenance")
+    group, = batch.groups
+    atoms = dict(batch.binding.displacement_cohorts).get(group)
+    if atoms is None or batch.intrinsic_axes != displacement_axes(atoms):
+        raise ValueError("Displacement axes differ from the fixed cohort identities")
+    if batch.values.shape != batch.state.shape:
+        raise ValueError("Invalid displacement evidence shape")
+    state = batch.state
+    if np.any(state != state[:, :, :1, :1]):
+        raise ValueError("Displacement requires uniform fixed-cohort support in each frame")
+    supported = state[:, 0, 0, 0]
+    if not atoms:
+        if np.any(valid[:, 0, 0, 0] & (supported != ObservationState.ABSENT_POPULATION)):
+            raise ValueError("Empty displacement cohorts must be absent on valid source frames")
+        return
+    if np.any(supported == ObservationState.ABSENT_POPULATION):
+        raise ValueError("Nonempty displacement cohort cannot be absent")
+    if np.any(supported == ObservationState.INVALID_DENOMINATOR):
+        raise ValueError("Source positions have no denominator state")
+    rows = batch.values[supported == ObservationState.OBSERVED, 0]
+    periods = rows[..., 2:]
+    if np.any(periods <= 0) or np.any(periods != periods[:, :1]) or np.any(rows[..., :2] >= periods):
+        raise ValueError("Displacement positions and lateral periods disagree")
 
 
 # Group labels of scientific axes with a closed vocabulary.

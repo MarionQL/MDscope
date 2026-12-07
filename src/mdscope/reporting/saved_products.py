@@ -119,4 +119,8 @@ def _decode_record(row, recipe, source):
     for name in ("expected_replicas", "contributing_replicas", "sample_windows_ps"):
         if name in row:
             row[name] = tuple(tuple(entry) if entry is not None else None for entry in row[name])
+    if fit := row.get("diffusion_fit"):
+        from ..contracts.statistics import DiffusionFit
+
+        row["diffusion_fit"] = DiffusionFit(**{**fit, "interval_ps": tuple(fit["interval_ps"])})
     return StatisticalRecord(**row)
