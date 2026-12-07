@@ -210,6 +210,12 @@ initial positive autocorrelation sequence and a two-times-g block heuristic
 with a manual override. A gap or inadequate support leaves intervals
 unavailable. Independent contrasts use direct draws and exact sign/bound
 reversal; pairing and optional hypothesis tests belong to later slices.
+A replica whose observed frames give no defined estimate (a nonlinear
+estimand with an undefined denominator) is an invalid denominator, not a
+missing observation; a uniform unobserved state is kept. A draw without a
+defined estimate is never dropped: any such draw leaves the record's
+uncertainty unsupported, so the interval is never conditioned on defined
+resamples, while valid zero draws rank as values.
 
 ## Saved scalar publication
 
@@ -459,9 +465,10 @@ of its frames. `budget_shares` divides it once, at construction:
 | candidates, ¼ | grid candidates, exact re-measurement, one chunk's hits | `CANDIDATE_BYTES` per bounded candidate | left atoms are chunked to fit; a single site above it is refused |
 | sites, ⅛ | per-atom bins, bounds, census and native grid coordinates | `SITE_BYTES` per searched atom | refused at construction |
 | retained, ⅛ | every reduction's frame rows until a flush and the flush payload | `FRAME_BYTES` per group per frame | `max_frames`; the first frame beyond it is refused before it is kept |
-| reduction, ½ ÷ criteria | each criterion's groups, accumulators and deduplication copies | `GROUP_BYTES` per group, `ROW_BYTES` per accumulated row | groups refused at construction; distinct pairs refused once they exceed it; each chunk's incoming copies are in the candidate share |
+| reduction, ½ ÷ reductions | each reduction's groups, accumulators, deduplication copies and frame joins | `GROUP_BYTES` per group, `ROW_BYTES` per accumulated row | groups refused at construction; distinct pairs refused once they exceed it; each chunk's incoming copies are in the candidate share |
 
-Concurrently active criteria therefore divide the reduction half rather
+Concurrently active reductions (one per criterion and reduction kind:
+pairs, coordination or bridges) therefore divide the reduction half rather
 than each assuming the whole budget, and separate searches (different
 atom sets or chemistries) each hold their own budget. Before any grid search,
 `candidate_bounds` bins only the searched atoms, never the whole frame, in
@@ -544,6 +551,165 @@ screening, including measured zeros on event-free supported frames; an
 invalid or cell-less frame is a missing observation. The writer expands
 sparse presence within bounded stripes. Salt bridges require verified
 opposite charged protein atom roles and exclude inorganic ions.
+
+## Coordination, occlusion, composition and bridges
+
+The same `analyses.contacts.runs` section expands coordination counts,
+site-normalized coordination, coordination occupancy, connected partner
+fractions, residue occlusion, composition enrichment and shared-entity bridge
+occupancy. `left` is the target and `right` the partner. Every contact run on
+identical selections, pairs included, reduces the one shared search, within
+the smallest declared budget. `CoordinationReduction` counts distinct
+partner entities per target group, so a partner touching several sites
+counts once and a union is not a sum of residues. It also counts distinct
+touched target sites. Targets group as a `union`, per `residue` or as a
+bonded `molecular_type` population. Partners are bonded molecular types or a
+`union` of residues.
+
+A target atom never counts its own partner entity: its own molecule for
+molecular-type partners, its own residue for residue partners.
+`exclude_neighbors` also drops partner residues of one labelled chain within
+that biological resid separation, validated as for pairs. Target and partner
+atoms may overlap only with `exclude_neighbors`. Denominators are exact after
+these exclusions, per target unit: a union or residue group is one unit, a
+population group's units are its bonded entities. A partner entity is
+eligible for a unit only if some pair of their atoms is not excluded. A
+group's partner population is the partners eligible for any of its units,
+its target population the units with at least one eligible partner (one for
+an eligible union or residue), and its site population the target atoms
+some partner of that type can reach (for a population, its eligible
+entities). A group with no eligible site or partner is an absent
+population, never a zero; an empty target or partner selection makes every
+group absent.
+
+Per frame a group saves the sum of its units' distinct partners (for a
+population, its distinct target-entity × partner-entity pairs), its occupied
+units, the sum of its units' connected fractions, each over that unit's own
+eligible partners, and its distinct touched sites. The approved population
+means (the #347 role-contract amendment, owner-approved) divide these
+per-target sums by `target_population`:
+
+| Estimator | Evidence roles | Frame estimate | Union or residue target |
+|---|---|---|---|
+| `coordination_occupancy` | `occupied_target_count`, `target_population` | occupied / eligible targets: the equal-target mean occupancy | 0/1 over 1, the target's presence |
+| `connected_partner_fraction` | `unique_partner_count`, `partner_population`, `connected_fraction_sum`, `target_population` | summed per-target fractions / eligible targets | the one target's connected partners over its eligible partners |
+| `unique_hbonded_partner_count` (#351) | `unique_partner_count`, `target_population` | summed per-target partners / eligible targets | the union's or residue's distinct partners over 1 |
+| `normalized_coordination_count` | `unique_partner_count`, `site_population` | per-site (union, residue) or per-entity (population) mean | unchanged |
+
+`target_population` is topology-fixed, so the mean of these frame estimates
+is the equal-target mean, not presence or partners pooled across the target
+union. The population form of `coordination_count` is the normalized count
+with a population target and stays refused with that pointer.
+
+The role contracts also declare which aligned role bounds another
+(`EvidenceRoleContract.at_most`): `occupied_target_count` and
+`connected_fraction_sum` never exceed `target_population`, and
+`local_count` and `available_count` never exceed `local_total` and
+`available_total`. Publication (`write_evidence`) and saved admission
+(`verify_evidence`) compare each pair cell by cell on their observed
+support, after the support digests agree, and refuse a contradiction; a
+float sum may exceed its integer bound only by 1,024 units in the last place
+of the bound, the rounding of a sum of per-target fractions. Zeros, absent
+populations, missing frames and an empty local composition (an undefined
+pooled ratio) are unaffected. No validation payload is retained: a role
+stripe that arrives before its partner leaves only its staged (publication)
+or committed (admission) part receipt, and when the partner arrives on the
+same group and grid stripe that one stripe is reread, receipt-verified, and
+compared. A comparison therefore holds the arriving stripe and one reread
+stripe, each within `max_part_bytes`, however many groups a role-major batch
+carries. The receipts kept never span grid stripes (a producer delivers a
+stripe's bounded roles before the next stripe's, as every producer and
+`iter_evidence` do), tracked by one current-stripe marker, and each arrival
+costs constant work. For 128 groups whose unmatched occupied-count stripes
+total 20 MiB, beyond the 16 MiB admission budget, the writer keeps 0.92 MB
+(the live grid stripe, receipts and digests) between the two role batches,
+counting only live allocations made under `core/evidence_io.py` after a
+warm-up publication, apart from Python 3.11's interpreter-wide interning of
+path components, and peaks
+at 21.9 MB, the
+validation of the caller's own batch; holding the stripes kept 21.7 MB and
+peaked at 42.7 MB. Admission of that generation peaks at 1.6 MB. A refused
+contradiction leaves no generation or writer staging, so publication can be
+retried from the committed parts
+(`test_role_major_publication_holds_no_unmatched_validation_payload`).
+
+Every allocation of the reduction is charged to its share before it is
+made: its groups (`GROUP_BYTES`), then the per-unit denominators kept for
+the run (`UNIT_BYTES` per unit × declared partner group) and one per-frame
+count chunk (`COUNT_BYTES` per unit × declared partner group for a chunk of
+units fixed at construction: distinct partners, connected fractions, their
+occupancy masks and the cast and division temporaries), then, at
+construction only, the eligibility class tables (`CLASS_BYTES` per target
+or partner atom), the unit × partner-entity reach (one byte each, kept until
+every class row is seen) and the chunked exclusion scratch
+(`ELIGIBILITY_BYTES` per class pair). Each frame's per-target counts are
+reduced one unit chunk at a time, so no unit × group mapping, fraction array
+or temporary spans every unit at once. The exclusion scratch is widened only
+by the partner types present in the selection; a declared partner category
+with no molecule contributes its zero columns to the retained and chunked
+per-unit arrays and nothing else. Per-type counts of the reach are taken one
+partner type's column block at a time, never by widening the whole reach. The construction scratch is freed before the
+first frame, and the remainder after the groups and run denominators bounds
+the accumulated partner and site identities at `ROW_BYTES` each. An
+oversized configuration is refused before the allocation with the quantity
+that exceeded the share and the guidance to raise `budget_bytes` or narrow
+the selections. For 4,000 residues × 4,000 waters the 16 MB reach is
+refused at a 25 MB budget (it used to be allocated uncharged, a 19.6 MB
+construction peak against a 12.5 MB share), and at the default budget the
+construction peak is 20.3 MB within the 33.6 MB share
+(`test_unit_partner_reach_is_charged_before_it_is_allocated`). For 2,000
+target waters against one present ion and 999 declared but absent partner
+categories, construction and one frame peak at 20.0 MB within the 67.1 MB
+share (the unchunked count used to peak at 82.5 MB), and the 16 MB retained
+denominators are refused at a 16 MB budget
+(`test_population_counts_with_absent_categories_fit_the_share_or_are_refused`).
+The native FastNS cell grid, which scales with box volume, remains the
+documented estimate within `SITE_BYTES` described above.
+
+Composition enrichment saves the union target's local counts and the
+matched availability per frame. The global reference is the eligible
+molecules of each type in the same population. With a `reference` selection
+(matched local reference) the target and reference regions are searched
+together and must be disjoint. Availability is then the distinct molecules
+of each type contacting the reference region in the same frame. Both totals
+sum every observed type. Every observed frame keeps its matched counts,
+including a reference region without a type in that frame: that is a
+measured zero, not an invalid frame, because the fold is judged on pooled
+counts (below), and dropping such frames would bias the fold toward frames
+whose reference holds the type.
+
+`statistics/composition.py` infers it from saved evidence only. A replica's
+fold for a type is the matched composition fold of its pooled observed
+frames, `(ΣC_s/ΣΣC)/(ΣA_s/ΣΣA)`. An entirely empty local composition
+(`ΣΣC = 0`) or a reference without the type (`ΣA_s = 0`) is undefined, an
+invalid denominator; a type absent from a nonempty local composition has
+fold zero, and its all-zero draws are valid. Temporal draws resample whole
+frames, so the four counts stay paired, in moving blocks sized from the
+fold's linearized influence, and recompute the fold in each draw; a draw
+whose resampled fold is undefined leaves the interval unsupported instead of
+conditioning it on defined draws, and a missing frame leaves the replica
+point-only. Equal-replica system means and direct contrasts are the shared
+scalar engine's. Composition types are categorical, so no occupancy screen
+applies.
+
+`BridgeReduction` joins exact (target residue, partner entity) contacts of
+one frame on an identical partner entity. It stores sparse shared presence
+per unordered target-residue pair and bridge type. The quadratic group grid
+is sized at `GROUP_BYTES` per group against the reduction share before it is
+built. Each frame's join expansion is the sum of the squared touching counts
+per bridge entity; it and the accumulated contacts split the rest of the
+share (`JOIN_BYTES`, `ROW_BYTES`) and the expansion is checked before it is
+allocated. Bridges are geometric: the salt-bridge
+criterion is approved only for occupancy, counts, coordination, neighbors and
+episodes, so a `salt_bridge` bridge is refused.
+
+Deferred variants of rows 16 and 27–32, with their dependencies:
+
+| Variant | Dependency |
+|---|---|
+| Leaflet-resolved composition enrichment (`leaflet` axis) | Per-molecule leaflet assignment from membrane surface geometry, #353 |
+| Spatial (non-contact) composition regions | Region membership from density and radial evidence, #367 |
+| Hydrogen-bond-qualified bridges | The accepted #351 triplet detector; the bridge join is reused unchanged |
 
 ## Adding a measurement producer
 
