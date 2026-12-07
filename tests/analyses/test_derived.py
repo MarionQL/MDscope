@@ -1,0 +1,200 @@
+"""Independent oracles of the derived reducer kernels (#355 episodes, survival and RMST; #368 matched states)."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mdscope.analyses.derived import (
+    EpisodeTable, GapPolicy, extract_episodes, paired_correlation, restricted_mean, state_conditioned_mean,
+    survival_curve,
+)
+from mdscope.config.runs import measurement_requests
+from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
+
+OBSERVED, MISSING = ObservationState.OBSERVED, ObservationState.MISSING_OBSERVATION
+PARENT, = measurement_requests({"analyses": {"contacts": {"runs": {"pairs": {
+    "estimator": "contact_occupancy", "left": "name CA", "right": "name CA", "cutoff_A": 4.}}}}})
+BINDING = EvidenceBinding(PARENT.key, "t" * 64, "g" * 64, "b" * 64, False, PARENT.grouping)
+
+
+def _events(codes, step=2., valid=None):
+    """One identity's dense presence column: 1 detected, 0 confirmed absence, -1 unknown coverage."""
+    codes = np.asarray(codes)
+    n = len(codes)
+    grid = FrameGrid(("p", "X", "1"), np.arange(n), np.arange(n), np.arange(n) * step,
+                     np.ones(n, bool) if valid is None else np.asarray(valid), "s" * 64, "source", "trajectory")
+    state = np.where(codes < 0, MISSING, OBSERVED).astype(np.uint8)[:, None]
+    values = np.ma.masked_array(np.maximum(codes, 0)[:, None], mask=codes[:, None] < 0)
+    return EvidenceBatch(BINDING, grid, "pair_presence", "indicator", (("A", "B"),), values, state,
+                         (codes >= 0)[:, None]), grid
+
+
+def _table(codes, gap, step=2.):
+    events, grid = _events(codes, step)
+    return extract_episodes(events, grid, gap_policy=GapPolicy(gap))
+
+
+def _episodes(table):
+    return [(int(a), int(b), float(d), bool(o), bool(c)) for a, b, d, o, c in zip(
+        table.first, table.last, table.duration_ps, table.onset_observed, table.censored)]
+
+
+# t = 0, 2, …, 22 ps.  Index:   0  1  2  3  4  5  6   7  8  9 10 11
+HAND = [1, 1, 0, 1, 0, 0, 1, -1, 1, 1, 0, 1]
+
+
+def test_hand_tallied_episodes_without_gap_tolerance():
+    table = _table(HAND, 0)
+    # (first, last, observed-span ps, onset observed, censored)
+    assert _episodes(table) == [
+        (0, 1, 2., False, False),  # Starts the window: onset unobserved (left-censored), never at risk.
+        (3, 3, 0., True, False),   # One-frame episode ended by a confirmed absence: a failure at 0 ps.
+        (6, 6, 0., True, True),    # Unknown coverage follows: censored, not ended and never bridged.
+        (8, 9, 2., False, False),  # Preceded by unknown coverage: onset unobserved.
+        (11, 11, 0., True, True),  # Ends with the window: censored.
+    ]
+    durations, censored = table.at_risk
+    assert durations.tolist() == [0, 0, 0] and censored.tolist() == [False, True, True]
+    assert isinstance(table, EpisodeTable) and table.group == ("A", "B") and table.evidence_receipt == "b" * 64
+
+
+def test_gap_tolerance_bridges_confirmed_absence_but_never_unknown_coverage():
+    assert _episodes(_table(HAND, 4)) == [
+        (0, 3, 6., False, False),  # 1 → 3 is 4 ps apart: one episode across the absence at 2.
+        (6, 6, 0., True, True),    # 6 → 8 crosses unknown coverage: never joined.
+        (8, 11, 6., False, True),  # 9 → 11 joined; the window ends inside the episode.
+    ]
+    # The tolerance is the time between detections, inclusive; 3 → 6 (6 ps) is not joined at 4 ps.
+    assert [e[:2] for e in _episodes(_table(HAND, 6))] == [(0, 6), (8, 11)]
+
+
+def test_unknown_coverage_after_an_outlasting_absence_still_completes_the_episode():
+    codes = [0, 1, 0, 0, 0, -1]
+    # The absence runs from 2 ps (last detection) to 8 ps (last confirmed absence): 6 ps.
+    assert _episodes(_table(codes, 2))[0] == (1, 1, 0., True, False)
+    assert _episodes(_table(codes, 6))[0] == (1, 1, 0., True, True)
+    # Detections never sampled have no episode; all-absent or all-unknown columns are empty.
+    assert _table([0, 0, 0], 0).first.size == 0 and _table([-1, -1], 0).first.size == 0
+
+
+def test_episode_inputs_are_validated():
+    events, grid = _events([1, 0, 2])
+    with pytest.raises(ValueError, match="binary presence"):
+        extract_episodes(events, grid, gap_policy=GapPolicy())
+    events, grid = _events([1, 0, 1])
+    other = FrameGrid(grid.replica, grid.ordinals, grid.source_indices, grid.time_ps + 1, grid.valid,
+                      grid.source_id, grid.coordinate_role, grid.box_provenance)
+    with pytest.raises(ValueError, match="differ"):
+        extract_episodes(events, other, gap_policy=GapPolicy())
+    with pytest.raises(ValueError, match="increase strictly"):
+        extract_episodes(*_events([1, 0, 1], step=0.), gap_policy=GapPolicy())
+    for gap in (-1., float("nan"), float("inf"), "2"):
+        with pytest.raises(ValueError, match="gap tolerance"):
+            GapPolicy(gap)
+    with pytest.raises(ValueError, match="observed-span"):
+        GapPolicy(0., "interval_imputed")
+    # An invalid grid frame is unknown coverage even with an observed state.
+    events, grid = _events([0, 1, 0, 0], valid=[True, True, False, True])
+    assert _episodes(extract_episodes(events, grid, gap_policy=GapPolicy()))[0] == (1, 1, 0., True, True)
+
+
+def _curve_from(durations, censored, grid):
+    n = len(durations)
+    table = EpisodeTable(("A", "B"), np.arange(n), np.arange(n), np.zeros(n), np.asarray(durations, float),
+                         np.ones(n, bool), np.asarray(censored, bool), GapPolicy(), "r")
+    return survival_curve(table, np.asarray(grid, float))
+
+
+def _kaplan_meier(durations, censored, t):
+    """Product-limit estimator written from its definition, one time at a time."""
+    survival = 1.
+    for u in sorted(set(durations)):
+        if u > t:
+            break
+        risk = sum(d >= u for d in durations)
+        deaths = sum(d == u and not c for d, c in zip(durations, censored))
+        survival *= 1 - deaths / risk
+    return survival
+
+
+def test_kaplan_meier_ties_apply_failures_against_the_pre_time_risk_set():
+    durations, censored = [2, 2, 2, 4, 5], [False, True, False, False, True]
+    curve = _curve_from(durations, censored, [0, 1, 2, 3, 4, 5, 6])
+    assert curve.knots.tolist() == [2, 4, 5]
+    assert curve.at_risk.tolist() == [5, 2, 1] and curve.events.tolist() == [2, 1, 0]
+    assert curve.censored.tolist() == [1, 0, 1]
+    np.testing.assert_allclose(curve.survival, [.6, .3, .3])
+    # Nothing beyond the largest observed duration (5 ps) without a zero survival.
+    np.testing.assert_allclose(curve.values[:6], [1, 1, .6, .6, .3, .3])
+    assert np.isnan(curve.values[6]) and curve.supported_through_ps == 5 and not curve.reaches_zero
+    assert curve.risk_at.tolist() == [5, 5, 5, 2, 2, 1, 0]
+    assert curve.events_through.tolist() == [0, 0, 2, 2, 3, 3, 3]
+    assert curve.censored_through.tolist() == [0, 0, 1, 1, 1, 2, 2]
+    for t in range(6):
+        assert curve.values[t] == pytest.approx(_kaplan_meier(durations, censored, t))
+    assert restricted_mean(curve, 5.) == pytest.approx(1 * 2 + .6 * 2 + .3 * 1)
+    assert restricted_mean(curve, 5.5) is None
+
+
+def test_blueprint_example_and_exact_step_integral():
+    # Two at risk; one event at 2 ps and one censor at 4 ps.
+    curve = _curve_from([2, 4], [False, True], [0, 1, 2, 3, 4])
+    np.testing.assert_allclose(curve.values, [1, 1, .5, .5, .5])
+    assert restricted_mean(curve, 4.) == pytest.approx(3.)
+    assert restricted_mean(curve, 3.) == pytest.approx(2 + .5)
+    assert restricted_mean(curve, 4.5) is None  # Beyond support: no extrapolation.
+    # A curve that reaches zero is supported at every horizon; zero-span failures act at 0.
+    zero = _curve_from([0, 0, 3], [False, False, False], [0, 2, 10])
+    np.testing.assert_allclose(zero.values, [1 / 3, 1 / 3, 0])
+    assert zero.reaches_zero and restricted_mean(zero, 10.) == pytest.approx(3 / 3)
+    # Random curves against a fine Riemann sum of the definition.
+    rng = np.random.default_rng(4)
+    for _ in range(20):
+        durations = rng.integers(0, 8, size=12).astype(float) * .5
+        censored = rng.random(12) < .3
+        horizon = float(durations.max())
+        curve = _curve_from(durations, censored, [0.])
+        t = np.arange(400000) * horizon / 400000
+        riemann = np.mean([_kaplan_meier(durations, censored, x) for x in t[::1000]]) * horizon
+        assert restricted_mean(curve, horizon) == pytest.approx(riemann, abs=horizon / 400 + 1e-9)
+    with pytest.raises(ValueError, match="horizon"):
+        restricted_mean(curve, 0.)
+    with pytest.raises(ValueError, match="increasing grid"):
+        _curve_from([1.], [False], [2., 1.])
+    empty = _curve_from([], [], [0., 1.])
+    assert not empty.supports(1.) and np.isnan(empty.values).all() and restricted_mean(empty, 1.) is None
+
+
+def test_state_conditioned_mean_keeps_occupancy_and_absent_state_separate():
+    assert state_conditioned_mean(np.array([0, 1, 1]), np.array([1., 2., 4.]), np.ones(3, bool), 1) == (3., 2 / 3)
+    # An unvisited state has occupancy zero and no conditional mean (not zero).
+    assert state_conditioned_mean(np.array([0, 0]), np.array([1., 2.]), np.ones(2, bool), 1) == (None, 0.)
+    # Occupancy uses every valid label; the mean needs a jointly valid outcome.
+    valid = np.array([[True, True], [True, False], [True, True], [False, True]])
+    assert state_conditioned_mean(np.array([1, 1, 0, 1]), np.array([5., np.nan, 1., 9.]), valid, 1) == (5., 2 / 3)
+    assert state_conditioned_mean(np.array([1]), np.array([1.]), np.zeros(1, bool), 1) == (None, None)
+    with pytest.raises(ValueError, match="finite"):
+        state_conditioned_mean(np.array([1]), np.array([np.nan]), np.ones(1, bool), 1)
+    with pytest.raises(ValueError, match="aligned"):
+        state_conditioned_mean(np.array([1.5]), np.array([1.]), np.ones(1, bool), 1)
+
+
+def test_pearson_and_average_rank_spearman_coefficients():
+    rng = np.random.default_rng(9)
+    x = rng.integers(0, 4, 40).astype(float)  # Many ties.
+    y = x + rng.normal(size=40)
+    valid = rng.random(40) < .8
+    frame = pd.DataFrame({"x": x[valid], "y": y[valid]})
+    assert paired_correlation(x, y, valid, method="pearson") == pytest.approx(frame.x.corr(frame.y))
+    assert paired_correlation(x, y, valid, method="spearman") == pytest.approx(
+        frame.x.rank().corr(frame.y.rank()))
+    assert paired_correlation(x, y, valid, method="spearman") == pytest.approx(
+        frame.x.corr(frame.y, method="spearman"))
+    ones = np.ones(5, bool)
+    assert paired_correlation(np.arange(5.), -np.arange(5.) ** 3, ones, method="spearman") == -1
+    assert paired_correlation(np.arange(5.), np.ones(5), ones, method="pearson") is None  # Constant.
+    assert paired_correlation(np.arange(2.), np.arange(2.), np.array([True, False]), method="pearson") is None
+    with pytest.raises(ValueError, match="pearson or spearman"):
+        paired_correlation(x, y, valid, method="kendall")
+    with pytest.raises(ValueError, match="finite"):
+        paired_correlation(np.array([1., np.nan]), np.array([1., 2.]), np.ones(2, bool), method="pearson")
