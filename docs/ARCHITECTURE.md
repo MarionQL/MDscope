@@ -95,9 +95,10 @@ manifests = run_replica(plan, build_observers(plan), open_trajectory, repout,
    represents the source selection as a range and allocates indices one
    chunk at a time. For each sampled frame, every
    source observer receives a read-only view of the decoded coordinates and
-   cell; then, if fitted measurements are pending, the frame is rigidly fitted
-   (`core/alignment.py`) onto the fit reference and every fitted observer
-   receives the fitted copy without a cell. Non-finite coordinates mark the
+   cell; then, if fitted measurements are pending, the fit sites are placed
+   in one reconstructed periodic image, the frame's one rigid fit onto the
+   fit reference is computed (`core/alignment.py`), and each fitted site set
+   is given its own fitted copy, without a cell, in turn. Non-finite coordinates mark the
    frame invalid; observers record it as a missing observation. After each
    chunk of `chunk_frames` frames every observer is flushed with the chunk's
    frame grid and `commit_evidence_part` commits the batches.
@@ -319,6 +320,56 @@ allows different physical stripe layouts. The derived evidence retains both
 jointly supported parent roles and their receipts. Burial subtracts the
 environment role from the isolated role, with no unit conversion at this
 stage.
+
+## Aligned RMSD, gyration and secondary structure
+
+Configure named `rmsd`, `radius_of_gyration`, `shape_anisotropy`, and
+`dssp` runs with an explicit atom selection. RMSD binds the fit reference
+and the potentially separate measurement reference in each topology's
+order and reads the shared fitted phase. Collinear fit references are
+refused. Degenerate current fit geometry yields missing RMSD.
+
+The fitted phase has one coordinate preparation and one fit per frame. With
+a source cell, the fit sites are placed by the shared reconstruction policy
+(`SelectionImage`) and the rigid fit is computed from that image. Each fitted
+observer's own sites are placed together with the fit sites only, then
+translated so that those fit sites coincide with the shared fit image, and
+the shared fit is applied. A frame whose fit image is ambiguous is invalid
+for every fitted observer; one whose observer image is ambiguous, or places
+the fit sites differently, only for that observer. Adding, removing or
+replaying another fitted measurement therefore never changes a measurement's
+coordinates, values or support. RMSD and RMSF share this preparation, and
+the fit reference identity records the policy. Observers on one site set
+share one fitted view. Views are built one site set at a time and released
+before the next is fitted, so a frame holds one full fitted coordinate array
+and the transform's two temporaries, however many fitted site sets are
+pending.
+
+Periodic gyration places its selection with the same policy and records it
+as the `reconstruction` criterion. It uses positive topology masses by
+default, or equal weights when configured. Use nonperiodic mode
+for a source already reconstructed into one explicit coherent image. Zero
+trace gives zero radius and unavailable relative anisotropy.
+
+DSSP uses full-state `mkdssp`, with its exact version declared in the run.
+Install the backend and its required chemical-component data. The temporary
+PDB mapping gives each complete backbone segment a separate chain identity
+and preserves topology-local chain and residue keys in saved evidence.
+Before writing the PDB, the observer places the backbone sites with the shared
+reconstruction policy. Within a residue it binds N–CA, CA–C and C–O. A
+segment is a run of residues of one chain joined by topology C–N peptide
+bonds; a missing bond starts a new segment whatever the residue numbering,
+and multi-residue DSSP needs topology bonds. Segments and
+chains are placed relative to each other at the minimum image of their
+centers, so interchain bridges see one coherent image. An ambiguous image
+leaves the frame unassigned. Only the blank loop column and the letters
+`HBEGITSP` are admitted from mkdssp. The saved code `C` encodes the blank.
+The canonical code alphabet (`contracts.measurements.DSSP_STATES`) is the
+`residue_state` evidence domain, so a code outside it is refused when
+evidence is written, read or admitted.
+Incomplete backbone or omitted assignments remain missing. Configurable
+state fractions are reduced from the full saved codes. The backend uses one
+temporary frame at a time and the classic DSSP/PDB numbering limits apply.
 
 ## Adding a measurement producer
 

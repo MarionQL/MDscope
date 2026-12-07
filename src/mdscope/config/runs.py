@@ -495,6 +495,24 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             (isolated.key, observed.key),
         ))
     requests.extend(_geometry_requests(analysis_spec(cfg, "geometry").get("runs", {})))
+    for estimator in ("rmsd", "radius_of_gyration", "shape_anisotropy", "dssp"):
+        for name, options in analysis_spec(cfg, estimator).get("runs", {}).items():
+            definition = estimator_definition(estimator)
+            criteria = {key: value for key, value in options.items() if key != "selection"}
+            if estimator in {"radius_of_gyration", "shape_anisotropy"}:
+                if criteria.setdefault("weights", "mass") not in {"mass", "equal"}:
+                    raise ValueError(f"{name}: gyration weights must be mass or equal")
+                if type(criteria.setdefault("periodic", True)) is not bool:
+                    raise ValueError(f"{name}: gyration periodic flag must be boolean")
+                if criteria["periodic"]:
+                    criteria["reconstruction"] = RECONSTRUCTION
+            elif estimator == "dssp":
+                if not isinstance(criteria.get("backend_version"), str):
+                    raise ValueError(f"{name}: DSSP needs its exact mkdssp backend_version")
+                criteria["reconstruction"] = RECONSTRUCTION
+            selections = (SelectionInput("measurement", options["selection"], definition.coordinate_role),)
+            grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
+            requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
     result = tuple(requests)
     validate_measurement_requests(result)
     return result
