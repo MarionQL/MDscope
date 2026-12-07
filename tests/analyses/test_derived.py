@@ -17,11 +17,12 @@ PARENT, = measurement_requests({"analyses": {"contacts": {"runs": {"pairs": {
 BINDING = EvidenceBinding(PARENT.key, "t" * 64, "g" * 64, "b" * 64, False, PARENT.grouping)
 
 
-def _events(codes, step=2., valid=None):
+def _events(codes, step=2., valid=None, times=None):
     """One identity's dense presence column: 1 detected, 0 confirmed absence, -1 unknown coverage."""
     codes = np.asarray(codes)
     n = len(codes)
-    grid = FrameGrid(("p", "X", "1"), np.arange(n), np.arange(n), np.arange(n) * step,
+    times = np.arange(n) * step if times is None else np.asarray(times, float)
+    grid = FrameGrid(("p", "X", "1"), np.arange(n), np.arange(n), times,
                      np.ones(n, bool) if valid is None else np.asarray(valid), "s" * 64, "source", "trajectory")
     state = np.where(codes < 0, MISSING, OBSERVED).astype(np.uint8)[:, None]
     values = np.ma.masked_array(np.maximum(codes, 0)[:, None], mask=codes[:, None] < 0)
@@ -29,8 +30,8 @@ def _events(codes, step=2., valid=None):
                          (codes >= 0)[:, None]), grid
 
 
-def _table(codes, gap, step=2.):
-    events, grid = _events(codes, step)
+def _table(codes, gap, step=2., times=None):
+    events, grid = _events(codes, step, times=times)
     return extract_episodes(events, grid, gap_policy=GapPolicy(gap))
 
 
@@ -163,6 +164,39 @@ def test_blueprint_example_and_exact_step_integral():
         _curve_from([1.], [False], [2., 1.])
     empty = _curve_from([], [], [0., 1.])
     assert not empty.supports(1.) and np.isnan(empty.values).all() and restricted_mean(empty, 1.) is None
+
+
+def test_historical_product_limit_oracles_with_unobserved_onsets():
+    # Adapted from tests/observables/test_solvation_postprocess.py at 3d98d42: a left-censored
+    # (unknown-origin) episode never enters the risk set, whatever its duration.
+    table = EpisodeTable(("A", "B"), np.arange(4), np.arange(4), np.zeros(4), np.array([1., 2, 3, 99]),
+                         np.array([True, True, True, False]), np.array([False, True, False, False]), GapPolicy(), "r")
+    curve = survival_curve(table, np.array([0.]))
+    np.testing.assert_allclose(curve.survival, [2 / 3, 2 / 3, 0])
+    assert curve.at_risk.tolist() == [3, 2, 1] and curve.censored.tolist() == [0, 1, 0]
+    durations = np.array([1., 1, 2, 2, 3, 99])
+    table = EpisodeTable(("A", "B"), np.arange(6), np.arange(6), np.zeros(6), durations,
+                         np.array([True] * 5 + [False]), np.array([False, True, False, False, True, False]),
+                         GapPolicy(), "r")
+    curve = survival_curve(table, np.array([0.]))
+    assert curve.at_risk.tolist() == [5, 3, 1] and curve.events.tolist() == [1, 2, 0]
+    assert curve.censored.tolist() == [1, 0, 1]
+    np.testing.assert_allclose(curve.survival, [.8, .8 / 3, .8 / 3])
+
+
+def test_historical_intermittent_residence_in_physical_time():
+    # Adapted from tests/mechanisms/test_motif_residence.py at 3d98d42. The frame-count gap is a
+    # physical-time gap here and durations are observed spans, not interval-imputed.
+    codes, times = [1, 1, 0, 1, 1, 1], [0., 10., 20., 30., 40., 50.]
+    assert [e[2] for e in _episodes(_table(codes, 0, times=times))] == [10., 20.]
+    assert _episodes(_table(codes, 20, times=times)) == [(0, 5, 50., False, True)]
+    assert len(_episodes(_table(codes, 19.9, times=times))) == 2
+    # Non-uniform sampling: 0 → 10 ps is bridged at a 10 ps tolerance. The closing 5 ps absence is
+    # shorter than the tolerance, so the episode is censored rather than ended (the historical frame
+    # reducer called it ended, with an imputed 30 ps duration).
+    codes, times = [1, 0, 1, 1, 0], [0., 4., 10., 25., 30.]
+    assert _episodes(_table(codes, 10, times=times)) == [(0, 3, 25., False, True)]
+    assert _episodes(_table(codes, 0, times=times)) == [(0, 0, 0., False, False), (2, 3, 15., True, False)]
 
 
 def test_state_conditioned_mean_keeps_occupancy_and_absent_state_separate():
