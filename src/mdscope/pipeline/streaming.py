@@ -186,8 +186,11 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
             for observer in phases["source"]:
                 observer.update(view)
             if phases["fitted"]:
-                for observer, fitted in zip(phases["fitted"], _fitted_views(plan, images, view)):
-                    observer.update(fitted)
+                for fitted, members in _fitted_views(plan, images, view):
+                    for observer in members:
+                        observer.update(fitted)
+                    # Only one fitted coordinate array is alive at a time.
+                    del fitted
         if read != len(sources):
             raise ValueError("The trajectory ended before the expected chunk coverage")
         # Immutable backing prevents an observer from rewriting its own expected grid.
@@ -201,14 +204,14 @@ def _stream(plan, observers, universe, indices, repout, checkpoint):
 
 
 def _fitted_images(plan, observers):
-    """The fit-site image, and per fitted observer the image of the fit sites with its own sites.
+    """The fit-site image, and per distinct site set its image and the fitted observers it serves.
 
     An observer's image covers only the fit sites and its own measurement
     sites, so adding, removing or replaying another fitted measurement never
     changes its coordinates or support. Observers on one site set share an image.
     """
     n_atoms, fit = len(plan.table.atom_index), plan.fit.atom_indices
-    shared, assigned = {}, []
+    shared = {}
     for observer in observers:
         atoms = fit
         for key in observer.keys:
@@ -216,45 +219,45 @@ def _fitted_images(plan, observers):
                 atoms = np.union1d(atoms, selection.atom_indices)
         if atoms.tobytes() not in shared:
             image = SelectionImage(plan.table.bonds, atoms, n_atoms)
-            shared[atoms.tobytes()] = image, np.searchsorted(image.atoms, fit)
-        assigned.append(shared[atoms.tobytes()])
-    return SelectionImage(plan.table.bonds, fit, n_atoms), assigned
+            shared[atoms.tobytes()] = image, np.searchsorted(image.atoms, fit), []
+        shared[atoms.tobytes()][2].append(observer)
+    return SelectionImage(plan.table.bonds, fit, n_atoms), tuple(shared.values())
 
 
 def _fitted_views(plan, images, view):
-    """The fitted view of each fitted observer, all under the frame's one fit transform.
+    """Each distinct fitted view, with its observers, all under the frame's one fit transform.
 
     The transform superposes the fit sites, placed by the declared
-    reconstruction policy, onto the fit reference. Each observer's sites are
+    reconstruction policy, onto the fit reference. Each image's sites are
     placed with the fit sites and translated so that those fit sites coincide
     with the shared fit image. A frame whose fit image is ambiguous is
     unsupported for every fitted observer; one whose observer image is
-    ambiguous, or places the fit sites differently, only for that observer.
+    ambiguous, or places the fit sites differently, only for that image.
+    Views are built one at a time: the caller releases each before the next.
     """
-    fit_image, assigned = images
-    source = view.positions.astype(np.float64)
-    anchor, cell = source[plan.fit.atom_indices], None
+    fit_image, groups = images
+    anchor, cell = view.positions[plan.fit.atom_indices].astype(np.float64), None
     if view.valid and view.box is not None:
         cell = PeriodicCell(view.box)
         anchor = _place(fit_image, cell, view.positions)
     transform = fit_transform(anchor, plan.fit.positions) if view.valid and anchor is not None else None
-    views = {}
-    for image, fit_rows in assigned:
-        if id(image) in views:
-            continue
-        fitted, supported = source.copy(), transform is not None
-        if supported and cell is not None:
-            placed = _place(image, cell, view.positions)
-            # The fit sites of both images differ by one lattice translation when they agree.
-            shift = None if placed is None else placed[fit_rows] - anchor
-            supported = shift is not None and np.allclose(shift, shift[0], rtol=0, atol=1e-6)
-            if supported:
-                fitted[image.atoms] = placed - shift[0]
+    for image, fit_rows, members in groups:
+        yield _fitted_view(view, image, fit_rows, anchor, cell, transform), members
+
+
+def _fitted_view(view, image, fit_rows, anchor, cell, transform):
+    fitted, supported = view.positions.astype(np.float64), transform is not None
+    if supported and cell is not None:
+        placed = _place(image, cell, view.positions)
+        # The fit sites of both images differ by one lattice translation when they agree.
+        shift = None if placed is None else placed[fit_rows] - anchor
+        supported = shift is not None and np.allclose(shift, shift[0], rtol=0, atol=1e-6)
         if supported:
-            fitted = apply_transform(fitted, transform)
-        fitted.flags.writeable = False
-        views[id(image)] = FrameView(view.ordinal, view.source_index, view.time_ps, fitted, None, "fitted", supported)
-    return [views[id(image)] for image, _ in assigned]
+            fitted[image.atoms] = placed - shift[0]
+    if supported:
+        fitted = apply_transform(fitted, transform)
+    fitted.flags.writeable = False
+    return FrameView(view.ordinal, view.source_index, view.time_ps, fitted, None, "fitted", supported)
 
 
 def _place(image, cell, positions):
