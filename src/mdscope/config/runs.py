@@ -621,6 +621,107 @@ def _contact_requests(runs, family="contacts"):
         yield _measurement_request(estimator, name, selections, options, grouping, resources=resources)
 
 
+def _distribution_requests(runs):
+    """Bind ordered physical grids and explicitly named reference/selection roles."""
+    from math import prod
+
+    for name, run in runs.items():
+        if not isinstance(run, dict):
+            raise ValueError(f"{name}: expected a distribution run mapping")
+        estimator = run.get("estimator")
+        ranks = {"density_1d": 1, "density_2d": 2, "density_3d": 3, "rdf": 1}
+        if estimator not in ranks:
+            raise ValueError(f"{name}: expected one of {tuple(ranks)}")
+        rdf = estimator == "rdf"
+        rank = ranks[estimator]
+        budget = run.get("budget_bytes", 64 << 20)
+        if type(budget) is not int or budget < 4096:
+            raise ValueError(f"{name}: budget_bytes must be an integer of at least 4096")
+        edges = run.get("edges_A")
+        if (not isinstance(edges, (tuple, list)) or len(edges) != rank
+                or any(not isinstance(axis, (tuple, list)) or len(axis) < 2 for axis in edges)):
+            raise ValueError(f"{name}: edges_A needs {rank} ordered arrays of at least two edges")
+        cells = prod(len(axis) - 1 for axis in edges)
+        roles = 6 if rdf else 3 if rank == 1 else 2
+        if (cells * (10 if rank == 3 else 8) > budget // 4
+                or cells * 10 * roles > 1 << 20):
+            raise ValueError(f"{name}: distribution grid exceeds the budget for one evidence row. "
+                             "Use fewer bins or raise budget_bytes")
+        if (any(type(x) not in (int, float) or not -1e12 < x < 1e12 for axis in edges for x in axis)
+                or any(left >= right for axis in edges for left, right in zip(axis, axis[1:]))):
+            raise ValueError(f"{name}: edges_A must be finite, strictly increasing Å coordinates")
+        options = {"edges_A": [[float(x) for x in axis] for axis in edges]}
+
+        def selection(role, required=True):
+            expression = run.get(role)
+            if not isinstance(expression, str) or not expression.strip():
+                raise ValueError(f"{name}: requires a {role} selection")
+            return SelectionInput(role, expression, "source", required)
+
+        if rdf:
+            if edges[0][0] < 0:
+                raise ValueError(f"{name}: radial edges start at a nonnegative radius")
+            mode = run.get("reference")
+            if mode not in ("bulk", "aqueous"):
+                raise ValueError(f"{name}: RDF reference must be bulk or aqueous")
+            options["reference"] = mode
+            options["partner_name"] = run.get("partner_name", "partner")
+            if not isinstance(options["partner_name"], str) or not options["partner_name"].strip():
+                raise ValueError(f"{name}: partner_name must be a nonempty scientific label")
+            selections = (selection("target"), selection("partner", False))
+            grouping = ("reference", "partner")
+            allowed = {"target", "partner", "partner_name"}
+            if mode == "aqueous":
+                width = run.get("half_width_A")
+                axis = run.get("axis", "z")
+                if type(width) not in (int, float) or not 0 < width < 1e12 or axis not in ("x", "y", "z"):
+                    raise ValueError(f"{name}: aqueous reference needs positive half_width_A and axis x, y or z")
+                options.update(half_width_A=float(width), axis=axis)
+                selections += (selection("membrane"),)
+                allowed |= {"membrane", "half_width_A", "axis"}
+        else:
+            mode = run.get("reference", "box_center")
+            axis = run.get("axis", "z")
+            weighting = run.get("weighting", "number")
+            group = run.get("grouping", "selection")
+            leaflets = run.get("leaflets", False)
+            if (mode not in ("box_center", "membrane", "domain_pair") or axis not in ("x", "y", "z")
+                    or weighting not in ("number", "mass") or group not in ("selection", "molecular_type")
+                    or type(leaflets) is not bool
+                    or leaflets and (group != "molecular_type" or rank == 3)):
+                raise ValueError(f"{name}: unsupported Cartesian density reference, axis, weighting or grouping")
+            if rank != 1 and axis != "z":
+                raise ValueError(f"{name}: 2D and 3D density grids use ordered x, y and optional z")
+            options.update(reference=mode, axis=axis, weighting=weighting)
+            selections = (selection("population", False),)
+            grouping = (group, "leaflet") if leaflets else (group,)
+            allowed = {"population", "axis", "weighting", "grouping", "leaflets"}
+            if mode == "membrane" and group == "selection":
+                selections += (selection("membrane"),)
+                allowed.add("membrane")
+            if mode == "domain_pair":
+                domains = run.get("domain_pair")
+                if (rank != 2 or not isinstance(domains, (list, tuple)) or len(domains) != 2
+                        or any(not isinstance(expr, str) or not expr.strip() for expr in domains)
+                        or "direction_xy" in run):
+                    raise ValueError(f"{name}: domain_pair requires 2D density and two ordered domain selections")
+                selections += tuple(SelectionInput(role, expr, "source") for role, expr in
+                                    zip(("domain_first", "domain_second"), domains, strict=True))
+                allowed.add("domain_pair")
+            if "direction_xy" in run:
+                direction = run["direction_xy"]
+                if (rank != 2 or not isinstance(direction, (tuple, list)) or len(direction) != 2
+                        or any(type(x) not in (int, float) or not -1e12 < x < 1e12 for x in direction)
+                        or max(map(abs, direction)) < 1e-12):
+                    raise ValueError(f"{name}: direction_xy requires a nonzero finite vector and a 2D grid")
+                options["direction_xy"] = [float(x) for x in direction]
+                allowed.add("direction_xy")
+        unknown = set(run) - allowed - {"estimator", "edges_A", "reference", "budget_bytes"}
+        if unknown:
+            raise ValueError(f"{name}: unsupported distribution options {sorted(unknown)}")
+        yield _measurement_request(estimator, name, selections, options, grouping, resources={"budget_bytes": budget})
+
+
 def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
     """Expand checked APL and exact named SASA requests from the existing YAML."""
     from ..contracts.sasa import ELIGIBLE_ATOMS, SASA_DEFAULTS, sasa_algorithm
@@ -698,6 +799,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
     requests.extend(_membrane_requests(analysis_spec(cfg, "membrane")))
+    requests.extend(_distribution_requests(analysis_spec(cfg, "distributions").get("runs", {})))
     requests.extend(_contact_requests(analysis_spec(cfg, "contacts").get("runs", {})))
     requests.extend(_contact_requests(analysis_spec(cfg, "hydrogen_bonds").get("runs", {}), "hydrogen_bonds"))
     result = tuple(requests)

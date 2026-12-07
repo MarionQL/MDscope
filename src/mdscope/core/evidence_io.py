@@ -7,8 +7,9 @@ candidates. No layout is selected by default.
 Publication validates each incoming batch once, checks cross-role support
 with one digest per stripe and group, compares declared cross-role bounds
 (``EvidenceRoleContract.at_most``) on that support, and round-trips each
-encoded part in memory before writing it. It rereads a staged stripe only to
-compare it with its bounding partner, one stripe at a time (``_Bounds``).
+encoded part in memory before writing it. It rereads bounded groups of
+staged stripes for cross-role, population and physical exposure checks
+(``_Bounds``).
 Every reader still verifies physical and logical receipts before using
 values.
 """
@@ -18,17 +19,19 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from io import BytesIO
 import json
+from math import prod
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..contracts.measurements import MeasurementKey, estimator_definition
+from ..contracts.measurements import MeasurementKey, cartesian_bin_measure, estimator_definition, radial_shell_volumes
 from ..contracts.outputs import (
     EvidenceBatch, EvidenceBinding, EvidenceManifest, EvidencePart, EvidenceRole,
     EvidenceRequest, EvidenceStream, FrameGrid, FrameRange, GroupKey, ObservationState, PhysicalWindow,
-    ReplicaKey, population_limits, validate_evidence_batch,
+    ReplicaKey, density_profile_groups, population_limits, validate_evidence_batch, validate_profile_group,
+    validate_profile_streams,
 )
 from .persistence import atomic_json, ensure_dir
 from .provenance import file_digest
@@ -40,8 +43,8 @@ if TYPE_CHECKING:
 _GRID = np.dtype([("ordinal", "<i8"), ("source", "<i8"), ("time", "<f8"), ("valid", "?")])
 _CODECS = {"npy": (None, None), "parquet-snappy": ("snappy", None),
            **{f"parquet-zstd-{level}": ("zstd", level) for level in (1, 3, 6)}}
-_DEFAULT_MAX_PART_BYTES = 1 << 20
-_DEFAULT_ADMISSION_BYTES = 16 << 20
+DEFAULT_MAX_PART_BYTES = 1 << 20
+DEFAULT_ADMISSION_BYTES = 16 << 20
 # Existing streaming file_digest reads in 1 MiB blocks. Two reads may coexist.
 _READ_OVERHEAD = 2 << 20
 # Parquet pages are capped at this size; the decoder may hold one per part.
@@ -65,8 +68,16 @@ def _row_dtype(dtype, axes):
                      ("state", "u1", shape), ("eligible", "?", shape)])
 
 
+def _manifest_data(manifest):
+    data = asdict(manifest)
+    for field in ("profile_population", "radial_population"):
+        if not data["binding"][field]:
+            del data["binding"][field]
+    return data
+
+
 def _ids(manifest):
-    logical = asdict(manifest)
+    logical = _manifest_data(manifest)
     parts = logical.pop("parts")
     del logical["scientific_id"], logical["physical_id"]
     scientific_id = _digest(logical)
@@ -186,6 +197,7 @@ class _Bounds:
         self.partitions = tuple((role, contract.partition, contract.population) for role in roles
                                 if (contract := definition.evidence_role(role)).partition)
         self.load, self.start, self.groups = load, None, {}
+        self.profile = definition.id if definition.family == "distributions" else None
 
     def add(self, start, group, role, rows, part):
         if role not in self.roles:
@@ -209,6 +221,74 @@ class _Bounds:
         if len(seen) == len(self.roles):
             del self.groups[group]
 
+
+    def check_profiles(self, binding, streams, grids, inventory, budget_bytes):
+        """Check physical profile totals and matched roles from bounded receipt stripes."""
+        if self.profile is None:
+            return
+        radial = self.profile == "rdf"
+        roles = (("radial_pair_count", "radial_expected_pairs", "radial_target_count", "radial_reference_density",
+                  "radial_reference_count", "radial_reference_volume") if radial else
+                 ("bin_weight", "bin_measure", "bin_cross_section") if self.profile == "density_1d" else
+                 ("bin_weight", "bin_measure"))
+        expected_axes = next(iter(streams.values())).intrinsic_axes
+        if not radial and len({spec.unit for spec in streams.values() if spec.role == roles[0]}) != 1:
+            raise ValueError("Density groups disagree on weight units")
+        for role, group in streams:
+            if role != roles[0]:
+                continue
+            selectors = tuple((name, group) for name in roles)
+            specs = tuple(streams[key] for key in selectors)
+            dtypes = tuple(_row_dtype(spec.dtype, spec.intrinsic_axes) for spec in specs)
+            limit = validate_profile_group(binding, group)
+            grid_axes = specs[0].intrinsic_axes
+            if any(spec.intrinsic_axes != expected_axes for spec in specs):
+                raise ValueError("Distribution roles or groups disagree on physical bin axes")
+            edges = tuple(_profile_edges(axis) for axis in grid_axes)
+            measure = radial_shell_volumes(edges[0]) if radial else cartesian_bin_measure(edges)
+            other = None
+            if not radial and binding.grouping_axes[-1] == "leaflet" and group[-1] == "lower":
+                other = (role, (group[0], "upper"))
+                if other in streams and (streams[other].intrinsic_axes != grid_axes or streams[other].unit != specs[0].unit):
+                    raise ValueError("Density leaflets disagree on physical bin axes or weight units")
+            mate = inventory[other] if other in streams else None
+            mate_dtype = _row_dtype(streams[other].dtype, grid_axes) if mate is not None else None
+            for i, parts in enumerate(zip(*(inventory[key] for key in selectors), strict=True)):
+                leases = (*parts, mate[i]) if mate is not None else parts
+                _require_budget(grids[parts[0].frames.start], leases, budget_bytes, "Matched distribution stripe")
+                rows = tuple(self.load(part, dtype) for part, dtype in zip(parts, dtypes, strict=True))
+                if radial:
+                    _require_radial_profile(rows, measure, limit, group[0])
+                else:
+                    other_rows = self.load(mate[i], mate_dtype) if mate is not None else None
+                    _require_cartesian_profile(rows, measure, limit, specs[0].unit, other_rows)
+                    del other_rows
+                del rows
+        if self.profile == "density_1d":
+            self._check_cross_sections(streams, grids, inventory, budget_bytes)
+
+    def _check_cross_sections(self, streams, grids, inventory, budget_bytes):
+        """Compare the physical cross-section of all supported groups in each frame."""
+        selectors = [key for key in streams if key[0] == "bin_cross_section"]
+        if len(selectors) <= 1:
+            return
+        row_types = [_row_dtype(streams[key].dtype, streams[key].intrinsic_axes) for key in selectors]
+        for parts in zip(*(inventory[key] for key in selectors), strict=True):
+            grid = grids[parts[0].frames.start]
+            reference_bytes = 8 * (grid.frames.stop - grid.frames.start)
+            _require_budget(grid, (parts[0],), budget_bytes - reference_bytes, "Density cross-section stripe")
+            reference = np.full(grid.frames.stop - grid.frames.start, np.nan)
+            for part, dtype in zip(parts, row_types, strict=True):
+                _require_budget(grid, (part,), budget_bytes - reference_bytes, "Density cross-section stripe")
+                rows = self.load(part, dtype)
+                for i, row in enumerate(rows):
+                    observed = row["state"] == ObservationState.OBSERVED
+                    if observed.any():
+                        area = row["value"][np.argmax(observed)]
+                        if np.isfinite(reference[i]) and reference[i] != area:
+                            raise ValueError("Density cross-section differs across groups of the same frame")
+                        reference[i] = area
+                del rows
 
     def check_partitions(self, binding, streams, grids, inventory, budget_bytes):
         """Compare disjoint leaflets using the same staged or committed stripe receipts."""
@@ -236,6 +316,70 @@ class _Bounds:
                                     "Disjoint leaflet evidence stripe")
                     _require_partition(self.load(left, first_dtype), self.load(right, second_dtype),
                                        role, other[0], limit)
+
+
+def _profile_edges(axis):
+    """Decode the ordered saved bins after canonical axis validation."""
+    edges = np.empty(len(axis) + 1)
+    for i, label in enumerate(axis):
+        left, right = label.split(":")
+        edges[i] = float.fromhex(left)
+    edges[-1] = float.fromhex(right)
+    return edges
+
+
+def _scalar_role(row, observed, role):
+    values = row["value"][observed]
+    first = values[0].item()
+    if np.any(values != first):
+        raise ValueError(f"Repeated {role} disagrees across supported bins")
+    return first
+
+
+def _require_radial_profile(rows, shell, population, reference):
+    targets, partners, overlap = population
+    maximum = targets * partners - overlap
+    for count, expected, target, density, census, volume in zip(*rows, strict=True):
+        observed = count["state"] == ObservationState.OBSERVED
+        if not observed.any():
+            continue
+        if not partners or sum(map(int, count["value"][observed])) > maximum:
+            raise ValueError("Radial pair counts exceed the bound ordered non-self population")
+        if _scalar_role(target, observed, "radial target count") != targets:
+            raise ValueError("Radial target count disagrees with the bound target selection")
+        reference_count = _scalar_role(census, observed, "radial reference count")
+        rho = _scalar_role(density, observed, "radial reference density")
+        reference_volume = _scalar_role(volume, observed, "radial reference volume")
+        if reference_count > partners or reference == "bulk" and reference_count != partners:
+            raise ValueError("Radial reference count disagrees with the bound partner population")
+        total = reference_count * targets - overlap
+        if not np.isclose(rho * reference_volume * targets, total, rtol=1e-12, atol=0):
+            raise ValueError("Radial reference density contradicts its reference volume or eligible count")
+        if not np.allclose(expected["value"][observed], shell[observed] * (rho * targets), rtol=1e-12, atol=0):
+            raise ValueError("Radial exposure contradicts its shell, reference density or target population")
+
+
+def _require_cartesian_profile(rows, measure, population, unit, other):
+    size, mass = population
+    limit = size if unit == "sites" else mass
+    # Summation order can differ between the binding census and the histogram.
+    slack = 0 if unit == "sites" else np.finfo(float).eps * max(size, 16) * 4 * mass
+    for index, (weight, exposure, *area) in enumerate(zip(*rows, strict=True)):
+        observed = weight["state"] == ObservationState.OBSERVED
+        if observed.any():
+            if not size:
+                raise ValueError("Observed bins for an absent density population")
+            cross_section = _scalar_role(area[0], observed, "density cross-section") if area else 1.
+            if not np.allclose(exposure["value"][observed], measure[observed] * cross_section, rtol=1e-12, atol=0):
+                raise ValueError("Cartesian bin measure contradicts its full physical bin or cross-section")
+        subtotal = float(np.sum(weight["value"], where=observed))
+        if subtotal > limit + slack:
+            raise ValueError("Density bin weights exceed the bound selected population")
+        if other is not None:
+            opposite = other[index]
+            subtotal += float(np.sum(opposite["value"], where=opposite["state"] == ObservationState.OBSERVED))
+            if subtotal > limit + slack:
+                raise ValueError("Density weights across disjoint leaflets exceed the bound selected population")
 
 
 def _require_partition(first, second, role, other, limit):
@@ -277,8 +421,8 @@ def _require_bound(lower, upper, lower_role, upper_role, scale=None):
 def write_evidence(
     destination: Path, batches: Iterable[EvidenceBatch], request: EvidenceRequest, *,
     encoding: str, dependencies: tuple[tuple[MeasurementKey, str], ...] = (),
-    max_part_bytes: int = _DEFAULT_MAX_PART_BYTES, expected_scientific_id: str | None = None,
-    admission_budget_bytes: int = _DEFAULT_ADMISSION_BYTES,
+    max_part_bytes: int = DEFAULT_MAX_PART_BYTES, expected_scientific_id: str | None = None,
+    admission_budget_bytes: int = DEFAULT_ADMISSION_BYTES,
     expected_grid_sha256: str | None = None,
 ) -> EvidenceManifest:
     """Publish a complete new generation in one same-filesystem rename.
@@ -288,7 +432,7 @@ def write_evidence(
     Incoming grids must arrive in ordinal order per stream, with aligned stripes.
     Publication is refused unless ``verify_evidence`` could admit the result
     under ``admission_budget_bytes`` (see ``_admission_plan``); that check uses
-    receipts only.
+    receipts only. Distribution manifests must also fit the saved reload budget.
     """
     if encoding not in _CODECS or type(max_part_bytes) is not int or max_part_bytes < _GRID.itemsize:
         raise ValueError("Unsupported evidence encoding or part size")
@@ -357,16 +501,24 @@ def write_evidence(
                   for (role, group), (digest, schema, _) in sorted(streams.items())),
             tuple(parts), "", "",
         )
+        admission_budget = DEFAULT_ADMISSION_BYTES if admission_budget_bytes is None else admission_budget_bytes
+        payload_budget = _budget_after_metadata(admission_budget, profile_metadata_bytes(manifest, validation=True))
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
-        admitted = _admission_plan(manifest, admission_budget_bytes)
+        validate_profile_streams(request, manifest.streams, budget_bytes=payload_budget)
+        admitted, byte_budget = _admission_plan(manifest, admission_budget)
         del rows, grid
-        bounds.check_partitions(manifest.binding, *admitted,
-                                _DEFAULT_ADMISSION_BYTES if admission_budget_bytes is None else admission_budget_bytes)
+        bounds.check_partitions(manifest.binding, *admitted, byte_budget)
+        bounds.check_profiles(manifest.binding, *admitted, byte_budget)
         if expected_grid_sha256 is not None and manifest.grid_sha256 != expected_grid_sha256:
             raise ValueError("Evidence frame grid differs from the admitted ready sibling")
         if expected_scientific_id is not None and manifest.scientific_id != expected_scientific_id:
             raise ValueError("Lossless conversion changed scientific evidence identity")
-        atomic_json(root / "manifest.json", asdict(manifest))
+        atomic_json(root / "manifest.json", _manifest_data(manifest))
+        if definition.family == "distributions":
+            # Planning reloads the persisted manifest while retaining one typed copy.
+            _budget_after_metadata(
+                admission_budget, profile_manifest_read_bytes(root) + profile_metadata_bytes(manifest),
+            )
         # A competing successful writer has a nonempty destination; rename fails
         # rather than replacing that generation.
         root.rename(destination)
@@ -388,6 +540,12 @@ def _inventory(manifest):
     streams = {(stream.role, stream.group): stream for stream in manifest.streams}
     roles = set(definition.required_evidence_roles)
     groups = {group for _, group in streams}
+    if definition.family == "distributions" and definition.id != "rdf":
+        expected = density_profile_groups(manifest.binding)
+        if missing := expected - groups:
+            raise ValueError(f"Missing required density groups: {sorted(missing)}")
+        if extra := groups - expected:
+            raise ValueError(f"Unknown density groups: {sorted(extra)}")
     if (len(streams) != len(manifest.streams) or not groups
             or set(streams) != {(role, group) for role in roles for group in groups}):
         raise ValueError("Incomplete or duplicate role/group evidence")
@@ -451,6 +609,35 @@ def _require_budget(grid, parts, budget_bytes, scope):
                          "Raise the budget or rewrite with smaller stripes (write_evidence max_part_bytes)")
 
 
+def profile_manifest_read_bytes(root):
+    """Preflight the decoded JSON, immutable receipts and digest scratch from file size."""
+    try:
+        return 16_384 + 24 * (Path(root) / "manifest.json").stat().st_size
+    except OSError as exc:
+        raise ValueError("Missing committed distribution evidence manifest") from exc
+
+
+def profile_metadata_bytes(manifest, *, validation=False):
+    """Charge logical metadata and one physical grid before constructing inventory or axes."""
+    if estimator_definition(manifest.binding.key.estimator_id).family != "distributions":
+        return 0
+    axes = sum(512 + sum(96 + 8 * (len(label) if isinstance(label, str) else 8)
+                           for axis in stream.intrinsic_axes for label in axis)
+               for stream in manifest.streams)
+    grid = (max((prod(map(len, stream.intrinsic_axes)) for stream in manifest.streams), default=0)
+            if validation else 0)
+    return 16_384 + 768 * len(manifest.parts) + axes + 32 * grid
+
+
+def _budget_after_metadata(budget_bytes, charge):
+    if type(budget_bytes) is not int or budget_bytes <= 0:
+        raise ValueError("Invalid evidence byte budget")
+    if charge and charge >= budget_bytes:
+        raise ValueError(f"Distribution grid metadata exceeds byte budget: needs {charge} bytes "
+                         f"before opening evidence, budget {budget_bytes}. Raise the budget or use fewer bins")
+    return budget_bytes - charge
+
+
 def _admission_plan(manifest, budget_bytes):
     """Check receipts and the admission budget before any payload opens.
 
@@ -459,9 +646,10 @@ def _admission_plan(manifest, budget_bytes):
     budget of each disjoint-leaflet pair before rereading its two stripes.
     """
     if budget_bytes is None:
-        budget_bytes = _DEFAULT_ADMISSION_BYTES
+        budget_bytes = DEFAULT_ADMISSION_BYTES
     if type(budget_bytes) is not int or budget_bytes <= 0:
         raise ValueError("Invalid evidence admission budget")
+    budget_bytes = _budget_after_metadata(budget_bytes, profile_metadata_bytes(manifest, validation=True))
     streams, grids, inventory = _inventory(manifest)
     aligned = {}
     for (_, group), parts in inventory.items():
@@ -469,11 +657,22 @@ def _admission_plan(manifest, budget_bytes):
             aligned.setdefault((part.frames.start, group), []).append(part)
     for (start, _), parts in aligned.items():
         _require_budget(grids[start], parts, budget_bytes, "Aligned evidence stripe")
-    return streams, grids, inventory
+    return (streams, grids, inventory), budget_bytes
 
 
-def load_evidence_manifest(root: Path) -> EvidenceManifest:
-    """Load typed metadata only. Data are admitted separately from metadata."""
+def load_evidence_manifest(
+    root: Path, *, key: MeasurementKey | None = None, budget_bytes: int | None = None,
+    retained: Iterable[EvidenceManifest] = (),
+) -> EvidenceManifest:
+    """Load typed receipts and their inventory.
+
+    An expected distribution key enables preflight before JSON decoding.
+    Charge already retained profile manifests against the same caller budget.
+    """
+    if key is not None and estimator_definition(key.estimator_id).family == "distributions":
+        budget = DEFAULT_ADMISSION_BYTES if budget_bytes is None else budget_bytes
+        charge = profile_manifest_read_bytes(root) + sum(profile_metadata_bytes(m) for m in retained)
+        _budget_after_metadata(budget, charge)
     try:
         return _load_manifest(root)
     except (OSError, KeyError, TypeError, AttributeError) as exc:
@@ -483,9 +682,11 @@ def load_evidence_manifest(root: Path) -> EvidenceManifest:
 def _load_manifest(root):
     data = json.loads((Path(root) / "manifest.json").read_text())
     binding = data["binding"]
-    for name in ("marker_population", "eligible_population"):
+    for name in ("marker_population", "eligible_population", "profile_population"):
         if name in binding:
             binding[name] = tuple(map(tuple, binding[name]))
+    if "radial_population" in binding:
+        binding["radial_population"] = tuple(binding["radial_population"])
     data["binding"] = EvidenceBinding(**{**binding, "key": MeasurementKey(**binding["key"]),
                                           "grouping_axes": tuple(binding["grouping_axes"])})
     data["replica"] = tuple(data["replica"])
@@ -573,7 +774,6 @@ def iter_evidence(
     Returned batches borrow one grid and one role stripe. Finish with a lease
     before advancing, or explicitly copy within the caller's own budget.
     """
-    streams, grid, inventory = _inventory(manifest)
     if (replica, key) != (manifest.replica, manifest.binding.key):
         raise ValueError("Incompatible saved replica or measurement key")
     if binding is not None and binding != manifest.binding:
@@ -582,9 +782,14 @@ def iter_evidence(
             or len(set(groups)) != len(groups) or len(set(roles)) != len(roles)):
         raise ValueError("Invalid evidence projection or byte budget")
     root = Path(root).resolve()
+    definition = estimator_definition(key.estimator_id)
+    if definition.family == "distributions":
+        budget_bytes = _budget_after_metadata(
+            budget_bytes, profile_metadata_bytes(manifest) + profile_manifest_read_bytes(root),
+        )
+    streams, grid, inventory = _inventory(manifest)
     if manifest != load_evidence_manifest(root):
         raise ValueError("Stale saved evidence manifest")
-    definition = estimator_definition(key.estimator_id)
     wanted = {}
     for group in groups:
         for role in roles:
@@ -644,7 +849,7 @@ def verify_evidence(
     stripes (``_Bounds``). When the execution plan is available, check each
     source index against its ordinal and sampling stride.
     """
-    streams, grids, inventory = _admission_plan(manifest, budget_bytes)
+    (streams, grids, inventory), byte_budget = _admission_plan(manifest, budget_bytes)
     root = Path(root).resolve()
     definition = estimator_definition(manifest.binding.key.estimator_id)
     bounds = _Bounds(definition, lambda part, dtype: _read_rows(root, part, dtype))
@@ -675,20 +880,23 @@ def verify_evidence(
             or any(digest.hexdigest() != streams[key].sha256 for key, digest in stream_digests.items())):
         raise ValueError("Inconsistent logical evidence manifest")
     del grid
-    bounds.check_partitions(manifest.binding, streams, grids, inventory,
-                            _DEFAULT_ADMISSION_BYTES if budget_bytes is None else budget_bytes)
+    bounds.check_partitions(manifest.binding, streams, grids, inventory, byte_budget)
+    bounds.check_profiles(manifest.binding, streams, grids, inventory, byte_budget)
 
 
 def convert_evidence(source: Path, destination: Path, request: EvidenceRequest, *,
                      encoding: str, budget_bytes: int) -> EvidenceManifest:
     """Re-encode verified logical rows into a new immutable generation."""
-    manifest = load_evidence_manifest(source)
+    manifest = load_evidence_manifest(source, key=request.key, budget_bytes=budget_bytes)
     batches = iter_evidence(
         manifest, source, replica=manifest.replica, key=request.key, window=manifest.window,
         groups=tuple(sorted({stream.group for stream in manifest.streams})),
         roles=tuple(sorted({stream.role for stream in manifest.streams})), budget_bytes=budget_bytes,
     )
+    write_budget = None
+    if estimator_definition(request.key.estimator_id).family == "distributions":
+        write_budget = _budget_after_metadata(budget_bytes, profile_metadata_bytes(manifest))
     return write_evidence(
         destination, batches, request, encoding=encoding, dependencies=manifest.dependencies,
-        expected_scientific_id=manifest.scientific_id,
+        expected_scientific_id=manifest.scientific_id, admission_budget_bytes=write_budget,
     )

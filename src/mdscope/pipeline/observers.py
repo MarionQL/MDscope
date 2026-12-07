@@ -26,7 +26,7 @@ from ..config.runs import (CONTACT_ESTIMATORS, HBOND_ESTIMATORS, HBOND_PAIR_ESTI
                            bind_measurement_selections)
 from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import EvidenceBinding
-from ..core.evidence_io import load_evidence_manifest
+from ..core.evidence_io import DEFAULT_MAX_PART_BYTES, load_evidence_manifest
 from ..core.molecules import residue_keys
 from ..core.periodic import RECONSTRUCTION
 from .persisted_inputs import validate_saved_evidence
@@ -244,8 +244,9 @@ def plan_replica(
         if not root.exists():
             continue
         expected_fit = fit_reference_id if request.coordinate_role == "fitted" else None
+        manifest = None
         try:
-            manifest = load_evidence_manifest(root)
+            manifest = load_evidence_manifest(root, key=request.key)
             if (manifest.replica, manifest.source_id, manifest.fit_reference_id) != (
                     tuple(replica), source_id, expected_fit):
                 raise ValueError("it was computed from different frames, replica or fit reference")
@@ -302,6 +303,8 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     from ..analyses.contacts.bridges import BridgeReduction
     from ..analyses.contacts.coordination import CoordinationReduction
     from ..analyses.contacts.pairs import ContactSearch, PairReduction
+    from ..analyses.distributions.density import CartesianDensity
+    from ..analyses.distributions.rdf import RadialDistribution
     from ..analyses.geometry import Geometry
     from ..analyses.hydrogen_bonds import HydrogenBondSearch
     from ..analyses.membrane import MEMBRANE_ESTIMATORS, MembraneGeometry, WholeLeafletAPL
@@ -322,6 +325,10 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
         elif key.estimator_id in MEMBRANE_ESTIMATORS:
             # Every #353 run shares one face and leaflet resolution per frame and axis.
             membrane.append(args)
+        elif key.estimator_id == "rdf":
+            observers.append(RadialDistribution(*args, DEFAULT_MAX_PART_BYTES))
+        elif family == "distributions":
+            observers.append(CartesianDensity(*args, plan.table, DEFAULT_MAX_PART_BYTES))
         elif key.estimator_id == "sasa":
             observers.append(SASA(*args, plan.table))
         elif key.estimator_id == "rmsd":

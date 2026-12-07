@@ -140,6 +140,10 @@ Recovery is central: observers never prune or restore anything.
 On replay and publication recovery, the writer compares the completed grid
 with the admitted ready-sibling digest before renaming staged evidence.
 A mismatch preserves published evidence and committed parts.
+Recovery verifies each measurement's chunks in order, keeping only that
+measurement's previous manifest for the exact schema comparison. It uses
+the same per-measurement manifest budget as normal checkpoint commits and
+compares common coverage using each chunk's grid digest and time window.
 
 Ready measurements are never scheduled, read or rewritten, so a missing-only
 replay draws one pass for all pending siblings and leaves completed siblings
@@ -343,6 +347,105 @@ populations have their own state, and measured zeros remain observed.
   counts together and recompute the quotient. Systems average replicas
   equally and the shared engine computes direct system contrasts.
 - Whole-leaflet APL inference stays in `statistics.dispatch`.
+
+## Cartesian density and RDF
+
+`analyses/distributions/density.py` and `rdf.py` are separate source-phase
+observers. They use named requests, the shared frame grid and the existing
+immutable part transaction. Configure runs under `analyses.distributions.runs`.
+
+```yaml
+analyses:
+  distributions:
+    runs:
+      water_height:
+        estimator: density_1d
+        population: "resname SOL and name OW"
+        axis: z
+        reference: box_center
+        weighting: number
+        edges_A: [[-10, -5, 0, 5, 10]]
+      water_radial:
+        estimator: rdf
+        target: "protein and name CA"
+        partner: "resname SOL and name OW"
+        partner_name: water
+        reference: aqueous
+        membrane: "name P"
+        axis: z
+        half_width_A: 15.0
+        edges_A: [[0, 2, 4, 6]]
+```
+
+- Cartesian grids specify ordered Å edges for the normal axis in 1D, XY in
+  2D, or XYZ in 3D. Number weights count selected sites and mass weights use
+  their topology masses in daltons. The 1D slab cross section is cell
+  volume divided by face spacing. Projected areas and voxel volumes use
+  physical edges in supported axis-aligned orthorhombic cells. The producer
+  converts the bin measures to nm² or nm³ once. It holds the full physical
+  area or volume only for bins contained in the periodic image. Partial
+  bins have invalid support. Sites outside the grid are excluded. Supported
+  empty bins are observed zeros.
+- `reference: membrane` follows the periodic leaflet midpoint along the
+  configured normal. Selection grouping needs a `membrane` marker
+  selection. `grouping: molecular_type` uses the selected subset of
+  topology-bound one-per-lipid markers and supports `leaflets: true` in
+  1D and 2D. The binding requires every selected or explicitly absent
+  species group, including both leaflets when configured. Population
+  absence requires an empty replica-local selection. A present species can
+  have an observed zero in a supported leaflet or bin. Invalid source
+  frames remain missing. A separate `membrane`
+  selection must use compatible bound lipid markers when supplied. With
+  no bonded census, it must explicitly select one like-named, chemically
+  comparable marker per topology residue. The periodic leaflet resolver
+  also requires at least four markers.
+- For protein-relative 2D density set `reference: domain_pair` and provide
+  `domain_pair: ["first selection", "second selection"]`. The two disjoint
+  selections must define compact periodic centers in an axis-aligned
+  orthorhombic cell. The nearest-image midpoint translates each frame,
+  the first-to-second lateral direction defines +X, and +Y follows the
+  right-handed convention. Reversing the order reverses both projected
+  axes. Coincident lateral centers, diffuse selections and ambiguous
+  half-box separation leave the frame missing. A fixed `direction_xy`
+  remains available for the other 2D reference modes.
+- RDF counts ordered non-self target-to-partner pairs. Full-cell `bulk`
+  exposure excludes each target's self contribution from the ideal
+  reference when selections overlap. `aqueous` requires disjoint selections,
+  an orthorhombic cell, an unambiguous circular membrane center and positive
+  reference density outside the slab. It uses `V_cell × (1 − 2h/L)` and
+  keeps full spherical shell volumes. A shell range beyond the unique
+  minimum-image domain gives a missing observation. A resolved reference
+  with zero density gives an invalid denominator. An empty bound partner
+  selection can be absent. A supported shell with no pairs has an observed zero.
+- Dense intrinsic axes carry lossless physical bin edge pairs. Cartesian
+  evidence stores `bin_weight` and `bin_measure`, plus the cross-section
+  for 1D density. RDF stores pair count, expected pairs, target count,
+  reference density, and the reference count and volume. The writer and
+  saved admission validate the inventory against the binding and check
+  scalar values and physical exposures on matched support.
+- `statistics.distributions.infer_distributions` reads one group and bin tile
+  at a time via the projected evidence reader. Cartesian replicas average
+  framewise weight/measure ratios. RDF replicas divide pooled pair counts
+  by pooled expected pairs. Moving blocks keep matched contributions
+  together. The shared engine handles equal-replica aggregation, support
+  and direct contrasts. Records include bin centers in Å, and the source
+  evidence retains exact edges and normalization metadata for #369.
+
+Each run budgets grid decoding and keeps its axis metadata charged during
+setup and frame work. Retained rows and flush payloads use their own share,
+and every committed stripe has an independent byte limit. Saved validation
+preflights physical axis arrays with its stripe budget. Planning, saved
+reload, checkpoint recovery and conversion check profile manifest bytes
+before JSON decoding and inventory construction. Concurrently retained
+profile manifests count against that allowance. Before publishing, the
+writer also checks that the serialized distribution manifest can be reloaded
+under the admission budget. Inference reserves decoded
+manifests, criterion metadata and bin centers before dividing the
+remaining budget between the reader and one inference tile. Lower
+`chunk_frames` or use a smaller grid if a stripe cannot fit. RDF uses the
+shared candidate census and bounded search chunks. Native search buffers
+are characterized, and production-scale grid inference throughput remains
+deferred.
 
 ## Saved scalar inference
 

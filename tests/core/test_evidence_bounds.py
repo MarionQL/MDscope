@@ -156,9 +156,6 @@ def test_publication_refuses_a_count_above_its_aligned_bound(tmp_path, role):
 
 def _forge(root, manifest, role, group, start, mutate):
     """Rewrite one committed stripe and re-sign every receipt, as a writer bypassing publication would."""
-    def digest(data):
-        return sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
-
     target = next(p for p in manifest.parts if (p.role, p.group, p.frames.start) == (role, group, start))
     rows = np.load(root / target.path).copy()
     mutate(rows)
@@ -172,15 +169,29 @@ def _forge(root, manifest, role, group, start, mutate):
         stream.update(np.load(root / part.path).tobytes())
     streams = tuple(replace(s, sha256=stream.hexdigest()) if (s.role, s.group) == (role, group) else s
                     for s in manifest.streams)
-    forged = replace(manifest, streams=streams, parts=parts, scientific_id="", physical_id="")
-    logical = asdict(forged)
+    forged = _resign_manifest(root, replace(manifest, streams=streams, parts=parts))
+    assert load_evidence_manifest(root) == forged
+    return forged
+
+
+def _resign_manifest(root, manifest):
+    """Recompute inventory digests independently of the writer and its validation."""
+    def digest(data):
+        return sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+    def public_data(manifest):
+        data = asdict(manifest)
+        data["binding"] = {key: value for key, value in data["binding"].items()
+                           if value or key not in {"profile_population", "radial_population"}}
+        return data
+
+    logical = public_data(manifest)
     receipts = logical.pop("parts")
     del logical["scientific_id"], logical["physical_id"]
     scientific_id = digest(logical)
-    forged = replace(forged, scientific_id=scientific_id,
+    forged = replace(manifest, scientific_id=scientific_id,
                      physical_id=digest({"logical": scientific_id, "parts": receipts}))
-    (root / "manifest.json").write_text(json.dumps(asdict(forged)))
-    assert load_evidence_manifest(root) == forged
+    (root / "manifest.json").write_text(json.dumps(public_data(forged)))
     return forged
 
 
@@ -241,11 +252,11 @@ def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
     import pathlib
     import tracemalloc
 
-    from mdscope.core.evidence_io import _DEFAULT_ADMISSION_BYTES, _row_dtype
+    from mdscope.core.evidence_io import DEFAULT_ADMISSION_BYTES, _row_dtype
 
     groups, frames = 128, 16384
     unmatched = groups * frames * _row_dtype(np.int64, ()).itemsize
-    assert unmatched > _DEFAULT_ADMISSION_BYTES
+    assert unmatched > DEFAULT_ADMISSION_BYTES
     request, batches = _role_major(groups, frames)
     # A small publication first, so one-time imports and caches made under the writer are not
     # counted as retention by the measured one.
@@ -279,7 +290,7 @@ def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     # Saved admission decodes at most two role stripes at once, within its declared budget.
-    assert peak < _DEFAULT_ADMISSION_BYTES, peak
+    assert peak < DEFAULT_ADMISSION_BYTES, peak
 
     # A contradiction in the last group to meet its bound is still refused, leaving no generation
     # or writer staging beside the published one.

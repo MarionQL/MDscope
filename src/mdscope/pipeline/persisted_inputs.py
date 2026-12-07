@@ -17,6 +17,7 @@ def validate_saved_evidence(manifest, request, root: Path, *, binding=None, depe
     conservative bound for joint downstream reduction; admission itself
     decodes one role stripe at a time.
     """
+    from ..contracts.outputs import validate_profile_streams
     from ..core.evidence_io import load_evidence_manifest, verify_evidence
 
     if (request.key != manifest.binding.key
@@ -29,6 +30,7 @@ def validate_saved_evidence(manifest, request, root: Path, *, binding=None, depe
         raise ValueError("Incompatible topology-bound evidence binding")
     if dependency_receipts is not None and dependency_receipts != manifest.dependencies:
         raise ValueError("Incompatible scientific dependency receipts")
-    if manifest != load_evidence_manifest(root):
+    if manifest != load_evidence_manifest(root, key=request.key, budget_bytes=budget_bytes, retained=(manifest,)):
         raise ValueError("Stale or incomplete committed evidence manifest")
+    validate_profile_streams(request, manifest.streams, budget_bytes=budget_bytes)
     verify_evidence(manifest, root, budget_bytes=budget_bytes, source_start_step=source_start_step)
