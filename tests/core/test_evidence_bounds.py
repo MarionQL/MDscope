@@ -182,7 +182,7 @@ def _resign_manifest(root, manifest):
     def public_data(manifest):
         data = asdict(manifest)
         data["binding"] = {key: value for key, value in data["binding"].items()
-                           if value or key not in {"profile_population", "radial_population"}}
+                           if value or key not in {"profile_population", "radial_population", "displacement_cohorts", "displacement_source_id"}}
         return data
 
     logical = public_data(manifest)

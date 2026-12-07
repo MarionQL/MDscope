@@ -6,7 +6,8 @@ from ...contracts.measurements import cartesian_bin_measure
 from ...contracts.outputs import ObservationState
 from ...core.periodic import PeriodicCell
 from ..membrane import HALF_PERIOD_TOLERANCE, LEAFLETS, periodic_face, resolve_leaflets
-from . import ProfileBuffer, orthorhombic_lengths
+from . import ProfileBuffer
+from ...core.periodic import orthorhombic_lengths
 
 
 def weighted_cartesian_bins(positions, edges, weights=None):

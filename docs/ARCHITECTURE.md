@@ -125,6 +125,16 @@ part's streams; the stripes are written as one published generation per
 measurement, and `stream/` is removed. The writer encoding is an explicit
 argument; no storage default is selected.
 
+A named displacement run uses the validated source phase. By default this
+borrows the same untransformed source frame as the other source observers.
+An alternate reader requires an explicit `msd_trajectory_id` in
+`plan_replica` and `open_msd_trajectory` in `run_replica`. The pipeline
+checks topology identity, atom order and full frame count before starting
+the stream. Each sampled frame must match the primary frame index and time
+within 1e−8 ps before the chunk commits. The alternate identity is bound
+to the measurement and checkpoint. Ready displacement evidence and
+publication-only recovery require neither trajectory reader.
+
 ### Recovery contract
 
 Recovery is central: observers never prune or restore anything.
@@ -446,6 +456,91 @@ remaining budget between the reader and one inference tile. Lower
 shared candidate census and bounded search chunks. Native search buffers
 are characterized, and production-scale grid inference throughput remains
 deferred.
+
+### Saved displacement and descriptive diffusion
+
+Configure named runs under `analyses.displacement.runs`. Each run declares
+`estimator: single_origin_msd`, `multi_origin_msd`, or
+`diffusion_coefficient`, and an `anchors` selection drawn from the bound
+one-per-lipid markers. `axis` defaults to `z` and `grouping` to
+`leaflet`. Choose `molecular_type` for species within both leaflets.
+The caller supplies the same fixed initial `leaflet_cohort` contract as
+fixed-cohort membrane order. Use `fixed_leaflet_cohort` on the initial
+source frame to derive it. Membership and species are immutable through
+the run, even when a lipid crosses the membrane.
+
+The shared observer transaction stores `displacement_source` in Å.
+Each frame and fixed marker retains its two wrapped lateral coordinates
+and the matching two lateral periods. Staging, recovery and saved
+admission check the complete group inventory, exact atom axis, observation
+states, positive periods, primary-cell bounds and common cell support across
+populated groups. This physical positional role supplies exact diagnostic
+history, lag totals and counts on saved reduction, and fit diagnostics.
+It replaces the blueprint's separate reduced role names with one
+chunk-recoverable source shape. No independent checkpoint or trajectory
+loop is needed.
+
+Use `statistics.displacement.infer_displacement` or the canonical
+`infer_measurement` entry with saved replicas. Single-origin MSD returns
+replica histories in Å² from the first sampled frame, with physical
+elapsed time and no interval or contrast. Multi-origin MSD uses FFT on
+each original continuous regularly sampled block. The reducer pools its
+lag sums and original origin counts within a replica, then weights
+supported replicas equally. A lost sample, unsupported cell, half-period
+ambiguity or a jump requiring more than one destination-cell image along a
+lateral axis breaks continuity. Single-origin
+support ends at the first break. Multi-origin MSD resumes with original
+origins inside the later block. Irregular grids are refused for
+multi-origin MSD and diffusion. The reducer publishes no temporal
+intervals because origin resampling has not been independently validated
+in this milestone.
+
+Diffusion runs require `fit_window_ps: [start, stop]`. A per-replica fit
+uses at least four supported common positive lags in that physical interval.
+Its saved replica record retains the interval, supported first and last
+lags, minimum origin count, number of fitted points, slope, intercept,
+R² when defined, coefficient and fit reason. A stationary supported
+trajectory yields zero. With unequal physical coverage, only replicas that
+can support the group's configured fit define the common time window.
+A sampled zero lag alone or too few positive lags yields an unavailable
+coefficient with insufficient fit support. A window without observations
+is missing, and declared empty cohorts retain population absence when
+sampled. A nonpositive slope on a nonstationary trace is also unavailable. The descriptive
+system mean gives each supported replica equal weight, and the ordered
+point contrast subtracts those system means. No diffusion intervals are
+produced. Exact Å²/ps slopes convert as `D_nm2_ns = 2.5 * slope_A2_ps`.
+
+The supported reconstruction uses the historical Cartesian minimum-image
+step evaluated with the destination frame's axis-aligned orthorhombic
+periods. For each lateral axis, apply
+`dx = (x[t] - x[t-1]) - L[t] * round((x[t] - x[t-1]) / L[t])`
+to the wrapped coordinates and accumulate these steps over each original
+block. Box expansion and contraction can contribute affine Cartesian
+motion, even for a stationary fractional position. A stationary Cartesian
+position inside the primary cell gives zero displacement. This convention
+measures local steps in the wrapped image and retains the affine motion
+present there. It cannot recover an absolute laboratory trajectory for a
+particle in a persistent periodic image of a changing cell. The sample
+grid cannot reveal hidden wraps or other aliased motion between frames.
+Drift subtraction, finite-size corrections and claims of asymptotic
+diffusion remain outside the fit.
+
+The budget reserves typed manifest metadata, source stripes, frame-specific
+periods, continuity boundaries and retained replica lag vectors. Each
+particle tile holds wrapped positions for the selected history.
+Incremental displacements and FFT workspace are limited to the largest
+original block. Single-origin histories merge ordered elapsed axes with
+one heap entry per replica. Lower `chunk_frames` for wide evidence stripes.
+For saved reduction use a shorter common window or raise the byte budget
+if one particle cannot fit.
+
+| Numerical responsibility | Reuse at historical revision `3d98d426` |
+|---|---|
+| Incremental source displacement | Adapted `observables/msd.py::msd_metrics` minimum-image accumulation and `observables/multi_origin_pipeline.py::run_multi_origin_diffusion` destination-frame cell convention. Reused the orthorhombic period check shared with distributions. |
+| Source pairing and coverage | Adapted `core/trajectory_sources.py::paired_frames` into the shared stream with exact ordinal and topology checks and a tighter time comparison. |
+| Multi-origin lag mean | Extracted `observables/multi_origin_msd.py::multi_origin_msd` unchanged for each particle tile and original continuous block. Blocks of one or two samples use the corresponding exact direct means. |
+| Descriptive Einstein slope | Adapted `observables/multi_origin_msd.py::fit_multi_origin_curve` least-squares slope and diagnostics to an explicit physical interval, supported lags and structured failure reasons. |
+
 
 ## Saved scalar inference
 

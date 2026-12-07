@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from ..core.coordinate_contracts import FrameView
     from ..core.molecules import IdentityTable
 
-FRAME_PHASES = ("source", "fitted")
+FRAME_PHASES = ("source", "fitted", "validated_msd_source")
 
 
 class Observer(Protocol):
@@ -61,7 +61,7 @@ class Observer(Protocol):
     """
 
     keys: tuple[MeasurementKey, ...]
-    coordinate_role: Literal["source", "fitted"]
+    coordinate_role: Literal["source", "fitted", "validated_msd_source"]
 
     def update(self, frame: FrameView) -> None: ...
 
@@ -125,6 +125,7 @@ class ReplicaPlan:
     # Fixed leaflet membership as (axis, upper-leaflet mask over
     # ``table.anchor_indices``) when a fixed-cohort membrane run is configured.
     leaflet_cohort: tuple[str, NDArray[np.bool_]] | None = None
+    msd_trajectory_id: str | None = None
 
 
 def evidence_root(repout: Path, key: MeasurementKey) -> Path:
@@ -170,11 +171,11 @@ def plan_replica(
     requests: tuple[MeasurementRequest, ...], topology: mda.Universe, repout: Path, *,
     replica: ReplicaKey, trajectory_id: str, frames: slice = slice(None),
     fit: FitReference | None = None, species_anchors: Mapping[str, NDArray[np.int64]] | None = None,
-    leaflet_cohort: Mapping[str, object] | None = None,
+    leaflet_cohort: Mapping[str, object] | None = None, msd_trajectory_id: str | None = None,
 ) -> ReplicaPlan:
     """Bind frame measurements to ``topology`` and classify their published evidence.
 
-    Frame measurements are those in the source or fitted coordinate phase;
+    Frame measurements include source, validated MSD source and fitted phases;
     measurements derived from saved evidence are not planned here. Required
     selections, bonded populations (``species_anchors``) and the fit
     reference are resolved without reading coordinates. Published evidence
@@ -222,6 +223,8 @@ def plan_replica(
         for request in frame_requests:
             if request.coordinate_role == "fitted":
                 bindings[request.key] = replace(bindings[request.key], fit_correspondence=correspondence)
+    if msd_trajectory_id is not None and (not isinstance(msd_trajectory_id, str) or not msd_trajectory_id.strip()):
+        raise ValueError("MSD trajectory identity must be nonempty")
     cohort = _leaflet_cohort(table, leaflet_cohort)
     for request in frame_requests:
         criteria = dict(request.criterion_values)
@@ -234,6 +237,17 @@ def plan_replica(
                 raise ValueError(f"{label} measures along {axis}, but the fixed leaflet_cohort was resolved "
                                  f"along {cohort[0]}")
             binding = bindings[request.key]
+            if request.coordinate_role == "validated_msd_source":
+                from ..analyses.displacement import bind_cohorts
+
+                members = bind_cohorts(request, table, bound[request.key].selections[0].atom_indices, cohort[1])
+                msd_source = msd_trajectory_id if msd_trajectory_id is not None else source_id
+                bindings[request.key] = replace(
+                    binding, displacement_cohorts=members, displacement_source_id=msd_source,
+                    bound_scientific_id=_digest({"bound": binding.bound_scientific_id, "cohorts": members,
+                                                "msd_source": msd_source}),
+                )
+                continue
             bindings[request.key] = replace(binding, bound_scientific_id=_digest({
                 "bound": binding.bound_scientific_id, "cohort_axis": axis,
                 "upper_markers": table.anchor_indices[cohort[1]].tolist()}))
@@ -270,7 +284,7 @@ def plan_replica(
     keys = frozenset(bindings)
     return ReplicaPlan(tuple(replica), {request.key: request for request in frame_requests}, table, bound,
                        bindings, selection, source_id, fit, fit_reference_id, frozenset(ready), keys - ready, saved_grid,
-                       cohort)
+                       cohort, msd_trajectory_id)
 
 
 def _leaflet_cohort(table, cohort):
@@ -305,6 +319,7 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     from ..analyses.contacts.pairs import ContactSearch, PairReduction
     from ..analyses.distributions.density import CartesianDensity
     from ..analyses.distributions.rdf import RadialDistribution
+    from ..analyses.displacement import DisplacementSource
     from ..analyses.geometry import Geometry
     from ..analyses.hydrogen_bonds import HydrogenBondSearch
     from ..analyses.membrane import MEMBRANE_ESTIMATORS, MembraneGeometry, WholeLeafletAPL
@@ -329,6 +344,8 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
             observers.append(RadialDistribution(*args, DEFAULT_MAX_PART_BYTES))
         elif family == "distributions":
             observers.append(CartesianDensity(*args, plan.table, DEFAULT_MAX_PART_BYTES))
+        elif family == "displacement":
+            observers.append(DisplacementSource(plan.requests[key], plan.bindings[key], DEFAULT_MAX_PART_BYTES))
         elif key.estimator_id == "sasa":
             observers.append(SASA(*args, plan.table))
         elif key.estimator_id == "rmsd":

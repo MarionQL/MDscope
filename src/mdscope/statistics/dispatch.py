@@ -55,6 +55,11 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     intersection of physical coverage. Each replica keeps its original sample
     times and ordering.
     """
+    if request.key.estimator_id in {"diffusion_coefficient", "single_origin_msd", "multi_origin_msd"}:
+        from .displacement import infer_displacement
+
+        yield from infer_displacement(request, saved, policy, budget_bytes=budget_bytes, contrast=contrast)
+        return
     if request.key.estimator_id != "area_per_lipid" or not saved:
         raise ValueError("Saved inference requires an exact APL request and evidence")
     validate_policy(policy)

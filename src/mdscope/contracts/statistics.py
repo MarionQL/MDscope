@@ -353,6 +353,22 @@ STATISTICS_VERSION = 3
 
 
 @dataclass(frozen=True)
+class DiffusionFit:
+    """Descriptive per-replica regression and its physical lag support."""
+
+    interval_ps: tuple[float, float]
+    status: str
+    points: int
+    first_lag_ps: float | None = None
+    last_lag_ps: float | None = None
+    min_origins: int | None = None
+    coefficient: float | None = None
+    slope_A2_ps: float | None = None
+    intercept_A2: float | None = None
+    r_squared: float | None = None
+
+
+@dataclass(frozen=True)
 class StatisticalRecord:
     """Exact saved numerical record exchanged with reporting, independent of layout."""
 
@@ -391,6 +407,7 @@ class StatisticalRecord:
     circular_period: float | None = None  # CI bounds are signed offsets from the point.
     # Draw recipe of a supported interval (RESAMPLING_ALGORITHM); None without draws.
     resampling_algorithm: str | None = None
+    diffusion_fit: DiffusionFit | None = None
 
 
 @dataclass(frozen=True)

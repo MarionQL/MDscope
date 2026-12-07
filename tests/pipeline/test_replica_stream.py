@@ -421,7 +421,7 @@ def test_preflight_refuses_unschedulable_measurements_before_writing(tmp_path):
                              (SelectionInput("lipids", "name P", "validated_msd_source"),), (),
                              ("leaflet",), "validated_msd_source")
     msd = replace(msd, key=replace(msd.key, scientific_id=msd.scientific_fingerprint()))
-    with pytest.raises(ValueError, match="single_origin_msd/lipids needs validated_msd_source coordinates"):
+    with pytest.raises(ValueError, match="displacement requires anchors"):
         plan_for(tmp_path, requests=(msd,))
     surface = measurement_requests({"selections": {"protein": "name CA"}, "analyses": {"sasa": {
         "enabled": True, "runs": {"isolated": {"target_selection": "name CA"},

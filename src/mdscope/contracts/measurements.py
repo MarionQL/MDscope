@@ -3,6 +3,17 @@ from dataclasses import dataclass
 from typing import Literal
 
 
+def diffusion_fit_window(window):
+    """Validate the configured physical interval shared by authoring and the fitter."""
+    from math import isfinite
+
+    if (not isinstance(window, (list, tuple)) or len(window) != 2
+            or any(type(x) not in (int, float) or not isfinite(x) for x in window)
+            or not 0 <= window[0] < window[1]):
+        raise ValueError("Diffusion requires an explicit increasing finite fit_window_ps with a nonnegative start")
+    return tuple(map(float, window))
+
+
 CoordinateRole = Literal["source", "fitted", "validated_msd_source", "saved"]
 
 
@@ -147,19 +158,19 @@ _DEFINITIONS = (
         'diffusion_coefficient', 'displacement', ('molecular_type', 'leaflet'), (),
         'nm²/ns', 'validated_msd_source', 'configured',
         'Per-replica lateral MSD slope over configured fit interval, then system aggregation.',
-        ('lag_fit_support',), 'valid_eligible_observations', ('scalar', 'categorical'),
+        ('displacement_source',), 'valid_eligible_observations', ('scalar', 'categorical'),
     ),
     EstimatorDefinition(
         'single_origin_msd', 'displacement', ('molecular_type', 'leaflet'), ('lag_ps',),
         'Å²', 'validated_msd_source', 'configured',
         'Mean squared lateral displacement from fixed initial origin; trajectory diagnostic.',
-        ('origin_history',), 'valid_eligible_observations', ('profile',),
+        ('displacement_source',), 'valid_eligible_observations', ('profile',),
     ),
     EstimatorDefinition(
         'multi_origin_msd', 'displacement', ('molecular_type', 'leaflet'), ('lag_ps',),
         'Å²', 'validated_msd_source', 'configured',
         'Mean squared lateral displacement over valid origins within each replica.',
-        ('ordered_origin_lags',), 'valid_eligible_observations', ('profile',),
+        ('displacement_source',), 'valid_eligible_observations', ('profile',),
     ),
     EstimatorDefinition(
         'density_1d', 'distributions', ('selection', 'molecular_type', 'leaflet'), ('position',),
@@ -418,6 +429,7 @@ _BY_ID = {definition.id: definition for definition in _DEFINITIONS}
 # by their producers; until then committed evidence for them is rejected.
 _DISTANCE_VECTOR = EvidenceRoleContract("Å", "f", "real")
 _EVIDENCE_ROLES = {
+    'displacement_source': EvidenceRoleContract('Å', 'f', 'nonnegative', intrinsic_rank=2),
     'projected_area': EvidenceRoleContract('Å²', 'f', 'positive'),
     'eligible_lipid_count': EvidenceRoleContract('lipids', 'iu', 'positive'),
     'pair_presence': EvidenceRoleContract('indicator', 'biu', 'binary', omitted_zero=True),
