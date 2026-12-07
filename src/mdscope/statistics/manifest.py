@@ -38,8 +38,10 @@ def write_statistics(destination, records):
                                                       else (None,)):
                     raise ValueError("A statistics generation records one resampling algorithm for its draws")
                 row = asdict(record)
-                if record.diffusion_fit is None:
-                    del row["diffusion_fit"]
+                # Family-specific diagnostics are stored only by the records that carry them.
+                for name in ("diffusion_fit", "episode_support"):
+                    if row[name] is None:
+                        del row[name]
                 payload = (json.dumps(row, allow_nan=False, sort_keys=True) + "\n").encode()
                 stream.write(payload)
                 digest.update(payload)

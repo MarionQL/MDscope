@@ -369,6 +369,35 @@ class DiffusionFit:
 
 
 @dataclass(frozen=True)
+class EpisodeSupport:
+    """Episode extraction, risk-set and horizon support of one survival or RMST record.
+
+    ``status`` is ``supported``, ``horizon_unsupported`` (the curve's support
+    ends before the common horizon), ``empty_risk_set`` (no onset-observed
+    episode), ``absent_population`` or ``no_observed_samples``. Counts are
+    onset-observed episodes (completed or right-censored) and episodes
+    excluded for an unobserved onset. ``supported_through_ps`` is the largest
+    observed duration unless survival reaches zero. A survival record adds the
+    number at risk at its duration and the completed and censored episodes up
+    to it; a system record sums its contributing replicas.
+    """
+
+    gap_ps: float
+    convention: str
+    horizon_ps: float
+    status: str
+    episodes: int = 0
+    completed: int = 0
+    censored: int = 0
+    unobserved_onset: int = 0
+    supported_through_ps: float | None = None
+    reaches_zero: bool = False
+    at_risk: int | None = None
+    events_through: int | None = None
+    censored_through: int | None = None
+
+
+@dataclass(frozen=True)
 class StatisticalRecord:
     """Exact saved numerical record exchanged with reporting, independent of layout."""
 
@@ -408,6 +437,7 @@ class StatisticalRecord:
     # Draw recipe of a supported interval (RESAMPLING_ALGORITHM); None without draws.
     resampling_algorithm: str | None = None
     diffusion_fit: DiffusionFit | None = None
+    episode_support: EpisodeSupport | None = None
 
 
 @dataclass(frozen=True)

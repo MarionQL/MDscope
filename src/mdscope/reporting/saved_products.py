@@ -123,4 +123,8 @@ def _decode_record(row, recipe, source):
         from ..contracts.statistics import DiffusionFit
 
         row["diffusion_fit"] = DiffusionFit(**{**fit, "interval_ps": tuple(fit["interval_ps"])})
+    if support := row.get("episode_support"):
+        from ..contracts.statistics import EpisodeSupport
+
+        row["episode_support"] = EpisodeSupport(**support)
     return StatisticalRecord(**row)
