@@ -683,19 +683,40 @@ def _wide_replica(tmp_path, replica, n, groups, seed):
 
 def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monkeypatch):
     import tracemalloc
+    import weakref
 
     # Four replicas of 4000 frames and twelve normalized identities with populations above 10**6:
-    # a 6 MB budget fits only a few groups per tile. Each completed tile (and every group's
-    # columns) used to stay referenced while the next tile was decoded, so two tiles and the
-    # decoder lease were live together (7.42 MB peak against the 6 MB budget).
+    # a 6 MB budget fits two groups per tile. Each completed tile (and every group's columns) used
+    # to stay referenced while the next tile was decoded, so two tiles and the decoder lease were
+    # live together. Under the current tile accounting that overlap peaks at 5.9 MB, inside the
+    # budget, so release is checked directly: no column of a completed tile may be alive when the
+    # next tile's first replica is decoded.
     groups = tuple((f"T{i:02d}", f"U{i:02d}") for i in range(12))
     sources = dict(_wide_replica(tmp_path, (*system, str(j)), 4000, groups, 3 * k + j)
                    for k, system in enumerate((X, Y)) for j in (1, 2))
     policy = replace(POLICY, draws=20, block_frames=4)
     budget = 6 << 20
-    tiles = []
+    # One group per tile first, as the reference every tiled record must reproduce exactly. It also
+    # makes the run's one-time imports and caches and interns every evidence part path: pathlib
+    # interns each path component, and growing the interpreter-wide interned-string table is one
+    # block (3.8 MB at 2**18 slots, 7.7 MB at 2**19 on Python 3.13) whose timing the strings
+    # earlier tests interned decide, not memory the measured run owns.
+    reference = [r.value for r in infer_pairwise(PER_REFERENCE, sources, policy, contrast=(X, Y),
+                                                 budget_bytes=budget, tile_groups=1)]
+    tiles, completed, retained = [], [], []
     read = pairwise._read_tile
-    monkeypatch.setattr(pairwise, "_read_tile", lambda *a, **k: tiles.append(len(a[5])) or read(*a, **k))
+
+    def read_tile(*args, **kwargs):
+        if not tiles or args[5] != tiles[-1]:
+            retained.append(sum(column() is not None for column in completed))
+            completed.clear()
+        tiles.append(args[5])
+        loaded = read(*args, **kwargs)
+        completed.extend(weakref.ref(column) for times, state, values in loaded.values()
+                         for column in (times, state, *(values or {}).values()))
+        return loaded
+
+    monkeypatch.setattr(pairwise, "_read_tile", read_tile)
     records = []
     tracemalloc.start()
     try:
@@ -706,8 +727,8 @@ def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monke
         peak = tracemalloc.get_traced_memory()[1] - base
     finally:
         tracemalloc.stop()
-    assert len(tiles) // len(sources) >= 3 and max(tiles) < len(groups)
-    assert peak <= budget
-    # Tiling never changes a record: one group per tile reproduces every value exactly.
-    assert [r.value for r in infer_pairwise(PER_REFERENCE, sources, policy, contrast=(X, Y), budget_bytes=budget,
-                                            tile_groups=1)] == records
+    assert len(tiles) // len(sources) >= 3 and max(map(len, tiles)) < len(groups)
+    assert len(retained) >= 3 and not any(retained), retained
+    assert peak <= budget, peak
+    # Tiling never changes a record.
+    assert records == reference
