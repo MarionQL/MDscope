@@ -6,7 +6,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..contracts.outputs import ObservationState
-from ..contracts.statistics import StatisticalRecord
+from ..contracts.statistics import RESAMPLING_ALGORITHM, StatisticalRecord
 from .circular import circular_mean, circular_offsets, wrap_degrees
 from .common import (draw_key, draw_rng, hierarchical_mean, interval, moving_block_mean, moving_blocks,
                      temporal_support)
@@ -145,6 +145,7 @@ def _aggregate(records, kind):
         eligible_count=sum(r.eligible_count for r in records),
         replica_sd=float(np.std(values, ddof=1)) if len(values) > 1 and not circular else None,
         confidence_interval=None, confidence_level=None, interval_method=None, uncertainty_status="unsupported",
+        resampling_algorithm=None,
         coverage_receipts=tuple(x for r in records for x in r.coverage_receipts),
         scientific_evidence_receipts=tuple(x for r in records for x in r.scientific_evidence_receipts),
         block_lengths=tuple(x for r in records for x in r.block_lengths), bootstrap_draws=0,
@@ -186,4 +187,5 @@ def _with_interval(record, draws, policy, method):
     if not np.isfinite(bounds).all():
         return record
     return replace(record, confidence_interval=bounds, confidence_level=.95, interval_method=method,
-                   uncertainty_status="supported", bootstrap_draws=policy.draws)
+                   uncertainty_status="supported", bootstrap_draws=policy.draws,
+                   resampling_algorithm=RESAMPLING_ALGORITHM)

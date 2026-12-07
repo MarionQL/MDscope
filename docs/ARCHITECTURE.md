@@ -297,6 +297,20 @@ its reversal is the canonical record transformation, exact in sign and
 bounds. This changes the shared scalar engine, so every saved scalar family
 (APL, surface, RMSF) draws by coordinate on this branch.
 
+The recipe is recorded through the existing statistical provenance: every
+supported interval carries `resampling_algorithm`
+(`coordinate_keyed_philox_v1`, `contracts.statistics.RESAMPLING_ALGORITHM`;
+`None` without draws), and `write_statistics` publishes manifest version 3
+with the same recipe on its receipt, refusing a generation that mixes
+recipes. `reporting.saved_products` reads version 3 and the earlier version 2,
+whose generations were drawn by the identity-seeded sequential PCG64 recipe
+of #382–#389: their rows have no recipe field, so supported rows are labelled
+`identity_seeded_pcg64_sequential_v1` from the receipt version as they are
+read. Saved files are never rewritten or redrawn, and a row or receipt whose
+recorded recipe contradicts its version is refused. Generations written by
+earlier drafts of this branch (draft CI review artifacts only) used the
+Philox draws under version 2 and are regenerated, not reinterpreted.
+
 Reads are bounded by one replica and one group tile at a time.
 `infer_pairwise` gives the projected reader's stripe lease half of
 `budget_bytes`. The other half holds everything live while a group is

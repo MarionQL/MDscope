@@ -92,6 +92,7 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
     for changed, message in [
         (unsupported, "disagrees with uncertainty status"),
         (replace(row, bootstrap_draws=0), "Invalid supported uncertainty"),
+        (replace(row, resampling_algorithm=None), "Invalid supported uncertainty"),
         (replace(row, confidence_interval=None), "disagrees with uncertainty status"),
     ]:
         with pytest.raises(ValueError, match=message):

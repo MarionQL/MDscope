@@ -341,6 +341,15 @@ def verified_unit(unit):
         marker in unit for marker in ('see ', 'producer-defined', 'endpoint-defined', ' or '))
 
 
+# Recorded resampling recipes. Statistics manifest version 3 records the
+# coordinate-keyed Philox draws (statistics.common.draw_key); version 2 receipts were written by the
+# earlier identity-seeded sequential PCG64 recipe, whose records are read and
+# labelled as such, never redrawn or rewritten.
+RESAMPLING_ALGORITHM = "coordinate_keyed_philox_v1"
+LEGACY_RESAMPLING_ALGORITHM = "identity_seeded_pcg64_sequential_v1"
+STATISTICS_VERSION = 3
+
+
 @dataclass(frozen=True)
 class StatisticalRecord:
     """Exact saved numerical record exchanged with reporting, independent of layout."""
@@ -378,6 +387,8 @@ class StatisticalRecord:
     sample_windows_ps: tuple[tuple[float, float] | None, ...] = ()
     small_replica_warning: bool = False
     circular_period: float | None = None  # CI bounds are signed offsets from the point.
+    # Draw recipe of a supported interval (RESAMPLING_ALGORITHM); None without draws.
+    resampling_algorithm: str | None = None
 
 
 @dataclass(frozen=True)
