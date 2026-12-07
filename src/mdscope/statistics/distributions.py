@@ -7,7 +7,7 @@ from math import prod
 import numpy as np
 
 from ..contracts.measurements import profile_criteria_bytes
-from ..contracts.outputs import ObservationState, validate_profile_streams
+from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
 from .common import admit_replicas, common_window, validate_policy
@@ -30,11 +30,13 @@ def _radial_influence(rows):
 
 def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
     """Read bounded stripes into one bin tile. Preserve each replica's own times and support."""
+    present = any(stream.group == group for stream in manifest.streams)
+    if not present and (manifest.binding.key.estimator_id == "rdf" or group in density_profile_groups(manifest.binding)):
+        raise ValueError(f"Missing required distribution group {group!r} for {manifest.replica}")
     n = manifest.frames.stop - manifest.frames.start
     times = np.empty(n)
     state = np.full((n, stop - start), ObservationState.ABSENT_POPULATION, dtype=np.uint8)
     values = np.full((n, stop - start, 2), np.nan)
-    present = any(stream.group == group for stream in manifest.streams)
     source_group = group if present else manifest.streams[0].group
     offsets = dict.fromkeys(roles, 0)
     for batch in iter_evidence(manifest, root, replica=manifest.replica, key=manifest.binding.key, window=window,
@@ -50,6 +52,11 @@ def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
                       batch.values.data[:, 0].reshape(size, -1)[:, start:stop],
                       where=support == ObservationState.OBSERVED)
             state[first:end] = support
+        else:
+            # The group belongs to another system's binding. Globally invalid
+            # frames remain missing even when this replica lacks that species.
+            state[first:end] = np.where(batch.grid.valid[:, None], ObservationState.ABSENT_POPULATION,
+                                        ObservationState.MISSING_OBSERVATION)
         del batch
     used = offsets[roles[0]]
     if not used or present and offsets[roles[1]] != used:
@@ -106,7 +113,9 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrast=
         units = "nm⁻²" if area else "nm⁻³"
     identity = (asdict(request.key), asdict(window), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
-    for group in sorted({stream.group for m in manifests.values() for stream in m.streams}):
+    groups = ({stream.group for m in manifests.values() for stream in m.streams} if rdf else
+              {group for m in manifests.values() for group in density_profile_groups(m.binding)})
+    for group in sorted(groups):
         for start in range(0, bins, tile):
             stop = min(bins, start + tile)
             data = {r: _tile(m, sources[r].root, window, group, roles, start, stop, read_budget)

@@ -30,7 +30,8 @@ from ..contracts.measurements import MeasurementKey, cartesian_bin_measure, esti
 from ..contracts.outputs import (
     EvidenceBatch, EvidenceBinding, EvidenceManifest, EvidencePart, EvidenceRole,
     EvidenceRequest, EvidenceStream, FrameGrid, FrameRange, GroupKey, ObservationState, PhysicalWindow,
-    ReplicaKey, population_limits, validate_evidence_batch, validate_profile_group, validate_profile_streams,
+    ReplicaKey, density_profile_groups, population_limits, validate_evidence_batch, validate_profile_group,
+    validate_profile_streams,
 )
 from .persistence import atomic_json, ensure_dir
 from .provenance import file_digest
@@ -43,7 +44,7 @@ _GRID = np.dtype([("ordinal", "<i8"), ("source", "<i8"), ("time", "<f8"), ("vali
 _CODECS = {"npy": (None, None), "parquet-snappy": ("snappy", None),
            **{f"parquet-zstd-{level}": ("zstd", level) for level in (1, 3, 6)}}
 DEFAULT_MAX_PART_BYTES = 1 << 20
-_DEFAULT_ADMISSION_BYTES = 16 << 20
+DEFAULT_ADMISSION_BYTES = 16 << 20
 # Existing streaming file_digest reads in 1 MiB blocks. Two reads may coexist.
 _READ_OVERHEAD = 2 << 20
 # Parquet pages are capped at this size; the decoder may hold one per part.
@@ -421,7 +422,7 @@ def write_evidence(
     destination: Path, batches: Iterable[EvidenceBatch], request: EvidenceRequest, *,
     encoding: str, dependencies: tuple[tuple[MeasurementKey, str], ...] = (),
     max_part_bytes: int = DEFAULT_MAX_PART_BYTES, expected_scientific_id: str | None = None,
-    admission_budget_bytes: int = _DEFAULT_ADMISSION_BYTES,
+    admission_budget_bytes: int = DEFAULT_ADMISSION_BYTES,
     expected_grid_sha256: str | None = None,
 ) -> EvidenceManifest:
     """Publish a complete new generation in one same-filesystem rename.
@@ -500,8 +501,8 @@ def write_evidence(
                   for (role, group), (digest, schema, _) in sorted(streams.items())),
             tuple(parts), "", "",
         )
-        byte_budget = _DEFAULT_ADMISSION_BYTES if admission_budget_bytes is None else admission_budget_bytes
-        payload_budget = _budget_after_metadata(byte_budget, _profile_metadata_bytes(manifest, validation=True))
+        byte_budget = DEFAULT_ADMISSION_BYTES if admission_budget_bytes is None else admission_budget_bytes
+        payload_budget = _budget_after_metadata(byte_budget, profile_metadata_bytes(manifest, validation=True))
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
         validate_profile_streams(request, manifest.streams, budget_bytes=payload_budget)
         admitted, byte_budget = _admission_plan(manifest, admission_budget_bytes)
@@ -534,6 +535,12 @@ def _inventory(manifest):
     streams = {(stream.role, stream.group): stream for stream in manifest.streams}
     roles = set(definition.required_evidence_roles)
     groups = {group for _, group in streams}
+    if definition.family == "distributions" and definition.id != "rdf":
+        expected = density_profile_groups(manifest.binding)
+        if missing := expected - groups:
+            raise ValueError(f"Missing required density groups: {sorted(missing)}")
+        if extra := groups - expected:
+            raise ValueError(f"Unknown density groups: {sorted(extra)}")
     if (len(streams) != len(manifest.streams) or not groups
             or set(streams) != {(role, group) for role in roles for group in groups}):
         raise ValueError("Incomplete or duplicate role/group evidence")
@@ -605,7 +612,7 @@ def profile_manifest_read_bytes(root):
         raise ValueError("Missing committed distribution evidence manifest") from exc
 
 
-def _profile_metadata_bytes(manifest, *, validation=False):
+def profile_metadata_bytes(manifest, *, validation=False):
     """Charge logical metadata and one physical grid before constructing inventory or axes."""
     if estimator_definition(manifest.binding.key.estimator_id).family != "distributions":
         return 0
@@ -634,10 +641,10 @@ def _admission_plan(manifest, budget_bytes):
     budget of each disjoint-leaflet pair before rereading its two stripes.
     """
     if budget_bytes is None:
-        budget_bytes = _DEFAULT_ADMISSION_BYTES
+        budget_bytes = DEFAULT_ADMISSION_BYTES
     if type(budget_bytes) is not int or budget_bytes <= 0:
         raise ValueError("Invalid evidence admission budget")
-    budget_bytes = _budget_after_metadata(budget_bytes, _profile_metadata_bytes(manifest, validation=True))
+    budget_bytes = _budget_after_metadata(budget_bytes, profile_metadata_bytes(manifest, validation=True))
     streams, grids, inventory = _inventory(manifest)
     aligned = {}
     for (_, group), parts in inventory.items():
@@ -648,8 +655,19 @@ def _admission_plan(manifest, budget_bytes):
     return (streams, grids, inventory), budget_bytes
 
 
-def load_evidence_manifest(root: Path) -> EvidenceManifest:
-    """Load typed metadata only. Data are admitted separately from metadata."""
+def load_evidence_manifest(
+    root: Path, *, key: MeasurementKey | None = None, budget_bytes: int | None = None,
+    retained: Iterable[EvidenceManifest] = (),
+) -> EvidenceManifest:
+    """Load typed receipts and their inventory.
+
+    An expected distribution key enables preflight before JSON decoding.
+    Charge already retained profile manifests against the same caller budget.
+    """
+    if key is not None and estimator_definition(key.estimator_id).family == "distributions":
+        budget = DEFAULT_ADMISSION_BYTES if budget_bytes is None else budget_bytes
+        charge = profile_manifest_read_bytes(root) + sum(profile_metadata_bytes(m) for m in retained)
+        _budget_after_metadata(budget, charge)
     try:
         return _load_manifest(root)
     except (OSError, KeyError, TypeError, AttributeError) as exc:
@@ -762,7 +780,7 @@ def iter_evidence(
     definition = estimator_definition(key.estimator_id)
     if definition.family == "distributions":
         budget_bytes = _budget_after_metadata(
-            budget_bytes, _profile_metadata_bytes(manifest) + profile_manifest_read_bytes(root),
+            budget_bytes, profile_metadata_bytes(manifest) + profile_manifest_read_bytes(root),
         )
     streams, grid, inventory = _inventory(manifest)
     if manifest != load_evidence_manifest(root):
@@ -864,13 +882,16 @@ def verify_evidence(
 def convert_evidence(source: Path, destination: Path, request: EvidenceRequest, *,
                      encoding: str, budget_bytes: int) -> EvidenceManifest:
     """Re-encode verified logical rows into a new immutable generation."""
-    manifest = load_evidence_manifest(source)
+    manifest = load_evidence_manifest(source, key=request.key, budget_bytes=budget_bytes)
     batches = iter_evidence(
         manifest, source, replica=manifest.replica, key=request.key, window=manifest.window,
         groups=tuple(sorted({stream.group for stream in manifest.streams})),
         roles=tuple(sorted({stream.role for stream in manifest.streams})), budget_bytes=budget_bytes,
     )
+    write_budget = None
+    if estimator_definition(request.key.estimator_id).family == "distributions":
+        write_budget = _budget_after_metadata(budget_bytes, profile_metadata_bytes(manifest))
     return write_evidence(
         destination, batches, request, encoding=encoding, dependencies=manifest.dependencies,
-        expected_scientific_id=manifest.scientific_id,
+        expected_scientific_id=manifest.scientific_id, admission_budget_bytes=write_budget,
     )

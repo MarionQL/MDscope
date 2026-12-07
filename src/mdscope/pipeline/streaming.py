@@ -31,11 +31,14 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..contracts.measurements import MeasurementKey
+from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import FrameGrid, FrameRange
 from ..core.alignment import apply_transform, fit_transform
 from ..core.coordinate_contracts import FrameView
-from ..core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence, write_evidence
+from ..core.evidence_io import (
+    DEFAULT_ADMISSION_BYTES, iter_evidence, load_evidence_manifest, profile_metadata_bytes, verify_evidence,
+    write_evidence,
+)
 from ..core.molecules import topology_identity
 from ..core.periodic import PeriodicCell, SelectionImage
 from ..core.persistence import atomic_json
@@ -306,12 +309,17 @@ def commit_evidence_part(
                 raise ValueError(f"Evidence frame grid differs from the expected chunk for {_label(key)}")
     parts = {label: list(ids) for label, ids in checkpoint["parts"].items()}
     for key in sorted(keys, key=_label):
+        profile = estimator_definition(key.estimator_id).family == "distributions"
+        previous = load_evidence_manifest(_part_root(repout, key, part - 1), key=key) if part and profile else None
+        budget = DEFAULT_ADMISSION_BYTES - profile_metadata_bytes(previous) if previous is not None else None
         manifest = write_evidence(_part_root(repout, key, part), grouped[key], plan.requests[key],
-                                  encoding=checkpoint["encoding"])
+                                  encoding=checkpoint["encoding"], admission_budget_bytes=budget)
         if part:
-            previous = load_evidence_manifest(_part_root(repout, key, part - 1))
+            if previous is None:
+                previous = load_evidence_manifest(_part_root(repout, key, part - 1))
             _require_matching_schema(manifest, previous)
         parts[_label(key)].append(manifest.physical_id)
+        del manifest, previous
     committed = {**checkpoint, "next_part": part + 1, "parts": parts,
                  "last_time_ps": float(first_grid.time_ps[-1])}
     atomic_json((repout / "stream") / "checkpoint.json", committed)
@@ -382,8 +390,12 @@ def _verify_parts(repout, checkpoint, plan, keys):
         for key in sorted(keys, key=_label):
             path = _part_root(repout, key, part)
             try:
-                manifest = load_evidence_manifest(path)
-                _verify_part(path, manifest, checkpoint["parts"][_label(key)][part], plan, key, frames)
+                budget = None
+                if estimator_definition(key.estimator_id).family == "distributions":
+                    budget = DEFAULT_ADMISSION_BYTES - sum(profile_metadata_bytes(m) for m in previous.values())
+                manifest = load_evidence_manifest(path, key=key, budget_bytes=budget)
+                _verify_part(path, manifest, checkpoint["parts"][_label(key)][part], plan, key, frames,
+                             budget_bytes=budget)
                 coverage = (manifest.grid_sha256, manifest.window)
                 if (grid is not None and coverage != grid
                         or last_time is not None and manifest.window.start_ps <= last_time):
@@ -408,7 +420,7 @@ def _require_matching_schema(current, previous):
         raise ValueError(f"Inconsistent role/group schema for {_label(current.binding.key)}")
 
 
-def _verify_part(path, manifest, physical_id, plan, key, frames):
+def _verify_part(path, manifest, physical_id, plan, key, frames, *, budget_bytes=None):
     role = plan.requests[key].coordinate_role
     box, fit = ("trajectory", None) if role == "source" else ("none", plan.fit_reference_id)
     if (manifest.physical_id != physical_id or manifest.binding != plan.bindings[key]
@@ -416,7 +428,7 @@ def _verify_part(path, manifest, physical_id, plan, key, frames):
             or (manifest.replica, manifest.source_id, manifest.coordinate_role,
                 manifest.box_provenance, manifest.fit_reference_id) != (plan.replica, plan.source_id, role, box, fit)):
         raise ValueError("Incompatible committed part identity or frame interval")
-    verify_evidence(manifest, path, source_start_step=(plan.frames[0], plan.frames[2]))
+    verify_evidence(manifest, path, budget_bytes=budget_bytes, source_start_step=(plan.frames[0], plan.frames[2]))
 
 
 def _prune_parts(root, committed):
@@ -436,10 +448,11 @@ def _committed_batches(repout, key, checkpoint):
     """
     for index, physical_id in enumerate(checkpoint["parts"][_label(key)]):
         root = _part_root(repout, key, index)
-        manifest = load_evidence_manifest(root)
+        manifest = load_evidence_manifest(root, key=key, budget_bytes=_READ_BUDGET)
         if manifest.physical_id != physical_id:
             raise ValueError(f"Committed evidence part {root} changed before publication")
         yield from iter_evidence(manifest, root, replica=manifest.replica, key=key, window=manifest.window,
                                  groups=tuple(dict.fromkeys(stream.group for stream in manifest.streams)),
                                  roles=tuple(dict.fromkeys(stream.role for stream in manifest.streams)),
                                  budget_bytes=_READ_BUDGET)
+        del manifest

@@ -386,8 +386,11 @@ analyses:
   configured normal. Selection grouping needs a `membrane` marker
   selection. `grouping: molecular_type` uses the selected subset of
   topology-bound one-per-lipid markers and supports `leaflets: true` in
-  1D and 2D. Declared absent species remain absent. A present species can
-  have zero sites in a supported leaflet bin. A separate `membrane`
+  1D and 2D. The binding requires every selected or explicitly absent
+  species group, including both leaflets when configured. Population
+  absence requires an empty replica-local selection. A present species can
+  have an observed zero in a supported leaflet or bin. Invalid source
+  frames remain missing. A separate `membrane`
   selection must use compatible bound lipid markers when supplied. With
   no bonded census, it must explicitly select one like-named, chemically
   comparable marker per topology residue. The periodic leaflet resolver
@@ -408,13 +411,14 @@ analyses:
   reference density outside the slab. It uses `V_cell × (1 − 2h/L)` and
   keeps full spherical shell volumes. A shell range beyond the unique
   minimum-image domain gives a missing observation. A resolved reference
-  with zero density gives an invalid denominator.
+  with zero density gives an invalid denominator. An empty bound partner
+  selection can be absent. A supported shell with no pairs has an observed zero.
 - Dense intrinsic axes carry lossless physical bin edge pairs. Cartesian
-  evidence stores `bin_weight` and `bin_measure`. RDF stores
-  `radial_pair_count`, `radial_expected_pairs`, `radial_target_count`
-  and `radial_reference_density`. Admission checks the configured grid and
-  reference identity. The staged RDF exposure must equal shell volume times
-  reference density times target count on matched support.
+  evidence stores `bin_weight` and `bin_measure`, plus the cross-section
+  for 1D density. RDF stores pair count, expected pairs, target count,
+  reference density, and the reference count and volume. The writer and
+  saved admission validate the inventory against the binding and check
+  scalar values and physical exposures on matched support.
 - `statistics.distributions.infer_distributions` reads one group and bin tile
   at a time via the projected evidence reader. Cartesian replicas average
   framewise weight/measure ratios. RDF replicas divide pooled pair counts
@@ -426,8 +430,11 @@ analyses:
 Each run budgets grid decoding and keeps its axis metadata charged during
 setup and frame work. Retained rows and flush payloads use their own share,
 and every committed stripe has an independent byte limit. Saved validation
-preflights physical axis arrays with its stripe budget. Inference reserves
-decoded manifests, criterion metadata and bin centers before dividing the
+preflights physical axis arrays with its stripe budget. Planning, saved
+reload, checkpoint recovery and conversion check profile manifest bytes
+before JSON decoding and inventory construction. Concurrently retained
+profile manifests count against that allowance. Inference reserves decoded
+manifests, criterion metadata and bin centers before dividing the
 remaining budget between the reader and one inference tile. Lower
 `chunk_frames` or use a smaller grid if a stripe cannot fit. RDF uses the
 shared candidate census and bounded search chunks. Native search buffers

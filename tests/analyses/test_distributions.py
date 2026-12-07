@@ -13,13 +13,15 @@ from mdscope.analyses.distributions.rdf import radial_exposure
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
 from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.core import evidence_io
 from mdscope.core.evidence_io import iter_evidence, verify_evidence, write_evidence
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.pipeline import streaming
+from mdscope.pipeline.persisted_inputs import validate_saved_evidence
 from mdscope.pipeline.streaming import run_replica
 from mdscope.statistics.common import draw_key, draw_rng
 from mdscope.statistics.distributions import infer_distributions
-from tests.core.test_evidence_bounds import _forge
+from tests.core.test_evidence_bounds import _forge, _resign_manifest
 
 OBSERVED = ObservationState.OBSERVED
 ABSENT = ObservationState.ABSENT_POPULATION
@@ -668,3 +670,198 @@ def test_cross_section_must_match_between_density_groups_on_same_frame(tmp_path)
     forged = _forge(root, forged, "bin_measure", ("alpha",), 0, double)
     with pytest.raises(ValueError, match="cross-section differs across groups"):
         verify_evidence(forged, root)
+
+def _bonded_density_fixture():
+    u = fixture()
+    u.add_TopologyAttr("bonds", [(0, 4), (1, 5), (2, 6), (3, 7)])
+    return u
+
+
+@pytest.mark.parametrize(("leaflets", "omitted"), [
+    (False, (("beta",),)),
+    (True, (("alpha", "upper"),)),
+    (True, (("declared", "lower"), ("declared", "upper"))),
+])
+def test_density_inventory_refuses_entire_missing_groups(tmp_path, leaflets, omitted):
+    req, = requests(d=density("density_2d", [[-10, 10], [-10, 10]], population="name P",
+                              grouping="molecular_type", leaflets=leaflets))
+    species = {"alpha": np.array([4, 5]), "beta": np.array([6, 7]), "declared": np.empty(0, np.int64)}
+    _, done = stream((req,), tmp_path, topology=_bonded_density_fixture, species=species)
+    manifest = done[req.key]
+    root = evidence_root(tmp_path, req.key)
+    absent_group = ("declared", "lower") if leaflets else ("declared",)
+    _, state = read(tmp_path, manifest, "bin_weight", absent_group)
+    np.testing.assert_array_equal(state, ABSENT)
+    if leaflets:
+        zero, state = read(tmp_path, manifest, "bin_weight", ("alpha", "upper"))
+        np.testing.assert_array_equal(zero, 0)
+        np.testing.assert_array_equal(state, OBSERVED)
+    original = (root / "manifest.json").read_bytes()
+    retained = [b for b in _batches(tmp_path, req, manifest) if b.groups[0] not in omitted]
+    destination = tmp_path / "refused"
+    with pytest.raises(ValueError, match="Missing required density groups"):
+        write_evidence(destination, retained, req, encoding="npy")
+    assert not destination.exists()
+    assert (root / "manifest.json").read_bytes() == original
+
+    forged = _resign_manifest(root, replace(
+        manifest, streams=tuple(s for s in manifest.streams if s.group not in omitted),
+        parts=tuple(p for p in manifest.parts if p.group not in omitted),
+    ))
+    with pytest.raises(ValueError, match="Missing required density groups"):
+        verify_evidence(forged, root)
+    with pytest.raises(ValueError, match="Missing required density groups"):
+        evidence_io.load_evidence_manifest(root, key=req.key)
+    sources = {REPLICA: ReplicaSource(root, forged.binding, SystemDefinition((("alpha", 2), ("beta", 2)), "test", "d"))}
+    with pytest.raises(ValueError, match="Missing required density groups"):
+        next(infer_distributions(req, sources))
+
+
+@pytest.mark.parametrize("radial", [False, True])
+def test_false_absence_refused_on_entirely_unavailable_stripes(tmp_path, radial):
+    spec = rdf() if radial else density("density_1d", [[-10, 0, 10]])
+    req, = requests(p=spec)
+    _, done = stream((req,), tmp_path)
+    manifest = done[req.key]
+    root = evidence_root(tmp_path, req.key)
+
+    def absent_batches():
+        for batch in _batches(tmp_path, req, manifest):
+            yield replace(batch, state=np.full_like(batch.state, ABSENT), eligible=np.zeros_like(batch.eligible))
+
+    with pytest.raises(ValueError, match="Nonempty distribution population.*cannot be absent"):
+        write_evidence(tmp_path / "refused", absent_batches(), req, encoding="npy")
+    assert not (tmp_path / "refused").exists()
+
+    def mutate(rows):
+        rows["state"] = ABSENT
+        rows["eligible"] = False
+        rows["value"] = 0
+
+    forged = manifest
+    for stripe in manifest.streams:
+        forged = _forge(root, forged, stripe.role, stripe.group, 0, mutate)
+    with pytest.raises(ValueError, match="Nonempty distribution population.*cannot be absent"):
+        verify_evidence(forged, root)
+
+
+def test_density_inference_allows_species_to_differ_between_systems(tmp_path):
+    req, = requests(d=density("density_2d", [[-10, 10], [-10, 10]], population="name P",
+                              grouping="molecular_type", leaflets=True))
+    sources = {}
+    for system, unique in (("one", "alpha"), ("two", "beta")):
+        replica = ("fixture", system, "1")
+        root = tmp_path / system
+        species = {unique: np.array([4, 5]), "shared": np.array([6, 7])}
+        _, done = stream((req,), root, topology=_bonded_density_fixture, replica=replica, species=species)
+        sources[replica] = ReplicaSource(evidence_root(root, req.key), done[req.key].binding,
+                                         SystemDefinition(((unique, 2), ("shared", 2)), "fixture", system))
+    records = list(infer_distributions(req, sources, InferencePolicy(draws=7)))
+    systems = {(r.system[1], r.group): r for r in records if r.record_kind == "system"}
+    assert systems["one", ("alpha", "lower")].value == pytest.approx(.5)
+    assert systems["two", ("alpha", "lower")].observation_status == ABSENT
+    assert systems["one", ("beta", "lower")].observation_status == ABSENT
+    assert systems["two", ("beta", "upper")].value == 0
+
+
+def _enlarge_manifest(path):
+    """Use legal JSON whitespace to exceed the default byte budget with the same logical receipts."""
+    content = path.read_bytes()
+    path.write_bytes(content + b" " * 720_000)
+    return content
+
+
+def _forbid_manifest_decode(monkeypatch, root):
+    decode = evidence_io._load_manifest
+
+    def guarded(path):
+        if path == root:
+            pytest.fail(f"decoded {path} before checking the manifest budget")
+        return decode(path)
+
+    monkeypatch.setattr(evidence_io, "_load_manifest", guarded)
+
+
+def test_saved_planning_preflights_manifest_and_preserves_ready_evidence(tmp_path, monkeypatch):
+    req, = requests(d=density("density_1d", [[-10, 0, 10]]))
+    _, done = stream((req,), tmp_path)
+    root = evidence_root(tmp_path, req.key)
+    plan = plan_replica((req,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
+    assert plan.ready == {req.key}
+    path = root / "manifest.json"
+    original = _enlarge_manifest(path)
+    oversized = path.read_bytes()
+    assert evidence_io.load_evidence_manifest(root, key=req.key, budget_bytes=32 << 20) == done[req.key]
+    with monkeypatch.context() as patch:
+        _forbid_manifest_decode(patch, root)
+        with pytest.raises(ValueError, match="metadata exceeds byte budget"):
+            plan_replica((req,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
+    assert path.read_bytes() == oversized
+    path.write_bytes(original)
+    assert plan_replica((req,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic").ready == {req.key}
+
+
+def test_reload_and_conversion_preflight_use_explicit_budget(tmp_path, monkeypatch):
+    req, = requests(d=density("density_1d", [np.linspace(-10, 10, 513).tolist()]))
+    _, done = stream((req,), tmp_path)
+    root = evidence_root(tmp_path, req.key)
+    manifest = done[req.key]
+    original = (root / "manifest.json").read_bytes()
+    destination = tmp_path / "converted"
+    decode_cost = evidence_io.profile_manifest_read_bytes(root)
+    reload_cost = decode_cost + evidence_io.profile_metadata_bytes(manifest)
+    with monkeypatch.context() as patch:
+        _forbid_manifest_decode(patch, root)
+        # A manifest would fit on its own. The retained manifest makes the reload exceed the budget.
+        with pytest.raises(ValueError, match=f"needs {reload_cost} bytes"):
+            validate_saved_evidence(manifest, req, root, budget_bytes=reload_cost - 1)
+        with pytest.raises(ValueError, match=f"needs {decode_cost} bytes"):
+            evidence_io.convert_evidence(root, destination, req, encoding="parquet-zstd-3",
+                                         budget_bytes=decode_cost - 1)
+    assert not destination.exists()
+    assert (root / "manifest.json").read_bytes() == original
+    validate_saved_evidence(manifest, req, root, budget_bytes=12 << 20)
+    converted = evidence_io.convert_evidence(root, destination, req, encoding="parquet-zstd-3", budget_bytes=12 << 20)
+    assert converted.scientific_id == manifest.scientific_id
+    assert (root / "manifest.json").read_bytes() == original
+
+
+def test_recovery_preflight_preserves_checkpoint_and_sibling(tmp_path, monkeypatch):
+    sibling, pending = requests(sibling=density("density_1d", [[-10, 10]]), pending=rdf())
+    xyz = np.repeat(POSITIONS[None], 4, axis=0)
+    stream((sibling,), tmp_path, xyz=xyz)
+    save = streaming.atomic_json
+
+    def interrupt(path, data):
+        if data.get("next_part") == 2:
+            raise RuntimeError("interrupted evidence commit")
+        return save(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(streaming, "atomic_json", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted evidence"):
+            stream((sibling, pending), tmp_path, xyz=xyz)
+    part_root = streaming._part_root(tmp_path, pending.key, 0)
+    part_manifest = part_root / "manifest.json"
+    original = _enlarge_manifest(part_manifest)
+    planned = plan_replica((sibling, pending), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
+
+    def snapshot():
+        return {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+    before = snapshot()
+
+    def forbidden_trajectory():
+        pytest.fail("opened trajectory before admitting the checkpoint")
+
+    with monkeypatch.context() as patch:
+        _forbid_manifest_decode(patch, part_root)
+        with pytest.raises(ValueError, match="Committed evidence part.*metadata exceeds byte budget"):
+            run_replica(planned, build_observers(planned), forbidden_trajectory, tmp_path,
+                        chunk_frames=2, encoding="npy")
+    assert snapshot() == before
+    part_manifest.write_bytes(original)
+    before_sibling = (evidence_root(tmp_path, sibling.key) / "manifest.json").read_bytes()
+    _, resumed = stream((sibling, pending), tmp_path, xyz=xyz)
+    assert set(resumed) == {pending.key}
+    assert (evidence_root(tmp_path, sibling.key) / "manifest.json").read_bytes() == before_sibling

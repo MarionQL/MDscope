@@ -798,6 +798,14 @@ def validate_profile_streams(request, streams, *, budget_bytes=None):
             raise ValueError("Density evidence has an unknown leaflet identity")
 
 
+def density_profile_groups(binding):
+    """The required Cartesian groups, including explicitly absent species."""
+    if binding.grouping_axes == ("selection",):
+        return {("population",)}
+    suffixes = (("lower",), ("upper",)) if "leaflet" in binding.grouping_axes else ((),)
+    return {(name, *suffix) for name, _, _ in binding.profile_population for suffix in suffixes}
+
+
 def validate_profile_group(binding, group):
     """Resolve a known distribution group and its replica-local bound population."""
     from math import isfinite
@@ -894,8 +902,6 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
     ):
         raise ValueError("Distribution evidence requires dense ordered physical bin axes")
     if definition.family == "distributions":
-        for group in batch.groups:
-            validate_profile_group(batch.binding, group)
         for axis in batch.intrinsic_axes:
             _validate_bin_axis(axis, radial=definition.id == "rdf")
     if batch.role == "aligned_positional_evidence" and batch.intrinsic_axes[1] != ("x", "y", "z"):
@@ -907,6 +913,14 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
             or np.any(~valid & (batch.state != ObservationState.MISSING_OBSERVATION))
             or np.any((batch.state == ObservationState.ABSENT_POPULATION) & batch.eligible)):
         raise ValueError("Invalid validity, eligibility or observation state")
+    if definition.family == "distributions":
+        for column, group in enumerate(batch.groups):
+            population = validate_profile_group(batch.binding, group)
+            size = population[1] if definition.id == "rdf" else population[0]
+            if size and np.any(batch.state[:, column] == ObservationState.ABSENT_POPULATION):
+                raise ValueError(f"Nonempty distribution population {group!r} cannot be absent")
+            if not size and np.any(observed[:, column]):
+                raise ValueError(f"Observed bins for an absent distribution population {group!r}")
     kind = batch.values.dtype.kind
     units = (contract.unit,) if isinstance(contract.unit, str) else contract.unit
     if (batch.unit not in units or kind not in contract.kinds or batch.values.dtype.itemsize > 8

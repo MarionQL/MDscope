@@ -244,8 +244,9 @@ def plan_replica(
         if not root.exists():
             continue
         expected_fit = fit_reference_id if request.coordinate_role == "fitted" else None
+        manifest = None
         try:
-            manifest = load_evidence_manifest(root)
+            manifest = load_evidence_manifest(root, key=request.key)
             if (manifest.replica, manifest.source_id, manifest.fit_reference_id) != (
                     tuple(replica), source_id, expected_fit):
                 raise ValueError("it was computed from different frames, replica or fit reference")

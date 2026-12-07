@@ -30,7 +30,7 @@ def validate_saved_evidence(manifest, request, root: Path, *, binding=None, depe
         raise ValueError("Incompatible topology-bound evidence binding")
     if dependency_receipts is not None and dependency_receipts != manifest.dependencies:
         raise ValueError("Incompatible scientific dependency receipts")
-    if manifest != load_evidence_manifest(root):
+    if manifest != load_evidence_manifest(root, key=request.key, budget_bytes=budget_bytes, retained=(manifest,)):
         raise ValueError("Stale or incomplete committed evidence manifest")
     validate_profile_streams(request, manifest.streams, budget_bytes=budget_bytes)
     verify_evidence(manifest, root, budget_bytes=budget_bytes, source_start_step=source_start_step)
