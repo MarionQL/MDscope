@@ -23,6 +23,8 @@ from mdscope.statistics.pairwise import infer_pairwise
 from mdscope.statistics.scalar import ordered_contrast
 from mdscope.statistics.selection import occupancy_union
 
+from coordination_fixture import solvated_replica
+
 OBSERVED, ABSENT, MISSING = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                              ObservationState.MISSING_OBSERVATION)
 X, Y = ("project", "X"), ("project", "Y")
@@ -564,35 +566,6 @@ def test_empty_window_projection_is_refused_explicitly(tmp_path):
 
 # Three single-site protein residues and two single-site waters. W1 touches residues 1 and 2 (a bridge) on
 # its pattern's frames; W2 touches residue 3 on its frames. Nothing else is within 3 Å.
-SITES = {"W1": ([2, 0, 0], [2, 0, 8]), "W2": ([12, 12, 14], [12, 12, 20])}
-CONTACT_SYSTEM = SystemDefinition((("protein", 1), ("SOL", 2)), "fixture solvent", "water")
-
-
-def _solvated_replica(tmp_path, replica, w1, w2, runs):
-    topo = mda.Universe.empty(5, n_residues=5, atom_resindex=np.arange(5), trajectory=True)
-    topo.add_TopologyAttr("bonds", [])
-    topo.add_TopologyAttr("names", ["CA"] * 3 + ["OW"] * 2)
-    topo.add_TopologyAttr("resnames", ["GLY"] * 3 + ["SOL"] * 2)
-    topo.add_TopologyAttr("resids", [1, 2, 3, 1, 2])
-    topo.add_TopologyAttr("chainIDs", ["A"] * 3 + ["W"] * 2)
-    requests = measurement_requests({"analyses": {"contacts": {"runs": runs}}})
-    root = tmp_path / "-".join(replica)
-    plan = plan_replica(requests, topo, root, replica=replica, trajectory_id="-".join(replica),
-                        species_anchors={"SOL": np.array([3, 4])})
-    frames = np.array([[[0, 0, 0], [4, 0, 0], [12, 12, 12], SITES["W1"][1 - a], SITES["W2"][1 - b]]
-                       for a, b in zip(w1, w2)], dtype=float)
-
-    def reader():
-        return topo.copy().load_new(frames, format=MemoryReader,
-                                    dimensions=np.tile([30, 30, 30, 90, 90, 90], (len(frames), 1)))
-
-    manifests = streaming.run_replica(plan, build_observers(plan), reader, root, chunk_frames=5, encoding="npy")
-    return {key.run_id: (requests[[r.key for r in requests].index(key)],
-                         ReplicaSource(evidence_root(root, key), manifest.binding,
-                                       replace(CONTACT_SYSTEM, condition=replica[1])))
-            for key, manifest in manifests.items()}
-
-
 def test_coordination_products_and_bridges_reach_inference_with_shape_aware_screening(tmp_path):
     contact = {"left": "chainID A", "right": "resname SOL", "cutoff_A": 3.}
     typed = {**contact, "axis_kinds": ["residue", "molecular_type"]}
@@ -612,7 +585,7 @@ def test_coordination_products_and_bridges_reach_inference_with_shape_aware_scre
     w1 = {(*X, "1"): [1, 1, 0, 1, 0, 1, 1, 0, 1, 0], (*X, "2"): [0, 1, 1, 0, 1, 1, 0, 1, 1, 0],
           (*Y, "1"): [0, 1, 0, 0, 0, 0, 1, 0, 0, 0], (*Y, "2"): [1, 0, 0, 0, 0, 0, 0, 0, 1, 0]}
     w2 = {replica: [0] * index + [1] + [0] * (9 - index) for index, replica in enumerate(w1)}
-    built = {replica: _solvated_replica(tmp_path, replica, w1[replica], w2[replica], runs) for replica in w1}
+    built = {replica: solvated_replica(tmp_path, replica, w1[replica], w2[replica], runs) for replica in w1}
     mean = {replica: (np.mean(w1[replica]), np.mean(w2[replica])) for replica in w1}
 
     def system(s, f):

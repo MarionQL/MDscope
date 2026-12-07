@@ -1,0 +1,684 @@
+"""Saved-only episode, survival, RMST, state-conditioned mean and correlation inference (#355, #368)."""
+
+from dataclasses import asdict, replace
+import hashlib
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mdscope.config.runs import measurement_requests
+from mdscope.contracts.measurements import DSSP_STATES
+from mdscope.contracts.outputs import (EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState,
+                                       PhysicalWindow)
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.core.evidence_io import load_evidence_manifest, write_evidence
+from mdscope.pipeline import streaming
+from mdscope.pipeline.observers import evidence_root
+from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
+from mdscope.statistics import derived
+from mdscope.statistics.derived import infer_episodes, infer_paired
+from mdscope.statistics.manifest import write_statistics
+from mdscope.statistics.scalar import ordered_contrast
+
+from coordination_fixture import solvated_replica
+
+OBSERVED, ABSENT, MISSING, INVALID = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
+                                      ObservationState.MISSING_OBSERVATION, ObservationState.INVALID_DENOMINATOR)
+X, Y = ("project", "X"), ("project", "Y")
+POLICY = InferencePolicy(seed=11, draws=200, block_frames=2, min_effective=2, min_blocks=2)
+TYPED = {"left": "chainID A", "right": "resname SOL", "cutoff_A": 3., "axis_kinds": ["residue", "molecular_type"]}
+RUNS = {"bridge": {"estimator": "shared_entity_bridge_occupancy", **TYPED},
+        "coordination": {"estimator": "coordination_count", **TYPED}}
+BRIDGE = {"estimator": "shared_entity_bridge_occupancy", "run": "bridge"}
+PAIR, NEVER = ("A:GLY:1", "A:GLY:2", "SOL"), ("A:GLY:1", "A:GLY:3", "SOL")
+DERIVED = {
+    "rmst": {"estimator": "restricted_mean_episode_duration", "events": BRIDGE, "horizon_ps": 2},
+    "survival": {"estimator": "event_survival_function", "events": BRIDGE, "horizon_ps": 2, "duration_step_ps": 1},
+    "conditional": {"estimator": "state_conditioned_mean", "state": {**BRIDGE, "group": list(PAIR), "present": True},
+                    "outcome": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+    "correlation": {"estimator": "correlations", "method": "spearman",
+                    "x": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:1", "SOL"]},
+                    "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+}
+REQUESTS = {request.key.run_id: request for request in measurement_requests(
+    {"analyses": {"contacts": {"runs": RUNS}, "derived": {"runs": DERIVED}}})}
+# W1 bridges residues 1 and 2 (it is also residue 1's partner); W2 is residue 3's partner.
+# One-frame episodes, ties and an episode cut by the window end. None is an invalid frame.
+W1 = {(*X, "1"): [0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1],
+      (*X, "2"): [0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0],
+      (*Y, "1"): [0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0],
+      (*Y, "2"): [1, 0, 1, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1]}
+W2 = {replica: [int((7 * i + k) % 3 == 0) for i in range(20)] for k, replica in enumerate(W1)}
+
+
+def _generator(seed, ordinal, *coordinate):
+    """Independent statement of the canonical draw coordinate: a 128-bit identity key, one stream per ordinal."""
+    payload = json.dumps([seed, *coordinate], separators=(",", ":"), ensure_ascii=True).encode()
+    key = int.from_bytes(hashlib.blake2b(payload, digest_size=16).digest(), "little")
+    bits = np.random.Philox(key=key)
+    bits.state = {**bits.state, "state": {**bits.state["state"], "counter": np.array([0, 0, ordinal, 0], np.uint64)}}
+    return np.random.Generator(bits)
+
+
+def _build(tmp_path, w1=W1, w2=W2):
+    # Derived runs are configured with the frame measurements: the frame stream must skip them.
+    return {replica: solvated_replica(tmp_path, replica, w1[replica], w2[replica], RUNS, derived=DERIVED)
+            for replica in w1}
+
+
+def _sources(built, run):
+    return {replica: runs[run][1] for replica, runs in built.items()}
+
+
+def _episodes(request, built, **options):
+    parent = next(iter(built.values()))["bridge"][0]
+    return list(infer_episodes(request, parent, _sources(built, "bridge"), POLICY, **options))
+
+
+def _paired(request, built, **options):
+    parents = tuple(next(iter(built.values()))[run][0] for run in ("bridge", "coordination")
+                    if next(iter(built.values()))[run][0].key in request.dependencies)
+    sources = {parent.key: _sources(built, parent.key.run_id) for parent in parents}
+    return list(infer_paired(request, parents, sources, POLICY, **options))
+
+
+def _rows(records, group=None):
+    return {(r.record_kind, r.replica or r.system, r.metric_coordinate): r for r in records
+            if group is None or r.group == group}
+
+
+def _oracle_episodes(codes):
+    """Gap-0 episodes written from the definition: (span ps, onset observed, completed) per run of detections."""
+    out, i = [], 0
+    while i < len(codes):
+        if codes[i] != 1:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(codes) and codes[j + 1] == 1:
+            j += 1
+        out.append((float(j - i), i > 0 and codes[i - 1] == 0, j + 1 < len(codes) and codes[j + 1] == 0))
+        i = j + 1
+    return out
+
+
+def _oracle_survival(codes, t):
+    episodes = [(d, completed) for d, onset, completed in _oracle_episodes(codes) if onset]
+    survival = 1.
+    for u in sorted({d for d, _ in episodes}):
+        if u <= t:
+            survival *= 1 - sum(d == u and c for d, c in episodes) / sum(d >= u for d, _ in episodes)
+    return survival
+
+
+def _oracle_rmst(codes, horizon):
+    knots = sorted({0., horizon, *(d for d, onset, _ in _oracle_episodes(codes) if onset and d < horizon)})
+    return sum(_oracle_survival(codes, a) * (b - a) for a, b in zip(knots, knots[1:]))
+
+
+def _identity(request, window, manifests, *more):
+    return (asdict(request.key), asdict(window), asdict(POLICY),
+            [(r, m.scientific_id, *(other[r].scientific_id for other in more), asdict(manifests[r].system))
+             for r, m in manifests.items()])
+
+
+def test_saved_bridge_episodes_reach_rmst_and_survival_with_replica_cluster_intervals(tmp_path):
+    built = _build(tmp_path)
+    records = _episodes(REQUESTS["rmst"], built, contrast=(X, Y))
+    rows = _rows(records, PAIR)
+    window = PhysicalWindow(0., 19.)
+    rmst = {replica: _oracle_rmst(codes, 2.) for replica, codes in W1.items()}
+    for replica, value in rmst.items():
+        record = rows["replica", replica, ()]
+        assert record.value == pytest.approx(value) and record.observation_status == OBSERVED
+        assert record.window == window and record.units == "ps" and record.screening_status == "qualified"
+        support = record.episode_support
+        onsets = [e for e in _oracle_episodes(W1[replica]) if e[1]]
+        assert (support.status, support.gap_ps, support.horizon_ps, support.convention) == (
+            "supported", 0., 2., "observed_span")
+        assert (support.episodes, support.completed, support.censored) == (
+            len(onsets), sum(e[2] for e in onsets), sum(not e[2] for e in onsets))
+        assert support.unobserved_onset == len(_oracle_episodes(W1[replica])) - len(onsets)
+    assert rmst[(*X, "1")] == pytest.approx(5 / 6 + 1 / 2)  # Hand-tallied in the PR record.
+    # Equal-replica systems over one fixed membership; intervals resample replica curves, never episodes.
+    sources = {r: s for r, s in _sources(built, "bridge").items()}
+    manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
+    identity = (asdict(REQUESTS["rmst"].key), asdict(window), asdict(POLICY),
+                [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
+    draws = {}
+    for system in (X, Y):
+        members = [r for r in sorted(W1) if r[:2] == system]
+        record = rows["system", system, ()]
+        assert record.value == pytest.approx(np.mean([rmst[r] for r in members]))
+        assert record.contributing_replicas == tuple(members) and record.small_replica_warning
+        assert record.replica_sd == pytest.approx(np.std([rmst[r] for r in members], ddof=1))
+        draws[system] = np.array([np.mean([rmst[members[i]] for i in _generator(
+            POLICY.seed, j, identity, list(PAIR), list(system), "replica_clusters").integers(2, size=2)])
+                                  for j in range(POLICY.draws)])
+        assert record.confidence_interval == pytest.approx(tuple(np.quantile(draws[system], [.025, .975])))
+        assert (record.interval_method, record.bootstrap_draws) == ("replica_cluster_percentile", POLICY.draws)
+    contrast = rows["contrast", Y, ()]
+    assert contrast.reference_system == X and contrast.value == pytest.approx(
+        rows["system", Y, ()].value - rows["system", X, ()].value)
+    assert contrast.confidence_interval == pytest.approx(tuple(np.quantile(draws[Y] - draws[X], [.025, .975])))
+    assert contrast.interval_method == "direct_replica_cluster_percentile" and contrast.design == "independent"
+    # An identity that never occurs has no episode and no RMST (not zero), and is screened.
+    never = _rows(records, NEVER)
+    assert {r.screening_status for r in never.values()} == {"screened"}
+    assert all(r.value is None and r.confidence_interval is None for r in never.values())
+    assert {never["replica", r, ()].episode_support.status for r in W1} == {"empty_risk_set"}
+    assert {never["replica", r, ()].observation_status for r in W1} == {INVALID}
+    assert never["system", X, ()].observation_status == INVALID
+    # Reversal is exact on the same draws; every other record is unchanged.
+    reversed_ = _rows(_episodes(REQUESTS["rmst"], built, contrast=(Y, X)), PAIR)
+    assert reversed_.pop(("contrast", X, ())) == ordered_contrast(contrast, reference=Y, target=X)
+    assert {k: v for k, v in rows.items() if k[0] != "contrast"} == reversed_
+    # Deterministic and independent of the read lease size.
+    assert _episodes(REQUESTS["rmst"], built, contrast=(X, Y), budget_bytes=8 << 20) == records
+
+
+def test_survival_records_share_episodes_on_the_common_duration_grid(tmp_path):
+    built = _build(tmp_path)
+    rows = _rows(_episodes(REQUESTS["survival"], built, contrast=(X, Y)), PAIR)
+    assert {key[2] for key in rows} == {(0.,), (1.,), (2.,)}
+    for t in (0., 1., 2.):
+        for replica, codes in W1.items():
+            record = rows["replica", replica, (t,)]
+            assert record.value == pytest.approx(_oracle_survival(codes, t)) and record.units == "Fraction"
+            onsets = [(d, c) for d, o, c in _oracle_episodes(codes) if o]
+            assert record.episode_support.at_risk == sum(d >= t for d, _ in onsets)
+            assert record.episode_support.events_through == sum(d <= t and c for d, c in onsets)
+            assert record.episode_support.censored_through == sum(d <= t and not c for d, c in onsets)
+        for system in (X, Y):
+            members = [r for r in W1 if r[:2] == system]
+            assert rows["system", system, (t,)].value == pytest.approx(
+                np.mean([_oracle_survival(W1[r], t) for r in members]))
+            assert rows["system", system, (t,)].episode_support.at_risk == sum(
+                rows["replica", r, (t,)].episode_support.at_risk for r in members)
+    # The integral of the reported survival grid is the RMST at the shared horizon.
+    rmst = _rows(_episodes(REQUESTS["rmst"], built), PAIR)
+    for replica in W1:
+        assert rmst["replica", replica, ()].value == pytest.approx(
+            rows["replica", replica, (0.,)].value + rows["replica", replica, (1.,)].value)
+
+
+def test_unknown_coverage_horizon_support_and_absent_populations(tmp_path):
+    w1 = {(*X, "1"): [0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1],
+          # An invalid frame censors the episode before it and leaves the next onset unobserved.
+          (*X, "2"): [0, 1, 1, 0, 1, 1, 1, None, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0],
+          (*Y, "1"): [0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0],
+          # Only one-frame episodes and a censored one-frame tail: support ends at 0 ps.
+          (*Y, "2"): [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1]}
+    built = _build(tmp_path, w1, {replica: [0] * 20 for replica in w1})
+    records = _episodes(REQUESTS["rmst"], built, contrast=(X, Y))
+    rows = _rows(records, PAIR)
+    x2 = rows["replica", (*X, "2"), ()].episode_support
+    codes = [-1 if c is None else c for c in w1[(*X, "2")]]
+    episodes = _oracle_episodes(codes)
+    # 4-6 is censored by the invalid frame at 7, and 8-9 has no observed onset.
+    assert (4., True, False) not in episodes and (2., True, False) in episodes
+    assert x2.censored == sum(o and not c for _, o, c in episodes) == 1
+    assert x2.unobserved_onset == sum(not o for _, o, _ in episodes) == 1
+    assert rows["replica", (*X, "2"), ()].value == pytest.approx(_oracle_rmst(codes, 2.))
+    # A replica that does not support the horizon keeps its own record and leaves the fixed membership.
+    y2 = rows["replica", (*Y, "2"), ()]
+    assert (y2.value, y2.observation_status, y2.episode_support.status) == (None, MISSING, "horizon_unsupported")
+    assert y2.episode_support.supported_through_ps == 0.
+    system = rows["system", Y, ()]
+    assert system.value == pytest.approx(rows["replica", (*Y, "1"), ()].value)
+    assert system.expected_replicas == ((*Y, "1"), (*Y, "2")) and system.contributing_replicas == ((*Y, "1"),)
+    assert system.confidence_interval is None  # One supporting replica cannot be cluster-resampled.
+    assert rows["contrast", Y, ()].confidence_interval is None
+    # No water ever reaches residues 1 and 3 together: a canonical identity that is never detected
+    # has an undefined RMST, not zero.
+    assert {r.value for r in _rows(records, NEVER).values()} == {None}
+
+
+def test_absent_identity_is_not_zero_and_missing_parent_groups_are_absent(tmp_path, monkeypatch):
+    built = _build(tmp_path)
+    request, parent = REQUESTS["rmst"], built[(*X, "1")]["bridge"][0]
+    real = derived._column
+
+    def drop_pair_in_y(manifest, root, window, group, roles, budget):
+        # A system whose replicas publish no such identity: an absent population.
+        return None if manifest.replica[:2] == Y and group == PAIR else real(manifest, root, window, group, roles,
+                                                                              budget)
+
+    monkeypatch.setattr(derived, "_column", drop_pair_in_y)
+    rows = _rows(infer_episodes(request, parent, _sources(built, "bridge"), POLICY, contrast=(X, Y)), PAIR)
+    assert {rows["replica", r, ()].observation_status for r in W1 if r[:2] == Y} == {ABSENT}
+    assert rows["system", Y, ()].observation_status == ABSENT and rows["system", Y, ()].value is None
+    assert rows["contrast", Y, ()].observation_status == ABSENT and rows["contrast", Y, ()].value is None
+    # The present system is still a qualified identity with intervals.
+    assert rows["system", X, ()].confidence_interval is not None
+
+
+def test_state_conditioned_mean_and_occupancy_match_matched_frame_oracles(tmp_path):
+    built = _build(tmp_path)
+    request = REQUESTS["conditional"]
+    records = _paired(request, built, contrast=(X, Y))
+    group = ("coordination_count/coordination[A:GLY:3,SOL]", "present")
+    assert {r.group for r in records} == {group}
+    means, occupancy = _rows(r for r in records if not r.metric_coordinate), _rows(
+        r for r in records if r.metric_coordinate == ("state_occupancy",))
+    expected = {}
+    for replica in W1:
+        state, outcome = np.asarray(W1[replica], float), np.asarray(W2[replica], float)
+        expected[replica] = outcome[state == 1].mean()
+        assert means["replica", replica, ()].value == pytest.approx(expected[replica])
+        assert occupancy["replica", replica, ("state_occupancy",)].value == pytest.approx(state.mean())
+        assert occupancy["replica", replica, ("state_occupancy",)].units == "Fraction"
+        assert means["replica", replica, ()].units == "Entities"  # The outcome's own units.
+    for system in (X, Y):
+        assert means["system", system, ()].value == pytest.approx(
+            np.mean([expected[r] for r in W1 if r[:2] == system]))
+    # The conditional mean is recomputed (a ratio of in-state sums) inside each matched temporal draw.
+    replica = (*X, "1")
+    record = means["replica", replica, ()]
+    state, outcome = np.asarray(W1[replica], float), np.asarray(W2[replica], float)
+    rows = np.column_stack([outcome * state, state])
+    sources = {key: _sources(built, key.run_id) for key in request.dependencies}
+    manifests = [{r: load_evidence_manifest(s.root) for r, s in sorted(sources[key].items())}
+                 for key in request.dependencies]
+    identity = (asdict(request.key), asdict(record.window), asdict(POLICY),
+                [(r, *(m[r].scientific_id for m in manifests), asdict(sources[request.dependencies[0]][r].system))
+                 for r in manifests[0]])
+    block = record.block_lengths[0]
+    draws = []
+    for j in range(POLICY.draws):
+        starts, stops = _blocks(len(rows), block, _generator(POLICY.seed, j, identity, list(group), list(replica),
+                                                              "temporal"))
+        sample = np.concatenate([rows[a:b] for a, b in zip(starts, stops)])
+        draws.append(sample[:, 0].sum() / sample[:, 1].sum() if sample[:, 1].sum() else np.nan)
+    assert np.isfinite(draws).all()
+    assert record.confidence_interval == pytest.approx(tuple(np.quantile(draws, [.025, .975])))
+
+
+def _blocks(n, block, rng):
+    """Moving blocks written independently: whole blocks, then one partial block for the remainder."""
+    full, tail = divmod(n, block)
+    starts = rng.integers(0, n - block + 1, size=full)
+    stops = starts + block
+    if tail:
+        start = rng.integers(0, n - tail + 1)
+        starts, stops = np.r_[starts, start], np.r_[stops, start + tail]
+    return starts, stops
+
+
+def test_paired_spearman_correlation_resamples_matched_rows_and_reverses_exactly(tmp_path):
+    built = _build(tmp_path)
+    request = REQUESTS["correlation"]
+    records = _paired(request, built, contrast=(X, Y))
+    rows = _rows(records)
+    group = ("coordination_count/coordination[A:GLY:1,SOL]~coordination_count/coordination[A:GLY:3,SOL]",)
+    assert {r.group for r in records} == {group}
+    expected = {replica: pd.Series(W1[replica]).corr(pd.Series(W2[replica]), method="spearman") for replica in W1}
+    for replica, value in expected.items():
+        assert rows["replica", replica, ()].value == pytest.approx(value)
+        assert rows["replica", replica, ()].units == "Dimensionless"
+    for system in (X, Y):
+        assert rows["system", system, ()].value == pytest.approx(np.mean([expected[r] for r in W1 if r[:2] == system]))
+    # Each draw re-ranks the same resampled (x, y) rows; x and y are never resampled independently.
+    replica = (*Y, "2")
+    record = rows["replica", replica, ()]
+    sources = _sources(built, "coordination")
+    manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
+    identity = (asdict(request.key), asdict(record.window), asdict(POLICY),
+                [(r, m.scientific_id, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
+    xy = np.column_stack([W1[replica], W2[replica]]).astype(float)
+    draws = []
+    for j in range(POLICY.draws):
+        starts, stops = _blocks(len(xy), record.block_lengths[0],
+                                _generator(POLICY.seed, j, identity, list(group), list(replica), "temporal"))
+        sample = pd.DataFrame(np.concatenate([xy[a:b] for a, b in zip(starts, stops)]))
+        draws.append(sample[0].corr(sample[1], method="spearman"))
+    if np.isfinite(draws).all():
+        assert record.confidence_interval == pytest.approx(tuple(np.quantile(draws, [.025, .975])))
+    else:
+        assert record.confidence_interval is None  # A constant resample has no coefficient to rank.
+    reversed_ = _rows(_paired(request, built, contrast=(Y, X)))
+    assert reversed_.pop(("contrast", X, ())) == ordered_contrast(rows.pop(("contrast", Y, ())), reference=Y,
+                                                                  target=X)
+    assert rows == reversed_
+
+
+def test_saved_records_round_trip_with_episode_support(tmp_path):
+    built = _build(tmp_path / "evidence")
+    records = _episodes(REQUESTS["survival"], built, contrast=(X, Y))
+    records += _paired(REQUESTS["conditional"], built, contrast=(X, Y))
+    write_statistics(tmp_path / "statistics", records)
+    _, _, inventory = read_statistics_inventory(tmp_path / "statistics", budget_bytes=1 << 22)
+    plan = type("Plan", (), {"record_keys": tuple(inventory)})()
+    assert list(iter_statistical_records(tmp_path / "statistics", inventory, plan, budget_bytes=1 << 22)) == records
+    # Replica and system survival records carry their episode support; contrasts and paired records do not.
+    assert all((r.episode_support is not None) == (r.measurement == REQUESTS["survival"].key
+                                                   and r.record_kind != "contrast") for r in records)
+
+
+def _synthetic(tmp_path, request, replica, role, unit, groups, values, state, ident="a" * 64, frames=None):
+    root = tmp_path / request.key.run_id / "-".join(replica)
+    n = len(values)
+    frames = np.arange(n) if frames is None else frames
+    binding = EvidenceBinding(request.key, ident, ident, "b" * 64, False, request.grouping)
+    grid = FrameGrid(replica, frames, frames, frames.astype(float), np.ones(n, bool), "c" * 64, "source",
+                     "trajectory")
+    batch = EvidenceBatch(binding, grid, role, unit, groups, values, state, state == OBSERVED)
+    write_evidence(root, (batch,), request, encoding="npy")
+    return ReplicaSource(root, binding, SystemDefinition((("protein", 1),), "fixture", replica[1]))
+
+
+DSSP_RUNS = {"dssp": {"runs": {"backbone": {"selection": "all", "backend_version": "4.4.0"}}},
+             "sasa": {"enabled": True, "target_selection": "protein"}}
+
+
+def _dssp_requests(codes="HG", label="helix", outcome_group=None):
+    requests = measurement_requests({"analyses": {**DSSP_RUNS, "derived": {"runs": {"helix": {
+        "estimator": "state_conditioned_mean",
+        "state": {"estimator": "dssp", "run": "backbone", "group": ["A", "A:ALA:2"], "codes": codes, "label": label},
+        "outcome": {"estimator": "sasa", "run": "default", "group": outcome_group or ["A", "A:ALA:2"]}}}}}})
+    return {request.key.estimator_id: request for request in requests}
+
+
+def test_dssp_state_conditioned_sasa_distinguishes_absent_state_invalid_and_zero(tmp_path):
+    requests = _dssp_requests()
+    dssp, sasa, conditional = requests["dssp"], requests["sasa"], requests["state_conditioned_mean"]
+    assert json.loads(dict(conditional.criterion_values)["state"])["codes"] == "HG"
+    rng = np.random.default_rng(3)
+    codes, areas, sources = {}, {}, {dssp.key: {}, sasa.key: {}}
+    for k, replica in enumerate([(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]):
+        n = 40
+        # Y2 never visits H or G: the in-state population is absent there.
+        pool = "CEBT" if replica == (*Y, "2") else "HGCE"
+        codes[replica] = np.array([DSSP_STATES.index(c) for c in rng.choice(list(pool), n)], np.uint8)
+        state = np.full((n, 1), OBSERVED, np.uint8)
+        if replica == (*X, "2"):
+            state[5] = MISSING  # A frame without an assignment is not joint-valid and not a label.
+        areas[replica] = np.where(np.arange(n) % 4 == 0, 0., rng.random(n)) * (k + 1)
+        sources[dssp.key][replica] = _synthetic(tmp_path, dssp, replica, "residue_state", "DSSP code",
+                                                (("A", "A:ALA:2"),), codes[replica][:, None], state)
+        sources[sasa.key][replica] = _synthetic(tmp_path, sasa, replica, "residue_or_lipid_area", "nm²",
+                                                (("A", "A:ALA:2"),), areas[replica][:, None],
+                                                np.full((n, 1), OBSERVED, np.uint8))
+    records = list(infer_paired(conditional, (dssp, sasa), sources, POLICY, contrast=(X, Y)))
+    means = _rows(r for r in records if not r.metric_coordinate)
+    occupancy = _rows(r for r in records if r.metric_coordinate)
+    helix = [DSSP_STATES.index(c) for c in "HG"]
+    for replica in codes:
+        valid = np.ones(40, bool)
+        if replica == (*X, "2"):
+            valid[5] = False
+        inside = np.isin(codes[replica], helix) & valid
+        mean = means["replica", replica, ()]
+        if inside.any():
+            assert mean.value == pytest.approx(areas[replica][inside].mean())
+        assert occupancy["replica", replica, ("state_occupancy",)].value == pytest.approx(inside.sum() / valid.sum())
+    absent = means["replica", (*Y, "2"), ()]
+    assert (absent.value, absent.observation_status) == (None, ABSENT)
+    assert occupancy["replica", (*Y, "2"), ("state_occupancy",)].value == 0.  # Occupancy is a measured zero.
+    assert means["system", Y, ()].value == pytest.approx(means["replica", (*Y, "1"), ()].value)
+    assert means["system", Y, ()].contributing_replicas == ((*Y, "1"),)
+    assert means["replica", (*X, "1"), ()].group == ("sasa/default[A,A:ALA:2]", "helix")
+
+
+def test_paired_evidence_must_share_one_topology_grid_and_replica_set(tmp_path):
+    requests = _dssp_requests()
+    dssp, sasa, conditional = requests["dssp"], requests["sasa"], requests["state_conditioned_mean"]
+    replicas = [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]
+    state = np.full((10, 1), OBSERVED, np.uint8)
+    labels = np.full((10, 1), DSSP_STATES.index("H"), np.uint8)
+
+    labelled = {replica: _synthetic(tmp_path / "dssp", dssp, replica, "residue_state", "DSSP code",
+                                    (("A", "A:ALA:2"),), labels, state) for replica in replicas}
+
+    def sources(**changes):
+        root = tmp_path / str(len(list(tmp_path.iterdir())))
+        return {dssp.key: dict(labelled), sasa.key: {replica: _synthetic(
+            root, sasa, replica, "residue_or_lipid_area", "nm²", (("A", "A:ALA:2"),), np.ones((10, 1)), state,
+            **changes) for replica in replicas}}
+
+    assert len(list(infer_paired(conditional, (dssp, sasa), sources(), POLICY))) == 2 * (len(replicas) + 2)
+    with pytest.raises(ValueError, match="one exact topology and sample grid"):
+        list(infer_paired(conditional, (dssp, sasa), sources(ident="d" * 64), POLICY))
+    with pytest.raises(ValueError, match="one exact topology and sample grid"):
+        list(infer_paired(conditional, (dssp, sasa), sources(frames=np.arange(10) + 1), POLICY))
+    partial = sources()
+    partial[sasa.key].pop((*Y, "2"))
+    with pytest.raises(ValueError, match="same replicas"):
+        list(infer_paired(conditional, (dssp, sasa), partial, POLICY))
+    # The configured state group must be a canonical group of the saved parent.
+    other = _dssp_requests(outcome_group=["A", "A:ALA:9"])["state_conditioned_mean"]
+    with pytest.raises(ValueError, match="canonical group"):
+        list(infer_paired(other, (dssp, sasa), sources(), POLICY))
+
+
+def test_exact_parents_identity_and_budget_refusals(tmp_path):
+    built = _build(tmp_path)
+    request, parent = REQUESTS["rmst"], built[(*X, "1")]["bridge"][0]
+    coordination = built[(*X, "1")]["coordination"][0]
+    with pytest.raises(ValueError, match="exact configured saved parents"):
+        list(infer_episodes(request, coordination, _sources(built, "coordination"), POLICY))
+    with pytest.raises(ValueError, match="exact configured saved parents"):
+        list(infer_episodes(REQUESTS["conditional"], parent, _sources(built, "bridge"), POLICY))
+    stale = replace(request, criterion_values=tuple(
+        (name, json.dumps(3.) if name == "horizon_ps" else value) for name, value in request.criterion_values))
+    with pytest.raises(ValueError, match="Stale"):
+        list(infer_episodes(stale, parent, _sources(built, "bridge"), POLICY))
+    with pytest.raises(ValueError, match="independent systems"):
+        list(infer_episodes(request, parent, _sources(built, "bridge"), POLICY, contrast=(X, X)))
+    # The budget is enforced before any evidence column is decoded.
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(derived, "_column", lambda *args: pytest.fail("decoded before the budget check"))
+    try:
+        with pytest.raises(ValueError, match="exceeds its byte budget"):
+            list(infer_episodes(request, parent, _sources(built, "bridge"), replace(POLICY, draws=10 ** 7),
+                                budget_bytes=8 << 20))
+        request = REQUESTS["correlation"]
+        coordination = built[(*X, "1")]["coordination"][0]
+        with pytest.raises(ValueError, match="exceeds its byte budget"):
+            list(infer_paired(request, (coordination,), {coordination.key: _sources(built, "coordination")},
+                              replace(POLICY, draws=10 ** 7), budget_bytes=8 << 20))
+    finally:
+        monkey.undo()
+
+
+@pytest.mark.recovery
+def test_interrupted_parent_publication_is_refused_then_resumed_records_match(tmp_path, monkeypatch):
+    reference = _episodes(REQUESTS["rmst"], _build(tmp_path / "reference"), contrast=(X, Y))
+    save = streaming.atomic_json
+
+    def interruption(path, checkpoint):
+        if checkpoint.get("next_part") == 2:
+            raise RuntimeError("injected checkpoint failure")
+        save(path, checkpoint)
+
+    replica = (*Y, "2")
+    built = {r: solvated_replica(tmp_path / "resumed", r, W1[r], W2[r], RUNS, derived=DERIVED)
+             for r in W1 if r != replica}
+    with monkeypatch.context() as patch:
+        patch.setattr(streaming, "atomic_json", interruption)
+        with pytest.raises(RuntimeError, match="checkpoint failure"):
+            solvated_replica(tmp_path / "resumed", replica, W1[replica], W2[replica], RUNS, derived=DERIVED)
+    # The interrupted replica has no complete parent manifest: saved inference refuses it.
+    request, source = built[(*X, "1")]["bridge"]
+    stale = {**built, replica: {"bridge": (request, replace(
+        source, root=evidence_root(tmp_path / "resumed" / "-".join(replica), request.key),
+        system=replace(source.system, condition=replica[1])))}}
+    with pytest.raises((ValueError, FileNotFoundError)):
+        _episodes(REQUESTS["rmst"], stale)
+    # Resuming publishes exactly the uninterrupted evidence, so every derived record matches.
+    built[replica] = solvated_replica(tmp_path / "resumed", replica, W1[replica], W2[replica], RUNS, derived=DERIVED)
+    assert _episodes(REQUESTS["rmst"], built, contrast=(X, Y)) == reference
+
+
+def _smallest_budget(run):
+    """The least budget (to 64 KiB) whose admission and preflight accept the run."""
+    low, high = 1 << 18, 64 << 20
+    while high - low > 1 << 16:
+        middle = (low + high) // 2
+        try:
+            next(run(middle))
+            high = middle
+        except ValueError as error:
+            assert "byte budget" in str(error), error
+            low = middle
+    return high
+
+
+def _peak(run, budget):
+    """Run-owned traced peak after a warm-up run (imports, caches and interned evidence paths)."""
+    import gc
+    import tracemalloc
+
+    reference = list(run(budget))
+    gc.collect()
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        records = list(run(budget))
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+    assert records == reference
+    return peak, records
+
+
+CONTACT_CONFIG = {"contacts": {"runs": {"pairs": {"estimator": "contact_occupancy", "left": "name CA",
+                                                  "right": "name CA", "cutoff_A": 4.}}},
+                  "derived": {"runs": {
+                      "rmst": {"estimator": "restricted_mean_episode_duration", "events": {
+                          "estimator": "contact_occupancy", "run": "pairs"}, "horizon_ps": 3},
+                      "survival": {"estimator": "event_survival_function", "events": {
+                          "estimator": "contact_occupancy", "run": "pairs"}, "horizon_ps": 20,
+                          "duration_step_ps": 1},
+                      "correlation": {"estimator": "correlations", "x": {
+                          "estimator": "contact_occupancy", "run": "pairs", "group": ["A", "B"]}, "y": {
+                          "estimator": "contact_occupancy", "run": "pairs", "group": ["A", "C"]}}}}}
+CONTACTS, CONTACT_RMST, CONTACT_SURVIVAL, CONTACT_CORRELATION = measurement_requests({"analyses": CONTACT_CONFIG})
+
+
+def _contact_sources(tmp_path, presence, stripe=1000):
+    """Dense saved contact presence of groups (A, B) and (A, C) per replica, written in fixed stripes."""
+    groups, sources = (("A", "B"), ("A", "C")), {}
+    for replica, column in presence.items():
+        column = np.asarray(column, np.int64).reshape(len(column), -1)[:, [0, -1]]
+        n, root = len(column), tmp_path / "-".join(replica)
+        binding = EvidenceBinding(CONTACTS.key, "a" * 64, "a" * 64, "b" * 64, False, CONTACTS.grouping)
+
+        def batches():
+            for lo in range(0, n, stripe):
+                f = np.arange(lo, min(n, lo + stripe))
+                grid = FrameGrid(replica, f, f, f.astype(float), np.ones(len(f), bool), "c" * 64, "source",
+                                 "trajectory")
+                state, support = np.full((len(f), 2), OBSERVED, np.uint8), np.ones((len(f), 2), bool)
+                yield EvidenceBatch(binding, grid, "pair_presence", "indicator", groups, column[f], state, support)
+                yield EvidenceBatch(binding, grid, "pair_eligibility", "eligibility", groups, support, state, support)
+
+        write_evidence(root, batches(), CONTACTS, encoding="npy", max_part_bytes=1 << 16)
+        sources[replica] = ReplicaSource(root, binding, SystemDefinition((("protein", 1),), "fixture", replica[1]))
+    return sources
+
+
+def test_system_intervals_resample_replica_clusters_on_canonical_streams(tmp_path):
+    # Five replicas per system: the percentile bounds fall inside the replica range, so they
+    # depend on the exact canonical cluster stream of each system and ordinal.
+    rng = np.random.default_rng(8)
+    codes = {(*system, str(j)): (rng.random(120) < p).astype(int)
+             for system, p in ((X, .5), (Y, .6)) for j in range(1, 6)}
+    sources = _contact_sources(tmp_path, codes)
+    rows = _rows(infer_episodes(CONTACT_RMST, CONTACTS, sources, POLICY, contrast=(X, Y)), ("A", "B"))
+    rmst = {replica: _oracle_rmst(list(column), 3.) for replica, column in codes.items()}
+    manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
+    identity = (asdict(CONTACT_RMST.key), asdict(PhysicalWindow(0., 119.)), asdict(POLICY),
+                [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
+    draws = {}
+    for system in (X, Y):
+        members = sorted(r for r in codes if r[:2] == system)
+        values = np.array([rmst[r] for r in members])
+        draws[system] = np.array([values[_generator(POLICY.seed, j, identity, ["A", "B"], list(system),
+                                                    "replica_clusters").integers(5, size=5)].mean()
+                                  for j in range(POLICY.draws)])
+        record = rows["system", system, ()]
+        assert record.value == pytest.approx(values.mean()) and not record.small_replica_warning
+        low, high = record.confidence_interval
+        assert values.min() < low < high < values.max()
+        assert (low, high) == pytest.approx(tuple(np.quantile(draws[system], [.025, .975])))
+    assert rows["contrast", Y, ()].confidence_interval == pytest.approx(
+        tuple(np.quantile(draws[Y] - draws[X], [.025, .975])))
+
+
+def test_bounded_episode_and_paired_inference_peaks_at_the_least_accepted_budget(tmp_path):
+    # Four replicas of 8000 frames of two dense contact identities, written in 1000-frame stripes.
+    rng = np.random.default_rng(5)
+    sources = _contact_sources(tmp_path, {
+        replica: np.column_stack([np.convolve(rng.random(8000) < .2, np.ones(4), "same") > 0 for _ in range(2)])
+        for replica in [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]})
+    policy = replace(POLICY, draws=100)
+
+    def episodes(budget):
+        return infer_episodes(CONTACT_SURVIVAL, CONTACTS, sources, policy, contrast=(X, Y), budget_bytes=budget)
+
+    def paired(budget):
+        return infer_paired(CONTACT_CORRELATION, (CONTACTS,), {CONTACTS.key: sources}, policy, contrast=(X, Y),
+                            budget_bytes=budget)
+
+    for run, count in ((episodes, 2 * 21 * 7), (paired, 7)):
+        budget = _smallest_budget(run)
+        peak, records = _peak(run, budget)
+        assert len(records) == count and peak <= budget, (run.__name__, peak, budget)
+
+
+@pytest.mark.parametrize(("run", "message"), [
+    ({"estimator": "restricted_mean_episode_duration", "events": BRIDGE}, "explicit positive finite common horizon"),
+    ({"estimator": "restricted_mean_episode_duration", "events": BRIDGE, "horizon_ps": 2, "gap_ps": -1},
+     "gap tolerance"),
+    ({"estimator": "restricted_mean_episode_duration", "events": BRIDGE, "horizon_ps": 2, "hysteresis_A": 1},
+     "unsupported episode options"),
+    ({"estimator": "event_survival_function", "events": BRIDGE, "horizon_ps": 2, "duration_step_ps": .3},
+     "divide horizon_ps"),
+    ({"estimator": "restricted_mean_episode_duration", "events": {"estimator": "coordination_count",
+                                                                  "run": "coordination"}, "horizon_ps": 2},
+     "cannot use coordination_count"),
+    ({"estimator": "restricted_mean_episode_duration", "events": {"estimator": "contact_occupancy", "run": "x"},
+      "horizon_ps": 2}, "is not configured"),
+    ({"estimator": "state_conditioned_mean", "state": {**BRIDGE, "group": list(PAIR)},
+      "outcome": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+     "present: true or false"),
+    ({"estimator": "state_conditioned_mean", "state": {**BRIDGE, "group": list(PAIR), "present": True},
+      "outcome": {"estimator": "coordination_count", "run": "coordination"}}, "exact canonical group"),
+    ({"estimator": "correlations", "x": {"estimator": "coordination_count", "run": "coordination",
+                                         "group": ["A:GLY:1", "SOL"]},
+      "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:1", "SOL"]}},
+     "two different observables"),
+    ({"estimator": "correlations", "method": "kendall",
+      "x": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:1", "SOL"]},
+      "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+     "pearson or spearman"),
+    ({"estimator": "correlations", "x": {"estimator": "dihedral", "run": "phi", "group": ["a"]},
+      "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+     "cannot use dihedral"),
+])
+def test_derived_configuration_refusals(run, message):
+    with pytest.raises(ValueError, match=message):
+        measurement_requests({"analyses": {"contacts": {"runs": RUNS}, "derived": {"runs": {"bad": run}}}})
+
+
+def test_dssp_states_need_canonical_codes_and_population_targets_are_not_event_identities():
+    for codes in ("HX", "HH", ""):
+        with pytest.raises(ValueError, match="distinct codes"):
+            _dssp_requests(codes=codes)
+    assert json.loads(dict(_dssp_requests(codes="GH")["state_conditioned_mean"].criterion_values)["state"])[
+        "codes"] == "HG"  # Canonical DSSP order: the same state set has one identity.
+    population = {"occupied": {"estimator": "coordination_occupancy", "left": "resname SOL", "right": "chainID A",
+                               "cutoff_A": 3., "axis_kinds": ["molecular_type", "union"]}}
+    with pytest.raises(ValueError, match="molecular-type population target"):
+        measurement_requests({"analyses": {"contacts": {"runs": population}, "derived": {"runs": {"rmst": {
+            "estimator": "restricted_mean_episode_duration", "horizon_ps": 2,
+            "events": {"estimator": "coordination_occupancy", "run": "occupied"}}}}}})
+    # Derived requests depend only on their exact parents and are saved-only.
+    for request in (REQUESTS[name] for name in DERIVED):
+        assert request.coordinate_role == "saved" and not request.selections
+    assert REQUESTS["rmst"].dependencies == (REQUESTS["bridge"].key,)
+    assert REQUESTS["correlation"].dependencies == (REQUESTS["coordination"].key,)
+    assert REQUESTS["conditional"].dependencies == (REQUESTS["bridge"].key, REQUESTS["coordination"].key)
