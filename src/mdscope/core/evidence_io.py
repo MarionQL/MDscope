@@ -5,7 +5,8 @@ stored separately once per generation. Parquet and NPY are explicit layout
 candidates. No layout is selected by default.
 
 Publication validates each incoming batch once, checks cross-role support
-with one digest per stripe and group, and round-trips each encoded part in
+with one digest per stripe and group, compares declared cross-role bounds
+(``EvidenceRoleContract.at_most``) on that support, and round-trips each encoded part in
 memory before writing it. It never rereads the staged generation. Every
 reader still verifies physical and logical receipts before using values.
 """
@@ -151,6 +152,65 @@ def _require_aligned(supports, start, group, support):
         raise ValueError("Contradictory aligned evidence support")
 
 
+# Float bounds allow this many units in the last place of the bounding value:
+# a sum of per-target fractions, each at most one, may round just above its
+# integer population. A contradiction is refused, never clipped.
+_BOUND_ULPS = 1024
+
+
+class _Bounds:
+    """Cross-role bounds declared by ``EvidenceRoleContract.at_most``.
+
+    Each bounded or bounding role stripe of one group is held only until every
+    bound it takes part in has met its partner on the same grid stripe; the
+    pair is then compared on their aligned observed cells and released.
+    Aligned support (``_require_aligned``) guarantees the cells correspond.
+    Holdings never span grid stripes: a stripe's bounded roles must all arrive
+    before the next stripe's, as every producer and ``iter_evidence`` deliver
+    them, so at most one grid stripe of the bounded roles is held, and during
+    admission (group by group) only one group's, the set ``_admission_plan``
+    already budgets together.
+    """
+
+    def __init__(self, definition):
+        roles = definition.required_evidence_roles
+        self.pairs = tuple((role, bound) for role in roles
+                           if (bound := definition.evidence_role(role).at_most) in roles)
+        self.roles = {role for pair in self.pairs for role in pair}
+        self.held = {}
+
+    def add(self, start, group, role, rows):
+        if role not in self.roles:
+            return
+        if any(held_start != start for held_start, _ in self.held):
+            raise ValueError("Bounded evidence roles of one grid stripe must all arrive before the next stripe")
+        held = self.held.setdefault((start, group), {})
+        held[role] = rows
+        for lower, upper in self.pairs:
+            if role in (lower, upper) and lower in held and upper in held:
+                _require_bound(held[lower], held[upper], lower, upper)
+        done = [name for name in held
+                if all(lower in held and upper in held for lower, upper in self.pairs if name in (lower, upper))]
+        for name in done:
+            del held[name]
+        if not held:
+            del self.held[start, group]
+
+
+def _require_bound(lower, upper, lower_role, upper_role):
+    observed = lower["state"] == ObservationState.OBSERVED
+    low, high = lower["value"][observed], upper["value"][observed]
+    kinds = {low.dtype.kind, high.dtype.kind}
+    if "f" in kinds:
+        eps = max(np.finfo(a.dtype).eps for a in (low, high) if a.dtype.kind == "f")
+        exceeds = low > high + _BOUND_ULPS * eps * np.abs(high)
+    else:
+        exceeds = low > high
+    if np.any(exceeds):
+        raise ValueError(f"Contradictory evidence: {lower_role} exceeds {upper_role} "
+                         f"in {int(np.count_nonzero(exceeds))} observed cells")
+
+
 def write_evidence(
     destination: Path, batches: Iterable[EvidenceBatch], request: EvidenceRequest, *,
     encoding: str, dependencies: tuple[tuple[MeasurementKey, str], ...] = (),
@@ -182,6 +242,7 @@ def write_evidence(
         root = Path(staging) / "generation"
         root.mkdir()
         parts, grids, streams, supports = [], {}, {}, {}
+        bounds = _Bounds(definition)
         grid_digest = sha256()
         first = None
         last_source = -1
@@ -218,6 +279,7 @@ def write_evidence(
                     raise ValueError("Incompatible stream schema or repeated/missing ordinal coverage")
                 rows = _group_rows(batch, group_index)
                 _require_aligned(supports, start, group, _support(rows, batch.intrinsic_axes))
+                bounds.add(start, group, batch.role, rows)
                 _write_part(root, parts, rows, grid, encoding, *stream)
                 digest.update(_bytes(rows))
                 streams[stream] = (digest, schema, start + size)
@@ -491,15 +553,15 @@ def iter_evidence(
 
 
 def _admit_stripe(root, manifest, definition, stream, part, grid, stream_digest):
-    """Verify, validate and digest one committed role stripe; return its support digest.
+    """Verify, validate and digest one committed role stripe; return its rows.
 
-    The decoded stripe lives only for this call, so admission holds one role
-    stripe and its grid at a time.
+    The caller keeps the decoded stripe only for its support digest, unless
+    its role takes part in a declared cross-role bound (``_Bounds``).
     """
     rows = _read_rows(root, part, _row_dtype(stream.dtype, stream.intrinsic_axes))
     validate_evidence_batch(_batch(manifest, stream, grid, rows), definition)
     stream_digest.update(_bytes(rows))
-    return _support(rows, stream.intrinsic_axes)
+    return rows
 
 
 def verify_evidence(
@@ -511,13 +573,18 @@ def verify_evidence(
     Receipts and the conservative combined-role budget (``_admission_plan``,
     default 16 MiB) are checked before any payload opens. Stripes are then
     decoded, digest-verified and validated sequentially, one grid stripe and
-    one role stripe at a time; aligned roles are compared through their
-    support digests rather than held together. When the execution plan is
+    one role stripe at a time, group by group; aligned roles are compared
+    through their support digests rather than held together, and only the
+    roles of one group that a declared cross-role bound relates are held
+    until compared (``_Bounds``). When the execution plan is
     available, check each source index against its ordinal and sampling stride.
     """
     streams, grids, inventory = _admission_plan(manifest, budget_bytes)
     root = Path(root).resolve()
     definition = estimator_definition(manifest.binding.key.estimator_id)
+    bounds = _Bounds(definition)
+    # Group-major order keeps bounded roles of one group adjacent.
+    ordered = sorted(inventory, key=lambda selector: (selector[1], selector[0]))
     grid_digest = sha256()
     stream_digests = {key: sha256() for key in inventory}
     previous_source = -1
@@ -532,10 +599,13 @@ def verify_evidence(
             raise ValueError("Out-of-order source indices across evidence stripes")
         previous_source = int(grid["source"][-1])
         grid_digest.update(_bytes(grid))
-        for (role, group), parts in inventory.items():
-            support = _admit_stripe(root, manifest, definition, streams[role, group], parts[index], grid,
-                                    stream_digests[role, group])
-            _require_aligned(supports, start, group, support)
+        for role, group in ordered:
+            stream = streams[role, group]
+            rows = _admit_stripe(root, manifest, definition, stream, inventory[role, group][index], grid,
+                                 stream_digests[role, group])
+            _require_aligned(supports, start, group, _support(rows, stream.intrinsic_axes))
+            bounds.add(start, group, role, rows)
+            del rows
     if (grid_digest.hexdigest() != manifest.grid_sha256
             or any(digest.hexdigest() != streams[key].sha256 for key, digest in stream_digests.items())):
         raise ValueError("Inconsistent logical evidence manifest")

@@ -312,6 +312,84 @@ def test_hbond_population_estimators_divide_per_target_evidence_by_eligible_targ
     assert values["unique_union", "unique_partner_count", ("ROH", "union")] == (2, OBSERVED)
 
 
+def _overlapping_alcohols():
+    """Alcohols A, B, C (resids 1-3); A's O-H donates linearly to B's O at 2.8 Å, B's O-H points away, C is apart."""
+    names = ["O", "H", "C"] * 3
+    topo = mda.Universe.empty(9, n_residues=3, atom_resindex=np.repeat(np.arange(3), 3), trajectory=True)
+    topo.add_TopologyAttr("names", names)
+    topo.add_TopologyAttr("elements", names)
+    topo.add_TopologyAttr("bonds", [(0, 1), (0, 2), (3, 4), (3, 5), (6, 7), (6, 8)])
+    topo.add_TopologyAttr("resids", [1, 2, 3])
+    topo.add_TopologyAttr("resnames", ["ROH"] * 3)
+    topo.add_TopologyAttr("chainIDs", ["M"] * 9)
+    frame = [[0, 0, 0], [1, 0, 0], [-1.4, 0, 0],
+             [2.8, 0, 0], [2.8, 1, 0], [4.2, 0, 0],
+             [0, 10, 0], [1, 10, 0], [-1.4, 10, 0]]
+    return topo, {"ROH": np.array([0, 3, 6])}, frame
+
+
+OVERLAP = {"left": "resid 1 2", "right": "resname ROH", "cutoff_A": 3.5, "angle_deg": 150., "exclude_neighbors": 0,
+           "hydrogens": "name H", "acceptors": "name O"}
+
+
+def test_partially_overlapping_targets_each_count_a_shared_hydrogen_bond(tmp_path):
+    """Targets A, B and partners A, B, C: one A→B bond connects each target to the other."""
+    topo, anchors, frame = _overlapping_alcohols()
+    residue, population = ["residue", "molecular_type"], ["molecular_type", "molecular_type"]
+    runs = {"unique": {"estimator": "unique_hbonded_partner_count", "axis_kinds": residue, **OVERLAP},
+            "fraction": {"estimator": "connected_partner_fraction", "axis_kinds": residue, **OVERLAP},
+            "unique_pop": {"estimator": "unique_hbonded_partner_count", "axis_kinds": population, **OVERLAP},
+            "fraction_pop": {"estimator": "connected_partner_fraction", "axis_kinds": population, **OVERLAP},
+            "occupancy": {"estimator": "hydrogen_bond_occupancy", "left": "resname ROH", "right": "resname ROH",
+                          "cutoff_A": 3.5, "angle_deg": 150., "hydrogens": "name H", "acceptors": "name O"},
+            "count": {"estimator": "hydrogen_bond_count", "left": "resname ROH", "right": "resname ROH",
+                      "cutoff_A": 3.5, "angle_deg": 150., "hydrogens": "name H", "acceptors": "name O"}}
+    values = _single_frame(tmp_path, topo, anchors, frame, runs)
+    # Independent set oracle: every distinct entity pair faces (all three donate and accept);
+    # the frame's only qualifying triplet is A's O-H···O of B.
+    bonded = {frozenset("AB")}
+    eligible = {t: {p for p in "ABC" if p != t} for t in "AB"}
+    connected = {t: {p for p in eligible[t] if frozenset((t, p)) in bonded} for t in "AB"}
+    for target, resid in (("A", 1), ("B", 2)):
+        group = (f"M:ROH:{resid}", "ROH")
+        assert values["unique", "unique_partner_count", group] == (len(connected[target]), OBSERVED)
+        assert values["unique", "target_population", group] == (1, OBSERVED)
+        assert values["fraction", "partner_population", group] == (len(eligible[target]), OBSERVED)
+        assert values["fraction", "connected_fraction_sum", group][0] == pytest.approx(
+            len(connected[target]) / len(eligible[target]))
+    # Population targets: each target's partners and fractions summed over A and B, and both occupied.
+    group = ("ROH", "ROH")
+    assert values["unique_pop", "unique_partner_count", group] == (2, OBSERVED)
+    assert values["unique_pop", "target_population", group] == (2, OBSERVED)
+    assert values["fraction_pop", "partner_population", group] == (3, OBSERVED)
+    assert values["fraction_pop", "connected_fraction_sum", group][0] == pytest.approx(1.)
+    # On identical populations the triplet is still one unordered physical pair and one triplet.
+    pair = ("M:ROH:1", "M:ROH:2")
+    assert values["occupancy", "pair_presence", pair] == (1, OBSERVED)
+    assert values["count", "triplet_count", pair] == (1, OBSERVED)
+    assert values["count", "triplet_count", ("M:ROH:1", "M:ROH:3")] == (0, OBSERVED)
+
+
+def test_partially_overlapping_pair_populations_stay_refused(tmp_path):
+    topo, anchors, frame = _overlapping_alcohols()
+    runs = {"occupancy": {"estimator": "hydrogen_bond_occupancy", **OVERLAP}}
+    with pytest.raises(ValueError, match="exact identical sets or disjoint physical populations"):
+        _single_frame(tmp_path, topo, anchors, frame, runs)
+
+
+@pytest.mark.parametrize("roles", [{"hydrogens": "name HZ"}, {"acceptors": "name OZ"}])
+def test_empty_declared_roles_leave_overlapping_partner_groups_absent(tmp_path, roles):
+    topo, anchors, frame = _overlapping_alcohols()
+    runs = {"unique": {"estimator": "unique_hbonded_partner_count", "axis_kinds": ["residue", "molecular_type"],
+                       **OVERLAP, **roles},
+            "fraction_pop": {"estimator": "connected_partner_fraction",
+                             "axis_kinds": ["molecular_type", "molecular_type"], **OVERLAP, **roles}}
+    values = _single_frame(tmp_path, topo, anchors, frame, runs)
+    assert len(values) == 8
+    # No facing donor and acceptor survives the exclusions: unavailable, never a measured zero.
+    assert {state for _, state in values.values()} == {ABSENT}
+
+
 def test_water_bridges_need_two_donated_hydrogens_from_the_shared_detector(tmp_path):
     # SER 1 (O acceptor, N-H donor), GLY 2 (O acceptor), ALA 3 (no acceptor) and one water.
     names = ["O", "N", "H", "O", "C", "C", "OW", "HW", "HW"]
