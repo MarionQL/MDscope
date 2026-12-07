@@ -782,11 +782,12 @@ stripe, each within `max_part_bytes`, however many groups a role-major batch
 carries. The receipts kept never span grid stripes (a producer delivers a
 stripe's bounded roles before the next stripe's, as every producer and
 `iter_evidence` do), tracked by one current-stripe marker, and each arrival
-costs constant work. For 512 groups whose unmatched occupied-count stripes
-total 20 MiB, beyond the 16 MiB admission budget, the writer keeps 1.5 MB of
-receipts and digests between the two role batches and peaks at 22.5 MB, the
-validation of the caller's own batch; holding the stripes kept 22.4 MB and
-peaked at 43.4 MB. Admission of that generation peaks at 3.7 MB. A refused
+costs constant work. For 128 groups whose unmatched occupied-count stripes
+total 20 MiB, beyond the 16 MiB admission budget, the writer keeps 0.92 MB
+(the live grid stripe, receipts and digests) between the two role batches,
+measured after collecting cyclic garbage, and peaks at 21.9 MB, the
+validation of the caller's own batch; holding the stripes kept 21.7 MB and
+peaked at 42.7 MB. Admission of that generation peaks at 1.6 MB. A refused
 contradiction leaves no generation or writer staging, so publication can be
 retried from the committed parts
 (`test_role_major_publication_holds_no_unmatched_validation_payload`).
