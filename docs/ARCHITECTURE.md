@@ -117,8 +117,10 @@ replica and provenance). The evidence writer checks role schemas and support.
 The pipeline writes one immutable
 `write_evidence` generation per measurement, checks role/group schema continuity with the
 previous committed chunk, then replaces the checkpoint
-atomically with their physical IDs. When every chunk is committed the parts
-are re-read stripe by stripe, written as one published generation per
+atomically with their physical IDs. When every chunk is committed each part
+is verified once and projected over all of its streams, decoding one stripe
+at a time, so receipt verification is linear rather than quadratic in a
+part's streams; the stripes are written as one published generation per
 measurement, and `stream/` is removed. The writer encoding is an explicit
 argument; no storage default is selected.
 
@@ -179,13 +181,25 @@ the bound bonded anchor population. The APL unit is Å² per lipid.
 
 ## Saved scalar inference
 
-`statistics.dispatch.infer_measurement` admits exact saved APL evidence and a
-replica-local binding with explicitly configured composition, eligible
-population, chemistry and condition. Replicas of one system must agree on
-those declarations. Saved per-species bonded populations must agree with
-the configured marker composition and exact eligible population. Chemistry
-and conditions outside that topology-bound cohort remain explicit
-declarations. APL role reduction uses the shared core ratio and feeds the
+Every inference family admits saved evidence through one function,
+`statistics.common.admit_replicas`. Each replica supplies a
+`contracts.statistics.ReplicaSource`: its evidence root, its topology-local
+binding receipt and the configured `SystemDefinition` (species composition
+with counts, chemistry and experimental condition). Replicas of one system
+must declare equal definitions and bind equal marker and eligible molecular
+populations. A bound bonded population must equal the declared composition.
+`common_window` takes the inclusive physical intersection and refuses an
+empty one. Estimators add only their own evidence-shape checks.
+
+Cross-replica correspondence is equality of canonical group identities.
+Producers publish residues as `chain:RESNAME:resid[icode]`
+(`core.molecules.residue_keys`, chain labels as `core.sequence.chain_label`)
+and molecular species by name, never by topology index. Two bound residues
+with one canonical identity stop binding rather than merge. Computational
+settings such as scratch budgets are `MeasurementRequest.resources`: they
+bound execution and stay outside the scientific fingerprint.
+
+APL role reduction uses the shared core ratio and feeds the
 scalar engine, which accepts reduced series without a producer dependency.
 The inclusive physical intersection retains each
 replica’s sample phase. Framewise area/count is averaged within a replica,
@@ -216,6 +230,54 @@ contiguous byte ranges per exact metric in its existing manifest. Planning
 reads only that inventory. Each figure reads and verifies its own bounded
 ranges and checks that interval bounds agree with uncertainty metadata.
 The exact numerical export is copied without decoding.
+
+## Periodic geometry
+
+Named `analyses.geometry.runs` select an estimator and ordered MDAnalysis
+`sites`. Each estimator accepts only the options it reads: atom,
+center-of-geometry or mass-weighted endpoints; an explicit source-frame
+`axis` for projection, span and orientation; `planar`; an angular
+`convention` and `output`. A molecular axis (`vector`) is either the
+minimum-image vector between two ordered endpoint centers (`endpoints`,
+default) or the sequence-oriented principal axis of one reconstructed
+selection (`principal`: the largest-eigenvalue direction of its weighted
+covariance, signed from its first toward its last site; degenerate or
+order-ambiguous selections are unsupported). Crossing uses two such axes,
+their centers' minimum-image separation and right-handedness. Orientation
+measures one axis against a fixed `axis` or, with `reference: sites`, against
+a second endpoint vector from two further sites. Relative position is the
+selection center minus its reference center at their nearest image, one
+component per named axis of an explicit orthonormal source `frame` (default
+x, y, z). Membrane-normal references belong to #353; fitted reference frames
+are out of scope.
+
+A source periodic cell is required. `core.periodic.SelectionImage` owns the
+one declared reconstruction policy (`RECONSTRUCTION`). Each bonded topology
+fragment holding selected sites is made whole along the breadth-first tree
+paths joining those sites. Each tree bond is taken as its minimum image.
+A non-tree bond closing a ring through any kept tree path is a closure:
+its member paths are kept and the reconstructed bond must also lie below the
+image limit, otherwise the frame is unsupported, since that ring winds
+through a periodic image. Rings off every selected path are ignored.
+Fragments, including unbonded single sites, are then placed around the
+first fragment at the minimum image of their selected-site centers. Each
+image is unique only below half the narrowest cell width (`PeriodicCell.width`).
+A bond, torsion step or fragment offset at or beyond that limit leaves the
+frame unsupported, so first-site compact imaging of unbonded sites is
+certified rather than assumed. Requests with multi-site endpoints or spans
+record the policy as their `reconstruction` criterion. Endpoint
+displacements between reconstructed centers are their exact nearest image. Nearest distance considers all sites of each
+canonically labelled target residue against the explicit partner selection in
+scratch-bounded tiles. Orthogonal cells use lattice rounding. Skew cells
+use an exact QR lattice search. Empty targets and failed geometry are
+unsupported observations. Torsion categories use explicit half-open bins
+partitioning [-180°, 180°).
+
+The scalar inference engine accepts circular degree series for crossing and
+torsion. System estimates average unit directions of supported replica
+estimates. Block length uses the more conservative sine/cosine diagnostic.
+Circular interval bounds are signed offsets around the canonical point,
+with a 360° period. Ambiguous arcs and unsupported grids have no interval.
 
 ## Adding a measurement producer
 

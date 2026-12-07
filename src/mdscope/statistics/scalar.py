@@ -7,7 +7,8 @@ import numpy as np
 
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import StatisticalRecord
-from .common import hierarchical_mean, interval, moving_block_mean, selected_rng, temporal_support
+from .circular import circular_mean, circular_offsets, wrap_degrees
+from .common import hierarchical_mean, interval, moving_block_mean, moving_blocks, selected_rng, temporal_support
 
 
 def ordered_contrast(canonical, *, reference, target):
@@ -17,37 +18,51 @@ def ordered_contrast(canonical, *, reference, target):
     if (reference, target) != (canonical.system, canonical.reference_system):
         raise ValueError("Unknown contrast ordering")
     bounds = canonical.confidence_interval
+    value = None if canonical.value is None else -canonical.value
+    if value is not None and canonical.circular_period is not None:
+        value = float(wrap_degrees(value))
     return replace(canonical, reference_system=reference, system=target,
-                   value=None if canonical.value is None else -canonical.value,
+                   value=value,
                    confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]))
 
 
-def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None):
+def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False):
     """Infer records from ordered replica tuples of times, values, states and receipts.
 
     Adapters own evidence validation and the inclusive window projection.
     Missing values or irregular retained timestamps disable temporal draws.
     """
+    aggregate = circular_mean if circular else np.mean
     by_system = defaultdict(list)
     prefixes, distributions = {}, {}
     for replica, times, values, states, grid_receipt, evidence_receipt in series:
         valid = np.isfinite(values)
         n = int(valid.sum())
-        block, effective = temporal_support(times, values, policy)
+        if circular:
+            phasors = np.exp(1j * np.deg2rad(values))
+            diagnostics = [temporal_support(times, component, policy)
+                           for component in (phasors.real, phasors.imag)]
+            block = max(item[0] for item in diagnostics)
+            effective = (min(item[1] for item in diagnostics)
+                         if all(item[1] is not None for item in diagnostics) else None)
+        else:
+            block, effective = temporal_support(times, values, policy)
         if effective is not None and effective >= policy.min_effective and len(values) // block >= policy.min_blocks:
-            prefixes[replica] = np.r_[0., np.cumsum(values)]
+            prefixes[replica] = np.r_[0., np.cumsum(phasors if circular else values)]
             rng = selected_rng(policy.seed, identity, group, replica, "temporal")
-            distributions[replica] = [moving_block_mean(prefixes[replica], block, rng)
+            distributions[replica] = [_draw_mean(prefixes[replica], block, rng, circular)
                                       for _ in range(policy.draws)]
-        state = (ObservationState.OBSERVED if n else ObservationState.INVALID_DENOMINATOR
+        point = float(aggregate(values[valid])) if n else np.nan
+        state = (ObservationState.OBSERVED if np.isfinite(point) else ObservationState.INVALID_DENOMINATOR
                  if states.size and np.all(states == ObservationState.INVALID_DENOMINATOR)
                  else ObservationState.MISSING_OBSERVATION)
         record = StatisticalRecord(
             measurement, group, (), units, window, "replica", replica[:2], replica, None,
-            float(values[valid].mean()) if n else None, state, (replica,), (replica,) if n else (), n, None,
+            point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
             None, None, None, "unsupported", "not_applicable", None, policy.seed, (block,),
             (grid_receipt,), (evidence_receipt,), effective_observations=(effective,),
             dependence_method="initial positive autocorrelation; twice g or configured override",
+            circular_period=360. if circular else None,
             sample_windows_ps=((float(times[0]), float(times[-1])) if times.size else None,),
         )
         if replica in distributions:
@@ -62,9 +77,9 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
             rng = selected_rng(policy.seed, identity, group, system, "hierarchical")
             def sample_replica(index):
                 replica = records[index]
-                return moving_block_mean(prefixes[replica.replica], replica.block_lengths[0], rng)
+                return _draw_mean(prefixes[replica.replica], replica.block_lengths[0], rng, circular)
 
-            draws = np.fromiter((hierarchical_mean(len(records), rng, sample_replica)
+            draws = np.fromiter((hierarchical_mean(len(records), rng, sample_replica, reducer=aggregate)
                                  for _ in range(policy.draws)), dtype=float, count=policy.draws)
             distributions[system] = draws
             record = _with_interval(record, draws, policy, "hierarchical_moving_block")
@@ -75,6 +90,8 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
         left, right = systems[low], systems[high]
         record = _aggregate((left, right), "contrast")
         value = right.value - left.value if left.value is not None and right.value is not None else None
+        if value is not None and circular:
+            value = float(wrap_degrees(value))
         record = replace(record, system=high, reference_system=low, value=value, replica_sd=None,
                          small_replica_warning=left.small_replica_warning or right.small_replica_warning,
                          observation_status=ObservationState.OBSERVED if value is not None
@@ -87,15 +104,17 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
 
 def _aggregate(records, kind):
     values = [r.value for r in records if r.value is not None]
+    circular = records[0].circular_period is not None
+    point = float(circular_mean(values) if circular else np.mean(values)) if values else np.nan
     return replace(
-        records[0], record_kind=kind, replica=None, value=float(np.mean(values)) if values else None,
-        observation_status=(ObservationState.OBSERVED if values else records[0].observation_status
-                            if all(r.observation_status == records[0].observation_status for r in records)
+        records[0], record_kind=kind, replica=None, value=point if np.isfinite(point) else None,
+        observation_status=(ObservationState.OBSERVED if np.isfinite(point) else records[0].observation_status
+                            if not values and all(r.observation_status == records[0].observation_status for r in records)
                             else ObservationState.MISSING_OBSERVATION),
         expected_replicas=tuple(replica for r in records for replica in r.expected_replicas),
         contributing_replicas=tuple(replica for r in records for replica in r.contributing_replicas),
         eligible_count=sum(r.eligible_count for r in records),
-        replica_sd=float(np.std(values, ddof=1)) if len(values) > 1 else None,
+        replica_sd=float(np.std(values, ddof=1)) if len(values) > 1 and not circular else None,
         confidence_interval=None, confidence_level=None, interval_method=None, uncertainty_status="unsupported",
         coverage_receipts=tuple(x for r in records for x in r.coverage_receipts),
         scientific_evidence_receipts=tuple(x for r in records for x in r.scientific_evidence_receipts),
@@ -105,6 +124,21 @@ def _aggregate(records, kind):
     )
 
 
+def _draw_mean(prefix, block, rng, circular):
+    if not circular:
+        return moving_block_mean(prefix, block, rng)
+    n = len(prefix) - 1
+    starts, stops = moving_blocks(n, block, rng)
+    z = np.sum(prefix[stops] - prefix[starts]) / n
+    return float(wrap_degrees(np.angle(z, deg=True))) if abs(z) > 1e-12 else np.nan
+
+
 def _with_interval(record, draws, policy, method):
+    if record.value is None:
+        return record
+    if record.circular_period is not None:
+        draws = circular_offsets(record.value, draws)
+        if draws is None:
+            return record
     return replace(record, confidence_interval=interval(draws), confidence_level=.95, interval_method=method,
                    uncertainty_status="supported", bootstrap_draws=policy.draws)

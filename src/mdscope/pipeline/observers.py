@@ -211,12 +211,20 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     Select by exact estimator key. Producers receive their topology-local
     binding and write no files.
     """
+    from ..analyses.geometry import Geometry
     from ..analyses.membrane import WholeLeafletAPL
 
-    missing = sorted(f"{key.estimator_id}/{key.run_id} ({estimator_definition(key.estimator_id).family})"
-                     for key in plan.pending if key.estimator_id != "area_per_lipid")
+    observers = []
+    missing = []
+    for key in sorted(plan.pending, key=lambda key: (key.estimator_id, key.run_id)):
+        family = estimator_definition(key.estimator_id).family
+        args = (plan.requests[key], plan.bindings[key], plan.bound[key])
+        if key.estimator_id == "area_per_lipid":
+            observers.append(WholeLeafletAPL(*args, plan.table.anchor_indices))
+        elif family == "geometry":
+            observers.append(Geometry(*args, plan.table))
+        else:
+            missing.append(f"{key.estimator_id}/{key.run_id} ({family})")
     if missing:
         raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))
-    return tuple(WholeLeafletAPL(plan.requests[key], plan.bindings[key], plan.bound[key],
-                                plan.table.anchor_indices)
-                 for key in sorted(plan.pending, key=lambda key: (key.estimator_id, key.run_id)))
+    return tuple(observers)

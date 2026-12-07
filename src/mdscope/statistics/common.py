@@ -1,9 +1,72 @@
-"""Deterministic moving-block draws for the saved scalar slice."""
+"""Shared replica admission and deterministic moving-block draws.
+
+``admit_replicas`` is the one admission of saved evidence for every inference
+family: exact request and binding receipts, equivalent system definitions and
+bound populations within each system, and verified evidence. Cross-replica
+correspondence is equality of the canonical group identities producers
+publish; estimators add only their own evidence-shape checks.
+"""
 
 import hashlib
 import json
 
 import numpy as np
+
+from ..contracts.outputs import PhysicalWindow
+from ..core.evidence_io import load_evidence_manifest, verify_evidence
+
+
+def validate_policy(policy):
+    """Refuse resampling settings that cannot define a reproducible draw."""
+    if (any(type(n) is not int or n < 1 for n in (policy.draws, policy.min_effective, policy.min_blocks))
+            or (policy.block_frames is not None and (type(policy.block_frames) is not int or policy.block_frames < 1))
+            or type(policy.seed) is not int or policy.seed < 0):
+        raise ValueError("Invalid inference resampling policy")
+
+
+def admit_replicas(request, sources, *, budget_bytes):
+    """Admit exact saved evidence of equivalent replicas, grouped by system.
+
+    Returns the verified manifests by replica and the configured system
+    definition by system key. Every replica of one system must declare an
+    equal definition and bind equal marker and eligible molecular
+    populations, and a bound population must equal the declared composition.
+    """
+    if request.key.scientific_id != request.scientific_fingerprint() or not sources:
+        raise ValueError("Saved inference requires an exact configured request and evidence")
+    manifests, systems, populations = {}, {}, {}
+    for replica, source in sorted(sources.items()):
+        manifest = load_evidence_manifest(source.root)
+        binding = manifest.binding
+        if (binding != source.binding or binding.key != request.key or manifest.replica != replica
+                or binding.grouping_axes != request.grouping or manifest.coordinate_role != request.coordinate_role
+                or tuple(key for key, _ in manifest.dependencies) != request.dependencies):
+            raise ValueError(f"Incompatible saved {request.key.estimator_id} identity for {replica}")
+        system = replica[:2]
+        if systems.setdefault(system, source.system) != source.system:
+            raise ValueError(f"Incompatible scientific replica definitions for {system}")
+        bound = (binding.marker_population, binding.eligible_population)
+        if populations.setdefault(system, bound) != bound:
+            raise ValueError(f"Bound molecular populations differ between replicas of {system}")
+        composition = dict(source.system.composition)
+        if any(composition.get(name) != n for name, n in binding.marker_population):
+            raise ValueError(f"Declared composition differs from the bound molecular population for {replica}")
+        verify_evidence(manifest, source.root, budget_bytes=budget_bytes)
+        manifests[replica] = manifest
+    return manifests, systems
+
+
+def common_window(manifests, policy):
+    """Inclusive intersection of every replica's physical coverage and the policy window."""
+    starts = [m.window.start_ps for m in manifests.values()]
+    stops = [m.window.stop_ps for m in manifests.values()]
+    if policy.window_ps is not None:
+        requested = PhysicalWindow(*policy.window_ps)
+        starts.append(requested.start_ps)
+        stops.append(requested.stop_ps)
+    if max(starts) > min(stops):
+        raise ValueError("The admitted replicas and inference window share no physical coverage")
+    return PhysicalWindow(max(starts), min(stops))
 
 
 def selected_rng(seed, *identity):
@@ -20,6 +83,8 @@ def temporal_support(times, values, policy):
     steps = np.diff(times)
     if not np.allclose(steps, steps[0], rtol=1e-5, atol=1e-8):
         return 0, None
+    if np.ptp(values) == 0:
+        return policy.block_frames or 2, float(len(values))
     centered = values - values.mean()
     power = np.abs(np.fft.rfft(centered, n=2 * len(centered))) ** 2
     correlation = np.fft.irfft(power)[:len(centered)]
@@ -52,10 +117,10 @@ def moving_block_mean(prefix, block, rng):
     return float(np.sum(prefix[stops] - prefix[starts]) / n)
 
 
-def hierarchical_mean(size, rng, sample_replica):
+def hierarchical_mean(size, rng, sample_replica, *, reducer=np.mean):
     """Resample replica occurrences, giving each its own temporal draw."""
     chosen = rng.integers(size, size=size)
-    return float(np.mean([sample_replica(index) for index in chosen]))
+    return float(reducer([sample_replica(index) for index in chosen]))
 
 
 def interval(draws):

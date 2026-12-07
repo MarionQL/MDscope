@@ -42,6 +42,8 @@ class EstimatorDefinition:
         """
         if role not in self.required_evidence_roles:
             raise ValueError(f"Evidence role {role!r} is not required by {self.id}")
+        if role == "vector_reduce" and self.units == "Å":
+            return _DISTANCE_VECTOR
         try:
             return _EVIDENCE_ROLES[role]
         except KeyError as exc:
@@ -62,7 +64,7 @@ class EvidenceRoleContract:
     eligible zero cells.
     """
 
-    unit: str
+    unit: str | tuple[str, ...]
     kinds: str
     domain: Literal['real', 'nonnegative', 'positive', 'binary', 'true']
     omitted_zero: bool = False
@@ -380,6 +382,7 @@ _BY_ID = {definition.id: definition for definition in _DEFINITIONS}
 # role, add one entry here; validation, writing and admission need no change.
 # Compound roles (for example vector_reduce or bin_count_exposure) are declared
 # by their producers; until then committed evidence for them is rejected.
+_DISTANCE_VECTOR = EvidenceRoleContract("Å", "f", "real")
 _EVIDENCE_ROLES = {
     'projected_area': EvidenceRoleContract('Å²', 'f', 'positive'),
     'eligible_lipid_count': EvidenceRoleContract('lipids', 'iu', 'positive'),
@@ -397,6 +400,8 @@ _EVIDENCE_ROLES = {
     'separation': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'signed_surface_distance': EvidenceRoleContract('Å', 'f', 'real'),
     'circular_angle': EvidenceRoleContract('°', 'f', 'real'),
+    'vector_reduce': EvidenceRoleContract(('°', 'dimensionless'), 'f', 'real'),
+    'eligible_state': EvidenceRoleContract('indicator', 'f', 'binary'),
 }
 
 
