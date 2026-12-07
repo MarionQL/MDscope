@@ -207,3 +207,71 @@ def test_bounded_roles_are_held_one_grid_stripe_at_a_time(tmp_path):
     with pytest.raises(ValueError, match="must all arrive before the next stripe"):
         _write(tmp_path, "interleaved", _occupancy, *_occupancy_values(), order="role")
     assert not (tmp_path / "interleaved").exists()
+
+
+def _role_major(groups, frames, *, contradiction=False):
+    """Two role-major batches over one grid stripe: every group's occupied count, then every population."""
+    request = _request("coordination_occupancy", axis_kinds=["residue", "molecular_type"],
+                       axis_groups=[[], ["SOL"]])
+    identity = "a" * 64
+    binding = EvidenceBinding(request.key, identity, identity, identity, True, request.grouping)
+    grid = FrameGrid(("project", "apo", "1"), np.arange(frames), np.arange(frames), np.arange(frames) * 2.,
+                     np.ones(frames, bool), identity, "source", "trajectory")
+    keys = tuple((f"A{i}", "SOL") for i in range(groups))
+    state = np.full((frames, groups), OBSERVED, np.uint8)
+    population = np.full((frames, groups), 5, np.int64)
+    occupied = np.random.default_rng(3).integers(0, 6, (frames, groups))
+    if contradiction:
+        occupied[frames // 2, -1] = 6  # the last group, the last to meet its bound
+    return request, [EvidenceBatch(binding, grid, role, "targets", keys, values, state, state == OBSERVED)
+                     for role, values in (("occupied_target_count", occupied), ("target_population", population))]
+
+
+def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
+    """512 groups whose unmatched occupied-count stripes (20 MiB) exceed the 16 MiB admission budget.
+
+    The occupied counts of every group arrive before any population. Only
+    each unmatched stripe's staged receipt is kept; the stripe is reread when
+    its population arrives. Holding the stripes instead retained 22.4 MB at
+    the hand-off and peaked at 43.4 MB.
+    """
+    import tracemalloc
+
+    from mdscope.core.evidence_io import _DEFAULT_ADMISSION_BYTES, _row_dtype
+
+    groups, frames = 512, 4096
+    unmatched = groups * frames * _row_dtype(np.int64, ()).itemsize
+    assert unmatched > _DEFAULT_ADMISSION_BYTES
+    request, batches = _role_major(groups, frames)
+    marks = []
+
+    def feed():
+        for batch in batches:
+            marks.append(tracemalloc.get_traced_memory()[0])
+            yield batch
+
+    tracemalloc.start()
+    manifest = write_evidence(tmp_path / "generation", feed(), request, encoding="npy")
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    # Between the two role batches the writer keeps receipts and digests, not the payload, and
+    # its peak is the validation of the caller's own batch, not that plus the unmatched groups.
+    retained = marks[1] - marks[0]
+    assert retained < unmatched / 10, retained
+    assert peak < 1.25 * unmatched, peak
+    tracemalloc.start()
+    verify_evidence(manifest, tmp_path / "generation")
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    # Saved admission decodes at most two role stripes at once, within its declared budget.
+    assert peak < _DEFAULT_ADMISSION_BYTES, peak
+
+    # A contradiction in the last group to meet its bound is still refused, leaving no generation
+    # or writer staging beside the published one.
+    request, contradictory = _role_major(groups, frames, contradiction=True)
+    destination = tmp_path / "refused"
+    with pytest.raises(ValueError, match="Contradictory evidence: occupied_target_count exceeds target_population"):
+        write_evidence(destination, contradictory, request, encoding="npy")
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["generation"]
+    # The destination stays free, so the same publication can be retried from its source.
+    assert write_evidence(destination, batches, request, encoding="npy") == manifest

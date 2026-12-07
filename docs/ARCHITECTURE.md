@@ -773,12 +773,23 @@ support, after the support digests agree, and refuse a contradiction; a
 float sum may exceed its integer bound only by 1,024 units in the last place
 of the bound, the rounding of a sum of per-target fractions. Zeros, absent
 populations, missing frames and an empty local composition (an undefined
-pooled ratio) are unaffected. The two roles of a bound are held only until
-they meet on the same group and grid stripe, so admission, which proceeds
-group by group, holds at most one group's bounded stripes, the set its
-budget already covers; a producer must deliver a grid stripe's bounded
-roles before the next stripe's, as every producer and `iter_evidence` do
-(`tests/core/test_evidence_bounds.py`).
+pooled ratio) are unaffected. No validation payload is retained: a role
+stripe that arrives before its partner leaves only its staged (publication)
+or committed (admission) part receipt, and when the partner arrives on the
+same group and grid stripe that one stripe is reread, receipt-verified, and
+compared. A comparison therefore holds the arriving stripe and one reread
+stripe, each within `max_part_bytes`, however many groups a role-major batch
+carries. The receipts kept never span grid stripes (a producer delivers a
+stripe's bounded roles before the next stripe's, as every producer and
+`iter_evidence` do), tracked by one current-stripe marker, and each arrival
+costs constant work. For 512 groups whose unmatched occupied-count stripes
+total 20 MiB, beyond the 16 MiB admission budget, the writer keeps 1.5 MB of
+receipts and digests between the two role batches and peaks at 22.5 MB, the
+validation of the caller's own batch; holding the stripes kept 22.4 MB and
+peaked at 43.4 MB. Admission of that generation peaks at 3.7 MB. A refused
+contradiction leaves no generation or writer staging, so publication can be
+retried from the committed parts
+(`test_role_major_publication_holds_no_unmatched_validation_payload`).
 
 Every allocation of the reduction is charged to its share before it is
 made: its groups (`GROUP_BYTES`), then the per-unit denominators kept for
