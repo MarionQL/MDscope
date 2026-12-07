@@ -62,7 +62,10 @@ class EvidenceRoleContract:
     values: ``real`` (finite), ``nonnegative``, ``positive``, ``binary`` (0 or 1),
     ``true``, or ``code`` (an index into the canonical ``codes`` alphabet).
     ``omitted_zero`` allows attested sparse omission of observed eligible zero
-    cells.
+    cells. ``at_most`` names another role of the same estimator that bounds
+    this one cell by cell on their aligned observed support (a count of
+    targets never exceeds the target population); publication and admission
+    refuse contradictory evidence (``core/evidence_io._Bounds``).
     """
 
     unit: str | tuple[str, ...]
@@ -71,6 +74,7 @@ class EvidenceRoleContract:
     omitted_zero: bool = False
     intrinsic_rank: int | None = None
     codes: str = ""
+    at_most: str = ""
 
 
 # Canonical saved DSSP state codes: the index of each letter. "C" encodes the
@@ -419,11 +423,11 @@ _EVIDENCE_ROLES = {
     # eligible entities of a population target), its occupied units and the sum of its
     # units' connected partner fractions.
     'target_population': EvidenceRoleContract('targets', 'iu', 'positive'),
-    'occupied_target_count': EvidenceRoleContract('targets', 'iu', 'nonnegative'),
-    'connected_fraction_sum': EvidenceRoleContract('targets', 'f', 'nonnegative'),
+    'occupied_target_count': EvidenceRoleContract('targets', 'iu', 'nonnegative', at_most='target_population'),
+    'connected_fraction_sum': EvidenceRoleContract('targets', 'f', 'nonnegative', at_most='target_population'),
     'shared_presence': EvidenceRoleContract('indicator', 'biu', 'binary', omitted_zero=True),
-    'local_count': EvidenceRoleContract('molecules', 'iu', 'nonnegative'),
-    'available_count': EvidenceRoleContract('molecules', 'iu', 'nonnegative'),
+    'local_count': EvidenceRoleContract('molecules', 'iu', 'nonnegative', at_most='local_total'),
+    'available_count': EvidenceRoleContract('molecules', 'iu', 'nonnegative', at_most='available_total'),
     'local_total': EvidenceRoleContract('molecules', 'iu', 'nonnegative'),
     'available_total': EvidenceRoleContract('molecules', 'iu', 'nonnegative'),
     'unique_partner_count': EvidenceRoleContract('entities', 'iu', 'nonnegative'),

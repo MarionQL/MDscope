@@ -601,15 +601,39 @@ is the equal-target mean, not presence or partners pooled across the target
 union. The population form of `coordination_count` is the normalized count
 with a population target and stays refused with that pointer.
 
+The role contracts also declare which aligned role bounds another
+(`EvidenceRoleContract.at_most`): `occupied_target_count` and
+`connected_fraction_sum` never exceed `target_population`, and
+`local_count` and `available_count` never exceed `local_total` and
+`available_total`. Publication (`write_evidence`) and saved admission
+(`verify_evidence`) compare each pair cell by cell on their observed
+support, after the support digests agree, and refuse a contradiction; a
+float sum may exceed its integer bound only by 1,024 units in the last place
+of the bound, the rounding of a sum of per-target fractions. Zeros, absent
+populations, missing frames and an empty local composition (an undefined
+pooled ratio) are unaffected. The two roles of a bound are held only until
+they meet on the same group and grid stripe, so admission, which proceeds
+group by group, holds at most one group's bounded stripes, the set its
+budget already covers; a producer must deliver a grid stripe's bounded
+roles before the next stripe's, as every producer and `iter_evidence` do
+(`tests/core/test_evidence_bounds.py`).
+
 Every allocation of the reduction is charged to its share before it is
 made: its groups (`GROUP_BYTES`), then the per-unit denominators kept for
-the run and the frame's per-unit partner counts (`UNIT_BYTES` per unit ×
-partner group), then, at construction only, the eligibility class tables
-(`CLASS_BYTES` per target or partner atom), the unit × partner-entity reach
-(one byte each, kept until every class row is seen) and the chunked
-exclusion scratch (`ELIGIBILITY_BYTES` per class pair). Per-type counts of
-the reach are taken one partner type's column block at a time, never by
-widening the whole reach. The construction scratch is freed before the
+the run (`UNIT_BYTES` per unit × declared partner group) and one per-frame
+count chunk (`COUNT_BYTES` per unit × declared partner group for a chunk of
+units fixed at construction: distinct partners, connected fractions, their
+occupancy masks and the cast and division temporaries), then, at
+construction only, the eligibility class tables (`CLASS_BYTES` per target
+or partner atom), the unit × partner-entity reach (one byte each, kept until
+every class row is seen) and the chunked exclusion scratch
+(`ELIGIBILITY_BYTES` per class pair). Each frame's per-target counts are
+reduced one unit chunk at a time, so no unit × group mapping, fraction array
+or temporary spans every unit at once. The exclusion scratch is widened only
+by the partner types present in the selection; a declared partner category
+with no molecule contributes its zero columns to the retained and chunked
+per-unit arrays and nothing else. Per-type counts of the reach are taken one
+partner type's column block at a time, never by widening the whole reach. The construction scratch is freed before the
 first frame, and the remainder after the groups and run denominators bounds
 the accumulated partner and site identities at `ROW_BYTES` each. An
 oversized configuration is refused before the allocation with the quantity
@@ -618,7 +642,14 @@ the selections. For 4,000 residues × 4,000 waters the 16 MB reach is
 refused at a 25 MB budget (it used to be allocated uncharged, a 19.6 MB
 construction peak against a 12.5 MB share), and at the default budget the
 construction peak is 20.3 MB within the 33.6 MB share
-(`test_unit_partner_reach_is_charged_before_it_is_allocated`).
+(`test_unit_partner_reach_is_charged_before_it_is_allocated`). For 2,000
+target waters against one present ion and 999 declared but absent partner
+categories, construction and one frame peak at 20.0 MB within the 67.1 MB
+share (the unchunked count used to peak at 82.5 MB), and the 16 MB retained
+denominators are refused at a 16 MB budget
+(`test_population_counts_with_absent_categories_fit_the_share_or_are_refused`).
+The native FastNS cell grid, which scales with box volume, remains the
+documented estimate within `SITE_BYTES` described above.
 
 Composition enrichment saves the union target's local counts and the
 matched availability per frame. The global reference is the eligible

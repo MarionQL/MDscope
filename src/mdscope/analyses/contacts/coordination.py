@@ -16,15 +16,21 @@ from .pairs import _ANY, FACING, GROUP_BYTES, ROW_BYTES, _axis, _require_salt_br
 
 REGION = "contact"
 # Bytes per class-pair element of the exclusion eligibility: the exclusion
-# mask and the comparison and reduction temporaries built from it.
+# mask and the comparison and reduction temporaries built from it. A class
+# row spans its partner classes (three elements each: masks, the sequence
+# difference and its absolute value), partner entities and present partner
+# types (four: the type mask, its weighted counts and the broadcast indices).
 ELIGIBILITY_BYTES = 8
 # Bytes per target or partner atom of the eligibility class tables: the
 # stacked class columns, np.unique's sorted copies and the inverse index.
 CLASS_BYTES = 192
-# Bytes per target unit × partner group retained for the whole run: the
-# unit's eligible partner count (connected-fraction denominator) and the
-# frame's per-unit distinct-partner counts built from the accumulated rows.
-UNIT_BYTES = 16
+# Bytes per target unit × declared partner group retained for the whole run:
+# the unit's eligible partner count (its connected-fraction denominator).
+UNIT_BYTES = 8
+# Bytes per target unit × declared partner group of one per-frame count chunk:
+# distinct partners, connected fractions and their masks and cast temporaries.
+# Units are counted in chunks of a size fixed at construction.
+COUNT_BYTES = 64
 
 
 class CoordinationReduction:
@@ -57,10 +63,12 @@ class CoordinationReduction:
     to a donor facing an acceptor in either direction.
 
     Every allocation is charged to the reduction's share before it is made:
-    its groups, then the per-unit denominators kept for the run, then the
-    construction-time class tables, unit × partner-entity reach and chunked
-    exclusion scratch (freed before the first frame), and finally the
-    accumulated frame identities.
+    its groups, then the per-unit denominators kept for the run and one
+    per-frame count chunk of units, then the construction-time class tables,
+    unit × partner-entity reach and chunked exclusion scratch (freed before
+    the first frame), and finally the accumulated frame identities. Declared
+    partner groups without any molecule count in the per-unit arrays but are
+    never widened per class row.
     """
 
     context = ("reference", "roles")
@@ -104,12 +112,15 @@ class CoordinationReduction:
             np.empty((0, 2), np.int64), np.empty(0, np.int64))
         self.unit = self.unit.ravel().astype(np.int64)
         self.unit_code = units[:, 0].astype(np.int64)
+        # The run's per-unit denominators and one per-frame count chunk of at least one unit.
         retained = len(units) * n_partners * UNIT_BYTES
-        if retained > free:
+        if retained + n_partners * COUNT_BYTES > free:
             raise ValueError(f"Per-target denominators for {len(units)} target units × {n_partners} partner groups "
                              f"exceed the reduction's share of the frame budget; raise budget_bytes or narrow the "
-                             "target selection")
+                             "target selection or declared partner groups")
         free -= retained
+        self.count_units = max(1, min(len(units), (free // 4) // (n_partners * COUNT_BYTES)))
+        free -= self.count_units * n_partners * COUNT_BYTES
         self.span = int(table.atom_index.size) + 1
         if max(1, len(units) * n_partners) * self.span >= 1 << 62:
             raise ValueError("Coordination identity codes exceed 64-bit integers")
@@ -156,7 +167,8 @@ class CoordinationReduction:
         types = entity_type[type_start]
         # Each unit's reach over partner entities is kept until every class row is seen.
         reach = n_units * len(entity_start)
-        width = 2 * len(p_rows) + len(entity_start) + len(type_start)
+        # Only present partner types are widened per class row; declared absent types stay zero.
+        width = 3 * len(p_rows) + len(entity_start) + 4 * len(type_start)
         # Each target class row holds ``width`` booleans and their comparison temporaries.
         capacity = (scratch - classes - reach) // ELIGIBILITY_BYTES
         if width > capacity:
@@ -175,12 +187,14 @@ class CoordinationReduction:
                     np.abs(rows[:, 3, None] - p_rows[None, :, 3]) <= self.exclude)
             entity_ok = np.logical_or.reduceat(~excluded, entity_start, axis=1)
             del excluded
-            type_ok = np.zeros((len(rows), n_partners), dtype=bool)
-            type_ok[:, types] = np.logical_or.reduceat(entity_ok, type_start, axis=1)
+            type_ok = np.logical_or.reduceat(entity_ok, type_start, axis=1)
             # Class rows are sorted by unit, so each unit's rows are contiguous.
             first = np.flatnonzero(np.r_[True, np.diff(rows[:, 0]) != 0])
             reached[rows[first, 0]] |= np.logical_or.reduceat(entity_ok, first, axis=0)
-            np.add.at(sites, self.unit_code[rows[:, 0]], type_ok * t_count[start:start + chunk, None])
+            del entity_ok
+            np.add.at(sites, (self.unit_code[rows[:, 0]][:, None], types[None, :]),
+                      type_ok * t_count[start:start + chunk, None])
+            del type_ok
         # Eligible partner entities per unit and partner group (each unit's own denominator),
         # counted one partner type's column block at a time without widening the reach.
         bounds = np.r_[type_start, len(entity_start)]
@@ -189,18 +203,15 @@ class CoordinationReduction:
         code_start = np.flatnonzero(np.r_[True, np.diff(self.unit_code) != 0])
         codes = self.unit_code[code_start]
         partners = np.zeros((n_targets, n_partners), dtype=np.int64)
+        targets = np.zeros((n_targets, n_partners), dtype=np.int64)
         for kind, lo, hi in zip(types, bounds[:-1], bounds[1:]):
             block = reached[:, lo:hi]
             unit_partners[:, kind] = np.count_nonzero(block, axis=1)
-            if self.population:
-                # One partner type's union over each group's units, never the whole reach at once.
-                partners[codes, kind] = np.count_nonzero(np.logical_or.reduceat(block, code_start, axis=0), axis=1)
+            # Per present type only: declared absent types keep zero partners and targets.
+            np.add.at(targets[:, kind], self.unit_code, unit_partners[:, kind] > 0)
+            partners[codes, kind] = (np.count_nonzero(np.logical_or.reduceat(block, code_start, axis=0), axis=1)
+                                     if self.population else unit_partners[code_start, kind])
         del reached
-        if not self.population:
-            # Every other target group is its own single unit.
-            partners[codes] = unit_partners
-        targets = np.zeros((n_targets, n_partners), dtype=np.int64)
-        np.add.at(targets, self.unit_code, unit_partners > 0)
         if self.population:
             # A population target's sites are its entities that some partner of the type can reach.
             sites = targets.copy()
@@ -231,22 +242,34 @@ class CoordinationReduction:
                              "raise budget_bytes")
 
     def counts(self, tally):
-        """Per group: summed distinct partners, occupied units, summed connected fractions and touched sites."""
-        n_partners = len(self.partners)
-        size = len(self.unit_code) * n_partners
-        # Distinct partners of each unit and partner group in this frame.
-        per_unit = np.bincount(tally[0] // self.span, minlength=size)
-        unit_group = self.unit_code.repeat(n_partners) * n_partners + np.tile(np.arange(n_partners),
-                                                                              len(self.unit_code))
-        denominator = self.unit_partners.ravel()
-        with np.errstate(divide="ignore", invalid="ignore"):
-            fraction = np.where(denominator > 0, per_unit / denominator, 0.)
-        groups = len(self.groups)
+        """Per group: summed distinct partners, occupied units, summed connected fractions and touched sites.
+
+        Units are reduced ``count_units`` at a time, so per-unit scratch never
+        exceeds the chunk charged at construction. Accumulated codes are
+        sorted by unit, so each chunk's codes are one contiguous slice.
+        """
+        n_targets, n_partners = len(self.targets), len(self.partners)
+        partners = np.zeros((n_targets, n_partners), dtype=np.int64)
+        occupied = np.zeros_like(partners)
+        fractions = np.zeros((n_targets, n_partners))
+        width = n_partners * self.span
+        for lo in range(0, len(self.unit_code), self.count_units):
+            hi = min(lo + self.count_units, len(self.unit_code))
+            first, last = np.searchsorted(tally[0], [lo * width, hi * width])
+            # Distinct partners of each unit and partner group of the chunk in this frame.
+            per_unit = np.bincount(tally[0][first:last] // self.span - lo * n_partners,
+                                   minlength=(hi - lo) * n_partners).reshape(hi - lo, n_partners)
+            codes = self.unit_code[lo:hi]
+            np.add.at(partners, codes, per_unit)
+            np.add.at(occupied, codes, per_unit > 0)
+            denominator = self.unit_partners[lo:hi]
+            fraction = np.zeros(per_unit.shape)
+            np.divide(per_unit, denominator, out=fraction, where=denominator > 0)
+            np.add.at(fractions, codes, fraction)
+            del per_unit, fraction
         touched = self.unit_code[self.unit[tally[1] // n_partners]] * n_partners + tally[1] % n_partners
-        return (np.bincount(unit_group, weights=per_unit, minlength=groups).astype(np.int64),
-                np.bincount(touched, minlength=groups),
-                np.bincount(unit_group, weights=per_unit > 0, minlength=groups).astype(np.int64),
-                np.bincount(unit_group, weights=fraction, minlength=groups))
+        return (partners.ravel(), np.bincount(touched, minlength=len(self.groups)), occupied.ravel(),
+                fractions.ravel())
 
     def batches(self, entries, rows, grid):
         """Emit each estimator's numerators and matched eligible populations."""
