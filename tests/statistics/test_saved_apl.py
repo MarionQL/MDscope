@@ -115,7 +115,7 @@ def test_fixed_hierarchical_reference_draws_and_intervals():
             if len(a[index]) % 2:
                 script.append(starts[-1])
         rng = Prescribed(script)
-        a_draw = hierarchical_mean(2, rng, lambda index: sampled(a[index], rng))
+        a_draw = hierarchical_mean(2, rng, lambda _, index: sampled(a[index], rng))
         direct.append(sampled(b, Prescribed([b_starts[:2], b_starts[2]])) - a_draw)
     assert direct == [48, 12, 10, 33]
     assert interval(direct) == pytest.approx((10.15, 46.875))

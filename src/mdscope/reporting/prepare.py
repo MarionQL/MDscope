@@ -57,10 +57,12 @@ def prepare_figure(plan, records):
             raise ValueError("Confidence interval disagrees with uncertainty status")
         if bounds is not None:
             if (row.confidence_level is None or not 0 < row.confidence_level < 1
-                    or not row.interval_method or type(row.bootstrap_draws) is not int or row.bootstrap_draws < 1):
+                    or not row.interval_method or type(row.bootstrap_draws) is not int or row.bootstrap_draws < 1
+                    or not row.resampling_algorithm):
                 raise ValueError("Invalid supported uncertainty metadata")
         elif (row.uncertainty_status != "unsupported" or row.confidence_level is not None
-              or row.interval_method is not None or row.bootstrap_draws != 0):
+              or row.interval_method is not None or row.bootstrap_draws != 0
+              or row.resampling_algorithm is not None):
             raise ValueError("Invalid unavailable uncertainty metadata")
         if row.record_kind == "replica":
             continue

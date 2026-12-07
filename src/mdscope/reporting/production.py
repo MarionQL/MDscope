@@ -15,8 +15,14 @@ from .render import render_figure
 from .saved_products import iter_statistical_records, read_statistics_inventory
 
 
-def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20):
-    """Atomically publish figures, exact exports and their scientific receipts."""
+def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20, attestation=None):
+    """Atomically publish figures, exact exports and their scientific receipts.
+
+    ``attestation`` = ``(statistics manifest sha256, recipe)`` states the
+    resampling recipe of a version 2 statistics generation, which records
+    none (``saved_products.read_statistics_inventory``); the publication
+    receipt keeps it beside the statistics digests.
+    """
     statistics_root, destination = Path(statistics_root), Path(destination)
     if destination.exists():
         raise FileExistsError(destination)
@@ -32,7 +38,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20)
         raise ValueError("Publication needs a positive metadata and record budget")
     read_budget = budget_bytes // 2
     manifest_digest, statistics_digest, inventory = read_statistics_inventory(
-        statistics_root, budget_bytes=read_budget)
+        statistics_root, budget_bytes=read_budget, attestation=attestation)
     planned = tuple(plan_structural_figures(inventory, systems) if structural
                     else plan_figures(inventory, systems, compositions, mode))
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +65,9 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20)
             raise ValueError("Saved statistics changed during publication")
         atomic_json(stage / "manifest.json", {
             "version": 1, "complete": True, "statistics_manifest_sha256": manifest_digest,
-            "statistics_records_sha256": statistics_digest, "mode": mode, "figures": figures,
+            "statistics_records_sha256": statistics_digest,
+            "statistics_resampling_attestation": None if attestation is None else list(attestation),
+            "mode": mode, "figures": figures,
             "sequence_annotations": annotations,
             "systems": [{"key": key, "label": label, "color": color} for key, (label, color) in systems.items()],
             "artifacts": {path.name: file_digest(path) for path in generated},

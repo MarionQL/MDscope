@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION
 from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
 
@@ -33,6 +34,9 @@ def write_statistics(destination, records):
                     raise ValueError("Statistical records must be contiguous per exact scalar identity")
                 if entry["units"] != record.units or entry["window"] != asdict(record.window):
                     raise ValueError("Incompatible statistics units or windows within a scalar identity")
+                if record.resampling_algorithm not in ((RESAMPLING_ALGORITHM,) if record.bootstrap_draws
+                                                      else (None,)):
+                    raise ValueError("A statistics generation records one resampling algorithm for its draws")
                 payload = (json.dumps(asdict(record), allow_nan=False, sort_keys=True) + "\n").encode()
                 stream.write(payload)
                 digest.update(payload)
@@ -41,7 +45,8 @@ def write_statistics(destination, records):
                 count += 1
         if not count:
             raise ValueError("No statistical records to publish")
-        atomic_json(stage / "manifest.json", {"version": 2, "complete": True, "rows": count,
+        atomic_json(stage / "manifest.json", {"version": STATISTICS_VERSION, "complete": True, "rows": count,
+            "resampling_algorithm": RESAMPLING_ALGORITHM,
             "bytes": data.stat().st_size, "sha256": file_digest(data),
             "scalars": [{**entry, "sha256": digest.hexdigest()} for entry, digest in ranges.values()]})
         stage.rename(destination)

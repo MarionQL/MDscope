@@ -6,9 +6,10 @@ from dataclasses import replace
 import numpy as np
 
 from ..contracts.outputs import ObservationState
-from ..contracts.statistics import StatisticalRecord
+from ..contracts.statistics import RESAMPLING_ALGORITHM, StatisticalRecord
 from .circular import circular_mean, circular_offsets, wrap_degrees
-from .common import hierarchical_mean, interval, moving_block_mean, moving_blocks, selected_rng, temporal_support
+from .common import (draw_key, draw_rng, hierarchical_mean, interval, moving_block_mean, moving_blocks,
+                     temporal_support)
 
 
 def ordered_contrast(canonical, *, reference, target):
@@ -26,12 +27,17 @@ def ordered_contrast(canonical, *, reference, target):
                    confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]))
 
 
-def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False, nonlinear=None, diagnostics=None, coordinate=()):
+def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False,
+                 nonlinear=None, diagnostics=None, coordinate=(), screen=None):
     """Infer records from ordered replica tuples of times, values, states and receipts.
 
     Adapters own evidence validation and the inclusive window projection.
     Missing values or irregular retained timestamps disable temporal draws.
+    A ``screen`` (``selection.ScreenState``) that is not ``qualified`` keeps
+    every point and skips all draws; its status labels every record.
     """
+    screening = "not_applicable" if screen is None else screen.status
+    draws_allowed = screen is None or screen.status == "qualified"
     if nonlinear is not None and (circular or diagnostics is None):
         raise ValueError("A nonlinear scalar needs dependence diagnostics and no circular convention")
     aggregate = circular_mean if circular else np.mean
@@ -53,12 +59,13 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
                          if all(item[1] is not None for item in support) else None)
         else:
             block, effective = temporal_support(times, values, policy)
-        if effective is not None and effective >= policy.min_effective and len(values) // block >= policy.min_blocks:
+        if (draws_allowed and effective is not None and effective >= policy.min_effective
+                and len(values) // block >= policy.min_blocks):
             prefixes[replica] = (values if nonlinear is not None else
                                  np.r_[0., np.cumsum(phasors if circular else values)])
-            rng = selected_rng(policy.seed, identity, group, replica, "temporal")
-            distributions[replica] = [_draw_mean(prefixes[replica], block, rng, circular, nonlinear)
-                                      for _ in range(policy.draws)]
+            key = draw_key(policy.seed, identity, group, replica, "temporal")
+            distributions[replica] = [_draw_mean(prefixes[replica], block, draw_rng(key, ordinal), circular, nonlinear)
+                                      for ordinal in range(policy.draws)]
         point = float(estimate(values[valid])) if n else np.nan
         # A uniform unobserved state (absent, invalid or missing) is kept; observed
         # frames without a defined estimate have an invalid denominator.
@@ -69,7 +76,7 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
         record = StatisticalRecord(
             measurement, group, coordinate, units, window, "replica", replica[:2], replica, None,
             point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
-            None, None, None, "unsupported", "not_applicable", None, policy.seed, (block,),
+            None, None, None, "unsupported", screening, None, policy.seed, (block,),
             (grid_receipt,), (evidence_receipt,), effective_observations=(effective,),
             dependence_method="initial positive autocorrelation; twice g or configured override",
             circular_period=360. if circular else None,
@@ -84,13 +91,23 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
     for system, records in by_system.items():
         record = replace(_aggregate(records, "system"), small_replica_warning=len(records) < 5)
         if len(records) >= 2 and all(r.replica in prefixes for r in records):
-            rng = selected_rng(policy.seed, identity, group, system, "hierarchical")
-            def sample_replica(index):
-                replica = records[index]
-                return _draw_mean(prefixes[replica.replica], replica.block_lengths[0], rng, circular, nonlinear)
+            # Draw coordinate (ordinal, occurrence, system, replica, temporal role): the occurrence
+            # choice and each occurrence's blocks are seekable per ordinal, never a shared sequence.
+            choice = draw_key(policy.seed, identity, group, system, "occurrences")
+            temporal = {(occurrence, index): draw_key(policy.seed, identity, group, system, occurrence,
+                                                      records[index].replica, "temporal")
+                        for occurrence in range(len(records)) for index in range(len(records))}
 
-            draws = np.fromiter((hierarchical_mean(len(records), rng, sample_replica, reducer=aggregate)
-                                 for _ in range(policy.draws)), dtype=float, count=policy.draws)
+            def system_draw(ordinal):
+                def sample_replica(occurrence, index):
+                    replica = records[index]
+                    return _draw_mean(prefixes[replica.replica], replica.block_lengths[0],
+                                      draw_rng(temporal[occurrence, index], ordinal), circular, nonlinear)
+
+                return hierarchical_mean(len(records), draw_rng(choice, ordinal), sample_replica, reducer=aggregate)
+
+            draws = np.fromiter((system_draw(ordinal) for ordinal in range(policy.draws)), dtype=float,
+                                count=policy.draws)
             distributions[system] = draws
             record = _with_interval(record, draws, policy, "hierarchical_moving_block")
         systems[system] = record
@@ -128,6 +145,7 @@ def _aggregate(records, kind):
         eligible_count=sum(r.eligible_count for r in records),
         replica_sd=float(np.std(values, ddof=1)) if len(values) > 1 and not circular else None,
         confidence_interval=None, confidence_level=None, interval_method=None, uncertainty_status="unsupported",
+        resampling_algorithm=None,
         coverage_receipts=tuple(x for r in records for x in r.coverage_receipts),
         scientific_evidence_receipts=tuple(x for r in records for x in r.scientific_evidence_receipts),
         block_lengths=tuple(x for r in records for x in r.block_lengths), bootstrap_draws=0,
@@ -169,4 +187,5 @@ def _with_interval(record, draws, policy, method):
     if not np.isfinite(bounds).all():
         return record
     return replace(record, confidence_interval=bounds, confidence_level=.95, interval_method=method,
-                   uncertainty_status="supported", bootstrap_draws=policy.draws)
+                   uncertainty_status="supported", bootstrap_draws=policy.draws,
+                   resampling_algorithm=RESAMPLING_ALGORITHM)

@@ -217,6 +217,168 @@ defined estimate is never dropped: any such draw leaves the record's
 uncertainty unsupported, so the interval is never conditioned on defined
 resamples, while valid zero draws rank as values.
 
+## Pair occupancy screen and pair inference
+
+`statistics.pairwise.infer_pairwise` admits the saved evidence of one exact
+contact or hydrogen-bond product through `common.admit_replicas`, the same
+`ReplicaSource`/`SystemDefinition` admission as every saved scalar family. It
+covers the pair estimators (occupancy, physical and atom-pair or triplet
+counts, directional neighbors and bonds per reference entity, pair
+enrichment) and the coordination products: coordination and site-normalized
+coordination counts, coordination occupancy, connected partner fraction,
+residue occlusion, unique H-bonded partners and shared-entity bridge
+occupancy. Each frame's estimate is its numerator roles over its
+denominator roles (unique partners over eligible sites or partners, touched
+sites over eligible sites), averaged over observed frames. Composition
+enrichment is a categorical matched-reference fold, not a pair or
+coordination product, and is refused here (table below).
+
+Correspondence across replicas is the canonical identity the producers
+publish: `chain:RESNAME:resid` residues and bonded molecular types, unordered
+pairs in label order. Every replica of one system must publish the same
+identities, so a renumbered or differently composed replica is refused
+rather than matched by topology-local position; topology atom order does not
+matter. Across systems, the groups are the union, and a system without a
+group has an absent population there.
+
+The records are replica, equal-replica system and optional direct contrast
+records for every group, screened or not. The section 5 screen applies only
+to a pairwise result shape, an interaction identity: both axes are entities
+(residue × residue, residue × type, type × type), or a bridge's residue pair
+and bridge type. A `union` axis is not an identity: selection-wide totals,
+per-residue participation profiles and the coordination of a union target
+are labelled `not_applicable` and always keep their inference. Before any
+draw, each identity is screened by `statistics.selection.occupancy_union`
+on the same evidence's binary presence of that identity under the same
+criterion: `pair_presence` for pair estimators, a target with at least one
+partner (`unique_partner_count`, or `touched_site_count` for occlusion,
+`occupied_target_count` for occupancy) for residue or type × type
+coordination, including population targets (any target entity in contact),
+and `shared_presence` for a bridge. The screen is exact: integer counts on
+complete observed support give `Fraction` occupancies, the replicas of a
+system weigh equally and the inclusive 0.20 threshold is exactly 1/5. One
+qualifying system keeps inference for every supported side, measured zeros
+included. A system without the population takes no part in the screen.
+Without a qualifier, unknown support is `unresolved` rather than a confirmed
+`screened` identity. Counts, neighbors, enrichment and coordination use the
+occupancy only as this prerequisite. Screening labels records and skips
+draws; points, states and support counts are identical to an unscreened run.
+
+Points and draws come from `infer_scalar`, extended with the screen gate:
+linear estimators average per-frame numerator/denominator, and pair
+enrichment uses the ratio of sums `(Σ C_ab P_total) / (Σ C_total P_ab)`.
+Bonds and neighbors per reference entity divide by the reference population,
+`2 H_AA / N_A` for one type with itself and `H_AB / N_A` in the reference
+direction for disjoint types. Coordination occupancy, connected partner
+fraction and unique H-bonded partners are equal-target means: each frame's
+`occupied_target_count`, `connected_fraction_sum` or `unique_partner_count`
+over its `target_population` (one for a union or residue target, the
+eligible target entities of a population). A percentile interval is attached only when
+every draw and both bounds are finite. A resample whose summed enrichment
+denominator is zero has no defined estimate; dropping it would condition the
+interval on defined resamples, so the replica, system and contrast intervals
+it enters are `unsupported`, while the point stays defined. A valid zero
+draw is kept, so a qualifying identity's measured-zero side has the interval
+`[0, 0]`. The inference window is the inclusive intersection of every replica
+and the policy window (`common.common_window`); an empty intersection, or a
+replica without a sampled frame inside it, is refused.
+
+Draws are scheduled by canonical draw coordinate, the blueprint's
+`(draw ordinal, occurrence, system slot, replica ID, temporal role)`.
+`common.draw_key` hashes the measurement, window, policy and admitted
+receipts with the group and the replica (temporal), or the system and
+`occurrences` (replica choice), or the system, occurrence and replica
+(that occurrence's blocks) into a 128-bit Philox key; `common.draw_rng`
+gives draw ordinal `j` its own stream, 2¹²⁸ outputs from its neighbours.
+A draw is therefore the same whichever batch, worker, tile or order
+computes it, and no key contains a contrast orientation, tile or batch
+number. The direct contrast is `high[j] − low[j]` on the same ordinal and
+its reversal is the canonical record transformation, exact in sign and
+bounds. This changes the shared scalar engine, so every saved scalar family
+(APL, surface, RMSF) draws by coordinate on this branch.
+
+The recipe is recorded through the existing statistical provenance: every
+supported interval carries `resampling_algorithm`
+(`coordinate_keyed_philox_v1`, `contracts.statistics.RESAMPLING_ALGORITHM`;
+`None` without draws), and `write_statistics` publishes manifest version 3
+with the same recipe on its receipt, refusing a generation that mixes
+recipes. `reporting.saved_products` reads version 3 and the earlier version 2.
+Version 2 records no recipe, and two recipes wrote it: the identity-seeded
+sequential PCG64 recipe of #382–#389 (`identity_seeded_pcg64_sequential_v1`)
+and earlier drafts of this branch's Philox draws. Its supported intervals are
+therefore never labelled from the version: they are refused unless the reader
+attests the recipe of that exact generation as
+`(statistics manifest sha256, recipe)` (`read_statistics_inventory`
+`attestation`; `publish_project` records it in the publication receipt as
+`statistics_resampling_attestation`). An attested generation's supported rows
+carry the attested recipe as they are read; its point-only rows, and those of
+an unattested generation, have no draws and need none. An attestation that
+names another manifest, an unknown recipe or a version 3 generation is
+refused, as is a row or receipt whose recorded recipe contradicts its version.
+Saved files are never rewritten or redrawn
+(`tests/reporting/test_statistics_provenance.py`).
+
+Reads are bounded by one replica and one group tile at a time.
+`infer_pairwise` gives the projected reader's stripe lease half of
+`budget_bytes`. The other half holds everything live while a group is
+inferred: one time column across the replicas, each tile group's state and
+role values (`1 + 8 × roles` bytes per frame), the inferred group's scratch
+(`INFERENCE_FRAME_BYTES`, 128 per frame: retained estimates and prefixes, one
+replica's role products or autocorrelation FFT buffers, and a resampled
+copy), 32 bytes per draw for each replica, system and contrast distribution,
+and its records and draw coordinate keys (`RECORD_BYTES`, `KEY_BYTES`).
+Each group's columns leave the tile as it is inferred, and a completed tile
+is released before the next is decoded, so at most one tile is ever live.
+`tile_groups` is reduced so these fit, a single group that does not fit is
+refused before any read with guidance, and `_read_tile` decodes stripes
+straight into arrays sized by the manifest's frame count. Tiles never change
+a record. Four replicas × 4000 frames of twelve normalized identities with
+reference populations above 10⁶ under a 6 MiB budget now peak at 4.9 MB
+(traced) over six tiles; holding the previous tile while decoding the next
+peaked at 7.4 MB. This is a bounded equivalent of
+the blueprint's reference schedule for the evidence sizes accepted here:
+draws are computed per group in Python, not as weight banks over a slab, and
+the pair evidence is decoded densely per tile (a projected-scan or spooled
+schedule for the representative workload is production optimization).
+
+`tests/statistics/test_pairwise.py` checks pair enrichment, both directional
+normalizations and the nonlinear hierarchical direct contrast, interval
+included, against independent restatements of the ratio, block, replica and
+draw-coordinate recipes; every coordination product, bridges and unique
+H-bonded partners against per-frame hand references with shape-aware
+screening, population occupancy, connected fraction and unique H-bonded
+partners included; a multi-tile budget measurement; participation profiles that stay unscreened when every pair is
+screened; and seekable draw ordinals computed out of order.
+
+`scripts/pair_inference_benchmark.py` measures resources on an exact
+synthetic fixture (defaults: 1000 H-bond occupancy identities, 2 systems × 4
+replicas × 2000 frames, 5% of identities at 30% presence in one system and
+the rest at 2%, 200 draws, block 10, 256 MiB budget, seed 20261205). Measured
+on Python 3.11.18, NumPy 2.4.6, 4 CPUs, each tile size in its own process
+(advisory; raw output in `docs/pair_inference_benchmark.json`):
+
+| `tile_groups` | Records | With interval | Qualified / screened groups | Peak RSS before → after inference | Inference wall time |
+|---|---|---|---|---|---|
+| 256 | 11000 | 550 | 50 / 950 | 161.2 → 252.7 MiB | 31.2 s |
+| 16 | 11000 | 550 | 50 / 950 | 161.0 → 199.1 MiB | 131.9 s |
+
+Measured after the coordinate-keyed draws and preallocated tile reads; the
+records, intervals and screen are unchanged from the earlier measurement
+(45.7 s and 239.9 MiB at 256, 159.2 s and 199.2 MiB at 16). Peak RSS also
+counts the fixture writer and interpreter; the enforced contract is the
+`budget_bytes` schedule above. Qualified groups draw in Python, each draw
+coordinate building its own Philox stream, which dominates wall time;
+smaller tiles re-scan the manifest per tile. The representative 2 × 6 × 20,000 × 100,000
+workload has not been run.
+
+| Deferred pair consumer or variant | Owner |
+|---|---|
+| Contact and H-bond episode, lifetime and survival summaries over pair presence | #355 |
+| State-conditioned pair means and raw paired correlations | #368 |
+| Canonical pairwise atlas figures and exports from these records | #370 |
+| YAML, CLI authoring and extension documentation for pair inference | #372 |
+| Integrated scientific and recovery acceptance at production scale | #373 |
+
 ## Saved scalar publication
 
 Write a generation with `statistics.manifest.write_statistics` and pass that
