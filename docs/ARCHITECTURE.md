@@ -344,6 +344,81 @@ populations have their own state, and measured zeros remain observed.
   equally and the shared engine computes direct system contrasts.
 - Whole-leaflet APL inference stays in `statistics.dispatch`.
 
+## Cartesian density and RDF
+
+`analyses/distributions/density.py` and `rdf.py` are separate source-phase
+observers. They use named requests, the shared frame grid and the existing
+immutable part transaction. Configure runs under `analyses.distributions.runs`.
+
+```yaml
+analyses:
+  distributions:
+    runs:
+      water_height:
+        estimator: density_1d
+        population: "resname SOL and name OW"
+        axis: z
+        reference: box_center
+        weighting: number
+        edges_A: [[-10, -5, 0, 5, 10]]
+      water_radial:
+        estimator: rdf
+        target: "protein and name CA"
+        partner: "resname SOL and name OW"
+        partner_name: water
+        reference: aqueous
+        membrane: "name P"
+        axis: z
+        half_width_A: 15.0
+        edges_A: [[0, 2, 4, 6]]
+```
+
+- Cartesian grids specify ordered Å edges for the normal axis in 1D, XY in
+  2D, or XYZ in 3D. Number weights count selected sites and mass weights use
+  their topology masses in daltons. The 1D slab cross section is cell
+  volume divided by face spacing. Projected areas and voxel volumes use
+  physical edges in supported axis-aligned orthorhombic cells. The producer
+  converts the bin measures to nm² or nm³ once. It holds the full physical
+  area or volume only for bins contained in the periodic image. Partial
+  bins have invalid support. Sites outside the grid are excluded. Supported
+  empty bins are observed zeros.
+- `reference: membrane` follows the periodic leaflet midpoint along the
+  configured normal. Selection grouping needs a `membrane` marker
+  selection. `grouping: molecular_type` uses the selected subset of
+  topology-bound one-per-lipid markers and supports `leaflets: true` in
+  1D and 2D. Declared absent species remain absent. A present species can
+  have zero sites in a supported leaflet bin. A fixed `direction_xy` can
+  orient a 2D grid. Dynamic protein-pair orientation is outside these
+  supported configurations.
+- RDF counts ordered non-self target-to-partner pairs. Full-cell `bulk`
+  exposure excludes each target's self contribution from the ideal
+  reference when selections overlap. `aqueous` requires disjoint selections,
+  an orthorhombic cell, an unambiguous circular membrane center and positive
+  reference density outside the slab. It uses `V_cell × (1 − 2h/L)` and
+  keeps full spherical shell volumes. A shell range beyond the unique
+  minimum-image domain gives a missing observation. A resolved reference
+  with zero density gives an invalid denominator.
+- Dense intrinsic axes carry lossless physical bin edge pairs. Cartesian
+  evidence stores `bin_weight` and `bin_measure`. RDF stores
+  `radial_pair_count`, `radial_expected_pairs`, `radial_target_count`
+  and `radial_reference_density`. Admission checks the configured grid and
+  reference identity. The staged RDF exposure must equal shell volume times
+  reference density times target count on matched support.
+- `statistics.distributions.infer_distributions` reads one group and bin tile
+  at a time via the projected evidence reader. Cartesian replicas average
+  framewise weight/measure ratios. RDF replicas divide pooled pair counts
+  by pooled expected pairs. Moving blocks keep matched contributions
+  together. The shared engine handles equal-replica aggregation, support
+  and direct contrasts. Records include bin centers in Å, and the source
+  evidence retains exact edges and normalization metadata for #369.
+
+Each run budgets observer setup and frame scratch separately from retained
+rows and flush payloads. A committed stripe also has an independent byte
+limit. Lower `chunk_frames` or use a smaller grid if a stripe cannot fit.
+RDF uses the shared candidate census and bounded search chunks. Native
+search buffers are characterized, and production-scale grid inference
+throughput remains deferred.
+
 ## Saved scalar inference
 
 Every inference family admits saved evidence through one function,

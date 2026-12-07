@@ -1,0 +1,118 @@
+"""Saved Cartesian and radial inference using canonical moving-block draws."""
+
+from dataclasses import asdict
+import json
+from math import prod
+
+import numpy as np
+
+from ..contracts.outputs import ObservationState, validate_profile_streams
+from ..contracts.statistics import InferencePolicy
+from ..core.evidence_io import iter_evidence
+from .common import admit_replicas, common_window, validate_policy
+from .scalar import infer_scalar
+
+
+def rdf_from_counts(rows):
+    """Historical ordered-pair normalization with the shell exposure already retained."""
+    counts, exposure = np.sum(rows, axis=0)
+    return float(counts / exposure) if exposure > 0 else np.nan
+
+
+def _radial_influence(rows):
+    """Dependence diagnostic for a pooled count/exposure quotient."""
+    if not np.isfinite(rows).all():
+        return (np.full(len(rows), np.nan),)
+    value = rdf_from_counts(rows)
+    return ((rows[:, 0] - value * rows[:, 1]) / rows[:, 1].mean(),)
+
+
+def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
+    """Read bounded stripes into one bin tile. Preserve each replica's own times and support."""
+    n = manifest.frames.stop - manifest.frames.start
+    times = np.empty(n)
+    state = np.full((n, stop - start), ObservationState.ABSENT_POPULATION, dtype=np.uint8)
+    values = np.full((n, stop - start, 2), np.nan)
+    present = any(stream.group == group for stream in manifest.streams)
+    source_group = group if present else manifest.streams[0].group
+    offsets = dict.fromkeys(roles, 0)
+    for batch in iter_evidence(manifest, root, replica=manifest.replica, key=manifest.binding.key, window=window,
+                               groups=(source_group,), roles=roles if present else (roles[0],),
+                               budget_bytes=byte_budget):
+        size = len(batch.grid.time_ps)
+        first = offsets[batch.role]
+        end = offsets[batch.role] = first + size
+        times[first:end] = batch.grid.time_ps
+        if present:
+            support = batch.state[:, 0].reshape(size, -1)[:, start:stop]
+            np.copyto(values[first:end, :, roles.index(batch.role)],
+                      batch.values.data[:, 0].reshape(size, -1)[:, start:stop],
+                      where=support == ObservationState.OBSERVED)
+            state[first:end] = support
+        del batch
+    used = offsets[roles[0]]
+    if not used or present and offsets[roles[1]] != used:
+        raise ValueError(f"Replica {manifest.replica} has incomplete profile coverage in {window}")
+    return times[:used], values[:used], state[:used]
+
+
+def infer_distributions(request, sources, policy=InferencePolicy(), *, contrast=None, budget_bytes=64 << 20):
+    """Yield time-matched, pointwise records with physical bin centers in Å.
+
+    Cartesian density averages the frame weight/measure ratios. RDF pools
+    observed pair counts and expected pairs within each replica and repeats
+    that quotient on the same matched frames in each bootstrap draw.
+    """
+    options = {key: json.loads(value) for key, value in request.criterion_values}
+    rdf = request.key.estimator_id == "rdf"
+    if not rdf and request.key.estimator_id not in {"density_1d", "density_2d", "density_3d"}:
+        raise ValueError("Distribution inference needs an exact density or RDF request")
+    if type(budget_bytes) is not int or budget_bytes < 1:
+        raise ValueError("Invalid distribution inference byte budget")
+    validate_policy(policy)
+    read_budget = budget_bytes // 2
+    manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
+    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
+        raise ValueError("Choose two explicitly configured independent systems")
+    for manifest in manifests.values():
+        validate_profile_streams(request, manifest.streams)
+    frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
+    engine = 192 * frames + 64 * policy.draws * (len(systems) + 2) + 512 * len(manifests) ** 2 + 8192
+    tile = (budget_bytes - read_budget - engine) // (32 * frames)
+    if tile < 1:
+        raise ValueError("Distribution inference budget cannot hold one bin's temporal series and draws. "
+                         "Raise budget_bytes")
+    window = common_window(manifests, policy)
+    edges = options["edges_A"]
+    centers = tuple((edges_i[:-1] + np.diff(edges_i) / 2) for edges_i in map(np.asarray, edges))
+    shape = tuple(map(len, centers))
+    bins = prod(shape)
+    roles = ("radial_pair_count", "radial_expected_pairs") if rdf else ("bin_weight", "bin_measure")
+    area = request.key.estimator_id == "density_2d"
+    if rdf:
+        units = "dimensionless"
+    elif options["weighting"] == "mass":
+        units = "Da/nm²" if area else "Da/nm³"
+    else:
+        units = "nm⁻²" if area else "nm⁻³"
+    identity = (asdict(request.key), asdict(window), asdict(policy),
+                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+    for group in sorted({stream.group for m in manifests.values() for stream in m.streams}):
+        for start in range(0, bins, tile):
+            stop = min(bins, start + tile)
+            data = {r: _tile(m, sources[r].root, window, group, roles, start, stop, read_budget)
+                    for r, m in manifests.items()}
+            for column in range(stop - start):
+                coordinate = tuple(float(axis[i]) for axis, i in zip(centers, np.unravel_index(start + column, shape)))
+
+                def series(data=data, column=column):
+                    for replica, m in manifests.items():
+                        times, values, state = data[replica]
+                        pairs = values[:, column]
+                        reduced = pairs if rdf else pairs[:, 0] / pairs[:, 1]
+                        yield replica, times, reduced, state[:, column], m.grid_sha256, m.scientific_id
+
+                yield from infer_scalar(request.key, group, units, window, series(), policy, identity, contrast,
+                                        coordinate=coordinate, nonlinear=rdf_from_counts if rdf else None,
+                                        diagnostics=_radial_influence if rdf else None)
+            del data, series

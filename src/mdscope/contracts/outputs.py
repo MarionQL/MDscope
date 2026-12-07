@@ -529,7 +529,8 @@ class EvidenceBinding:
     def requires_bonded_population(self) -> bool:
         """APL and #353 membrane runs count physical lipids; SASA depends on the declared grouping."""
         return self.key.estimator_id in _MEMBRANE_POPULATIONS or (
-            self.key.estimator_id in {"sasa", "sasa_burial"} and "molecular_type" in self.grouping_axes
+            self.key.estimator_id in {"sasa", "sasa_burial", "density_1d", "density_2d", "density_3d"}
+            and "molecular_type" in self.grouping_axes
         )
 
     @classmethod
@@ -718,6 +719,47 @@ class EvidenceManifest:
     physical_id: str
 
 
+def validate_profile_streams(request, streams):
+    """Refuse a saved or staged profile with incompatible bins, units or identity."""
+    from .measurements import estimator_definition, profile_axes
+
+    if estimator_definition(request.key.estimator_id).family != "distributions":
+        return
+    options = {key: json.loads(value) for key, value in request.criterion_values}
+    axes = profile_axes(options["edges_A"])
+    if any(stream.intrinsic_axes != axes for stream in streams):
+        raise ValueError("Evidence grid differs from the configured physical bin edges")
+    if request.key.estimator_id == "rdf":
+        if any(stream.group != (options["reference"], options["partner_name"]) for stream in streams):
+            raise ValueError("RDF evidence reference or partner differs from the configured identity")
+    else:
+        area = len(axes) == 2
+        units = {"bin_weight": "Da" if options["weighting"] == "mass" else "sites",
+                 "bin_measure": "nm²" if area else "nm³"}
+        if any(stream.unit != units[stream.role] for stream in streams):
+            raise ValueError("Density evidence units differ from the configured weighting or dimension")
+        if request.grouping == ("selection",) and any(stream.group != ("population",) for stream in streams):
+            raise ValueError("Density evidence population differs from the configured selection")
+        if "leaflet" in request.grouping and any(stream.group[-1] not in {"lower", "upper"} for stream in streams):
+            raise ValueError("Density evidence has an unknown leaflet identity")
+
+
+def _validate_bin_axis(labels, *, radial):
+    """Check the physical geometry metadata even when every bin is unavailable."""
+    from math import isfinite
+
+    previous = None
+    for label in labels:
+        try:
+            first, last = map(float.fromhex, label.split(":"))
+        except (ValueError, AttributeError, OverflowError) as exc:
+            raise ValueError("Invalid physical bin edge metadata") from exc
+        if (not isfinite(first) or not isfinite(last) or first >= last
+                or radial and first < 0 or previous is not None and first != previous):
+            raise ValueError("Physical evidence bins must have contiguous increasing finite edges")
+        previous = last
+
+
 def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinition) -> None:
     """Reject inconsistent identity, time, shapes, masks or scientific payload.
 
@@ -762,6 +804,13 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
                 else len(batch.intrinsic_axes) != contract.intrinsic_rank)
             or any(not axis or len(set(axis)) != len(axis) for axis in batch.intrinsic_axes)):
         raise ValueError("Invalid evidence axis or mask shape")
+    if definition.family == "distributions" and (
+        len(batch.intrinsic_axes) != len(definition.intrinsic_axes) or batch.sparse_indices is not None
+    ):
+        raise ValueError("Distribution evidence requires dense ordered physical bin axes")
+    if definition.family == "distributions":
+        for axis in batch.intrinsic_axes:
+            _validate_bin_axis(axis, radial=definition.id == "rdf")
     if batch.role == "aligned_positional_evidence" and batch.intrinsic_axes[1] != ("x", "y", "z"):
         raise ValueError("Aligned coordinates require ordered x, y, z axes")
     observed = batch.state == ObservationState.OBSERVED
@@ -807,6 +856,8 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
     if contract.maximum is not None and np.any(
             values > contract.maximum * (1 + 1024 * np.finfo(np.float64).eps)):
         raise ValueError(f"Evidence role {batch.role!r} requires observed values at most {contract.maximum}")
+    if batch.role == "bin_weight" and batch.unit == "sites" and np.any(values != np.floor(values)):
+        raise ValueError("Number-density bin weights must count whole selected sites")
     if contract.population:
         _require_population(batch, contract.population, observed)
 

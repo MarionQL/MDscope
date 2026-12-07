@@ -162,28 +162,28 @@ _DEFINITIONS = (
         ('ordered_origin_lags',), 'valid_eligible_observations', ('profile',),
     ),
     EstimatorDefinition(
-        'density_1d', 'distributions', ('selection',), ('position',),
+        'density_1d', 'distributions', ('selection', 'molecular_type', 'leaflet'), ('position',),
         'nm⁻³ or mass/nm³', 'source', 'configured',
         'Mean number density per bin (default) or mass density with explicit weighting.',
-        ('bin_count_exposure',), 'valid_eligible_observations', ('profile',),
+        ('bin_weight', 'bin_measure'), 'valid_eligible_observations', ('profile',),
     ),
     EstimatorDefinition(
-        'density_2d', 'distributions', ('selection',), ('x', 'y'),
+        'density_2d', 'distributions', ('selection', 'molecular_type', 'leaflet'), ('x', 'y'),
         'nm⁻² or mass/nm²', 'source', 'configured',
         'Mean projected number density (default) or mass density per area.',
-        ('bin_count_exposure',), 'valid_eligible_observations', ('profile',),
+        ('bin_weight', 'bin_measure'), 'valid_eligible_observations', ('profile',),
     ),
     EstimatorDefinition(
-        'density_3d', 'distributions', ('selection',), ('x', 'y', 'z'),
+        'density_3d', 'distributions', ('selection', 'molecular_type'), ('x', 'y', 'z'),
         'nm⁻³ or mass/nm³', 'source', 'configured',
         'Mean number density (default) or mass density per volume.',
-        ('bin_count_exposure',), 'valid_eligible_observations', ('profile',),
+        ('bin_weight', 'bin_measure'), 'valid_eligible_observations', ('profile',),
     ),
     EstimatorDefinition(
         'rdf', 'distributions', ('reference', 'partner'), ('radius',),
         'Dimensionless', 'source', 'radial_exposure',
         'Radial pair density normalized by explicitly configured reference number density.',
-        ('radial_count_exposure',), 'positive_exposure', ('profile',),
+        ('radial_pair_count', 'radial_expected_pairs', 'radial_target_count', 'radial_reference_density'), 'positive_exposure', ('profile',),
     ),
     EstimatorDefinition(
         'minimum_distance_proximity', 'geometry', ('residue', 'partner'), (),
@@ -453,6 +453,12 @@ _EVIDENCE_ROLES = {
     'residue_state': EvidenceRoleContract('DSSP code', 'iu', 'code', codes=DSSP_STATES),
     'aligned_positional_evidence': EvidenceRoleContract('Å', 'f', 'real', intrinsic_rank=2),
     'aligned_rmsd': EvidenceRoleContract('Å', 'f', 'nonnegative'),
+    'bin_weight': EvidenceRoleContract(('sites', 'Da'), 'f', 'nonnegative'),
+    'bin_measure': EvidenceRoleContract(('nm²', 'nm³'), 'f', 'positive'),
+    'radial_pair_count': EvidenceRoleContract('pairs', 'iu', 'nonnegative'),
+    'radial_expected_pairs': EvidenceRoleContract('pairs', 'f', 'positive'),
+    'radial_target_count': EvidenceRoleContract('sites', 'iu', 'positive'),
+    'radial_reference_density': EvidenceRoleContract('sites/Å³', 'f', 'positive'),
     'separation': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     # Membrane support (#353): comparable anchors of each leaflet or surface, and local fits.
     'lower_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive', population='anchors',
@@ -491,3 +497,15 @@ def estimator_definition(estimator_id: str) -> EstimatorDefinition:
         return _BY_ID[estimator_id]
     except KeyError as exc:
         raise ValueError(f"Unknown estimator {estimator_id!r}") from exc
+
+def profile_axes(edges):
+    """Canonical ordered bins, preserving both Å edges without rounding."""
+    return tuple(tuple(f"{lo.hex()}:{hi.hex()}" for lo, hi in zip(axis, axis[1:])) for axis in edges)
+
+
+
+def radial_shell_volumes(edges_A):
+    """Physical Å³ shell measures shared by the producer and receipt validation."""
+    import numpy as np
+
+    return (4 * np.pi / 3) * np.diff(np.asarray(edges_A, float) ** 3)

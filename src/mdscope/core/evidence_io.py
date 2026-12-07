@@ -24,11 +24,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..contracts.measurements import MeasurementKey, estimator_definition
+from ..contracts.measurements import MeasurementKey, estimator_definition, radial_shell_volumes
 from ..contracts.outputs import (
     EvidenceBatch, EvidenceBinding, EvidenceManifest, EvidencePart, EvidenceRole,
     EvidenceRequest, EvidenceStream, FrameGrid, FrameRange, GroupKey, ObservationState, PhysicalWindow,
-    ReplicaKey, population_limits, validate_evidence_batch,
+    ReplicaKey, population_limits, validate_evidence_batch, validate_profile_streams,
 )
 from .persistence import atomic_json, ensure_dir
 from .provenance import file_digest
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 _GRID = np.dtype([("ordinal", "<i8"), ("source", "<i8"), ("time", "<f8"), ("valid", "?")])
 _CODECS = {"npy": (None, None), "parquet-snappy": ("snappy", None),
            **{f"parquet-zstd-{level}": ("zstd", level) for level in (1, 3, 6)}}
-_DEFAULT_MAX_PART_BYTES = 1 << 20
+DEFAULT_MAX_PART_BYTES = 1 << 20
 _DEFAULT_ADMISSION_BYTES = 16 << 20
 # Existing streaming file_digest reads in 1 MiB blocks. Two reads may coexist.
 _READ_OVERHEAD = 2 << 20
@@ -186,6 +186,7 @@ class _Bounds:
         self.partitions = tuple((role, contract.partition, contract.population) for role in roles
                                 if (contract := definition.evidence_role(role)).partition)
         self.load, self.start, self.groups = load, None, {}
+        self.radial = definition.id == "rdf"
 
     def add(self, start, group, role, rows, part):
         if role not in self.roles:
@@ -209,6 +210,28 @@ class _Bounds:
         if len(seen) == len(self.roles):
             del self.groups[group]
 
+
+    def check_radial_exposure(self, streams, grids, inventory, budget_bytes):
+        """Check the staged shell exposure against the matched target population and density."""
+        if not self.radial:
+            return
+        roles = ("radial_expected_pairs", "radial_reference_density", "radial_target_count")
+        for _, group in (selector for selector in streams if selector[0] == roles[0]):
+            selectors = tuple((role, group) for role in roles)
+            specs = tuple(streams[key] for key in selectors)
+            dtypes = tuple(_row_dtype(stream.dtype, stream.intrinsic_axes) for stream in specs)
+            axis, = specs[0].intrinsic_axes
+            edges = [float.fromhex(label.split(":")[0]) for label in axis]
+            edges.append(float.fromhex(axis[-1].split(":")[1]))
+            shell = radial_shell_volumes(edges)
+            for parts in zip(*(inventory[key] for key in selectors), strict=True):
+                _require_budget(grids[parts[0].frames.start], parts, budget_bytes, "Matched radial exposure stripe")
+                expected, density, targets = (self.load(part, dtype) for part, dtype in zip(parts, dtypes, strict=True))
+                observed = expected["state"] == ObservationState.OBSERVED
+                values = shell * (density["value"] * targets["value"])
+                if not np.allclose(expected["value"][observed], values[observed], rtol=1e-12, atol=0):
+                    raise ValueError("Radial exposure contradicts its shell, reference density or target population")
+                del expected, density, targets, observed, values
 
     def check_partitions(self, binding, streams, grids, inventory, budget_bytes):
         """Compare disjoint leaflets using the same staged or committed stripe receipts."""
@@ -277,7 +300,7 @@ def _require_bound(lower, upper, lower_role, upper_role, scale=None):
 def write_evidence(
     destination: Path, batches: Iterable[EvidenceBatch], request: EvidenceRequest, *,
     encoding: str, dependencies: tuple[tuple[MeasurementKey, str], ...] = (),
-    max_part_bytes: int = _DEFAULT_MAX_PART_BYTES, expected_scientific_id: str | None = None,
+    max_part_bytes: int = DEFAULT_MAX_PART_BYTES, expected_scientific_id: str | None = None,
     admission_budget_bytes: int = _DEFAULT_ADMISSION_BYTES,
     expected_grid_sha256: str | None = None,
 ) -> EvidenceManifest:
@@ -358,10 +381,12 @@ def write_evidence(
             tuple(parts), "", "",
         )
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
+        validate_profile_streams(request, manifest.streams)
         admitted = _admission_plan(manifest, admission_budget_bytes)
         del rows, grid
-        bounds.check_partitions(manifest.binding, *admitted,
-                                _DEFAULT_ADMISSION_BYTES if admission_budget_bytes is None else admission_budget_bytes)
+        byte_budget = _DEFAULT_ADMISSION_BYTES if admission_budget_bytes is None else admission_budget_bytes
+        bounds.check_partitions(manifest.binding, *admitted, byte_budget)
+        bounds.check_radial_exposure(*admitted, byte_budget)
         if expected_grid_sha256 is not None and manifest.grid_sha256 != expected_grid_sha256:
             raise ValueError("Evidence frame grid differs from the admitted ready sibling")
         if expected_scientific_id is not None and manifest.scientific_id != expected_scientific_id:
@@ -675,8 +700,9 @@ def verify_evidence(
             or any(digest.hexdigest() != streams[key].sha256 for key, digest in stream_digests.items())):
         raise ValueError("Inconsistent logical evidence manifest")
     del grid
-    bounds.check_partitions(manifest.binding, streams, grids, inventory,
-                            _DEFAULT_ADMISSION_BYTES if budget_bytes is None else budget_bytes)
+    byte_budget = _DEFAULT_ADMISSION_BYTES if budget_bytes is None else budget_bytes
+    bounds.check_partitions(manifest.binding, streams, grids, inventory, byte_budget)
+    bounds.check_radial_exposure(streams, grids, inventory, byte_budget)
 
 
 def convert_evidence(source: Path, destination: Path, request: EvidenceRequest, *,
