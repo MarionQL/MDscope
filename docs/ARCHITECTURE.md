@@ -785,7 +785,9 @@ stripe's bounded roles before the next stripe's, as every producer and
 costs constant work. For 128 groups whose unmatched occupied-count stripes
 total 20 MiB, beyond the 16 MiB admission budget, the writer keeps 0.92 MB
 (the live grid stripe, receipts and digests) between the two role batches,
-counting only live allocations made under `core/evidence_io.py`, and peaks
+counting only live allocations made under `core/evidence_io.py` after a
+warm-up publication, apart from Python 3.11's interpreter-wide interning of
+path components, and peaks
 at 21.9 MB, the
 validation of the caller's own batch; holding the stripes kept 21.7 MB and
 peaked at 42.7 MB. Admission of that generation peaks at 1.6 MB. A refused
