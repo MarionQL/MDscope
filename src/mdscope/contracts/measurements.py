@@ -69,6 +69,7 @@ class EvidenceRoleContract:
     kinds: str
     domain: Literal['real', 'nonnegative', 'positive', 'binary', 'true', 'code']
     omitted_zero: bool = False
+    intrinsic_rank: int | None = None
     codes: str = ""
 
 
@@ -405,6 +406,7 @@ _EVIDENCE_ROLES = {
     'complete_minimum': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'weighted_tensor_reduction': EvidenceRoleContract(('Å', 'dimensionless'), 'f', 'nonnegative'),
     'residue_state': EvidenceRoleContract('DSSP code', 'iu', 'code', codes=DSSP_STATES),
+    'aligned_positional_evidence': EvidenceRoleContract('Å', 'f', 'real', intrinsic_rank=2),
     'aligned_rmsd': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'separation': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'signed_surface_distance': EvidenceRoleContract('Å', 'f', 'real'),
