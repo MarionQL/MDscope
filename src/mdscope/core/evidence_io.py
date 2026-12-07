@@ -28,7 +28,7 @@ from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import (
     EvidenceBatch, EvidenceBinding, EvidenceManifest, EvidencePart, EvidenceRole,
     EvidenceRequest, EvidenceStream, FrameGrid, FrameRange, GroupKey, ObservationState, PhysicalWindow,
-    ReplicaKey, validate_evidence_batch,
+    ReplicaKey, population_limits, validate_evidence_batch,
 )
 from .persistence import atomic_json, ensure_dir
 from .provenance import file_digest
@@ -161,7 +161,7 @@ _BOUND_ULPS = 1024
 
 
 class _Bounds:
-    """Cross-role bounds declared by ``EvidenceRoleContract.at_most``.
+    """Cross-role and disjoint-leaflet bounds declared by the role contracts.
 
     No validation payload is retained. A bounded or bounding role stripe that
     arrives before its partner leaves only its committed or staged part
@@ -180,8 +180,11 @@ class _Bounds:
         roles = definition.required_evidence_roles
         self.pairs = tuple((role, bound) for role in roles
                            if (bound := definition.evidence_role(role).at_most) in roles)
+        self.scale = {(role, bound): definition.evidence_role(role).bound_scale for role, bound in self.pairs}
         self.roles = {role for pair in self.pairs for role in pair}
         self.partners = {role: tuple(pair for pair in self.pairs if role in pair) for role in self.roles}
+        self.partitions = tuple((role, contract.partition, contract.population) for role in roles
+                                if (contract := definition.evidence_role(role)).partition)
         self.load, self.start, self.groups = load, None, {}
 
     def add(self, start, group, role, rows, part):
@@ -196,7 +199,8 @@ class _Bounds:
             other = upper if role == lower else lower
             if other in seen:
                 stored = self.load(*held[other])
-                _require_bound(*((rows, stored) if role == lower else (stored, rows)), lower, upper)
+                _require_bound(*((rows, stored) if role == lower else (stored, rows)), lower, upper,
+                               self.scale[lower, upper])
                 del stored
         seen.add(role)
         held[role] = (part, rows.dtype)
@@ -206,17 +210,67 @@ class _Bounds:
             del self.groups[group]
 
 
-def _require_bound(lower, upper, lower_role, upper_role):
+    def check_partitions(self, binding, streams, grids, inventory, budget_bytes):
+        """Compare disjoint leaflets using the same staged or committed stripe receipts."""
+        for role, partition, population in self.partitions:
+            for selector, stream in streams.items():
+                if stream.role != role:
+                    continue
+                group = stream.group
+                other = (partition, group)
+                if partition == "leaflet":
+                    i = binding.grouping_axes.index("leaflet")
+                    if group[i] != "lower":
+                        continue  # Each pair is checked once.
+                    other = (role, group[:i] + ("upper",) + group[i + 1:])
+                if other not in streams:
+                    continue  # A one-leaflet projection already passed its individual population bound.
+
+                limit, = population_limits(binding, population, (group,))
+                first_dtype = _row_dtype(stream.dtype, stream.intrinsic_axes)
+                second = streams[other]
+                second_dtype = _row_dtype(second.dtype, second.intrinsic_axes)
+                # Inventory has verified identical grid coverage for every stream.
+                for left, right in zip(inventory[selector], inventory[other], strict=True):
+                    _require_budget(grids[left.frames.start], (left, right), budget_bytes,
+                                    "Disjoint leaflet evidence stripe")
+                    _require_partition(self.load(left, first_dtype), self.load(right, second_dtype),
+                                       role, other[0], limit)
+
+
+def _require_partition(first, second, role, other, limit):
+    # Either unavailable contribution leaves only the observed count, which
+    # has already passed its own bound. Use exact integers even for uint64.
+    observed = (first["state"] == ObservationState.OBSERVED) & (second["state"] == ObservationState.OBSERVED)
+    left, right = first["value"][observed], second["value"][observed]
+    if limit <= np.iinfo(np.uint64).max:
+        exceeds = np.any(right.astype(np.uint64) > limit - left.astype(np.uint64))
+    else:
+        exceeds = any(int(a) + int(b) > limit for a, b in zip(left, right))
+    if exceeds:
+        raise ValueError(f"Contradictory evidence: combined {role} and {other} across leaflets "
+                         "exceed their bound eligible population")
+
+
+def _require_bound(lower, upper, lower_role, upper_role, scale=None):
+    """``value ≤ bound`` on the aligned observed cells, or ``lo·bound ≤ value ≤ hi·bound`` with ``scale``."""
     observed = lower["state"] == ObservationState.OBSERVED
     low, high = lower["value"][observed], upper["value"][observed]
     kinds = {low.dtype.kind, high.dtype.kind}
-    if "f" in kinds:
-        eps = max(np.finfo(a.dtype).eps for a in (low, high) if a.dtype.kind == "f")
-        exceeds = low > high + _BOUND_ULPS * eps * np.abs(high)
+    if scale is None:
+        if "f" in kinds:
+            eps = max(np.finfo(a.dtype).eps for a in (low, high) if a.dtype.kind == "f")
+            exceeds = low > high + _BOUND_ULPS * eps * np.abs(high)
+        else:
+            exceeds = low > high
     else:
-        exceeds = low > high
+        eps = max((np.finfo(a.dtype).eps for a in (low, high) if a.dtype.kind == "f"), default=0.)
+        bound = high.astype(np.float64)
+        slack = _BOUND_ULPS * eps * np.abs(bound) * max(abs(scale[0]), abs(scale[1]))
+        exceeds = (low > scale[1] * bound + slack) | (low < scale[0] * bound - slack)
     if np.any(exceeds):
-        raise ValueError(f"Contradictory evidence: {lower_role} exceeds {upper_role} "
+        where = "exceeds" if scale is None else "lies outside the bound of"
+        raise ValueError(f"Contradictory evidence: {lower_role} {where} {upper_role} "
                          f"in {int(np.count_nonzero(exceeds))} observed cells")
 
 
@@ -304,7 +358,10 @@ def write_evidence(
             tuple(parts), "", "",
         )
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
-        _admission_plan(manifest, admission_budget_bytes)
+        admitted = _admission_plan(manifest, admission_budget_bytes)
+        del rows, grid
+        bounds.check_partitions(manifest.binding, *admitted,
+                                _DEFAULT_ADMISSION_BYTES if admission_budget_bytes is None else admission_budget_bytes)
         if expected_grid_sha256 is not None and manifest.grid_sha256 != expected_grid_sha256:
             raise ValueError("Evidence frame grid differs from the admitted ready sibling")
         if expected_scientific_id is not None and manifest.scientific_id != expected_scientific_id:
@@ -397,12 +454,9 @@ def _require_budget(grid, parts, budget_bytes, scope):
 def _admission_plan(manifest, budget_bytes):
     """Check receipts and the admission budget before any payload opens.
 
-    The budget is a conservative bound, not the admission peak. It is checked
-    against every required role of one group on one grid stripe together:
-    the set a downstream reducer may hold at once, such as APL area with its
-    count. ``verify_evidence`` itself holds only one grid stripe and one role
-    stripe at a time, so its actual payload memory is at most the largest
-    single-role requirement that ``iter_evidence`` checks.
+    Check the combined roles of one group on one grid stripe, such as APL
+    area with its count. ``_Bounds.check_partitions`` additionally checks the
+    budget of each disjoint-leaflet pair before rereading its two stripes.
     """
     if budget_bytes is None:
         budget_bytes = _DEFAULT_ADMISSION_BYTES
@@ -585,9 +639,10 @@ def verify_evidence(
     one role stripe at a time, group by group; aligned roles are compared
     through their support digests rather than held together, and a declared
     cross-role bound rereads its partner's stripe when the second of the two
-    is admitted, so at most two role stripes are decoded (``_Bounds``). When
-    the execution plan is
-    available, check each source index against its ordinal and sampling stride.
+    is admitted. Disjoint-leaflet bounds reread pairs of aligned stripes
+    after individual admission. Both comparisons hold at most two role
+    stripes (``_Bounds``). When the execution plan is available, check each
+    source index against its ordinal and sampling stride.
     """
     streams, grids, inventory = _admission_plan(manifest, budget_bytes)
     root = Path(root).resolve()
@@ -619,6 +674,9 @@ def verify_evidence(
     if (grid_digest.hexdigest() != manifest.grid_sha256
             or any(digest.hexdigest() != streams[key].sha256 for key, digest in stream_digests.items())):
         raise ValueError("Inconsistent logical evidence manifest")
+    del grid
+    bounds.check_partitions(manifest.binding, streams, grids, inventory,
+                            _DEFAULT_ADMISSION_BYTES if budget_bytes is None else budget_bytes)
 
 
 def convert_evidence(source: Path, destination: Path, request: EvidenceRequest, *,

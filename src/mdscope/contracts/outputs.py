@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from enum import IntEnum
+import json
 from typing import Protocol, TYPE_CHECKING
 
 
@@ -526,8 +527,8 @@ class EvidenceBinding:
 
     @property
     def requires_bonded_population(self) -> bool:
-        """APL counts physical lipids; SASA depends on the declared grouping."""
-        return self.key.estimator_id == "area_per_lipid" or (
+        """APL and #353 membrane runs count physical lipids; SASA depends on the declared grouping."""
+        return self.key.estimator_id in _MEMBRANE_POPULATIONS or (
             self.key.estimator_id in {"sasa", "sasa_burial"} and "molecular_type" in self.grouping_axes
         )
 
@@ -546,14 +547,52 @@ class EvidenceBinding:
 
         # Every binding of a bonded population records the bound system
         # composition, so inference can hold replicas to their declared system.
-        markers, eligible = set(table.anchor_indices.tolist()), ()
-        if request.key.estimator_id == "area_per_lipid" and table.bonded_population_bound:
-            eligible = census(markers.intersection(receipt.selections[0].atom_indices.tolist()))
+        if request.key.estimator_id in _MEMBRANE_GEOMETRY and table.bonded_population_bound:
+            _check_membrane_binding_budget(request, table, receipt.selections[0].atom_indices)
+        membrane = request.key.estimator_id in _MEMBRANE_GEOMETRY
+        markers = table.anchor_indices if membrane else set(table.anchor_indices.tolist())
+        eligible = ()
+        if request.key.estimator_id in _ANCHORED_POPULATIONS and table.bonded_population_bound:
+            # Comparable anchors: the configured one-per-lipid marker subset, by species.
+            if membrane:
+                import numpy as np
+
+                eligible = census(np.intersect1d(markers, receipt.selections[0].atom_indices, assume_unique=True))
+            else:
+                eligible = census(markers.intersection(receipt.selections[0].atom_indices.tolist()))
+        elif request.key.estimator_id == "lipid_order":
+            # The tail mapping: each species' per-molecule carbon-site names with their molecule counts.
+            eligible = _surface_population(table, receipt.selections[0].atom_indices, ("molecular_type",))
         elif request.key.estimator_id in {"sasa", "sasa_burial"}:
             eligible = _surface_population(table, receipt.selections[0].atom_indices, request.grouping)
         return cls(request.key, table.topology_id, table.grouping_id, receipt.fingerprint,
                    table.bonded_population_bound, request.grouping,
                    census(markers) if table.bonded_population_bound else (), eligible)
+
+
+# Estimators whose evidence counts bound one-per-lipid markers, and those whose
+# first selection is the comparable anchor subset of those markers.
+_ANCHORED_POPULATIONS = frozenset({"area_per_lipid", "thickness", "bilayer_normal", "signed_surface_distance"})
+_MEMBRANE_POPULATIONS = _ANCHORED_POPULATIONS | {"lipid_order"}
+_MEMBRANE_GEOMETRY = _MEMBRANE_POPULATIONS - {"area_per_lipid"}
+
+
+def _check_membrane_binding_budget(request, table, selected):
+    """Charge the new binding census and tail-mapping scratch before building them."""
+    species_width = table.molecule_type.dtype.itemsize
+    marker_bytes = (64 + 2 * species_width) * len(table.anchor_indices)
+    if request.key.estimator_id == "lipid_order":
+        selected_bytes = (288 + 2 * species_width + 4 * table.atom_name.dtype.itemsize) * len(selected)
+        absent_bytes = sum(256 + 4 * len(name) for name in table.absent_species)
+    else:
+        selected_bytes = 40 * len(selected)
+        absent_bytes = 0
+    budget = json.loads(dict(request.resources)["budget_bytes"])
+    needed = 2048 + marker_bytes + selected_bytes + absent_bytes
+    if needed > budget * 3 // 4:
+        raise ValueError(f"{request.key.estimator_id}/{request.key.run_id}: membrane binding construction needs "
+                         f"{needed} bytes; three quarters of budget_bytes ({budget}) is available. "
+                         "Raise budget_bytes or narrow the selection")
 
 
 def _surface_population(table, target, grouping):
@@ -699,6 +738,10 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
                    or any(not isinstance(x, str) or not x for x in group) for group in batch.groups)
             or any(axis not in definition.group_axes for axis in batch.binding.grouping_axes)):
         raise ValueError("Invalid evidence scientific grouping")
+    if definition.id in _MEMBRANE_GEOMETRY:
+        _validate_membrane_groups(batch, definition)
+        if batch.sparse_indices is not None:
+            raise ValueError("Membrane geometry and order require dense evidence stripes")
     if len(grid.replica) != 3 or any(not isinstance(part, str) or not part for part in grid.replica):
         raise ValueError("Invalid replica identity")
     n = grid.ordinals.size
@@ -761,3 +804,62 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
             or (domain == "true" and not np.all(values))
             or (domain == "code" and np.any((values < 0) | (values >= len(contract.codes))))):
         raise ValueError(f"Evidence role {batch.role!r} requires {contract.domain} observed values")
+    if contract.maximum is not None and np.any(
+            values > contract.maximum * (1 + 1024 * np.finfo(np.float64).eps)):
+        raise ValueError(f"Evidence role {batch.role!r} requires observed values at most {contract.maximum}")
+    if contract.population:
+        _require_population(batch, contract.population, observed)
+
+
+# Group labels of scientific axes with a closed vocabulary.
+_AXIS_LABELS = {"leaflet": {"lower", "upper"}, "surface": {"lower", "upper", "midplane"}, "bilayer": {"bilayer"}}
+
+
+def _validate_membrane_groups(batch, definition):
+    """Membrane group identities apply to every stripe, regardless of its observation states."""
+    axes = batch.binding.grouping_axes
+    if axes != definition.group_axes and not (
+        definition.id == "signed_surface_distance" and axes == ("surface",)
+    ):
+        raise ValueError("Invalid membrane evidence grouping axes")
+    for group in batch.groups:
+        for axis, label in zip(axes, group):
+            if axis in _AXIS_LABELS and label not in _AXIS_LABELS[axis]:
+                raise ValueError(f"Evidence group {group!r} has no {axis} {label!r}")
+    if "molecular_type" in axes:
+        column = axes.index("molecular_type")
+        missing = sorted({group[column] for group in batch.groups} - _tail_population(batch.binding).keys())
+        if missing:
+            raise ValueError(f"Evidence groups of {missing} are not in the bound population")
+
+
+def _tail_population(binding):
+    """Count eligible molecules and carbon sites per species from the bound tail mapping."""
+    species = {}
+    for entry, count in binding.eligible_population:
+        name, _, sites = entry.partition("=")
+        molecules, total = species.get(name, (0, 0))
+        species[name] = molecules + count, total + count * (len(sites.split(",")) if sites else 0)
+    return species
+
+
+def population_limits(binding, population, groups):
+    """Per-group upper bounds for canonical membrane population roles."""
+    if population == "anchors":
+        return [sum(count for _, count in binding.eligible_population)] * len(groups)
+    species = _tail_population(binding)
+    column = binding.grouping_axes.index("molecular_type")
+    chosen = int(population == "type_sites")
+    return [species[group[column]][chosen] for group in groups]
+
+
+def _require_population(batch, population, observed):
+    """Bound each group's observed values by its eligible population in the binding."""
+    import numpy as np
+
+    bounds = population_limits(batch.binding, population, batch.groups)
+    exceeds = sum(np.count_nonzero(batch.values[observed[:, i], i] > limit)
+                  for i, limit in enumerate(bounds))
+    if exceeds:
+        raise ValueError(f"Contradictory evidence: {batch.role} exceeds its bound eligible population "
+                         f"in {exceeds} observed cells")

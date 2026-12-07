@@ -122,6 +122,9 @@ class ReplicaPlan:
     ready: frozenset[MeasurementKey]
     pending: frozenset[MeasurementKey]
     ready_grid_sha256: str | None
+    # Fixed leaflet membership as (axis, upper-leaflet mask over
+    # ``table.anchor_indices``) when a fixed-cohort membrane run is configured.
+    leaflet_cohort: tuple[str, NDArray[np.bool_]] | None = None
 
 
 def evidence_root(repout: Path, key: MeasurementKey) -> Path:
@@ -167,6 +170,7 @@ def plan_replica(
     requests: tuple[MeasurementRequest, ...], topology: mda.Universe, repout: Path, *,
     replica: ReplicaKey, trajectory_id: str, frames: slice = slice(None),
     fit: FitReference | None = None, species_anchors: Mapping[str, NDArray[np.int64]] | None = None,
+    leaflet_cohort: Mapping[str, object] | None = None,
 ) -> ReplicaPlan:
     """Bind frame measurements to ``topology`` and classify their published evidence.
 
@@ -178,6 +182,13 @@ def plan_replica(
     replica, sampled frames and fit reference. Invalid evidence stops the
     plan, naming each measurement, before anything is written: it is never
     replaced or reinterpreted.
+
+    ``leaflet_cohort`` maps ``axis`` to the axis its membership was resolved
+    along and ``lower`` and ``upper`` to integer bound-marker indices of each
+    fixed leaflet (``analyses.membrane.fixed_leaflet_cohort`` derives it from
+    a chosen frame). It must partition ``species_anchors`` exactly. Fixed
+    order runs require it on their own axis, and it is part of their bound
+    identity; a run on another axis is refused.
     """
     frame_requests = tuple(request for request in requests if request.coordinate_role != "saved")
     for request in frame_requests:
@@ -211,6 +222,21 @@ def plan_replica(
         for request in frame_requests:
             if request.coordinate_role == "fitted":
                 bindings[request.key] = replace(bindings[request.key], fit_correspondence=correspondence)
+    cohort = _leaflet_cohort(table, leaflet_cohort)
+    for request in frame_requests:
+        criteria = dict(request.criterion_values)
+        if json.loads(criteria.get("leaflets", '""')) == "fixed":
+            label = f"{request.key.estimator_id}/{request.key.run_id}"
+            if cohort is None:
+                raise ValueError(f"{label} needs the replica's fixed leaflet_cohort")
+            axis = json.loads(criteria["axis"])
+            if cohort[0] != axis:
+                raise ValueError(f"{label} measures along {axis}, but the fixed leaflet_cohort was resolved "
+                                 f"along {cohort[0]}")
+            binding = bindings[request.key]
+            bindings[request.key] = replace(binding, bound_scientific_id=_digest({
+                "bound": binding.bound_scientific_id, "cohort_axis": axis,
+                "upper_markers": table.anchor_indices[cohort[1]].tolist()}))
     ready, invalid = set(), {}
     saved_grid = None
     for request in frame_requests:
@@ -242,7 +268,29 @@ def plan_replica(
                          + "; ".join(f"{root}: {reason}" for root, reason in invalid.items()))
     keys = frozenset(bindings)
     return ReplicaPlan(tuple(replica), {request.key: request for request in frame_requests}, table, bound,
-                       bindings, selection, source_id, fit, fit_reference_id, frozenset(ready), keys - ready, saved_grid)
+                       bindings, selection, source_id, fit, fit_reference_id, frozenset(ready), keys - ready, saved_grid,
+                       cohort)
+
+
+def _leaflet_cohort(table, cohort):
+    """``(axis, upper-leaflet mask over the bound markers)`` from an exact two-leaflet partition."""
+    if cohort is None:
+        return None
+    markers = table.anchor_indices
+    if set(cohort) != {"axis", "lower", "upper"} or cohort["axis"] not in ("x", "y", "z"):
+        raise ValueError("A leaflet cohort maps axis (x, y or z), lower and upper to bound markers")
+    from ..analyses.membrane import cohort_marker_indices
+
+    lower, upper = (cohort_marker_indices(cohort[name]) for name in ("lower", "upper"))
+    if lower.ndim != 1 or upper.ndim != 1:
+        raise ValueError("A leaflet cohort lists integer bound-marker indices")
+    if (not lower.size or not upper.size or np.intersect1d(lower, upper).size
+            or len(np.unique(np.r_[lower, upper])) != len(lower) + len(upper)
+            or not np.array_equal(np.sort(np.r_[lower, upper]), markers)):
+        raise ValueError("A leaflet cohort must partition every bound marker into two nonempty leaflets")
+    mask = np.isin(markers, upper)
+    mask.flags.writeable = False
+    return cohort["axis"], mask
 
 
 def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
@@ -256,7 +304,7 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     from ..analyses.contacts.pairs import ContactSearch, PairReduction
     from ..analyses.geometry import Geometry
     from ..analyses.hydrogen_bonds import HydrogenBondSearch
-    from ..analyses.membrane import WholeLeafletAPL
+    from ..analyses.membrane import MEMBRANE_ESTIMATORS, MembraneGeometry, WholeLeafletAPL
     from ..analyses.structure.alignment import RMSD
     from ..analyses.structure.dssp import DSSP
     from ..analyses.structure.gyration import Gyration
@@ -264,13 +312,16 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     from ..analyses.structure.sasa import SASA
 
     observers = []
-    contacts, hbonds = {}, {}
+    contacts, hbonds, membrane = {}, {}, []
     missing = []
     for key in sorted(plan.pending, key=lambda key: (key.estimator_id, key.run_id)):
         family = estimator_definition(key.estimator_id).family
         args = (plan.requests[key], plan.bindings[key], plan.bound[key])
         if key.estimator_id == "area_per_lipid":
             observers.append(WholeLeafletAPL(*args, plan.table.anchor_indices))
+        elif key.estimator_id in MEMBRANE_ESTIMATORS:
+            # Every #353 run shares one face and leaflet resolution per frame and axis.
+            membrane.append(args)
         elif key.estimator_id == "sasa":
             observers.append(SASA(*args, plan.table))
         elif key.estimator_id == "rmsd":
@@ -295,6 +346,8 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
             missing.append(f"{key.estimator_id}/{key.run_id} ({family})")
     if missing:
         raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))
+    if membrane:
+        observers.append(MembraneGeometry(membrane, plan.table, plan.leaflet_cohort))
     observers.extend(ContactSearch(entries, plan.table) for entries in contacts.values())
     observers.extend(HydrogenBondSearch(entries, plan.table) for entries in hbonds.values())
     return tuple(observers)
