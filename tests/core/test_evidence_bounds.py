@@ -238,6 +238,7 @@ def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
     retained 21.7 MB and peaked at 42.7 MB.
     """
     import gc
+    import pathlib
     import tracemalloc
 
     from mdscope.core.evidence_io import _DEFAULT_ADMISSION_BYTES, _row_dtype
@@ -249,7 +250,10 @@ def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
     # A small publication first, so one-time imports and caches made under the writer are not
     # counted as retention by the measured one.
     write_evidence(tmp_path / "warm-up", *reversed(_role_major(2, 64)), encoding="npy")
-    writer = (tracemalloc.Filter(True, "*/core/evidence_io.py", all_frames=True),)
+    # Python 3.11 pathlib interns each path component; resizing the interpreter-wide interned
+    # string table is global state whose timing earlier tests decide, not writer retention.
+    writer = (tracemalloc.Filter(True, "*/core/evidence_io.py", all_frames=True),
+              tracemalloc.Filter(False, pathlib.__file__))
     marks = []
 
     def feed():
