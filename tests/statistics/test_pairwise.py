@@ -404,6 +404,31 @@ def test_unique_hbonded_partners_are_screened_per_residue_type_identity(tmp_path
         assert (rows["contrast", Y].confidence_interval is None) == (status == "screened")
 
 
+def test_hbond_population_estimators_reach_screened_equal_target_means(tmp_path):
+    typed = {"left": "resname SOL", "right": "resname TIP", "axis_kinds": ["molecular_type", "molecular_type"],
+             **WATERS}
+    runs = {"unique": {"estimator": "unique_hbonded_partner_count", **typed},
+            "fraction": {"estimator": "connected_partner_fraction", **typed}}
+    patterns = {(*X, "1"): [1, 1, 0, 1, 0, 1, 1, 0, 1, 1], (*X, "2"): [1, 0, 1, 1, 1, 0, 1, 1, 0, 1],
+                (*Y, "1"): [0, 0, 1, 0, 0, 0, 1, 0, 0, 0], (*Y, "2"): [0, 1, 0, 0, 0, 0, 0, 0, 1, 0]}
+    built = {replica: _water_replica(tmp_path, replica, pattern, runs) for replica, pattern in patterns.items()}
+    bonded = {replica: np.mean(pattern) for replica, pattern in patterns.items()}
+    # Per bonded frame SOL 2 donates to TIP 4 and TIP 5 to SOL 3. All three SOL entities are eligible,
+    # each for both TIP entities: unique partners (1 + 1 + 0) / 3, fractions (1/2 + 1/2 + 0) / 3.
+    for run_id, per_frame in (("unique", 2 / 3), ("fraction", 1 / 3)):
+        request = built[(*X, "1")][run_id][0]
+        sources = {replica: run[run_id][1] for replica, run in built.items()}
+        rows = {(r.record_kind, r.replica or r.system): r
+                for r in infer_pairwise(request, sources, POLICY, contrast=(X, Y))}
+        # A population × type group is an interaction identity, screened on any SOL-TIP H-bond.
+        assert {r.screening_status for r in rows.values()} == {"qualified"}
+        for replica in patterns:
+            assert rows["replica", replica].value == pytest.approx(bonded[replica] * per_frame)
+        systems = {s: np.mean([bonded[r] * per_frame for r in patterns if r[:2] == s]) for s in (X, Y)}
+        assert rows["contrast", Y].value == pytest.approx(systems[Y] - systems[X])
+        assert rows["system", X].units == estimator_definition(request.key.estimator_id).units
+
+
 def _enrichment_sources(tmp_path, counts, possible):
     """Synthetic enrichment evidence: ``counts[replica]`` are per-frame C_ab over GROUPS, ``possible`` P_ab."""
     request, = measurement_requests({"analyses": {"contacts": {"runs": {"e": {
@@ -576,7 +601,13 @@ def test_coordination_products_and_bridges_reach_inference_with_shape_aware_scre
                       "axis_kinds": ["union", "molecular_type"]},
             "fraction": {"estimator": "connected_partner_fraction", **typed},
             "occlusion": {"estimator": "residue_occlusion", **typed},
-            "bridge": {"estimator": "shared_entity_bridge_occupancy", **typed}}
+            "bridge": {"estimator": "shared_entity_bridge_occupancy", **typed},
+            "occupancy": {"estimator": "coordination_occupancy", **typed},
+            # Population targets (#347 amendment): the two waters are the SOL target population.
+            "occupied": {"estimator": "coordination_occupancy", "left": "resname SOL", "right": "chainID A",
+                         "cutoff_A": 3., "axis_kinds": ["molecular_type", "union"]},
+            "fractions": {"estimator": "connected_partner_fraction", "left": "resname SOL", "right": "chainID A",
+                          "cutoff_A": 3., "axis_kinds": ["molecular_type", "union"]}}
     # W2 meets residue 3 on exactly 1 of 10 frames in every replica: below 0.20 everywhere.
     w1 = {(*X, "1"): [1, 1, 0, 1, 0, 1, 1, 0, 1, 0], (*X, "2"): [0, 1, 1, 0, 1, 1, 0, 1, 1, 0],
           (*Y, "1"): [0, 1, 0, 0, 0, 0, 1, 0, 0, 0], (*Y, "2"): [1, 0, 0, 0, 0, 0, 0, 0, 1, 0]}
@@ -595,10 +626,15 @@ def test_coordination_products_and_bridges_reach_inference_with_shape_aware_scre
         ("occlusion", ("A:GLY:1", "SOL")): lambda a, b: a, ("occlusion", ("A:GLY:3", "SOL")): lambda a, b: b,
         ("bridge", ("A:GLY:1", "A:GLY:2", "SOL")): lambda a, b: a,
         ("bridge", ("A:GLY:1", "A:GLY:3", "SOL")): lambda a, b: 0.,
+        ("occupancy", ("A:GLY:1", "SOL")): lambda a, b: a, ("occupancy", ("A:GLY:3", "SOL")): lambda a, b: b,
+        # Equal-target means over the two waters: W1 reaches residues 1 and 2, W2 residue 3, each
+        # of the three residues eligible for both, so W1's fraction is 2/3 and W2's 1/3.
+        ("occupied", ("SOL", "union")): lambda a, b: (a + b) / 2,
+        ("fractions", ("SOL", "union")): lambda a, b: (2 * a / 3 + b / 3) / 2,
     }
     status = {("A:GLY:1", "SOL"): "qualified", ("A:GLY:2", "SOL"): "qualified", ("A:GLY:3", "SOL"): "screened",
               ("union", "SOL"): "not_applicable", ("A:GLY:1", "A:GLY:2", "SOL"): "qualified",
-              ("A:GLY:1", "A:GLY:3", "SOL"): "screened"}
+              ("A:GLY:1", "A:GLY:3", "SOL"): "screened", ("SOL", "union"): "not_applicable"}
     for run_id in runs:
         request = built[(*X, "1")][run_id][0]
         sources = {replica: run[run_id][1] for replica, run in built.items()}
@@ -613,3 +649,65 @@ def test_coordination_products_and_bridges_reach_inference_with_shape_aware_scre
             assert rows["contrast", Y].value == pytest.approx(system(Y, f) - system(X, f))
             # Screened identities keep every point and skip only their draws.
             assert (rows["system", X].confidence_interval is None) == (status[group] == "screened")
+
+
+PER_REFERENCE, = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {"r": {
+    "estimator": "hbonds_per_reference_entity", "left": "all", "right": "all", **{k: HBONDS[k] for k in (
+        "hydrogens", "acceptors")}, "axis_kinds": ["molecular_type", "molecular_type"]}}}}})
+
+
+def _wide_replica(tmp_path, replica, n, groups, seed):
+    """Normalized pair evidence with large eligible reference populations, written in 500-frame stripes."""
+    ident = f"{abs(hash(replica)):064x}"[-64:]
+    binding = EvidenceBinding(PER_REFERENCE.key, ident, ident, ident, False, PER_REFERENCE.grouping)
+    presence = (np.random.default_rng(seed).random((n, len(groups))) < .5).astype(np.int64)
+
+    def batches():
+        for lo in range(0, n, 500):
+            f = np.arange(lo, min(n, lo + 500))
+            grid = FrameGrid(replica, f, f, f.astype(float), np.ones(len(f), bool), ident, "source", "trajectory")
+            state = np.full((len(f), len(groups)), OBSERVED, np.uint8)
+            support = np.ones(state.shape, bool)
+            sparse = np.argwhere(presence[f] > 0)
+            population = np.broadcast_to(np.arange(len(groups)) + 10 ** 6, state.shape)
+            yield EvidenceBatch(binding, grid, "triplet_incidence", "triplets", groups, 3 * presence[f], state, support)
+            yield EvidenceBatch(binding, grid, "incidence_population", "entities", groups, population, state, support)
+            yield EvidenceBatch(binding, grid, "pair_presence", "indicator", groups, np.ones(len(sparse), np.uint8),
+                                state, support, sparse_indices=sparse, omitted_zero=True)
+            yield EvidenceBatch(binding, grid, "pair_eligibility", "eligibility", groups, support, state, support)
+
+    root = tmp_path / "-".join(replica)
+    write_evidence(root, batches(), PER_REFERENCE, encoding="npy", max_part_bytes=1 << 17)
+    return replica, ReplicaSource(root, binding, _system(replica))
+
+
+def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monkeypatch):
+    import tracemalloc
+
+    # Four replicas of 4000 frames and twelve normalized identities with populations above 10**6:
+    # a 6 MB budget fits only a few groups per tile. Each completed tile (and every group's
+    # columns) used to stay referenced while the next tile was decoded, so two tiles and the
+    # decoder lease were live together (7.42 MB peak against the 6 MB budget).
+    groups = tuple((f"T{i:02d}", f"U{i:02d}") for i in range(12))
+    sources = dict(_wide_replica(tmp_path, (*system, str(j)), 4000, groups, 3 * k + j)
+                   for k, system in enumerate((X, Y)) for j in (1, 2))
+    policy = replace(POLICY, draws=20, block_frames=4)
+    budget = 6 << 20
+    tiles = []
+    read = pairwise._read_tile
+    monkeypatch.setattr(pairwise, "_read_tile", lambda *a, **k: tiles.append(len(a[5])) or read(*a, **k))
+    records = []
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        for record in infer_pairwise(PER_REFERENCE, sources, policy, contrast=(X, Y), budget_bytes=budget):
+            records.append(record.value)
+            del record
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+    assert len(tiles) // len(sources) >= 3 and max(tiles) < len(groups)
+    assert peak <= budget
+    # Tiling never changes a record: one group per tile reproduces every value exactly.
+    assert [r.value for r in infer_pairwise(PER_REFERENCE, sources, policy, contrast=(X, Y), budget_bytes=budget,
+                                            tile_groups=1)] == records

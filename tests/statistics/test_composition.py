@@ -107,10 +107,10 @@ def test_moving_block_draws_resample_paired_frames_and_reverse_exactly(tmp_path)
     replica = (*SYSTEMS[1], "2")
     local, available = data[SYSTEMS[1], 2]
     group = ("SOL", "contact")
-    rng = reference_rng(identity, group, replica)
+    key = common.draw_key(POLICY.seed, identity, group, replica, "temporal")
     draws = []
-    for _ in range(POLICY.draws):
-        starts, stops = common.moving_blocks(len(local), 4, rng)
+    for ordinal in range(POLICY.draws):
+        starts, stops = common.moving_blocks(len(local), 4, common.draw_rng(key, ordinal))
         rows = np.concatenate([np.arange(a, b) for a, b in zip(starts, stops)])
         draws.append(pooled_fold(local[rows], available[rows], 2, slice(None)))
     record, = (x for x in forward if x.record_kind == "replica" and x.replica == replica and x.group == group)
@@ -121,10 +121,6 @@ def test_moving_block_draws_resample_paired_frames_and_reverse_exactly(tmp_path)
 def source_manifest_id(source):
     from mdscope.core.evidence_io import load_evidence_manifest
     return load_evidence_manifest(source.root).scientific_id
-
-
-def reference_rng(identity, group, replica):
-    return common.selected_rng(POLICY.seed, identity, group, replica, "temporal")
 
 
 def test_empty_compositions_and_absent_references_are_undefined_and_draws_are_never_conditioned(tmp_path):

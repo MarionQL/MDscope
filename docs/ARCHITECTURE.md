@@ -252,7 +252,8 @@ draw, each identity is screened by `statistics.selection.occupancy_union`
 on the same evidence's binary presence of that identity under the same
 criterion: `pair_presence` for pair estimators, a target with at least one
 partner (`unique_partner_count`, or `touched_site_count` for occlusion,
-`target_presence` for occupancy) for residue or type × type coordination,
+`occupied_target_count` for occupancy) for residue or type × type
+coordination, including population targets (any target entity in contact),
 and `shared_presence` for a bridge. The screen is exact: integer counts on
 complete observed support give `Fraction` occupancies, the replicas of a
 system weigh equally and the inclusive 0.20 threshold is exactly 1/5. One
@@ -268,7 +269,11 @@ linear estimators average per-frame numerator/denominator, and pair
 enrichment uses the ratio of sums `(Σ C_ab P_total) / (Σ C_total P_ab)`.
 Bonds and neighbors per reference entity divide by the reference population,
 `2 H_AA / N_A` for one type with itself and `H_AB / N_A` in the reference
-direction for disjoint types. A percentile interval is attached only when
+direction for disjoint types. Coordination occupancy, connected partner
+fraction and unique H-bonded partners are equal-target means: each frame's
+`occupied_target_count`, `connected_fraction_sum` or `unique_partner_count`
+over its `target_population` (one for a union or residue target, the
+eligible target entities of a population). A percentile interval is attached only when
 every draw and both bounds are finite. A resample whose summed enrichment
 denominator is zero has no defined estimate; dropping it would condition the
 interval on defined resamples, so the replica, system and contrast intervals
@@ -294,14 +299,22 @@ bounds. This changes the shared scalar engine, so every saved scalar family
 
 Reads are bounded by one replica and one group tile at a time.
 `infer_pairwise` gives the projected reader's stripe lease half of
-`budget_bytes`. The other half holds one time column across the replicas,
-each tile group's state and role values (`1 + 8 × roles` bytes per frame),
-and the inference scratch of the single group being inferred: 64 bytes per
-frame of estimates, prefixes and resample copies and 32 bytes per draw for
-each replica, system and contrast distribution. `tile_groups` is reduced so
-these fit, a single group that does not fit is refused before any read, and
-`_read_tile` decodes stripes straight into arrays sized by the manifest's
-frame count. Tiles never change a record. This is a bounded equivalent of
+`budget_bytes`. The other half holds everything live while a group is
+inferred: one time column across the replicas, each tile group's state and
+role values (`1 + 8 × roles` bytes per frame), the inferred group's scratch
+(`INFERENCE_FRAME_BYTES`, 128 per frame: retained estimates and prefixes, one
+replica's role products or autocorrelation FFT buffers, and a resampled
+copy), 32 bytes per draw for each replica, system and contrast distribution,
+and its records and draw coordinate keys (`RECORD_BYTES`, `KEY_BYTES`).
+Each group's columns leave the tile as it is inferred, and a completed tile
+is released before the next is decoded, so at most one tile is ever live.
+`tile_groups` is reduced so these fit, a single group that does not fit is
+refused before any read with guidance, and `_read_tile` decodes stripes
+straight into arrays sized by the manifest's frame count. Tiles never change
+a record. Four replicas × 4000 frames of twelve normalized identities with
+reference populations above 10⁶ under a 6 MiB budget now peak at 4.9 MB
+(traced) over six tiles; holding the previous tile while decoding the next
+peaked at 7.4 MB. This is a bounded equivalent of
 the blueprint's reference schedule for the evidence sizes accepted here:
 draws are computed per group in Python, not as weight banks over a slab, and
 the pair evidence is decoded densely per tile (a projected-scan or spooled
@@ -312,7 +325,8 @@ normalizations and the nonlinear hierarchical direct contrast, interval
 included, against independent restatements of the ratio, block, replica and
 draw-coordinate recipes; every coordination product, bridges and unique
 H-bonded partners against per-frame hand references with shape-aware
-screening; participation profiles that stay unscreened when every pair is
+screening, population occupancy, connected fraction and unique H-bonded
+partners included; a multi-tile budget measurement; participation profiles that stay unscreened when every pair is
 screened; and seekable draw ordinals computed out of order.
 
 `scripts/pair_inference_benchmark.py` measures resources on an exact
@@ -338,8 +352,6 @@ workload has not been run.
 
 | Deferred pair consumer or variant | Owner |
 |---|---|
-| Population (molecular-type target) coordination occupancy and connected partner fraction | #347 role-contract amendment, then #365 evidence and this adapter |
-| Composition-enrichment (matched local or global reference fold) inference | Unassigned: not in #366 pairwise scope; needs an owner under #347 |
 | Contact and H-bond episode, lifetime and survival summaries over pair presence | #355 |
 | State-conditioned pair means and raw paired correlations | #368 |
 | Canonical pairwise atlas figures and exports from these records | #370 |

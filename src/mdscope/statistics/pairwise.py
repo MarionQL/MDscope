@@ -13,7 +13,7 @@ canonical draw coordinates, never by tile, batch or orientation, so tiling
 and reversal leave every record unchanged.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict
 from fractions import Fraction
 import json
@@ -44,22 +44,33 @@ _TERMS = {
     # Observed contact share / possible-pair share: (C_ab P_total) / (C_total P_ab).
     "contact_pair_enrichment": (("physical_pair_count", "possible_total"),
                                 ("contact_total", "observed_possible_pairs")),
-    # Coordination products (section 4): per-frame unique partners, touched sites and presence.
+    # Coordination products (section 4). Occupancy, connected fraction and unique
+    # H-bonded partners are equal-target means: each frame's summed per-target
+    # evidence over the eligible target population (one for a union or residue).
     "coordination_count": (("unique_partner_count",), ()),
     "normalized_coordination_count": (("unique_partner_count",), ("site_population",)),
-    "coordination_occupancy": (("target_presence",), ()),
-    "connected_partner_fraction": (("unique_partner_count",), ("partner_population",)),
+    "coordination_occupancy": (("occupied_target_count",), ("target_population",)),
+    "connected_partner_fraction": (("connected_fraction_sum",), ("target_population",)),
     "residue_occlusion": (("touched_site_count",), ("site_population",)),
-    "unique_hbonded_partner_count": (("unique_partner_count",), ()),
+    "unique_hbonded_partner_count": (("unique_partner_count",), ("target_population",)),
     "shared_entity_bridge_occupancy": (("shared_presence",), ()),
 }
 # The role whose nonzero frame value is the identity's binary presence under the
-# same criterion: a target with at least one partner (or touched site) of the
-# type is that target × type identity in contact; a bridge is its own presence.
+# same criterion: a target (or any target entity of a population) with at least
+# one partner (or touched site) of the type is that target × type identity in
+# contact; a bridge is its own presence.
 _PRESENCE = {"coordination_count": "unique_partner_count", "normalized_coordination_count": "unique_partner_count",
-             "coordination_occupancy": "target_presence", "connected_partner_fraction": "unique_partner_count",
+             "coordination_occupancy": "occupied_target_count", "connected_partner_fraction": "unique_partner_count",
              "residue_occlusion": "touched_site_count", "unique_hbonded_partner_count": "unique_partner_count",
              "shared_entity_bridge_occupancy": "shared_presence"}
+# Bytes per frame, summed over replicas, of one group's inference: its retained
+# per-frame estimates and block prefixes (16), the larger of one replica's role
+# products and quotient or its autocorrelation FFT buffers (96), and one
+# resampled copy of a ratio's frame pairs (16).
+INFERENCE_FRAME_BYTES = 128
+# Bytes per replica, system or contrast record (fields, receipts and windows),
+# and per draw coordinate key of a system's occurrence × replica streams.
+RECORD_BYTES, KEY_BYTES = 4096, 256
 # Denominators that vary with the frame's events need the ratio of sums.
 _RATIO_OF_SUMS = frozenset({"contact_pair_enrichment"})
 
@@ -206,16 +217,20 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
     roles = tuple(dict.fromkeys(((presence,) if screened else ()) + terms[0] + terms[1]))
     window = common_window(manifests, policy)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    # The decoder's stripe lease has the other half of the budget. This half holds,
-    # across all replicas, one time column, each tile group's state and role
-    # values, and the inference scratch of the one group being inferred: its
-    # per-frame estimates, prefixes and resample copies, and its replica, system
-    # and contrast draw distributions.
+    # The decoder's stripe lease has one half of the budget; the other half holds what
+    # is live while a group is inferred, across all replicas: one time column, every
+    # tile group's states and role values, the inferred group's scratch
+    # (INFERENCE_FRAME_BYTES per frame), its replica, system and contrast draw
+    # distributions and its records with their draw coordinates.
     per_group = frames * (1 + 8 * len(roles))
-    fixed = 8 * frames + 64 * frames + 32 * policy.draws * (len(manifests) + len(systems) + 1)
-    if fixed + per_group > read_budget:
-        raise ValueError("One pair group's evidence and draws exceed the inference budget")
-    tile_groups = min(tile_groups, (read_budget - fixed) // per_group)
+    largest = max(Counter(replica[:2] for replica in manifests).values())
+    fixed = (8 * frames + INFERENCE_FRAME_BYTES * frames
+             + 32 * policy.draws * (len(manifests) + len(systems) + 1)
+             + RECORD_BYTES * (len(manifests) + len(systems) + 1) + KEY_BYTES * largest * largest)
+    if fixed + per_group > budget_bytes - read_budget:
+        raise ValueError("One pair group's evidence and draws exceed the inference budget; raise budget_bytes, "
+                         "lower the draw count or narrow the inference window")
+    tile_groups = min(tile_groups, (budget_bytes - read_budget - fixed) // per_group)
     identity = (asdict(request.key), asdict(window), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
     groups = sorted({stream.group for m in manifests.values() for stream in m.streams})
@@ -225,15 +240,22 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
                                       read_budget)
                   for replica, manifest in manifests.items()}
         for group in tile:
-            screen = (_screen(manifests, {r: _occupancy(loaded[r][group], presence) for r in manifests}, threshold)
+            # Each group's columns leave the tile as it is inferred and are released with its records.
+            columns = {replica: loaded[replica].pop(group) for replica in manifests}
+            screen = (_screen(manifests, {r: _occupancy(columns[r], presence) for r in manifests}, threshold)
                       if screened else None)
-
-            def series(group=group, loaded=loaded):
-                for replica, manifest in manifests.items():
-                    times, state, _ = loaded[replica][group]
-                    yield (replica, times, _frame_values(loaded[replica][group], terms, ratio), state,
-                           manifest.grid_sha256, manifest.scientific_id)
-
-            yield from infer_scalar(request.key, group, definition.units, window, series(), policy, identity,
+            yield from infer_scalar(request.key, group, definition.units, window,
+                                    _group_series(manifests, columns, terms, ratio), policy, identity,
                                     contrast, nonlinear=_ratio if ratio else None,
                                     diagnostics=_linearized if ratio else None, screen=screen)
+            del columns
+        # The completed tile is released before the next one is decoded.
+        del loaded
+
+
+def _group_series(manifests, columns, terms, ratio):
+    """One group's per-replica frame estimates, computed as ``infer_scalar`` reaches each replica."""
+    for replica, manifest in manifests.items():
+        times, state, _ = columns[replica]
+        yield (replica, times, _frame_values(columns[replica], terms, ratio), state,
+               manifest.grid_sha256, manifest.scientific_id)
