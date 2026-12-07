@@ -601,6 +601,23 @@ is the equal-target mean, not presence or partners pooled across the target
 union. The population form of `coordination_count` is the normalized count
 with a population target and stays refused with that pointer.
 
+The role contracts also declare which aligned role bounds another
+(`EvidenceRoleContract.at_most`): `occupied_target_count` and
+`connected_fraction_sum` never exceed `target_population`, and
+`local_count` and `available_count` never exceed `local_total` and
+`available_total`. Publication (`write_evidence`) and saved admission
+(`verify_evidence`) compare each pair cell by cell on their observed
+support, after the support digests agree, and refuse a contradiction; a
+float sum may exceed its integer bound only by 1,024 units in the last place
+of the bound, the rounding of a sum of per-target fractions. Zeros, absent
+populations, missing frames and an empty local composition (an undefined
+pooled ratio) are unaffected. The two roles of a bound are held only until
+they meet on the same group and grid stripe, so admission, which proceeds
+group by group, holds at most one group's bounded stripes, the set its
+budget already covers; a producer must deliver a grid stripe's bounded
+roles before the next stripe's, as every producer and `iter_evidence` do
+(`tests/core/test_evidence_bounds.py`).
+
 Every allocation of the reduction is charged to its share before it is
 made: its groups (`GROUP_BYTES`), then the per-unit denominators kept for
 the run (`UNIT_BYTES` per unit × declared partner group) and one per-frame
