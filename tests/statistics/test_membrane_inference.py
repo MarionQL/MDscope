@@ -56,6 +56,7 @@ def order_fixture(tmp_path, n=40):
     for side, system in enumerate(SYSTEMS):
         for number in (1, 2, 3):
             molecules = rng.integers(1, 20, (n, 2))
+            molecules[:, 1] = np.minimum(molecules[:, 1], 36 - molecules[:, 0])
             means = rng.normal(-.2 - .05 * side, .03, (n, 2))
             total = means * molecules
             sites = molecules * 2

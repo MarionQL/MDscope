@@ -279,11 +279,11 @@ def _leaflet_cohort(table, cohort):
     markers = table.anchor_indices
     if set(cohort) != {"axis", "lower", "upper"} or cohort["axis"] not in ("x", "y", "z"):
         raise ValueError("A leaflet cohort maps axis (x, y or z), lower and upper to bound markers")
-    arrays = [np.asarray(cohort[name]) for name in ("lower", "upper")]
-    if any(array.ndim != 1 or not np.issubdtype(array.dtype, np.integer) for array in arrays):
-        # Marker identities are exact integers: a float or boolean array is never truncated.
+    from ..analyses.membrane import cohort_marker_indices
+
+    lower, upper = (cohort_marker_indices(cohort[name]) for name in ("lower", "upper"))
+    if lower.ndim != 1 or upper.ndim != 1:
         raise ValueError("A leaflet cohort lists integer bound-marker indices")
-    lower, upper = (array.astype(np.int64) for array in arrays)
     if (not lower.size or not upper.size or np.intersect1d(lower, upper).size
             or len(np.unique(np.r_[lower, upper])) != len(lower) + len(upper)
             or not np.array_equal(np.sort(np.r_[lower, upper]), markers)):

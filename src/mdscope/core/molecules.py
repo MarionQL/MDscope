@@ -169,15 +169,19 @@ def residue_number(key: str) -> int:
     return int(number.rstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"))
 
 
-def residue_keys(table: IdentityTable, residues) -> dict[int, str]:
+def residue_keys(table: IdentityTable, residues, *, atoms=None) -> dict[int, str]:
     """Canonical cross-replica keys of topology residues, refusing collisions.
 
     ``residues`` are topology residue indices. Two distinct topology residues
     with one canonical identity (unlabelled chains sharing resids, a wrapped
     resid) cannot be joined across replicas, so they stop binding rather than
-    merge.
+    merge. Pass selected ``atoms`` covering the requested residues to limit the
+    lookup to a local selection.
     """
-    unique, first = np.unique(table.residue_index, return_index=True)
+    source = table.residue_index if atoms is None else table.residue_index[atoms]
+    unique, first = np.unique(source, return_index=True)
+    if atoms is not None:
+        first = atoms[first]
     first = dict(zip(unique.tolist(), first.tolist()))
     keys = {}
     owners = {}

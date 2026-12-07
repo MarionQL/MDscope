@@ -71,7 +71,9 @@ class EvidenceRoleContract:
     of each group by the binding's eligible population: ``anchors`` by the
     comparable anchors, ``type_molecules`` and ``type_sites`` by the molecules
     and carbon sites of the group's molecular type in the bound tail mapping
-    (``EvidenceBinding.eligible_population``).
+    (``EvidenceBinding.eligible_population``). ``partition`` also bounds the
+    combined counts of disjoint leaflets, either across the leaflet axis
+    or against a named role of the same group.
     """
 
     unit: str | tuple[str, ...]
@@ -84,6 +86,7 @@ class EvidenceRoleContract:
     bound_scale: tuple[float, float] | None = None
     maximum: float | None = None
     population: Literal['', 'anchors', 'type_molecules', 'type_sites'] = ''
+    partition: str = ''
 
 
 # Canonical saved DSSP state codes: the index of each letter. "C" encodes the
@@ -452,11 +455,13 @@ _EVIDENCE_ROLES = {
     'aligned_rmsd': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'separation': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     # Membrane support (#353): comparable anchors of each leaflet or surface, and local fits.
-    'lower_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive', population='anchors'),
+    'lower_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive', population='anchors',
+                                               partition='upper_anchor_count'),
     'upper_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive', population='anchors'),
     # A fitted plane's tilt from the configured normal lies in [0°, 90°].
     'normal_deviation': EvidenceRoleContract('°', 'f', 'nonnegative', maximum=90.),
-    'leaflet_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive', population='anchors'),
+    'leaflet_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive', population='anchors',
+                                                 partition='leaflet'),
     'fitted_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive', at_most='leaflet_anchor_count',
                                                 population='anchors'),
     'surface_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive', population='anchors'),
@@ -464,9 +469,10 @@ _EVIDENCE_ROLES = {
     # Each molecule's −S_CH lies in [−1, ½], so M molecules sum to [−M, M/2].
     'molecule_order_sum': EvidenceRoleContract('dimensionless', 'f', 'real', at_most='ordered_molecule_count',
                                                bound_scale=(-1., .5)),
-    'ordered_site_count': EvidenceRoleContract('sites', 'iu', 'positive', population='type_sites'),
+    'ordered_site_count': EvidenceRoleContract('sites', 'iu', 'positive', population='type_sites',
+                                                partition='leaflet'),
     'ordered_molecule_count': EvidenceRoleContract('molecules', 'iu', 'positive', at_most='ordered_site_count',
-                                                   population='type_molecules'),
+                                                   population='type_molecules', partition='leaflet'),
     'signed_surface_distance': EvidenceRoleContract('Å', 'f', 'real'),
     'circular_angle': EvidenceRoleContract('°', 'f', 'real'),
     'vector_reduce': EvidenceRoleContract(('°', 'dimensionless'), 'f', 'real'),

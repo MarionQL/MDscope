@@ -648,6 +648,8 @@ def test_fixed_cohort_is_bound_to_its_axis_and_exact_marker_identities(tmp_path)
     for broken in ({"lower": cohort()["lower"].astype(float)},           # integral floats are not identities
                    {"upper": cohort()["upper"] + .5},
                    {"upper": np.ones(36, bool)},
+                   {"lower": [False, *cohort()["lower"][1:]]},  # False would become the valid marker 0
+                   {"upper": [*cohort()["upper"][:-1], np.bool_(True)]},
                    {"axis": "normal"}):
         with pytest.raises(ValueError, match="integer bound-marker indices|axis \\(x, y or z\\)"):
             plan(order_fixed, tmp_path, leaflet_cohort={**cohort(), **broken})
@@ -668,6 +670,26 @@ def test_fixed_cohort_is_bound_to_its_axis_and_exact_marker_identities(tmp_path)
     with pytest.raises(ValueError, match="Published evidence is invalid .* left unchanged"):
         plan(order_fixed, tmp_path / "saved", leaflet_cohort=moved)
     assert load_evidence_manifest(evidence_root(tmp_path / "saved", order_fixed[0].key)) == receipt
+
+
+@pytest.mark.parametrize("invalid", [
+    lambda markers: markers.astype(float),
+    lambda markers: markers + .5,
+    lambda markers: np.asarray([2**64 - 1], dtype=np.uint64),
+    lambda markers: [False, *markers[1:]],
+    lambda markers: [-1, *markers[1:]],
+    lambda markers: [100_000, *markers[1:]],
+    lambda markers: [markers[1], *markers[1:]],
+])
+def test_fixed_leaflet_helper_refuses_inexact_or_invalid_marker_indices(invalid):
+    xyz, dimensions = frames()
+    box = mda.lib.mdamath.triclinic_vectors(dimensions[0])
+    with pytest.raises(ValueError, match="marker indices|bound-marker indices"):
+        fixed_leaflet_cohort(xyz[0], box, invalid(MARKERS), 2)
+    result = fixed_leaflet_cohort(xyz[0], box, MARKERS.tolist(), np.int64(2))
+    assert result["axis"] == "z"
+    np.testing.assert_array_equal(result["lower"], MARKERS[:36])
+    np.testing.assert_array_equal(result["upper"], MARKERS[36:])
 
 
 def test_order_chemistry_uses_elements_or_an_explicit_bonded_name_fallback(tmp_path):
@@ -773,7 +795,7 @@ def test_many_frame_scalar_stream_is_bounded_or_refused_before_publishing(tmp_pa
         build_observers(plan((small,), tmp_path))
 
 
-def test_order_and_target_setup_stay_within_their_selection(tmp_path):
+def test_order_and_target_setup_stay_within_their_selection(tmp_path, monkeypatch):
     import tracemalloc
 
     n = 40_000  # bonded solvent beside the membrane: three atoms and two bonds per molecule
@@ -787,6 +809,8 @@ def test_order_and_target_setup_stay_within_their_selection(tmp_path):
     for name, universe in (("bilayer", UNIVERSE), ("solvated", solvated)):
         for run_id in ("order", "depth_upper"):
             request, = [r for r in requests() if r.key.run_id == run_id]
+            budget = 400_000 if run_id == "order" else 32 << 20
+            request = replace(request, resources=(("budget_bytes", str(budget)),))
             planned = plan_replica((request,), universe, tmp_path, replica=REPLICA, trajectory_id=name,
                                    species_anchors=SPECIES)
             entries = [(request, planned.bindings[request.key], planned.bound[request.key])]
@@ -796,6 +820,17 @@ def test_order_and_target_setup_stay_within_their_selection(tmp_path):
             _, peaks[name, run_id] = tracemalloc.get_traced_memory()
             tracemalloc.stop()
             run_, = observer.runs
+            assert peaks[name, run_id] <= budget * 3 // 4
+            if name == "solvated" and run_id == "depth_upper":
+                low = replace(request, resources=(("budget_bytes", "100000"),))
+                assert low.key == request.key
+                with monkeypatch.context() as patch:
+                    def forbidden(*args, **kwargs):
+                        pytest.fail("an oversized surface-distance run must refuse before allocating its graph")
+
+                    patch.setattr(membrane, "coo_matrix", forbidden)
+                    with pytest.raises(ValueError, match="topology graph construction needs .* Raise budget_bytes"):
+                        membrane.MembraneGeometry([(low, *entries[0][1:])], planned.table)
             if run_id == "depth_upper":
                 # Images and every frame's gather hold only the targets' own bonded fragments.
                 assert len(run_.fragment_atoms) == 6
@@ -803,3 +838,46 @@ def test_order_and_target_setup_stay_within_their_selection(tmp_path):
     assert peaks["solvated", "order"] < 64 * membrane.BOND_BLOCK
     # The target fragments come from one labeling of the topology at construction, not one per target.
     assert peaks["solvated", "depth_upper"] < 64 * len(solvated.atoms)
+
+
+def test_oversized_bonded_partner_array_refuses_before_allocation(tmp_path, monkeypatch):
+    request, = [r for r in requests() if r.key.run_id == "order"]
+    request = replace(request, resources=(("budget_bytes", "400000"),))
+    planned = plan((request,), tmp_path)
+    bound = planned.bound[request.key]
+    carbons = bound.selections[0].atom_indices
+    # The number of incident bonds can greatly exceed the number of selected
+    # atoms. Use distinct ordered atom pairs with exactly one selected end.
+    others = np.setdiff1d(planned.table.atom_index, carbons)
+    bonds = np.array(list(itertools.islice(itertools.product(carbons, others), 50_000)))
+    bonds.sort(axis=1)
+    with monkeypatch.context() as patch:
+        empty = np.empty
+
+        def guarded_empty(shape, *args, **kwargs):
+            if isinstance(shape, tuple) and shape == (len(bonds), 2):
+                pytest.fail("an oversized matched-bond array must be refused before allocation")
+            return empty(shape, *args, **kwargs)
+
+        patch.setattr(membrane.np, "empty", guarded_empty)
+        table = replace(planned.table, bonds=bonds)
+        with pytest.raises(ValueError, match="bond scan construction needs .* Raise budget_bytes"):
+            membrane.MembraneGeometry([(request, planned.bindings[request.key], bound)], table)
+
+
+def test_construction_refusal_preserves_ready_sibling_and_allows_missing_only_retry(tmp_path):
+    thick, depth = (next(r for r in requests() if r.key.run_id == key) for key in ("thick", "depth_upper"))
+    _, published = run((thick,), tmp_path)
+    saved = evidence_root(tmp_path, thick.key) / "manifest.json"
+    bytes_before = saved.read_bytes()
+    low = replace(depth, resources=(("budget_bytes", "84000"),))
+    planned = plan((thick, low), tmp_path)
+    assert planned.ready == frozenset(published) and planned.pending == {depth.key}
+    with pytest.raises(ValueError, match="topology graph construction needs .* Raise budget_bytes"):
+        build_observers(planned)
+    assert saved.read_bytes() == bytes_before
+    assert not evidence_root(tmp_path, depth.key).exists()
+
+    replanned, replayed = run((thick, depth), tmp_path)
+    assert replanned.ready == frozenset(published) and replayed.keys() == {depth.key}
+    assert saved.read_bytes() == bytes_before

@@ -281,50 +281,67 @@ both enforce them, through `validate_evidence_batch` and `_Bounds`:
 | `molecule_order_sum` | Between −M and +M/2 for M `ordered_molecule_count`, within the shared float rounding allowance |
 | `fitted_anchor_count` | ≤ `leaflet_anchor_count` |
 | `ordered_molecule_count` | ≤ `ordered_site_count` |
-| Anchor counts | ≤ the binding's comparable anchors |
-| Order molecule and site counts | ≤ the molecules and carbon sites of the group's type in the bound tail mapping |
+| Thickness anchor counts | Lower and upper together are ≤ the binding's comparable anchors |
+| Bilayer-normal anchor counts | The lower and upper leaflet counts together are ≤ the binding's comparable anchors |
+| Surface anchor counts | Each target's count is ≤ the binding's comparable anchors. Multiple targets may use the same anchors. |
+| Order molecule and site counts | For each species, the lower and upper leaflet counts together are ≤ that species' eligible molecules and carbon sites, respectively |
 
-Order groups must name a bound species. `leaflet`, `surface` and `bilayer`
-group labels must come from their closed vocabularies.
+The four estimators use dense stripes. Order groups must name a bound
+species, and `leaflet`, `surface` and `bilayer` labels must use their
+closed vocabularies even when the whole stripe is unavailable. Observed
+counts in a disjoint leaflet pair are compared on the same frame grid.
+If one side is unavailable, the observed side still has its individual
+upper bound. Both publication and saved admission use receipt-verified
+pairs of stripes within the evidence budget.
 
-**Resource bounds.**
-- `budget_bytes` is per run. Three quarters bounds one frame's scratch, and
-  the rest bounds the rows retained between flushes.
-- Charges are made before construction: 128 B per bound marker and axis for
-  the shared face and partition, plus the run's own scratch and the arrays it
-  keeps for the whole stream, at their size:
-  - 192 B per neighbor pair of a local-normal block;
-  - 192 B per C–H bond, 48 B per site and 64 B per molecule for order;
-  - 256 B per reconstructed target node, plus 24 B per gathered fragment atom,
-    for distances.
-- Local normals process blocks of anchors sized from the budget, so pair
-  scratch never grows with the square of the leaflet.
-- Retained frames are rows of float64 `[frame, role + 1, group]` blocks of 64
-  frames, with no per-frame object.
-  - Each frame is charged for its row, its copy when the rows are joined at
-    flush, and its role payloads, states and masks. All of these are live
-    together.
-  - Fixed charges cover one unfilled block and the payload objects.
-  - A chunk of more frames than fit is refused at the first frame beyond it,
-    before anything is committed.
-- Runs execute one after another inside a frame, so at most one run's scratch
-  is live beside the shared partition. Retained rows of all runs coexist and
-  are each bounded by their own run.
-- Oversized configurations fail before streaming with guidance.
-- **Construction allocations are not frame scratch:**
-  - An order run scans topology bonds in blocks of 32,768 rows, then holds
-    only the selected carbons' bonds and hydrogens.
-  - A distance run labels the topology's bonded fragments once, at
-    construction. It then builds every target image, and gathers every frame,
-    in the local index space of the targets' own fragments.
+A resolved frame with no eligible anchors or too few eligible neighbors
+for a normal fit has an invalid denominator. Unresolved coordinates,
+geometry or ambiguous reconstruction give a missing observation. Absent
+populations have their own state, and measured zeros remain observed.
 
-**Inference.** `statistics/membrane.py` handles inference:
+**Resource bounds**
+
+- `budget_bytes` is per run. The first three quarters cover construction,
+  then kept state and scratch for one frame. The last quarter covers retained
+  rows and their simultaneous flush payloads.
+- The caller supplies the loaded topology and resolved selection arrays.
+  Membrane binding separately checks its new census and tail-mapping scratch.
+  Observer construction checks the anchor mask, then each larger allocation
+  phase against the three-quarter share before it allocates.
+  - Order counts matching bonds using blocks of at most 32,768 rows sized
+    to the available budget. It reserves the exact matched array before a
+    second scan fills it. Chemistry and molecule mapping are charged for
+    selected atoms, partners and group bookkeeping.
+  - Signed distance reserves the topology-wide sparse graph and component
+    labeling before building them. It then reserves construction of each
+    reconstruction image in the targets' local fragments, including the
+    already kept images. Only the local fragment atoms and images are kept
+    for streaming. A large unrelated topology can require a larger budget
+    for this one-time graph.
+- One-frame scratch includes 128 B per bound marker and axis for the shared
+  face and partition, plus 192 B per local-normal neighbor pair in a block,
+  192/48/64 B per order C–H bond, site and molecule, or 256 B per reconstruction
+  node, target atom and ring closure and 24 B per gathered fragment atom.
+- Retained frames are rows in float64 blocks of 64 frames. The charge covers
+  the row, its joined copy, role values, states and masks, plus fixed
+  block and payload overhead. Lower `chunk_frames` when the retained share
+  is insufficient. A construction refusal or a chunk that exceeds its limit
+  leaves published evidence intact.
+- Runs execute in sequence on each source frame. Kept state and retained rows
+  of all configured runs can coexist within their respective run budgets.
+  Native-library workspaces and allocator overhead affect process RSS.
+
+**Inference**
+
 - Thickness, normal deviation and signed distance go to the shared scalar
   engine, which averages observed frames.
 - Residue profiles carry their residue number as the metric coordinate.
-- Order is the pooled quotient `Σ sum / Σ molecules` over observed frames, so
-  every (molecule, frame) observation weighs equally. Moving-block draws
-  resample sums and counts together and recompute the quotient.
+- Order averages C–H bonds within each site and eligible sites equally
+  within each molecule. Each replica pools its molecule-order sums and
+  eligible molecule counts over observed frames, then divides the pooled
+  sum by the pooled count. Moving-block draws resample the matched sums and
+  counts together and recompute the quotient. Systems average replicas
+  equally and the shared engine computes direct system contrasts.
 - Whole-leaflet APL inference stays in `statistics.dispatch`.
 
 ## Saved scalar inference

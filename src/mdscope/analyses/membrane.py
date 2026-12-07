@@ -63,6 +63,13 @@ FRAME_BLOCK, FLUSH_OVERHEAD = 64, 8192
 # Topology bonds are scanned this many rows at a time while an order run binds
 # its C–H vectors, so construction scratch does not grow with the topology.
 BOND_BLOCK = 1 << 15
+# Observer setup uses the frame-scratch share before any frame is retained.
+_SETUP_OVERHEAD = 4096
+_BOND_SCAN_BYTES = 48
+# COO/CSR construction, undirected components and the later fragment gather.
+_GRAPH_BYTES = 56
+# Shared SelectionImage construction also creates Python BFS/ring lists and maps.
+_IMAGE_ATOM_BYTES, _IMAGE_BOND_BYTES = 640, 512
 # A target this fraction of the normal spacing from half a period away from
 # the surface has two equally near images: its sign is ambiguous. Float32
 # coordinates resolve about 1e-7 of their magnitude; this keeps a wide margin.
@@ -237,6 +244,21 @@ def resolve_leaflets(face, markers):
     return Leaflets(face, upper, unwrapped * face.spacing, float(start) * face.spacing)
 
 
+def cohort_marker_indices(markers):
+    """Validate exact marker integers before NumPy can promote mixed booleans and integers."""
+    message = "A leaflet cohort lists integer bound-marker indices"
+    if not isinstance(markers, np.ndarray):
+        markers = np.asarray(markers, dtype=object)
+        if any(isinstance(i, (bool, np.bool_)) or not isinstance(i, (int, np.integer))
+               or not 0 <= int(i) <= np.iinfo(np.int64).max for i in markers.flat):
+            raise ValueError(message)
+        return markers.astype(np.int64)
+    if (markers.dtype.kind not in "iu" or np.any(markers < 0)
+            or np.any(markers > np.iinfo(np.int64).max)):
+        raise ValueError(message)
+    return markers.astype(np.int64, copy=False)
+
+
 def fixed_leaflet_cohort(positions, box, markers, axis):
     """Fixed leaflet membership of bound markers from one chosen frame.
 
@@ -245,8 +267,13 @@ def fixed_leaflet_cohort(positions, box, markers, axis):
     was resolved along. A frame without a supported face or resolved bands
     is refused rather than guessed.
     """
-    markers = np.asarray(markers, dtype=np.int64)
-    leaflets = resolve_leaflets(periodic_face(box, axis), np.asarray(positions, dtype=float)[markers])
+    markers = cohort_marker_indices(markers)
+    xyz = np.asarray(positions)
+    if (markers.ndim != 1 or np.any(markers >= len(xyz)) or np.unique(markers).size != markers.size):
+        raise ValueError("A leaflet cohort requires unique, in-range marker indices")
+    if isinstance(axis, (bool, np.bool_)) or not isinstance(axis, (int, np.integer)) or axis not in (0, 1, 2):
+        raise ValueError("A leaflet cohort axis must be 0, 1 or 2")
+    leaflets = resolve_leaflets(periodic_face(box, axis), xyz[markers].astype(float))
     if leaflets is None:
         raise ValueError("The cohort frame does not resolve two periodic leaflets")
     return {"axis": "xyz"[axis], "lower": markers[~leaflets.upper], "upper": markers[leaflets.upper]}
@@ -395,8 +422,16 @@ class _Run:
     def label(self):
         return f"{self.key.estimator_id}/{self.key.run_id}"
 
+    def charge_setup(self, allocation, needed):
+        """Check a construction phase before allocating its scratch and kept state."""
+        needed += _SETUP_OVERHEAD
+        if needed > self.budget * 3 // 4:
+            raise ValueError(f"{self.label}: {allocation} construction needs {needed} bytes; three quarters of "
+                             f"budget_bytes ({self.budget}) is available. Raise budget_bytes or narrow the selection")
+
     def eligible_markers(self, selected):
         """The comparable anchors as a mask over the bound markers."""
+        self.charge_setup("anchor mask", 64 * max(len(self.markers), len(selected)))
         if np.setdiff1d(selected, self.markers).size:
             raise ValueError(f"{self.label}: anchors must be bound one-per-lipid markers")
         return np.isin(self.markers, selected)
@@ -481,7 +516,7 @@ class _Thickness(_Run):
         super().__init__(request, binding, table)
         self.eligible = self.eligible_markers(bound.selections[0].atom_indices)
         self.groups = (("bilayer",),)
-        self.preflight(32 * len(self.markers), axes)
+        self.preflight(32 * len(self.markers), axes, self.eligible.nbytes)
 
     def update(self, shared):
         leaflets = shared.leaflets(self.axis)
@@ -503,8 +538,9 @@ class _BilayerNormal(_Run):
         self.groups = tuple((leaflet,) for leaflet in LEAFLETS)
         n = int(self.eligible.sum())
         fixed = (24 + 9 * 8 + 16) * n
-        self.block = (self.budget * 3 // 4 - MARKER_BYTES * len(self.markers) * axes - fixed) // (PAIR_BYTES * n)
-        self.preflight(fixed + PAIR_BYTES * n * max(1, min(self.block, n)), axes)
+        available = self.budget * 3 // 4 - MARKER_BYTES * len(self.markers) * axes - fixed - self.eligible.nbytes
+        self.block = available // (PAIR_BYTES * max(n, 1))
+        self.preflight(fixed + PAIR_BYTES * n * max(1, min(self.block, n)), axes, self.eligible.nbytes)
         self.block = max(1, int(self.block))
 
     def update(self, shared):
@@ -534,24 +570,45 @@ def _named_element(table, atoms, symbol):
     ``<digit>H…`` hydrogen) applies only to atoms with no element; callers
     pair it with topology bonds, so an unbonded ion named ``CA`` never passes.
     """
-    element = np.char.upper(np.char.strip(table.atom_element[atoms].astype(str)))
-    name = np.char.upper(np.char.strip(table.atom_name[atoms].astype(str)))
-    named = np.char.startswith(name, symbol)
-    if symbol == "H":
-        named |= np.array([n[:1].isdigit() and n[1:2] == "H" for n in name.tolist()], dtype=bool)
-    return np.where(element != "", element == symbol, named)
+    def matches(atom):
+        element = table.atom_element[atom].strip().upper()
+        if element:
+            return element == symbol
+        name = table.atom_name[atom].strip().upper()
+        return name.startswith(symbol) or (symbol == "H" and name[:1].isdigit() and name[1:2] == "H")
+
+    return np.fromiter((matches(atom) for atom in atoms), dtype=bool, count=len(atoms))
 
 
-def _bonded_partners(bonds, atoms):
-    """``[pair, 2]`` (atom, partner) rows of every topology bond touching sorted ``atoms``, scanned in blocks."""
-    found = []
-    for start in range(0, len(bonds) if len(atoms) else 0, BOND_BLOCK):
-        block = bonds[start:start + BOND_BLOCK]
-        for side in (0, 1):
-            ends = block[:, side]
-            hit = atoms[np.minimum(np.searchsorted(atoms, ends), len(atoms) - 1)] == ends
-            found.append(block[hit][:, [side, 1 - side]])
-    return np.concatenate(found) if found else np.empty((0, 2), dtype=np.int64)
+def _bonded_partners(bonds, atoms, run, kept):
+    """Count matching bonds in bounded blocks, then allocate and fill exactly those rows."""
+    if not len(atoms) or not len(bonds):
+        return np.empty((0, 2), dtype=np.int64)
+
+    def block_size(live):
+        run.charge_setup("bond scan", live + _BOND_SCAN_BYTES)
+        available = run.budget * 3 // 4 - _SETUP_OVERHEAD - live
+        return min(BOND_BLOCK, available // _BOND_SCAN_BYTES)
+
+    def matches(size):
+        for start in range(0, len(bonds), size):
+            block = bonds[start:start + size]
+            for side in (0, 1):
+                ends = block[:, side]
+                hit = atoms[np.minimum(np.searchsorted(atoms, ends), len(atoms) - 1)] == ends
+                yield block, side, hit
+
+    count = sum(np.count_nonzero(hit) for _, _, hit in matches(block_size(kept)))
+    size = block_size(kept + 16 * count)
+    pairs = np.empty((count, 2), dtype=np.int64)
+    offset = 0
+    for block, side, hit in matches(size):
+        selected = block[hit]
+        stop = offset + len(selected)
+        pairs[offset:stop, 0] = selected[:, side]
+        pairs[offset:stop, 1] = selected[:, 1 - side]
+        offset = stop
+    return pairs
 
 
 class _LipidOrder(_Run):
@@ -564,6 +621,15 @@ class _LipidOrder(_Run):
         super().__init__(request, binding, table)
         carbons = bound.selections[0].atom_indices
         label = self.label
+        # Selection identities are borrowed. Reserve the per-site maps, per-marker
+        # dictionary and group labels, including the temporary species strings.
+        species_width = max(table.molecule_type.dtype.itemsize,
+                            4 * max(map(len, table.absent_species), default=0))
+        site_width = table.atom_name.dtype.itemsize
+        text_bytes = 16 * max(species_width, site_width, table.atom_element.dtype.itemsize)
+        group_bound = len(self.markers) + len(table.absent_species)
+        setup = (224 + 4 * species_width + 2 * site_width) * len(carbons) + (256 + 8 * species_width) * group_bound + text_bytes
+        self.charge_setup("order site mapping", setup)
         molecule = table.molecule_id[carbons]
         if np.any(molecule < 0):
             raise ValueError(f"{label}: order carbons must belong to bound bonded lipids")
@@ -572,12 +638,16 @@ class _LipidOrder(_Run):
         if not len(table.bonds):
             raise ValueError(f"{label}: lipid order requires topology bonds for its C–H vectors")
         # Only bonds touching the selected carbons and then their hydrogens are ever held.
-        pairs = _bonded_partners(table.bonds, carbons)
+        pairs = _bonded_partners(table.bonds, carbons, self, setup)
+        self.charge_setup("order bonded partners", setup + 96 * len(pairs))
         pairs = pairs[_named_element(table, pairs[:, 1], "H")]
         hydrogens = np.unique(pairs[:, 1])
         degree = np.zeros(len(hydrogens), dtype=np.int64)
         if len(hydrogens):
-            np.add.at(degree, np.searchsorted(hydrogens, _bonded_partners(table.bonds, hydrogens)[:, 0]), 1)
+            hydrogen_bonds = _bonded_partners(table.bonds, hydrogens, self, setup + 96 * len(pairs))
+            self.charge_setup("order hydrogen degrees", setup + 96 * len(pairs) + 32 * len(hydrogen_bonds))
+            np.add.at(degree, np.searchsorted(hydrogens, hydrogen_bonds[:, 0]), 1)
+            del hydrogen_bonds
         if np.any(degree != 1):
             raise ValueError(f"{label}: every C–H hydrogen must have exactly one topology bond")
         site_ids = np.searchsorted(carbons, pairs[:, 0])
@@ -607,6 +677,7 @@ class _LipidOrder(_Run):
         kept = sum(array.nbytes for array in (self.carbon, self.hydrogen, self.site_ids, self.site_molecules,
                                               self.molecule_marker, self.molecule_type, self.present))
         n_bonds, n_molecules = len(self.carbon), len(molecules)
+        kept += 256 * len(self.groups) + sum(4 * len(name) for name in names)
         self.preflight(BOND_BYTES * n_bonds + SITE_BYTES * len(carbons) + MOLECULE_BYTES * n_molecules, axes,
                        kept + (0 if self.fixed is None else self.fixed.nbytes))
 
@@ -645,11 +716,18 @@ class _SurfaceDistance(_Run):
         super().__init__(request, binding, table)
         anchors, target = (selection.atom_indices for selection in bound.selections)
         self.eligible = self.eligible_markers(anchors)
+        # Caller-owned topology arrays are inputs. The new sparse graph, labels,
+        # target members and fragment arrays are charged at their worst case here.
+        target_bytes = (768 + 2 * table.residue_key.dtype.itemsize) * len(target)
+        setup = self.eligible.nbytes + target_bytes
+        bonds = table.bonds
+        self.charge_setup("surface-distance topology graph",
+                          setup + _GRAPH_BYTES * (len(table.atom_index) + len(bonds)))
         self.surface, self.sign = self.options["surface"], self.options["sign"]
         if request.grouping == ("residue", "surface"):
             residues = table.residue_index[target]
             unique = np.unique(residues)
-            keys = residue_keys(table, unique)
+            keys = residue_keys(table, unique, atoms=target)
             self.groups = tuple((keys[int(r)], self.surface) for r in unique)
             members = [target[residues == r] for r in unique]
         else:
@@ -658,7 +736,6 @@ class _SurfaceDistance(_Run):
         # Each group is made whole on its own by the shared reconstruction policy, in the local index
         # space of the bonded fragments holding the target: one labeling of the topology at
         # construction, then every image and every frame's gather stay within those fragments.
-        bonds = table.bonds
         graph = coo_matrix((np.ones(len(bonds), dtype=np.int8), (bonds[:, 0], bonds[:, 1])),
                            shape=(table.atom_index.size,) * 2).tocsr()
         _, label = connected_components(graph, directed=False)
@@ -668,11 +745,20 @@ class _SurfaceDistance(_Run):
         del label
         local = np.searchsorted(self.fragment_atoms, local)
         size = len(self.fragment_atoms)
-        self.images = [SelectionImage(local, np.searchsorted(self.fragment_atoms, atoms), size) for atoms in members]
-        nodes = sum(len(image.nodes) for image in self.images)
-        kept = self.fragment_atoms.nbytes + sum(
-            sum(np.asarray(value).nbytes for value in vars(image).values() if isinstance(value, np.ndarray))
-            for image in self.images)
+        self.images = []
+        image_bytes = 0
+        graph_bytes = _IMAGE_ATOM_BYTES * size + _IMAGE_BOND_BYTES * len(local)
+        for atoms in members:
+            self.charge_setup("surface-distance fragment image",
+                              setup + self.fragment_atoms.nbytes + local.nbytes + graph_bytes + image_bytes)
+            image = SelectionImage(local, np.searchsorted(self.fragment_atoms, atoms), size)
+            self.images.append(image)
+            image_bytes += (512 + 128 * len(image.levels)
+                            + sum(value.nbytes for value in vars(image).values() if isinstance(value, np.ndarray)))
+        kept = self.eligible.nbytes + self.fragment_atoms.nbytes + image_bytes + sum(
+            128 + sum(4 * len(label) for label in group) for group in self.groups
+        )
+        nodes = sum(len(image.nodes) + len(image.closures) for image in self.images)
         self.preflight(TARGET_BYTES * (nodes + len(target)) + FRAGMENT_BYTES * size + 64 * len(self.groups),
                        axes, kept)
 
