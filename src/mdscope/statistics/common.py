@@ -137,5 +137,16 @@ def hierarchical_mean(size, rng, sample_replica, *, reducer=np.mean):
     return float(reducer([sample_replica(occurrence, int(index)) for occurrence, index in enumerate(chosen)]))
 
 
+def ratio_of_sums(values):
+    """Sum of column 0 over the sum of column 1; NaN when the denominator total is not positive."""
+    total = values[:, 1].sum()
+    return values[:, 0].sum() / total if total > 0 else np.nan
+
+
+def ratio_linearization(values):
+    """The ratio of sums' linearization ``a − r·b``, whose autocorrelation sets the block length."""
+    return (values[:, 0] - np.nan_to_num(ratio_of_sums(values[np.isfinite(values).all(axis=1)])) * values[:, 1],)
+
+
 def interval(draws):
     return tuple(float(x) for x in np.quantile(draws, [0.025, 0.975], method="linear"))
