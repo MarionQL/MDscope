@@ -731,6 +731,16 @@ frame a missing observation instead of assigning an angle.
 triplet is one left × right row in whichever direction donates, so
 `PairReduction` counts triplet multiplicity apart from distinct physical
 pairs (pair presence) and `CoordinationReduction` counts distinct partners.
+On identical populations a triplet maps both ways but stays one row (donor
+left); their reducers count it as one unordered pair or symmetrize it. On
+partially overlapping target and partner populations (partner reducers only,
+with `exclude_neighbors`; pair and bridge reducers refuse them) a triplet
+between two atoms in both populations is one row per direction, so each
+target counts its connected partner: for targets A, B and partners A, B, C,
+one A→B bond gives each target one connected partner of its two eligible
+ones. The partner reducers count distinct target × partner identities, so
+the second row adds no triplet or physical pair
+(`test_partially_overlapping_targets_each_count_a_shared_hydrogen_bond`).
 Both reducers receive every atom's donor/acceptor role bits. An entity pair is
 possible only when one entity holds a donor facing an acceptor of the other,
 after the self, intramolecular and sequence exclusions of its axes; a group

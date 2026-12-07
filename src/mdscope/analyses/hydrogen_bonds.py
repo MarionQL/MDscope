@@ -24,7 +24,8 @@ ACCEPTOR_ELEMENTS = frozenset({"N", "O", "S", "F", "CL"})
 # A D–H or H···A arm no longer than this (Å) has no defined direction.
 ARM_TOLERANCE_A = 1e-6
 # Bytes per expanded triplet: its three indices, three gathered positions,
-# both minimum-image arms with their intermediates, the arm lengths and angle.
+# both minimum-image arms with their intermediates, the arm lengths and angle,
+# and up to two directional rows of a partially overlapping search.
 TRIPLET_BYTES = 320
 
 
@@ -126,22 +127,31 @@ class HydrogenBondSearch(ContactSearch):
         return {"roles": (roles[self.left], roles[self.right]), "hydrogens": self.hydrogens}
 
     def _hits(self, cell, positions):
-        """Triplets as left × right rows in either chemical direction; one-sided triplets are not pairs.
+        """Triplets as left × right rows in each chemical direction that maps; one-sided triplets are not pairs.
 
         Each row also carries its hydrogen when the right (partner) side
-        donates, and -1 when the left side donates.
+        donates, and -1 when the left side donates. On identical populations
+        both directions always map, and each triplet is one row (donor left):
+        their reductions count it once as an unordered pair or symmetrize it
+        themselves. On partially overlapping populations, a triplet between
+        two atoms in both is a row for each target, so each counts its
+        connected partner; only partner reductions, which count distinct
+        target × partner identities, accept such populations (pair and bridge
+        reductions refuse them), so no triplet or physical pair is counted
+        twice.
         """
         for donor, hydrogen, acceptor, d2, angle in hydrogen_bond_triplets(
                 cell, positions, self.donors, self.hydrogens, self.acceptors, cutoff=self.cutoff,
                 scratch_bytes=self.shares["candidates"]):
-            forward = self.slot["left"][donor], self.slot["right"][acceptor]
-            reverse = self.slot["left"][acceptor], self.slot["right"][donor]
-            # On identical populations both directions map; take the donor-left one once.
-            use = (forward[0] >= 0) & (forward[1] >= 0)
-            keep = use | ((reverse[0] >= 0) & (reverse[1] >= 0))
-            li = np.where(use, forward[0], reverse[0])[keep]
-            ri = np.where(use, forward[1], reverse[1])[keep]
-            yield li, ri, (d2[keep], angle[keep], np.where(use, -1, hydrogen)[keep])
+            forward = (self.slot["left"][donor] >= 0) & (self.slot["right"][acceptor] >= 0)
+            reverse = (self.slot["left"][acceptor] >= 0) & (self.slot["right"][donor] >= 0)
+            if self.unordered:
+                reverse &= ~forward
+            li = np.concatenate([self.slot["left"][donor[forward]], self.slot["left"][acceptor[reverse]]])
+            ri = np.concatenate([self.slot["right"][acceptor[forward]], self.slot["right"][donor[reverse]]])
+            yield li, ri, (np.concatenate([d2[forward], d2[reverse]]),
+                           np.concatenate([angle[forward], angle[reverse]]),
+                           np.concatenate([np.full(int(forward.sum()), -1, np.int64), hydrogen[reverse]]))
 
     @staticmethod
     def _reduce(reduction, tally, li, ri, qualification, keep):
