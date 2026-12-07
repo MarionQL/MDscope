@@ -170,52 +170,20 @@ def test_admission_budget_covers_aligned_roles_before_payload_decode(tmp_path, m
 
 
 def test_admission_rejects_forged_contradictory_support_with_valid_receipts(tmp_path):
-    from dataclasses import asdict, replace
-    from hashlib import sha256
-    import json
-
     from mdscope.contracts.outputs import ObservationState
     from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence
     from mdscope.pipeline.persisted_inputs import validate_saved_evidence
+    from tests.core.test_evidence_bounds import _forge
 
     request, root, _, manifest = _apl_generation(tmp_path, "forged")
     validate_saved_evidence(manifest, request, root)
 
-    def digest(data):
-        return sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    # Make one count absent while its aligned area remains observed.
+    def absent(rows):
+        assert rows["state"][0] == ObservationState.OBSERVED
+        rows["state"][0], rows["eligible"][0], rows["value"][0] = ObservationState.ABSENT_POPULATION, False, 0
 
-    # Forge the upper-leaflet count stripe 0: frame 0 becomes an absent population
-    # while the committed area still reports it observed. Each stripe stays valid alone.
-    target = next(p for p in manifest.parts if (p.role, p.group, p.frames.start)
-                  == ("eligible_lipid_count", ("upper",), 0))
-    rows = np.load(root / target.path).copy()
-    assert rows["state"][0] == ObservationState.OBSERVED
-    rows["state"][0], rows["eligible"][0], rows["value"][0] = ObservationState.ABSENT_POPULATION, False, 0
-    np.save(root / target.path, rows, allow_pickle=False)
-    payload = (root / target.path).read_bytes()
-    forged_part = replace(target, nbytes=len(payload), sha256=sha256(payload).hexdigest(),
-                          logical_sha256=sha256(rows.tobytes()).hexdigest())
-    parts = tuple(forged_part if p == target else p for p in manifest.parts)
-    stream_digest = sha256()
-    for part in sorted((p for p in parts if (p.role, p.group) == (target.role, target.group)),
-                       key=lambda p: p.frames.start):
-        stream_digest.update(np.load(root / part.path).tobytes())
-    streams = tuple(replace(s, sha256=stream_digest.hexdigest()) if (s.role, s.group) == (target.role, target.group)
-                    else s for s in manifest.streams)
-    forged = replace(manifest, streams=streams, parts=parts, scientific_id="", physical_id="")
-    def public_data(manifest):
-        data = asdict(manifest)
-        data["binding"] = {key: value for key, value in data["binding"].items()
-                           if value or key not in {"profile_population", "radial_population"}}
-        return data
-
-    logical = public_data(forged)
-    receipts = logical.pop("parts")
-    del logical["scientific_id"], logical["physical_id"]
-    scientific_id = digest(logical)
-    forged = replace(forged, scientific_id=scientific_id,
-                     physical_id=digest({"logical": scientific_id, "parts": receipts}))
-    (root / "manifest.json").write_text(json.dumps(public_data(forged)))
+    forged = _forge(root, manifest, "eligible_lipid_count", ("upper",), 0, absent)
 
     # Receipts and every individual stripe are admissible on their own.
     assert load_evidence_manifest(root) == forged
