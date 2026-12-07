@@ -642,8 +642,9 @@ def _distribution_requests(runs):
                 or any(not isinstance(axis, (tuple, list)) or len(axis) < 2 for axis in edges)):
             raise ValueError(f"{name}: edges_A needs {rank} ordered arrays of at least two edges")
         cells = prod(len(axis) - 1 for axis in edges)
+        roles = 6 if rdf else 3 if rank == 1 else 2
         if (cells * (10 if rank == 3 else 8) > budget // 4
-                or cells * 10 * (4 if rdf else 2) > 1 << 20):
+                or cells * 10 * roles > 1 << 20):
             raise ValueError(f"{name}: distribution grid exceeds the budget for one evidence row. "
                              "Use fewer bins or raise budget_bytes")
         if (any(type(x) not in (int, float) or not -1e12 < x < 1e12 for axis in edges for x in axis)
@@ -684,7 +685,7 @@ def _distribution_requests(runs):
             weighting = run.get("weighting", "number")
             group = run.get("grouping", "selection")
             leaflets = run.get("leaflets", False)
-            if (mode not in ("box_center", "membrane") or axis not in ("x", "y", "z")
+            if (mode not in ("box_center", "membrane", "domain_pair") or axis not in ("x", "y", "z")
                     or weighting not in ("number", "mass") or group not in ("selection", "molecular_type")
                     or type(leaflets) is not bool
                     or leaflets and (group != "molecular_type" or rank == 3)):
@@ -698,6 +699,15 @@ def _distribution_requests(runs):
             if mode == "membrane" and group == "selection":
                 selections += (selection("membrane"),)
                 allowed.add("membrane")
+            if mode == "domain_pair":
+                domains = run.get("domain_pair")
+                if (rank != 2 or not isinstance(domains, (list, tuple)) or len(domains) != 2
+                        or any(not isinstance(expr, str) or not expr.strip() for expr in domains)
+                        or "direction_xy" in run):
+                    raise ValueError(f"{name}: domain_pair requires 2D density and two ordered domain selections")
+                selections += tuple(SelectionInput(role, expr, "source") for role, expr in
+                                    zip(("domain_first", "domain_second"), domains, strict=True))
+                allowed.add("domain_pair")
             if "direction_xy" in run:
                 direction = run["direction_xy"]
                 if (rank != 2 or not isinstance(direction, (tuple, list)) or len(direction) != 2

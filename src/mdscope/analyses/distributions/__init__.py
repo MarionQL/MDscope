@@ -5,7 +5,7 @@ from math import prod
 
 import numpy as np
 
-from ...contracts.measurements import profile_axes
+from ...contracts.measurements import profile_axes, profile_criteria_bytes
 from ...contracts.outputs import EvidenceBatch, ObservationState
 
 
@@ -19,17 +19,20 @@ class ProfileBuffer:
         self.binding = binding
         self.budget = json.loads(dict(request.resources)["budget_bytes"])
         criteria = dict(request.criterion_values)
-        self.require_space(64 * len(criteria["edges_A"]), "grid setup")
+        self.grid_bytes = profile_criteria_bytes(request.criterion_values)
+        self.require_space(0, "grid setup")
         self.options = {key: json.loads(value) for key, value in criteria.items()}
-        self.axes = profile_axes(self.options["edges_A"])
-        self.edges = tuple(np.asarray(axis) for axis in self.options["edges_A"])
+        edges = self.options.pop("edges_A")
+        self.axes = profile_axes(edges)
+        self.edges = tuple(np.asarray(axis) for axis in edges)
         self.cells = prod(map(len, self.axes))
         self.rows = []
 
     def require_space(self, charge, phase):
         available = self.budget * 3 // 4
-        if charge + 8192 > available:
-            raise ValueError(f"{self.keys[0].run_id}: {phase} needs {charge + 8192} bytes of a {available} byte "
+        needed = self.grid_bytes + charge + 8192
+        if needed > available:
+            raise ValueError(f"{self.keys[0].run_id}: {phase} needs {needed} bytes of a {available} byte "
                              "scratch share. Raise budget_bytes or narrow the grid or selections")
 
     def prepare(self, groups, roles, stripe_bytes):

@@ -173,13 +173,19 @@ def _forge(root, manifest, role, group, start, mutate):
     streams = tuple(replace(s, sha256=stream.hexdigest()) if (s.role, s.group) == (role, group) else s
                     for s in manifest.streams)
     forged = replace(manifest, streams=streams, parts=parts, scientific_id="", physical_id="")
-    logical = asdict(forged)
+    def public_data(manifest):
+        data = asdict(manifest)
+        data["binding"] = {key: value for key, value in data["binding"].items()
+                           if value or key not in {"profile_population", "radial_population"}}
+        return data
+
+    logical = public_data(forged)
     receipts = logical.pop("parts")
     del logical["scientific_id"], logical["physical_id"]
     scientific_id = digest(logical)
     forged = replace(forged, scientific_id=scientific_id,
                      physical_id=digest({"logical": scientific_id, "parts": receipts}))
-    (root / "manifest.json").write_text(json.dumps(asdict(forged)))
+    (root / "manifest.json").write_text(json.dumps(public_data(forged)))
     assert load_evidence_manifest(root) == forged
     return forged
 

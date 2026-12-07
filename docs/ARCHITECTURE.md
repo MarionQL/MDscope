@@ -387,9 +387,20 @@ analyses:
   selection. `grouping: molecular_type` uses the selected subset of
   topology-bound one-per-lipid markers and supports `leaflets: true` in
   1D and 2D. Declared absent species remain absent. A present species can
-  have zero sites in a supported leaflet bin. A fixed `direction_xy` can
-  orient a 2D grid. Dynamic protein-pair orientation is outside these
-  supported configurations.
+  have zero sites in a supported leaflet bin. A separate `membrane`
+  selection must use compatible bound lipid markers when supplied. With
+  no bonded census, it must explicitly select one like-named, chemically
+  comparable marker per topology residue. The periodic leaflet resolver
+  also requires at least four markers.
+- For protein-relative 2D density set `reference: domain_pair` and provide
+  `domain_pair: ["first selection", "second selection"]`. The two disjoint
+  selections must define compact periodic centers in an axis-aligned
+  orthorhombic cell. The nearest-image midpoint translates each frame,
+  the first-to-second lateral direction defines +X, and +Y follows the
+  right-handed convention. Reversing the order reverses both projected
+  axes. Coincident lateral centers, diffuse selections and ambiguous
+  half-box separation leave the frame missing. A fixed `direction_xy`
+  remains available for the other 2D reference modes.
 - RDF counts ordered non-self target-to-partner pairs. Full-cell `bulk`
   exposure excludes each target's self contribution from the ideal
   reference when selections overlap. `aqueous` requires disjoint selections,
@@ -412,12 +423,16 @@ analyses:
   and direct contrasts. Records include bin centers in Å, and the source
   evidence retains exact edges and normalization metadata for #369.
 
-Each run budgets observer setup and frame scratch separately from retained
-rows and flush payloads. A committed stripe also has an independent byte
-limit. Lower `chunk_frames` or use a smaller grid if a stripe cannot fit.
-RDF uses the shared candidate census and bounded search chunks. Native
-search buffers are characterized, and production-scale grid inference
-throughput remains deferred.
+Each run budgets grid decoding and keeps its axis metadata charged during
+setup and frame work. Retained rows and flush payloads use their own share,
+and every committed stripe has an independent byte limit. Saved validation
+preflights physical axis arrays with its stripe budget. Inference reserves
+decoded manifests, criterion metadata and bin centers before dividing the
+remaining budget between the reader and one inference tile. Lower
+`chunk_frames` or use a smaller grid if a stripe cannot fit. RDF uses the
+shared candidate census and bounded search chunks. Native search buffers
+are characterized, and production-scale grid inference throughput remains
+deferred.
 
 ## Saved scalar inference
 

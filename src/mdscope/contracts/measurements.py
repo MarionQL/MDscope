@@ -165,7 +165,7 @@ _DEFINITIONS = (
         'density_1d', 'distributions', ('selection', 'molecular_type', 'leaflet'), ('position',),
         'nm⁻³ or mass/nm³', 'source', 'configured',
         'Mean number density per bin (default) or mass density with explicit weighting.',
-        ('bin_weight', 'bin_measure'), 'valid_eligible_observations', ('profile',),
+        ('bin_weight', 'bin_measure', 'bin_cross_section'), 'valid_eligible_observations', ('profile',),
     ),
     EstimatorDefinition(
         'density_2d', 'distributions', ('selection', 'molecular_type', 'leaflet'), ('x', 'y'),
@@ -183,7 +183,8 @@ _DEFINITIONS = (
         'rdf', 'distributions', ('reference', 'partner'), ('radius',),
         'Dimensionless', 'source', 'radial_exposure',
         'Radial pair density normalized by explicitly configured reference number density.',
-        ('radial_pair_count', 'radial_expected_pairs', 'radial_target_count', 'radial_reference_density'), 'positive_exposure', ('profile',),
+        ('radial_pair_count', 'radial_expected_pairs', 'radial_target_count', 'radial_reference_density',
+         'radial_reference_count', 'radial_reference_volume'), 'positive_exposure', ('profile',),
     ),
     EstimatorDefinition(
         'minimum_distance_proximity', 'geometry', ('residue', 'partner'), (),
@@ -454,10 +455,13 @@ _EVIDENCE_ROLES = {
     'aligned_positional_evidence': EvidenceRoleContract('Å', 'f', 'real', intrinsic_rank=2),
     'aligned_rmsd': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'bin_weight': EvidenceRoleContract(('sites', 'Da'), 'f', 'nonnegative'),
+    'bin_cross_section': EvidenceRoleContract('nm²', 'f', 'positive'),
     'bin_measure': EvidenceRoleContract(('nm²', 'nm³'), 'f', 'positive'),
     'radial_pair_count': EvidenceRoleContract('pairs', 'iu', 'nonnegative'),
     'radial_expected_pairs': EvidenceRoleContract('pairs', 'f', 'positive'),
     'radial_target_count': EvidenceRoleContract('sites', 'iu', 'positive'),
+    'radial_reference_count': EvidenceRoleContract('sites', 'iu', 'positive'),
+    'radial_reference_volume': EvidenceRoleContract('Å³', 'f', 'positive'),
     'radial_reference_density': EvidenceRoleContract('sites/Å³', 'f', 'positive'),
     'separation': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     # Membrane support (#353): comparable anchors of each leaflet or surface, and local fits.
@@ -509,3 +513,20 @@ def radial_shell_volumes(edges_A):
     import numpy as np
 
     return (4 * np.pi / 3) * np.diff(np.asarray(edges_A, float) ** 3)
+
+
+
+def cartesian_bin_measure(edges):
+    """Full edge-derived widths, areas or volumes, in powers of nm."""
+    import numpy as np
+
+    measure = np.diff(edges[0]) * .1
+    for axis in edges[1:]:
+        measure = np.multiply.outer(measure, np.diff(axis) * .1)
+    return measure
+
+
+def profile_criteria_bytes(criteria):
+    """Conservative charge for decoded physical edges, labels and coordinate arrays."""
+    edges = dict(criteria)["edges_A"]
+    return 4096 + 256 * (edges.count(",") + 3) + 4 * sum(len(value) for _, value in criteria)

@@ -32,5 +32,5 @@ def validate_saved_evidence(manifest, request, root: Path, *, binding=None, depe
         raise ValueError("Incompatible scientific dependency receipts")
     if manifest != load_evidence_manifest(root):
         raise ValueError("Stale or incomplete committed evidence manifest")
-    validate_profile_streams(request, manifest.streams)
+    validate_profile_streams(request, manifest.streams, budget_bytes=budget_bytes)
     verify_evidence(manifest, root, budget_bytes=budget_bytes, source_start_step=source_start_step)

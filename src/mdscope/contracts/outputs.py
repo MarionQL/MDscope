@@ -524,6 +524,9 @@ class EvidenceBinding:
     # Fitted measurements: the canonical, topology-independent identity of the
     # fit sites and their reference coordinates ("" when it is undefined).
     fit_correspondence: str = ""
+    # Replica-local profile membership. Kept apart from system composition.
+    profile_population: tuple[tuple[str, int, float], ...] = ()
+    radial_population: tuple[int, int, int] = ()  # target, partner, overlap
 
     @property
     def requires_bonded_population(self) -> bool:
@@ -548,6 +551,11 @@ class EvidenceBinding:
 
         # Every binding of a bonded population records the bound system
         # composition, so inference can hold replicas to their declared system.
+        from .measurements import estimator_definition
+
+        profile = estimator_definition(request.key.estimator_id).family == "distributions"
+        if profile:
+            return _profile_binding(cls, request, table, receipt, census)
         if request.key.estimator_id in _MEMBRANE_GEOMETRY and table.bonded_population_bound:
             _check_membrane_binding_budget(request, table, receipt.selections[0].atom_indices)
         membrane = request.key.estimator_id in _MEMBRANE_GEOMETRY
@@ -576,6 +584,50 @@ class EvidenceBinding:
 _ANCHORED_POPULATIONS = frozenset({"area_per_lipid", "thickness", "bilayer_normal", "signed_surface_distance"})
 _MEMBRANE_POPULATIONS = _ANCHORED_POPULATIONS | {"lipid_order"}
 _MEMBRANE_GEOMETRY = _MEMBRANE_POPULATIONS - {"area_per_lipid"}
+
+
+def _profile_binding(cls, request, table, receipt, census):
+    """Attest selected populations without making solvent counts a system-wide identity."""
+    from collections import Counter
+    from math import isfinite
+    import numpy as np
+
+    atoms = receipt.selections[0].atom_indices
+    radial = request.key.estimator_id == "rdf"
+    molecular = "molecular_type" in request.grouping
+    partners = receipt.selections[1].atom_indices if radial else ()
+    budget = json.loads(dict(request.resources)["budget_bytes"])
+    species_bytes = sum(256 + 8 * len(name) for name in table.absent_species) if molecular else 0
+    marker_bytes = (224 + 2 * table.molecule_type.dtype.itemsize) * len(table.anchor_indices)
+    need = 4096 + species_bytes + marker_bytes + (64 if radial else 96) * (len(atoms) + len(partners))
+    if need > budget * 3 // 4:
+        raise ValueError(f"{request.key.run_id}: distribution binding exceeds construction budget. "
+                         "Raise budget_bytes or narrow the selections")
+    populations, counts = (), ()
+    if radial:
+        counts = (len(atoms), len(partners), len(np.intersect1d(atoms, partners, assume_unique=True)))
+        if counts[0] * counts[1] > 2 ** 53:
+            raise ValueError("RDF pair population exceeds the exact retained integer range. Narrow the selections")
+    else:
+        mass = dict(request.criterion_values)["weighting"] == '"mass"'
+        if molecular and (not len(table.anchor_indices)
+                          or np.setdiff1d(atoms, table.anchor_indices, assume_unique=True).size):
+            raise ValueError("Molecular density requires selected sites to be bound one-per-lipid markers")
+        sizes = Counter({name: 0 for name in table.absent_species}) if molecular else Counter({"population": 0})
+        weights = Counter()
+        for index in atoms:
+            species = str(table.molecule_type[index]) if molecular else "population"
+            sizes[species] += 1
+            if mass:
+                weight = float(table.atom_mass[index])
+                if not isfinite(weight) or weight <= 0:
+                    raise ValueError("Mass density requires positive finite topology masses for every selected site")
+                weights[species] += weight
+        populations = tuple((name, n, float(weights[name])) for name, n in sorted(sizes.items()))
+    return cls(request.key, table.topology_id, table.grouping_id, receipt.fingerprint,
+               table.bonded_population_bound, request.grouping,
+               census(table.anchor_indices) if table.bonded_population_bound else (),
+               profile_population=populations, radial_population=counts)
 
 
 def _check_membrane_binding_budget(request, table, selected):
@@ -719,12 +771,14 @@ class EvidenceManifest:
     physical_id: str
 
 
-def validate_profile_streams(request, streams):
+def validate_profile_streams(request, streams, *, budget_bytes=None):
     """Refuse a saved or staged profile with incompatible bins, units or identity."""
-    from .measurements import estimator_definition, profile_axes
+    from .measurements import estimator_definition, profile_axes, profile_criteria_bytes
 
     if estimator_definition(request.key.estimator_id).family != "distributions":
         return
+    if budget_bytes is not None and profile_criteria_bytes(request.criterion_values) >= budget_bytes:
+        raise ValueError("Distribution criterion metadata exceeds byte budget. Raise the budget or use fewer bins")
     options = {key: json.loads(value) for key, value in request.criterion_values}
     axes = profile_axes(options["edges_A"])
     if any(stream.intrinsic_axes != axes for stream in streams):
@@ -735,13 +789,44 @@ def validate_profile_streams(request, streams):
     else:
         area = len(axes) == 2
         units = {"bin_weight": "Da" if options["weighting"] == "mass" else "sites",
-                 "bin_measure": "nm²" if area else "nm³"}
+                 "bin_measure": "nm²" if area else "nm³", "bin_cross_section": "nm²"}
         if any(stream.unit != units[stream.role] for stream in streams):
             raise ValueError("Density evidence units differ from the configured weighting or dimension")
         if request.grouping == ("selection",) and any(stream.group != ("population",) for stream in streams):
             raise ValueError("Density evidence population differs from the configured selection")
         if "leaflet" in request.grouping and any(stream.group[-1] not in {"lower", "upper"} for stream in streams):
             raise ValueError("Density evidence has an unknown leaflet identity")
+
+
+def validate_profile_group(binding, group):
+    """Resolve a known distribution group and its replica-local bound population."""
+    from math import isfinite
+
+    if binding.key.estimator_id == "rdf":
+        counts = binding.radial_population
+        if (len(counts) != 3 or any(type(n) is not int or n < 0 for n in counts)
+                or not counts[0] or counts[2] > min(counts[:2]) or counts[0] * counts[1] > 2 ** 53
+                or binding.profile_population or binding.grouping_axes != ("reference", "partner")
+                or group[0] not in {"bulk", "aqueous"} or group[0] == "aqueous" and counts[2]):
+            raise ValueError("Invalid bound RDF population or reference")
+        return counts
+    axes = binding.grouping_axes
+    if (axes not in (("selection",), ("molecular_type",), ("molecular_type", "leaflet"))
+            or axes == ("selection",) and group != ("population",)
+            or "leaflet" in axes and (group[1] not in {"lower", "upper"}
+                                     or binding.key.estimator_id == "density_3d")):
+        raise ValueError("Invalid bound density grouping or leaflet identity")
+    populations = binding.profile_population
+    if (not populations or binding.radial_population
+            or len({name for name, _, _ in populations}) != len(populations)
+            or any(not isinstance(name, str) or not name or type(count) is not int or count < 0
+                   or type(mass) is not float or not isfinite(mass) or mass < 0
+                   or count == 0 and mass != 0 for name, count, mass in populations)):
+        raise ValueError("Invalid bound density population")
+    for name, count, mass in populations:
+        if name == group[0]:
+            return count, mass
+    raise ValueError(f"Unknown density population {group[0]!r}")
 
 
 def _validate_bin_axis(labels, *, radial):
@@ -809,6 +894,8 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
     ):
         raise ValueError("Distribution evidence requires dense ordered physical bin axes")
     if definition.family == "distributions":
+        for group in batch.groups:
+            validate_profile_group(batch.binding, group)
         for axis in batch.intrinsic_axes:
             _validate_bin_axis(axis, radial=definition.id == "rdf")
     if batch.role == "aligned_positional_evidence" and batch.intrinsic_axes[1] != ("x", "y", "z"):

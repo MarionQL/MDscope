@@ -395,3 +395,276 @@ def test_grid_stripe_projected_byte_budget(tmp_path):
     batch = next(iter_evidence(manifest, root, **projection, budget_bytes=4 << 20))
     assert batch.values.shape == (2, 1, 20, 20, 20)
     np.testing.assert_array_equal(batch.values.sum(axis=(1, 2, 3, 4)), [3, 3])
+
+
+def _batches(root, request, manifest):
+    return list(iter_evidence(manifest, evidence_root(root, request.key), replica=manifest.replica, key=request.key,
+                              window=manifest.window, groups=tuple(sorted({s.group for s in manifest.streams})),
+                              roles=tuple(sorted({s.role for s in manifest.streams})), budget_bytes=12 << 20))
+
+
+def _changed(batches, group, role, change):
+    for batch in batches:
+        if batch.role == role and batch.groups == (group,):
+            values = batch.values.copy()
+            change(values[:, 0])
+            yield replace(batch, values=values)
+        else:
+            yield batch
+
+
+@pytest.mark.parametrize(("role", "new_value", "message"), [
+    ("radial_pair_count", 3, "ordered non-self population"),
+    ("radial_target_count", 2, "Repeated radial target count"),
+    ("radial_reference_density", .005, "Repeated radial reference density"),
+    ("radial_reference_count", 4, "Repeated radial reference count"),
+    ("radial_reference_volume", 12_000., "Repeated radial reference volume"),
+])
+def test_radial_population_and_scalar_receipts(tmp_path, role, new_value, message):
+    req, = requests(r=rdf())
+    _, done = stream((req,), tmp_path)
+    before = done[req.key]
+    group = ("bulk", "water")
+
+    def change(values):
+        values[0, 0] = new_value
+
+    with pytest.raises(ValueError, match=message):
+        write_evidence(tmp_path / "bad", _changed(_batches(tmp_path, req, before), group, role, change),
+                       req, encoding="npy")
+    assert not (tmp_path / "bad").exists()
+    root = evidence_root(tmp_path, req.key)
+    forged = _forge(root, before, role, group, 0, lambda rows: change(rows["value"]))
+    with pytest.raises(ValueError, match=message):
+        verify_evidence(forged, root)
+
+
+def test_rdf_static_target_count_and_partial_pair_support(tmp_path):
+    req, = requests(r=rdf(target="name W*", partner_name="same sites"))
+    _, done = stream((req,), tmp_path, chunk=1)
+    before = done[req.key]
+    assert before.binding.radial_population == (3, 3, 3)
+    batches = _batches(tmp_path, req, before)
+    group = ("bulk", "same sites")
+    with pytest.raises(ValueError, match="bound target selection"):
+        write_evidence(tmp_path / "bad", _changed(batches, group, "radial_target_count",
+                                                 lambda values: values.fill(4)), req, encoding="npy")
+
+    def extra(values):
+        values[0, 0] += 1
+
+    # Seven would fit the Cartesian product of nine sites, but there are
+    # only six physical ordered pairs after removing the three same-site pairs.
+    with pytest.raises(ValueError, match="ordered non-self population"):
+        write_evidence(tmp_path / "extra", _changed(batches, group, "radial_pair_count", extra), req, encoding="npy")
+
+    def partial(batch):
+        state, eligible = batch.state.copy(), batch.eligible.copy()
+        state[..., -1] = INVALID
+        eligible[..., -1] = False
+        return replace(batch, state=state, eligible=eligible)
+
+    root = tmp_path / "partial"
+    saved = write_evidence(root, map(partial, batches), req, encoding="npy")
+    verify_evidence(saved, root)  # Observed pairs need only stay within the possible population.
+
+
+def test_replicas_keep_their_own_rdf_partner_census(tmp_path):
+    req, = requests(r=rdf())
+    sources = {}
+    for n, names in enumerate((["T", "W1", "W2", "W3", "P", "P", "P", "P"],
+                               ["T", "W1", "Q", "W3", "P", "P", "P", "P"])):
+        rep = ("fixture", "one", str(n))
+        root = tmp_path / str(n)
+
+        def topology():
+            u = fixture()
+            u.atoms.names = names
+            return u
+
+        _, done = stream((req,), root, topology=topology, replica=rep)
+        assert done[req.key].binding.radial_population == (1, 3 - n, 0)
+        sources[rep] = ReplicaSource(evidence_root(root, req.key), done[req.key].binding,
+                                     SystemDefinition((("fixture", 1),), "fixture", "same system"))
+    records = list(infer_distributions(req, sources, InferencePolicy(draws=7)))
+    assert len([r for r in records if r.record_kind == "system"]) == 4
+    assert {r.replica for r in records if r.replica is not None} == set(sources)
+
+
+@pytest.mark.parametrize(("rank", "role", "mode", "message"), [
+    (1, "bin_cross_section", "number", "Repeated density cross-section"),
+    (1, "bin_measure", "number", "Cartesian bin measure contradicts"),
+    (2, "bin_measure", "number", "Cartesian bin measure contradicts"),
+    (3, "bin_measure", "number", "Cartesian bin measure contradicts"),
+    (2, "bin_weight", "number", "weights exceed the bound"),
+    (2, "bin_weight", "mass", "weights exceed the bound"),
+])
+def test_cartesian_measure_and_population_receipts(tmp_path, rank, role, mode, message):
+    edges = [[-5, 0, 5], [-5, 2, 6], [-4, 2, 4]][:rank]
+    req, = requests(d=density(f"density_{rank}d", edges, weighting=mode))
+    _, done = stream((req,), tmp_path)
+    manifest = done[req.key]
+    assert manifest.binding.profile_population == (("population", 3, 6. if mode == "mass" else 0.),)
+
+    def corrupt(values):
+        if role == "bin_weight":
+            # Individually plausible weights, collectively impossible.
+            values.fill(2. if mode == "number" else 4.)
+        else:
+            values[(0,) * values.ndim] *= 2
+
+    with pytest.raises(ValueError, match=message):
+        write_evidence(tmp_path / "bad", _changed(_batches(tmp_path, req, manifest), ("population",), role, corrupt),
+                       req, encoding="npy")
+    assert not (tmp_path / "bad").exists()
+    root = evidence_root(tmp_path, req.key)
+    forged = _forge(root, manifest, role, ("population",), 0, lambda rows: corrupt(rows["value"]))
+    with pytest.raises(ValueError, match=message):
+        verify_evidence(forged, root)
+
+
+@pytest.mark.parametrize("mode", ["number", "mass"])
+def test_disjoint_leaflet_population_and_unavailable_group_identity(tmp_path, mode):
+    def topology():
+        u = fixture()
+        u.add_TopologyAttr("bonds", [(0, 4), (1, 5), (2, 6), (3, 7)])
+        return u
+
+    req, = requests(d=density("density_2d", [[-10, 10], [-10, 10]], population="name P",
+                              grouping="molecular_type", leaflets=True, weighting=mode))
+    species = {"alpha": np.array([4, 5]), "beta": np.array([6, 7]), "absent": np.empty(0, np.int64)}
+    _, done = stream((req,), tmp_path, topology=topology, species=species)
+    before = done[req.key]
+    batches = _batches(tmp_path, req, before)
+
+    def extra(values):
+        values.fill(1. if mode == "number" else 31.)
+
+    group = ("alpha", "upper")
+    with pytest.raises(ValueError, match="disjoint leaflets"):
+        write_evidence(tmp_path / "both", _changed(batches, group, "bin_weight", extra), req, encoding="npy")
+    root = evidence_root(tmp_path, req.key)
+    forged = _forge(root, before, "bin_weight", group, 0, lambda rows: extra(rows["value"]))
+    with pytest.raises(ValueError, match="disjoint leaflets"):
+        verify_evidence(forged, root)
+
+    unavailable = [replace(b, groups=(("unknown", "lower"),)) if b.groups == (("absent", "lower"),) else b
+                   for b in batches]
+    with pytest.raises(ValueError, match="Unknown density population"):
+        write_evidence(tmp_path / "group", unavailable, req, encoding="npy")
+
+
+@pytest.mark.parametrize(("expression", "duplicate", "bound", "message"), [
+    ("name P", True, False, "one atom per topology residue"),
+    ("name P W1", False, False, "comparable markers"),
+    ("name P W1", False, True, "bound one-per-lipid markers"),
+])
+def test_incompatible_membrane_reference_membership(tmp_path, expression, duplicate, bound, message):
+    def topology():
+        if not duplicate:
+            u = fixture()
+            if bound:
+                u.add_TopologyAttr("bonds", [(0, 4), (1, 5), (2, 6), (3, 7)])
+            return u
+        u = mda.Universe.empty(8, n_residues=7, atom_resindex=[0, 1, 2, 3, 4, 4, 5, 6], trajectory=True)
+        u.add_TopologyAttr("names", ["T", "W1", "W2", "W3", "P", "P", "P", "P"])
+        return u
+
+    req, = requests(d=density("density_1d", [[-5, 5]], reference="membrane", membrane=expression))
+    species = {"alpha": np.array([4, 5, 6, 7])} if bound else None
+    planned = plan_replica((req,), topology(), tmp_path, replica=REPLICA, trajectory_id="markers",
+                           species_anchors=species)
+    with pytest.raises(ValueError, match=message):
+        build_observers(planned)
+    assert not evidence_root(tmp_path, req.key).exists()
+
+
+def test_ordered_protein_projection_invariance_and_refusal(tmp_path):
+    def topology():
+        u = mda.Universe.empty(5, n_residues=5, atom_resindex=np.arange(5), trajectory=True)
+        u.add_TopologyAttr("names", ["A", "A", "B", "B", "W"])
+        return u
+
+    # The first center is at (0, 10), across the periodic seam, the
+    # second is at (5, 10). The site projects to (2, 1) from their midpoint.
+    base = np.array([[19, 10, 10], [1, 10, 10], [4, 10, 10], [6, 10, 10], [4.5, 11, 10]])
+    translated = (base + [9.5, 4.5, 6.5]) % 20
+    translated[1] += [20, -20, 0]
+    rotated = base.copy()
+    rotated[:, :2] = np.column_stack((20 - base[:, 1], base[:, 0]))
+    rotated %= 20
+    half = base.copy()
+    half[2:4, 0] += 5
+    coincident = base.copy()
+    coincident[2:4] = base[:2] + [0, 0, 4]
+    diffuse = base.copy()
+    diffuse[1, 0] = 9
+    xyz = np.stack((base, translated, rotated, half, coincident, diffuse, base))
+    boxes = [BOX] * 6 + [[20, 20, 20, 90, 90, 70]]
+    reqs = requests(
+        ordered=density("density_2d", [[-4, 0, 4], [-4, 0, 4]], reference="domain_pair",
+                        domain_pair=["name A", "name B"]),
+        reversed=density("density_2d", [[-4, 0, 4], [-4, 0, 4]], reference="domain_pair",
+                         domain_pair=["name B", "name A"]),
+    )
+    assert reqs[0].key.scientific_id != reqs[1].key.scientific_id
+    _, done = stream(reqs, tmp_path, xyz=xyz, boxes=boxes, topology=topology)
+    for req in reqs:
+        values, states = read(tmp_path, done[req.key], "bin_weight")
+        measures, _ = read(tmp_path, done[req.key], "bin_measure")
+        expectation = [[0, 0], [0, 1]] if req.key.run_id == "ordered" else [[1, 0], [0, 0]]
+        np.testing.assert_array_equal(values[:3], [expectation] * 3)
+        np.testing.assert_allclose(measures[:3], .16)
+        np.testing.assert_array_equal(states[:3], OBSERVED)
+        np.testing.assert_array_equal(states[3:], MISSING)
+
+
+def test_large_grid_metadata_refused_before_observer_or_saved_decode(tmp_path, monkeypatch):
+    from mdscope.analyses import distributions
+    from mdscope.statistics import common
+
+    edges = [np.linspace(-10, 10, 513).tolist()]
+    low, = requests(d=density("density_1d", edges, budget_bytes=160_000))
+    high, = requests(d=density("density_1d", edges, budget_bytes=4 << 20))
+    assert low.key == high.key
+    planned = plan_replica((low,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Grid metadata was allocated before checking its budget")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(distributions, "profile_axes", forbidden)
+        with pytest.raises(ValueError, match="grid setup needs"):
+            build_observers(planned)
+    _, done = stream((high,), tmp_path)
+    root = evidence_root(tmp_path, high.key)
+    sources = {REPLICA: ReplicaSource(root, done[high.key].binding, SystemDefinition((("fixture", 1),), "x", "d"))}
+    with monkeypatch.context() as patch:
+        patch.setattr(common, "load_evidence_manifest", forbidden)
+        with pytest.raises(ValueError, match="inference metadata exceeds"):
+            next(infer_distributions(high, sources, budget_bytes=160_000))
+    with pytest.raises(ValueError, match="exceeds byte budget"):
+        next(infer_distributions(high, sources, InferencePolicy(draws=7), budget_bytes=9 << 20))
+    record = next(infer_distributions(high, sources, InferencePolicy(draws=7), budget_bytes=12 << 20))
+    assert record.metric_coordinate == pytest.approx((-10 + 10 / 512,))
+    assert record.value == 0
+
+def test_cross_section_must_match_between_density_groups_on_same_frame(tmp_path):
+    def topology():
+        u = fixture()
+        u.add_TopologyAttr("bonds", [(0, 4), (1, 5), (2, 6), (3, 7)])
+        return u
+
+    req, = requests(d=density("density_1d", [[-5, 0, 5]], population="name P", grouping="molecular_type"))
+    species = {"alpha": np.array([4, 5]), "beta": np.array([6, 7])}
+    _, done = stream((req,), tmp_path, topology=topology, species=species)
+    before = done[req.key]
+
+    def double(rows):
+        rows["value"] *= 2
+
+    root = evidence_root(tmp_path, req.key)
+    forged = _forge(root, before, "bin_cross_section", ("alpha",), 0, double)
+    forged = _forge(root, forged, "bin_measure", ("alpha",), 0, double)
+    with pytest.raises(ValueError, match="cross-section differs across groups"):
+        verify_evidence(forged, root)

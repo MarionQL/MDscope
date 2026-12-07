@@ -16,26 +16,26 @@ def radial_exposure(edges_A, reference_density_A3, eligible_target_count):
 
 
 def aqueous_slab_density(positions, membrane, lengths, half_width_A, axis):
-    """Selected aqueous sites per geometric volume outside a periodic membrane slab.
+    """Selected aqueous sites and geometric volume outside a periodic membrane slab.
 
-    The caller requires axis-aligned orthorhombic geometry. The circular
-    reference and strict outside-slab count are the historical solvation
-    rule. Missing center and empty or collapsed references are distinct.
+    Return the selected count and geometric volume used to form the density.
+    The circular center and strict outside-slab count preserve the historical
+    orthorhombic rule and distinguish missing geometry from invalid support.
     """
     length = lengths[axis]
     if not 0 < half_width_A < length / 2:
-        return None, ObservationState.INVALID_DENOMINATOR
+        return 0, 0., ObservationState.INVALID_DENOMINATOR
     angles = 2 * np.pi * membrane[:, axis] / length
     center_vector = np.mean(np.exp(1j * angles))
     if abs(center_vector) < 1e-5:
-        return None, ObservationState.MISSING_OBSERVATION
+        return 0, 0., ObservationState.MISSING_OBSERVATION
     center = (np.angle(center_vector) % (2 * np.pi)) * length / (2 * np.pi)
     distance = (positions[:, axis] - center + length / 2) % length - length / 2
     count = int(np.count_nonzero(np.abs(distance) > half_width_A))
     volume = float(np.prod(lengths) * (1 - 2 * half_width_A / length))
     if not count or not 0 < volume < np.inf:
-        return None, ObservationState.INVALID_DENOMINATOR
-    return count / volume, ObservationState.OBSERVED
+        return 0, 0., ObservationState.INVALID_DENOMINATOR
+    return count, volume, ObservationState.OBSERVED
 
 
 def rdf_histogram(frame, target, partner, request, *, cell, edges, scratch_bytes):
@@ -69,20 +69,20 @@ class RadialDistribution(ProfileBuffer):
         self.fixed_charge = (SITE_BYTES * (len(self.target) + len(self.partner) + 27)
                              + 128 * len(self.membrane) + 192 * self.cells)
         self.require_space(self.fixed_charge + CANDIDATE_BYTES, "RDF setup and candidate search")
-        self.search_bytes = self.budget * 3 // 4 - 8192 - self.fixed_charge
-        self.overlap = len(np.intersect1d(self.target, self.partner, assume_unique=True))
+        self.search_bytes = self.budget * 3 // 4 - 8192 - self.grid_bytes - self.fixed_charge
+        self.overlap = binding.radial_population[2]
         if self.aqueous and self.overlap:
             raise ValueError("Aqueous RDF requires disjoint target and partner sites for the matched reference")
-        if len(self.target) * len(self.partner) > 2 ** 53:
-            raise ValueError("RDF pair count exceeds the exact retained integer range. Narrow the selections")
-        shells = radial_exposure(self.edges[0], 1., 1)
-        if not np.isfinite(shells).all() or np.any(shells <= 0):
+        self.shells = radial_shell_volumes(self.edges[0])
+        if not np.isfinite(self.shells).all() or np.any(self.shells <= 0):
             raise ValueError("RDF shell volumes must be positive and representable")
         self.prepare(((self.options["reference"], self.options["partner_name"]),),
                      (("radial_pair_count", "pairs", "int64"),
                       ("radial_expected_pairs", "pairs", "float64"),
                       ("radial_target_count", "sites", "int64"),
-                      ("radial_reference_density", "sites/Å³", "float64")), stripe_bytes)
+                      ("radial_reference_density", "sites/Å³", "float64"),
+                      ("radial_reference_count", "sites", "int64"),
+                      ("radial_reference_volume", "Å³", "float64")), stripe_bytes)
 
     def update(self, frame):
         row = self.reserve_row()
@@ -110,16 +110,18 @@ class RadialDistribution(ProfileBuffer):
             lengths = orthorhombic_lengths(frame.box)
             if lengths is None:
                 return
-            rho, state = aqueous_slab_density(frame.positions[self.partner], frame.positions[self.membrane],
+            reference_count, reference_volume, state = aqueous_slab_density(frame.positions[self.partner], frame.positions[self.membrane],
                                               lengths, self.options["half_width_A"], self.axis)
             if state != ObservationState.OBSERVED:
                 row[-1] = state
                 return
         else:
-            # Each overlapping target excludes itself from the matched ideal
-            # reference as well as the measured ordered pair population.
-            rho = (len(self.partner) - self.overlap / len(self.target)) / np.linalg.det(cell.box)
-        exposure = radial_exposure(self.edges[0], rho, len(self.target))
+            reference_count = len(self.partner)
+            reference_volume = np.linalg.det(cell.box)
+        # Each overlapping target excludes itself from the matched ideal
+        # reference as well as the measured ordered pair population.
+        rho = (reference_count - self.overlap / len(self.target)) / reference_volume
+        exposure = self.shells * (rho * len(self.target))
         if not np.isfinite(exposure).all() or np.any(exposure <= 0):
             row[-1] = ObservationState.INVALID_DENOMINATOR
             return
@@ -128,4 +130,6 @@ class RadialDistribution(ProfileBuffer):
         row[1, 0] = exposure
         row[2, 0] = len(self.target)
         row[3, 0] = rho
+        row[4, 0] = reference_count
+        row[5, 0] = reference_volume
         row[-1] = ObservationState.OBSERVED

@@ -203,13 +203,19 @@ def test_admission_rejects_forged_contradictory_support_with_valid_receipts(tmp_
     streams = tuple(replace(s, sha256=stream_digest.hexdigest()) if (s.role, s.group) == (target.role, target.group)
                     else s for s in manifest.streams)
     forged = replace(manifest, streams=streams, parts=parts, scientific_id="", physical_id="")
-    logical = asdict(forged)
+    def public_data(manifest):
+        data = asdict(manifest)
+        data["binding"] = {key: value for key, value in data["binding"].items()
+                           if value or key not in {"profile_population", "radial_population"}}
+        return data
+
+    logical = public_data(forged)
     receipts = logical.pop("parts")
     del logical["scientific_id"], logical["physical_id"]
     scientific_id = digest(logical)
     forged = replace(forged, scientific_id=scientific_id,
                      physical_id=digest({"logical": scientific_id, "parts": receipts}))
-    (root / "manifest.json").write_text(json.dumps(asdict(forged)))
+    (root / "manifest.json").write_text(json.dumps(public_data(forged)))
 
     # Receipts and every individual stripe are admissible on their own.
     assert load_evidence_manifest(root) == forged

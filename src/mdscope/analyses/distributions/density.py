@@ -2,8 +2,10 @@
 
 import numpy as np
 
+from ...contracts.measurements import cartesian_bin_measure
 from ...contracts.outputs import ObservationState
-from ..membrane import LEAFLETS, periodic_face, resolve_leaflets
+from ...core.periodic import PeriodicCell
+from ..membrane import HALF_PERIOD_TOLERANCE, LEAFLETS, periodic_face, resolve_leaflets
 from . import ProfileBuffer, orthorhombic_lengths
 
 
@@ -38,6 +40,49 @@ def _circular_mean(heights, period):
     return np.arctan2(np.sin(angle).mean(), np.cos(angle).mean()) * period / (2 * np.pi)
 
 
+def _membrane_markers(table, markers):
+    """Require bound markers or an explicit comparable one-anchor-per-residue selection."""
+    if len(markers) < 4:
+        raise ValueError("Membrane density requires at least four compatible anchors")
+    if table.bonded_population_bound:
+        if np.setdiff1d(markers, table.anchor_indices, assume_unique=True).size:
+            raise ValueError("Membrane density requires the bound one-per-lipid markers")
+    elif (np.unique(table.residue_index[markers]).size != len(markers)
+          or np.unique(table.atom_name[markers]).size != 1
+          or not table.atom_name[markers[0]]
+          or np.unique(table.atom_element[markers]).size != 1):
+        raise ValueError("Membrane density requires comparable markers of one atom per topology residue")
+
+
+def _domain_center(positions, lengths):
+    """Historical periodic center, with explicit refusal of a noncompact endpoint."""
+    fractions = (positions.astype(float) / lengths) % 1.
+    phasor = np.exp(2j * np.pi * fractions).mean(axis=0)
+    if np.any(np.abs(phasor) < 1e-6):
+        return None
+    center = np.angle(phasor) / (2 * np.pi)
+    wrapped = (fractions - center + .5) % 1. - .5
+    if np.any(np.ptp(wrapped, axis=0) >= .5 - HALF_PERIOD_TOLERANCE):
+        return None
+    return (center % 1.) * lengths
+
+
+def _domain_frame(frame, domains, lengths):
+    """The periodic midpoint and ordered lateral axes of two compact domains."""
+    first, second = (_domain_center(frame.positions[atoms], lengths) for atoms in domains)
+    if first is None or second is None:
+        return None
+    cell = PeriodicCell(np.diag(lengths))
+    vector = cell.minimum_image(second - first)
+    if np.any(np.abs(vector) >= lengths * (.5 - HALF_PERIOD_TOLERANCE)):
+        return None
+    lateral = np.linalg.norm(vector[:2])
+    if lateral < 1e-6:
+        return None
+    x, y = vector[:2] / lateral
+    return first + .5 * vector, np.array([[x, -y], [y, x]])
+
+
 class CartesianDensity(ProfileBuffer):
     """Measure one ordered grid per group using exact source-frame bin measures."""
 
@@ -48,6 +93,10 @@ class CartesianDensity(ProfileBuffer):
         self.rank = len(self.edges)
         self.axis = "xyz".index(self.options["axis"])
         self.membrane = self.options["reference"] == "membrane"
+        self.domains = tuple(selection.atom_indices for selection in bound.selections[1:]) if (
+            self.options["reference"] == "domain_pair"
+        ) else ()
+        domain_bytes = 256 * sum(map(len, self.domains))
         self.leaflets = "leaflet" in request.grouping
         self.by_type = "molecular_type" in request.grouping
         self.markers = (table.anchor_indices if self.by_type else bound.selections[1].atom_indices
@@ -55,19 +104,17 @@ class CartesianDensity(ProfileBuffer):
         self.mass = self.options["weighting"] == "mass"
         marker_width = table.molecule_type.dtype.itemsize
         # NumPy histogram padding, projection/partition temporaries and selected-site maps.
-        self.require_space(384 * (len(self.atoms) + len(self.markers))
+        self.require_space(domain_bytes + 384 * (len(self.atoms) + len(self.markers))
                            + (256 + marker_width * 4) * len(table.absent_species)
                            + (256 + marker_width * 4) * len(self.atoms) + 224 * self.cells,
                            "density projection and grouping")
+        if self.domains and np.intersect1d(*self.domains, assume_unique=True).size:
+            raise ValueError("Protein-relative 2D density requires disjoint ordered domains")
+        if self.membrane or self.leaflets:
+            _membrane_markers(table, self.markers)
         self.weights = table.atom_mass[self.atoms] if self.mass else None
-        if self.mass and (not np.isfinite(self.weights).all() or np.any(self.weights <= 0)):
-            raise ValueError("Mass density requires positive finite topology masses for every selected site")
         if self.by_type:
             self.marker_rows = np.searchsorted(self.markers, self.atoms)
-            if (not table.bonded_population_bound or not len(self.markers)
-                    or np.any(self.marker_rows >= len(self.markers))
-                    or not np.array_equal(self.markers[self.marker_rows], self.atoms)):
-                raise ValueError("Molecular density requires selected sites to be bound one-per-lipid markers")
             types = table.molecule_type[self.atoms]
             names = sorted(set(types) | set(table.absent_species))
             if not names:
@@ -83,20 +130,16 @@ class CartesianDensity(ProfileBuffer):
             direction = np.array(self.options["direction_xy"])
             x, y = direction / np.linalg.norm(direction)
             self.rotation = np.array([[x, -y], [y, x]])
-        measures = []
-        for axis, edge in enumerate(self.edges):
-            shape = [1] * self.rank
-            shape[axis] = -1
-            measures.append((np.diff(edge) * .1).reshape(shape))
-        self.measure = measures[0]
-        for width in measures[1:]:
-            self.measure = self.measure * width
+        self.measure = cartesian_bin_measure(self.edges)
         if not np.isfinite(self.measure).all() or np.any(self.measure <= 0):
             raise ValueError("Density bin areas or volumes must be positive and representable")
-        self.require_space(384 * (len(self.atoms) + len(self.markers)) + 224 * self.cells
+        self.require_space(domain_bytes + 384 * (len(self.atoms) + len(self.markers)) + 224 * self.cells
                            + 512 * len(groups), "density frame")
-        self.prepare(groups, (("bin_weight", "Da" if self.mass else "sites", "float64"),
-                              ("bin_measure", "nm²" if self.rank == 2 else "nm³", "float64")), stripe_bytes)
+        roles = (("bin_weight", "Da" if self.mass else "sites", "float64"),
+                 ("bin_measure", "nm²" if self.rank == 2 else "nm³", "float64"))
+        if self.rank == 1:
+            roles += (("bin_cross_section", "nm²", "float64"),)
+        self.prepare(groups, roles, stripe_bytes)
 
     def _projection(self, frame):
         face = periodic_face(frame.box, self.axis) if self.rank == 1 or self.membrane or self.leaflets else None
@@ -122,24 +165,30 @@ class CartesianDensity(ProfileBuffer):
             origin = face.spacing / 2 if height is None else height
             projected = ((xyz @ face.normal - origin + face.spacing / 2) % face.spacing - face.spacing / 2)[:, None]
             area_nm2 = np.linalg.det(face.cell.box) / face.spacing * .01
-            return projected, lengths, area_nm2 * self.measure, partition
+            return projected, lengths, area_nm2 * self.measure, partition, None, area_nm2
 
         lengths = orthorhombic_lengths(frame.box)
         if lengths is None:
             return None
         origin = lengths / 2
+        rotation = self.rotation
+        if self.domains:
+            domain_frame = _domain_frame(frame, self.domains, lengths)
+            if domain_frame is None:
+                return None
+            origin, rotation = domain_frame
         if height is not None:
             origin[self.axis] = height
         projected = ((xyz - origin + lengths / 2) % lengths - lengths / 2)[:, :self.rank]
-        if self.rotation is not None:
-            projected = projected @ self.rotation
-        return projected, lengths[:self.rank], self.measure, partition
+        if rotation is not None:
+            projected = projected @ rotation
+        return projected, lengths[:self.rank], self.measure, partition, rotation, None
 
-    def _covered(self, lengths):
-        if self.rotation is not None:
+    def _covered(self, lengths, rotation):
+        if rotation is not None:
             x, y = (edge[:-1] + np.diff(edge) / 2 for edge in self.edges)
             dx, dy = (np.diff(edge) / 2 for edge in self.edges)
-            matrix = self.rotation.T
+            matrix = rotation.T
             bounds = []
             for (a, b), period in zip(matrix.T, lengths, strict=True):
                 bounds.append(np.abs(a * x[:, None] + b * y) + abs(a) * dx[:, None] + abs(b) * dy <= period / 2)
@@ -167,8 +216,8 @@ class CartesianDensity(ProfileBuffer):
         result = self._projection(frame)
         if result is None:
             return
-        projected, lengths, measure, partition = result
-        covered = self._covered(lengths)
+        projected, lengths, measure, partition, rotation, cross_section = result
+        covered = self._covered(lengths, rotation)
         if self.leaflets:
             upper = partition.upper[self.marker_rows]
         for i, members in enumerate(self.members):
@@ -181,4 +230,6 @@ class CartesianDensity(ProfileBuffer):
                                                   edges=self.edges,
                                                   weights=None if self.weights is None else self.weights[active])
                 row[1, group] = measure
+                if cross_section is not None:
+                    row[2, group] = cross_section
                 row[-1, group] = np.where(covered, ObservationState.OBSERVED, ObservationState.INVALID_DENOMINATOR)

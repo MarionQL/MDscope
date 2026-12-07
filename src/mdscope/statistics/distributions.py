@@ -6,9 +6,10 @@ from math import prod
 
 import numpy as np
 
+from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
-from ..core.evidence_io import iter_evidence
+from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
 from .common import admit_replicas, common_window, validate_policy
 from .scalar import infer_scalar
 
@@ -63,27 +64,35 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrast=
     observed pair counts and expected pairs within each replica and repeats
     that quotient on the same matched frames in each bootstrap draw.
     """
-    options = {key: json.loads(value) for key, value in request.criterion_values}
     rdf = request.key.estimator_id == "rdf"
     if not rdf and request.key.estimator_id not in {"density_1d", "density_2d", "density_3d"}:
         raise ValueError("Distribution inference needs an exact density or RDF request")
     if type(budget_bytes) is not int or budget_bytes < 1:
         raise ValueError("Invalid distribution inference byte budget")
     validate_policy(policy)
-    read_budget = budget_bytes // 2
+    metadata = profile_criteria_bytes(request.criterion_values)
+    for source in sources.values():
+        metadata += profile_manifest_read_bytes(source.root)
+        if metadata >= budget_bytes:
+            raise ValueError("Distribution inference metadata exceeds byte budget. Raise the budget or use fewer bins")
+    remaining = budget_bytes - metadata
+    if remaining <= 0:
+        raise ValueError("Distribution inference metadata exceeds byte budget. Raise the budget or use fewer bins")
+    read_budget = remaining // 2
+    options = {key: json.loads(value) for key, value in request.criterion_values}
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
     if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
         raise ValueError("Choose two explicitly configured independent systems")
     for manifest in manifests.values():
-        validate_profile_streams(request, manifest.streams)
+        validate_profile_streams(request, manifest.streams, budget_bytes=metadata)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     engine = 192 * frames + 64 * policy.draws * (len(systems) + 2) + 512 * len(manifests) ** 2 + 8192
-    tile = (budget_bytes - read_budget - engine) // (32 * frames)
+    tile = (remaining - read_budget - engine) // (32 * frames)
     if tile < 1:
         raise ValueError("Distribution inference budget cannot hold one bin's temporal series and draws. "
                          "Raise budget_bytes")
     window = common_window(manifests, policy)
-    edges = options["edges_A"]
+    edges = options.pop("edges_A")
     centers = tuple((edges_i[:-1] + np.diff(edges_i) / 2) for edges_i in map(np.asarray, edges))
     shape = tuple(map(len, centers))
     bins = prod(shape)
