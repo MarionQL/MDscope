@@ -381,35 +381,34 @@ def _checkpoint_keys(checkpoint):
 def _verify_parts(repout, checkpoint, plan, keys):
     """Verify recorded parts against the plan and reconcile their shared coverage."""
     committed = set()
-    last_time = None
-    previous = {}
+    grids = {}
     chunk = checkpoint["chunk_frames"]
-    for part in range(checkpoint["next_part"]):
-        frames = FrameRange(part * chunk, min((part + 1) * chunk, checkpoint["n_frames"]))
-        grid = None
-        for key in sorted(keys, key=_label):
+    # Like normal commits, retain only the prior manifest for the current key.
+    # Across measurements we only need each chunk's grid digest and window.
+    for key in sorted(keys, key=_label):
+        previous = None
+        last_time = None
+        for part, receipt in enumerate(checkpoint["parts"][_label(key)]):
+            frames = FrameRange(part * chunk, min((part + 1) * chunk, checkpoint["n_frames"]))
             path = _part_root(repout, key, part)
             try:
-                budget = None
-                if estimator_definition(key.estimator_id).family == "distributions":
-                    budget = DEFAULT_ADMISSION_BYTES - sum(profile_metadata_bytes(m) for m in previous.values())
+                budget = DEFAULT_ADMISSION_BYTES - profile_metadata_bytes(previous) if previous is not None else None
                 manifest = load_evidence_manifest(path, key=key, budget_bytes=budget)
-                _verify_part(path, manifest, checkpoint["parts"][_label(key)][part], plan, key, frames,
-                             budget_bytes=budget)
+                _verify_part(path, manifest, receipt, plan, key, frames, budget_bytes=budget)
                 coverage = (manifest.grid_sha256, manifest.window)
-                if (grid is not None and coverage != grid
+                if (coverage != grids.setdefault(part, coverage)
                         or last_time is not None and manifest.window.start_ps <= last_time):
                     raise ValueError("Inconsistent committed frame coverage")
-                grid = coverage
-                if part:
-                    _require_matching_schema(manifest, previous[key])
-                previous[key] = manifest
+                if previous is not None:
+                    _require_matching_schema(manifest, previous)
+                last_time = manifest.window.stop_ps
+                previous = manifest
+                del manifest
             except ValueError as exc:
                 raise ValueError(f"Committed evidence part {path} is missing or damaged: {exc}") from exc
             committed.add(path)
-        last_time = grid[1].stop_ps
-    if last_time != checkpoint["last_time_ps"]:
-        raise ValueError("Checkpoint last time differs from the last committed frame")
+        if last_time != checkpoint["last_time_ps"]:
+            raise ValueError("Checkpoint last time differs from the last committed frame")
     return committed
 
 

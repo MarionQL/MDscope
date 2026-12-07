@@ -617,6 +617,37 @@ def test_incompatible_chunk_schema_preserves_checkpoint_and_recovers(tmp_path, m
     assert not stream.exists()
 
 
+@pytest.mark.recovery
+@pytest.mark.parametrize(("change", "reason"), [
+    ("dtype", "Inconsistent role/group schema"),
+    ("time", "Inconsistent committed frame coverage"),
+])
+def test_individually_valid_part_must_match_its_checkpoint_siblings(tmp_path, change, reason):
+    with pytest.raises(RuntimeError, match="injected flush failure"):
+        run(tmp_path, fail_on_flush=2)
+    root = streaming._part_root(tmp_path, RMSD.key, 1)
+    manifest = load_evidence_manifest(root)
+    batch, = iter_evidence(manifest, root, replica=REPLICA, key=RMSD.key, window=manifest.window,
+                           groups=(("backbone",),), roles=("aligned_rmsd",), budget_bytes=4 << 20)
+    if change == "dtype":
+        batch = replace(batch, values=batch.values.astype(np.float32))
+    else:
+        batch = replace(batch, grid=replace(batch.grid, time_ps=batch.grid.time_ps + 0.5))
+    alternate = root.with_name("alternate")
+    receipt = write_evidence(alternate, (batch,), RMSD, encoding=ENCODING)
+    shutil.rmtree(root)
+    alternate.rename(root)
+    path = tmp_path / "stream/checkpoint.json"
+    checkpoint = json.loads(path.read_bytes())
+    checkpoint["parts"][streaming._label(RMSD.key)][1] = receipt.physical_id
+    path.write_text(json.dumps(checkpoint))
+
+    before, opened = digest(tmp_path), []
+    with pytest.raises(ValueError, match=reason):
+        run(tmp_path, opened=opened)
+    assert digest(tmp_path) == before and not opened
+
+
 @pytest.mark.parametrize("change,reason", [
     ("source", "source indices differ"),
     ("ordinal", "ordinal coverage"),

@@ -1,6 +1,7 @@
 """Independent Cartesian and radial reference arithmetic on canonical saved evidence."""
 
 from dataclasses import asdict, replace
+import json
 from math import pi
 
 import MDAnalysis as mda
@@ -8,7 +9,7 @@ from MDAnalysis.coordinates.memory import MemoryReader
 import numpy as np
 import pytest
 
-from mdscope.analyses.distributions.density import weighted_cartesian_bins
+from mdscope.analyses.distributions.density import CartesianDensity, weighted_cartesian_bins
 from mdscope.analyses.distributions.rdf import radial_exposure
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
@@ -840,6 +841,66 @@ def test_publication_refuses_a_manifest_too_large_to_reload(tmp_path):
     assert not destination.exists()
     assert not list(tmp_path.glob(".evidence-*"))
     assert (root / "manifest.json").read_bytes() == original
+
+
+@pytest.mark.recovery
+def test_combined_profile_recovery_uses_the_normal_part_budget(tmp_path, monkeypatch):
+    edges = [np.linspace(-10, 10, 2049).tolist()]
+    pending = requests(**{f"wide{i}": density("density_1d", edges) for i in range(4)})
+    sibling, = requests(ready=rdf())
+    requested = (*pending, sibling)
+    xyz = np.repeat(POSITIONS[None], 6, axis=0)
+    _, uninterrupted = stream(requested, tmp_path / "uninterrupted", xyz=xyz)
+    recovering = tmp_path / "recovering"
+    stream((sibling,), recovering, xyz=xyz)
+
+    def snapshot(root):
+        return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    sibling_root = evidence_root(recovering, sibling.key)
+    original_sibling = snapshot(sibling_root)
+    checkpoint_root = recovering / "stream"
+    save = streaming.atomic_json
+
+    def interrupt(path, data):
+        save(path, data)
+        if data.get("next_part") == 2:
+            raise RuntimeError("interrupted after checkpoint commit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(streaming, "atomic_json", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted after checkpoint commit"):
+            stream(requested, recovering, xyz=xyz)
+
+    checkpoint = json.loads((checkpoint_root / "checkpoint.json").read_bytes())
+    assert checkpoint["next_part"] == 2 and checkpoint["n_parts"] == 3
+    for req in pending:
+        for part, receipt in enumerate(checkpoint["parts"][streaming._label(req.key)]):
+            root = streaming._part_root(recovering, req.key, part)
+            manifest = evidence_io.load_evidence_manifest(root, key=req.key)
+            assert manifest.physical_id == receipt
+            verify_evidence(manifest, root)
+    original_checkpoint = snapshot(checkpoint_root)
+    update = CartesianDensity.update
+    ordinals = []
+
+    def record_update(observer, frame):
+        ordinals.append(frame.ordinal)
+        return update(observer, frame)
+
+    def open_remaining():
+        assert snapshot(checkpoint_root) == original_checkpoint
+        assert snapshot(sibling_root) == original_sibling
+        return fixture().load_new(xyz, format=MemoryReader, dimensions=np.repeat([BOX], len(xyz), axis=0), dt=5.)
+
+    planned = plan_replica(requested, fixture(), recovering, replica=REPLICA, trajectory_id="synthetic")
+    assert planned.ready == {sibling.key}
+    monkeypatch.setattr(CartesianDensity, "update", record_update)
+    resumed = run_replica(planned, build_observers(planned), open_remaining, recovering, chunk_frames=2, encoding="npy")
+    assert ordinals == [4] * len(pending) + [5] * len(pending)
+    assert resumed == {req.key: uninterrupted[req.key] for req in pending}
+    assert not checkpoint_root.exists()
+    assert snapshot(sibling_root) == original_sibling
 
 
 @pytest.mark.parametrize("retained", [False, True])

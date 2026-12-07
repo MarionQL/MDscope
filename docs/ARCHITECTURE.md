@@ -140,6 +140,10 @@ Recovery is central: observers never prune or restore anything.
 On replay and publication recovery, the writer compares the completed grid
 with the admitted ready-sibling digest before renaming staged evidence.
 A mismatch preserves published evidence and committed parts.
+Recovery verifies each measurement's chunks in order, keeping only that
+measurement's previous manifest for the exact schema comparison. It uses
+the same per-measurement manifest budget as normal checkpoint commits and
+compares common coverage using each chunk's grid digest and time window.
 
 Ready measurements are never scheduled, read or rewritten, so a missing-only
 replay draws one pass for all pending siblings and leaves completed siblings
