@@ -180,6 +180,108 @@ cells and retains their status. `core.membrane.leaflet_apl` owns the ratio
 and zero-denominator rule. Per-species marker and eligible counts come from
 the bound bonded anchor population. The APL unit is Å² per lipid.
 
+## Membrane geometry and lipid order
+
+`analyses/membrane.py` owns both membrane producers. The accepted
+`WholeLeafletAPL` is unchanged: the same identities, numerics, execution and
+saved inference. `MembraneGeometry` serves the #353 estimators: global
+thickness (04), local bilayer-normal deviation (01), signed surface distance
+(15) and lipid C–H order (06). It is one observer for every configured #353
+run of a replica, on the source coordinates. Each frame resolves one periodic
+face and one leaflet partition per configured axis, and every run reuses
+them. Runs keep no coordinates and no state across a flush. Both producers
+resolve leaflets with the same band rule, `_periodic_bands`. The APL observer
+still runs its own partition, so a configuration that has both pays one
+duplicate O(N log N) partition per frame. That keeps the accepted APL
+execution byte-identical.
+
+Configure named runs under `analyses.membrane.runs`. `axis` defaults to the
+membrane axis, and `budget_bytes` is a resource (default 64 MiB):
+
+```yaml
+analyses:
+  membrane:
+    axis: z
+    runs:
+      thick: {estimator: thickness, anchors: 'name P'}
+      tilt: {estimator: bilayer_normal, anchors: 'name P', radius_A: 15, min_neighbors: 5}
+      order: {estimator: lipid_order, carbons: 'name C22 C23 C32 C33', leaflets: dynamic}
+      depth: {estimator: signed_surface_distance, anchors: 'name P', target: protein,
+              surface: upper, sign: outward, grouping: residue}
+```
+
+**Conventions shared by all four estimators:**
+
+- **Periodic face.** The face of axis `k` is spanned by the two other cell
+  vectors. Its unit normal points along increasing fractional coordinate `k`,
+  and `spacing` is the periodic repeat along that normal.
+- **Shear.** In-plane shear is supported. A frame whose cell vector `k` is not
+  parallel to the normal (normal shear) is a missing observation.
+- **Leaflets.** Leaflets are the periodic bands of every bound one-per-lipid
+  marker (`species_anchors`). The largest gap crosses solvent, and leaflets
+  are labelled lower then upper from it. A tie is unresolved.
+- **Comparable anchors.** A run's comparable anchors must be a subset of the
+  bound markers, so each anchor is one physical lipid.
+- **Observation states.**
+  - An unresolved frame is a missing observation: invalid coordinates, no
+    cell, normal shear, unresolved bands, or a minimum image ambiguous at half
+    the narrowest cell width.
+  - A resolved frame without eligible support in a group is an invalid
+    denominator, never a measured zero.
+  - A declared species with no molecule is an absent population.
+
+Every run's criterion records `leaflet_geometry`. A fixed cohort is a plan
+input rather than observer state, because resume rebuilds observers:
+- `plan_replica(..., leaflet_cohort={"lower": ..., "upper": ...})` takes the
+  cohort. `fixed_leaflet_cohort` derives it from a chosen frame.
+- It must partition the bound markers exactly.
+- It is folded into the fixed runs' bound scientific identity; the
+  `EvidenceBinding` fields are unchanged.
+- A fixed run without a cohort is refused before streaming.
+
+| Estimator | Groups | Evidence roles | Definition |
+|---|---|---|---|
+| `thickness` | `(bilayer,)` | `separation` Å; `lower_anchor_count`, `upper_anchor_count` anchors | Mean upper minus mean lower comparable-anchor height along the normal, unwrapped across the solvent gap. Invalid denominator if either leaflet has no comparable anchor. |
+| `bilayer_normal` | `(lower,)`, `(upper,)` | `normal_deviation` °; `fitted_anchor_count` ≤ `leaflet_anchor_count` anchors | Each comparable anchor fits `h = a·u + b·v + c` to its same-leaflet comparable neighbors within `radius_A` (minimum image, self excluded). Tilt is `atan(hypot(a, b))`. A fit needs `min_neighbors` and a lateral scatter condition `λmin/λmax ≥ 1e-6`. The value is the leaflet mean of valid fits. A radius of at least half the narrowest width is a missing frame. No curvature or local thickness. |
+| `lipid_order` | `(type, lower)`, `(type, upper)` for each present or declared-absent species | `molecule_order_sum` dimensionless; `ordered_molecule_count` ≤ `ordered_site_count` | Signed −S_CH = −(3cos²θ−1)/2 of every topology-bonded C–H of the configured carbons against the face normal. Bonds average to their site, sites equally within their molecule, then molecules sum per type and leaflet. The frame value is `sum / molecules`, never site-weighted. Leaflets are `dynamic` (each frame's partition) or `fixed` (the replica cohort). |
+| `signed_surface_distance` | `(residue key, surface)` or `(surface,)` | `signed_surface_distance` Å; `surface_anchor_count` anchors | The center of each target residue (or of the whole selection), made whole by the shared reconstruction. Its signed normal distance to the `lower`, `upper` or `midplane` surface (mean comparable-anchor height) takes the nearest periodic image along the normal. `sign: axis` is along the oriented normal. `outward` is positive away from the bilayer at a leaflet surface. |
+
+**Validation before streaming:**
+- Order carbons must be carbon atoms of bound bonded lipids, each with at
+  least one bonded hydrogen.
+- Topologies without bonds are refused.
+- Hydrogens come from elements, or from names where the topology has none.
+
+**Population evidence.** The binding records the comparable-anchor census by
+species. For order, it records the tail mapping: each species' per-molecule
+carbon-site names with molecule counts. Unequal C–H counts per site and
+unequal site counts per molecule therefore stay visible in the saved
+evidence.
+
+**Resource bounds.**
+- `budget_bytes` is per run. Three quarters bounds one frame's scratch, and
+  the rest bounds the rows retained between flushes.
+- Charges are made before construction: 128 B per bound marker and axis for
+  the shared face and partition, plus the run's own scratch:
+  - 192 B per neighbor pair of a local-normal block;
+  - 192 B per C–H bond, 48 B per site and 64 B per molecule for order;
+  - 256 B per reconstructed target node for distances.
+- Local normals process blocks of anchors sized from the budget, so pair
+  scratch never grows with the square of the leaflet.
+- Runs execute one after another inside a frame, so at most one run's scratch
+  is live beside the shared partition. Retained rows of all runs coexist and
+  are each bounded by their own run.
+- Oversized configurations fail before streaming with guidance.
+
+**Inference.** `statistics/membrane.py` handles inference:
+- Thickness, normal deviation and signed distance go to the shared scalar
+  engine, which averages observed frames.
+- Residue profiles carry their residue number as the metric coordinate.
+- Order is the pooled quotient `Σ sum / Σ molecules` over observed frames, so
+  every (molecule, frame) observation weighs equally. Moving-block draws
+  resample sums and counts together and recompute the quotient.
+- Whole-leaflet APL inference stays in `statistics.dispatch`.
+
 ## Saved scalar inference
 
 Every inference family admits saved evidence through one function,
@@ -1013,6 +1115,11 @@ and `tests/core/test_evidence_io.py`.
 | `commit_evidence_part(repout, part, batches, *, checkpoint) -> None` | takes the bound plan and pipeline grids, returns the new checkpoint | The plan supplies exact requests and bindings. Independent pipeline grids establish sample identity and coverage. |
 | Separate stream and replay entry points in the historical design | One `run_replica` | Missing-only replay uses the same stream over the pending keys |
 | `hydrogen_bond_triplets(frame, selection, *, criterion) -> TripletHits` and `reduce_hydrogen_bonds` | `hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, scratch_bytes)` feeding `HydrogenBondSearch`, the contact search with triplet hits | Triplets reduce through the accepted pair and partner reducers instead of a parallel H-bond reducer; evidence for estimators 25/26 is `triplet_incidence` or `incidence_count` with `incidence_population` and pair presence/eligibility, not `triplet_population` alone |
+| `membrane_observation(frame, anchors, request) -> FrameContribution` | `MembraneGeometry`, one observer whose runs read a shared per-frame face and leaflet partition and retain role rows | Matches the accepted observer protocol (`update`/`flush`) and resolves each axis's partition once for all runs |
+| `grouped_ch_order(vectors, unit_normal, molecule_ids, leaflet_types) -> FrameContribution` | `grouped_ch_order(vectors, unit_normal, site_ids, site_molecules, molecule_groups, n_groups)` returning per-group molecule sums, molecule counts and site counts | Sites must average their bonds before molecules average sites; molecule ids alone would weight sites by their hydrogen count |
+| Leaflet membership in the observer | Fixed cohort as `plan_replica(leaflet_cohort=...)`, folded into bound identity | Observers keep no state across a flush and are rebuilt on resume |
+| One value role per estimator (`separation`, `angle_and_support`, `signed_order_counts`, `signed_surface_distance`) | Explicit support roles beside each value (thickness 3, normal 3, order 3, distance 2) | The accepted precedent replaced compound roles with explicit, unit-checked roles |
+| Normal shear refused | Missing observation per frame | A sheared frame is unsupported geometry, not a configuration error; the replica keeps its other frames |
 | Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 
 ## Validation

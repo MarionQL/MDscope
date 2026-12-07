@@ -467,6 +467,78 @@ def _geometry_requests(runs):
         yield _measurement_request(estimator, name, selections, options, definition.group_axes, resources=resources)
 
 
+# Options each named #353 membrane run reads besides ``estimator``, ``axis`` and ``budget_bytes``.
+_MEMBRANE_OPTIONS = {
+    "thickness": {"anchors"},
+    "bilayer_normal": {"anchors", "radius_A", "min_neighbors"},
+    "lipid_order": {"carbons", "leaflets"},
+    "signed_surface_distance": {"anchors", "target", "surface", "sign", "grouping"},
+}
+# Version of the shared periodic leaflet rule (``analyses.membrane._periodic_bands``).
+LEAFLET_GEOMETRY = "periodic-marker-bands/solvent-gap"
+
+
+def _membrane_requests(spec):
+    """Expand named membrane geometry and order runs under ``analyses.membrane.runs``.
+
+    Every run declares its estimator and comparable selections. ``axis``
+    defaults to the membrane axis. Order runs declare their C–H carbon
+    sites and an explicit ``leaflets`` cohort policy (``dynamic`` or
+    ``fixed``). Surface-distance runs declare the target, the
+    ``surface`` (``lower``, ``upper`` or ``midplane``), the ``sign``
+    (``axis``, or ``outward`` from the bilayer for a leaflet surface) and
+    residue or whole-selection grouping.
+    """
+    default_axis = str(spec.get("axis", "z")).lower()
+    for name, run in (spec.get("runs") or {}).items():
+        if not isinstance(run, dict) or run.get("estimator") not in _MEMBRANE_OPTIONS:
+            raise ValueError(f"{name}: expected a membrane estimator among {sorted(_MEMBRANE_OPTIONS)}")
+        estimator = run["estimator"]
+        options = {key: value for key, value in run.items() if key not in {"estimator", "budget_bytes"}}
+        unknown = set(options) - _MEMBRANE_OPTIONS[estimator] - {"axis"}
+        if unknown:
+            raise ValueError(f"{name}: {estimator} does not use {sorted(unknown)}")
+        options["axis"] = str(options.get("axis", default_axis)).lower()
+        if options["axis"] not in {"x", "y", "z"}:
+            raise ValueError(f"{name}: axis must be x, y or z")
+        options["leaflet_geometry"] = LEAFLET_GEOMETRY
+        resources = {"budget_bytes": run.get("budget_bytes", 1 << 26)}
+        if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 4096:
+            raise ValueError(f"{name}: membrane scratch budget must be at least 4096 bytes")
+        roles = {"lipid_order": ("carbons",),
+                 "signed_surface_distance": ("anchors", "target")}.get(estimator, ("anchors",))
+        for role in roles:
+            if not isinstance(options.get(role), str) or not options[role].strip():
+                raise ValueError(f"{name}: {estimator} requires a {role} selection")
+        selections = tuple(SelectionInput(role, options.pop(role), "source") for role in roles)
+        grouping = estimator_definition(estimator).group_axes
+        if estimator == "bilayer_normal":
+            radius = options.setdefault("radius_A", 15.)
+            neighbors = options.setdefault("min_neighbors", 5)
+            if type(radius) not in (int, float) or not 0 < radius < np.inf:
+                raise ValueError(f"{name}: radius_A must be a positive finite Å distance")
+            if type(neighbors) is not int or neighbors < 3:
+                raise ValueError(f"{name}: a local plane fit needs min_neighbors of at least 3")
+            options["radius_A"] = float(radius)
+        elif estimator == "lipid_order":
+            if options.get("leaflets") not in {"dynamic", "fixed"}:
+                raise ValueError(f"{name}: lipid order needs an explicit leaflets cohort policy, dynamic or fixed")
+            options["ch_vectors"] = "topology-bonded"
+        elif estimator == "signed_surface_distance":
+            if options.get("surface") not in {"lower", "upper", "midplane"}:
+                raise ValueError(f"{name}: surface must be lower, upper or midplane")
+            if options.get("sign") not in {"axis", "outward"}:
+                raise ValueError(f"{name}: sign must be axis (along the oriented normal) or outward")
+            if options["sign"] == "outward" and options["surface"] == "midplane":
+                raise ValueError(f"{name}: the midplane has no outward side; use sign axis")
+            target_grouping = options.pop("grouping", "residue")
+            if target_grouping not in {"residue", "selection"}:
+                raise ValueError(f"{name}: grouping must be residue or selection")
+            grouping = ("residue", "surface") if target_grouping == "residue" else ("surface",)
+            options["reconstruction"] = RECONSTRUCTION
+        yield _measurement_request(estimator, name, selections, options, grouping, resources=resources)
+
+
 def _contact_requests(runs, family="contacts"):
     """Expand named contact or hydrogen-bond runs: ``left`` is the reference or target, ``right`` the partner.
 
@@ -625,6 +697,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             selections = (SelectionInput("measurement", options["selection"], definition.coordinate_role),)
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
+    requests.extend(_membrane_requests(analysis_spec(cfg, "membrane")))
     requests.extend(_contact_requests(analysis_spec(cfg, "contacts").get("runs", {})))
     requests.extend(_contact_requests(analysis_spec(cfg, "hydrogen_bonds").get("runs", {}), "hydrogen_bonds"))
     result = tuple(requests)

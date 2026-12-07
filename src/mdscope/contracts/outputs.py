@@ -526,8 +526,8 @@ class EvidenceBinding:
 
     @property
     def requires_bonded_population(self) -> bool:
-        """APL counts physical lipids; SASA depends on the declared grouping."""
-        return self.key.estimator_id == "area_per_lipid" or (
+        """APL and #353 membrane runs count physical lipids; SASA depends on the declared grouping."""
+        return self.key.estimator_id in _MEMBRANE_POPULATIONS or (
             self.key.estimator_id in {"sasa", "sasa_burial"} and "molecular_type" in self.grouping_axes
         )
 
@@ -547,13 +547,23 @@ class EvidenceBinding:
         # Every binding of a bonded population records the bound system
         # composition, so inference can hold replicas to their declared system.
         markers, eligible = set(table.anchor_indices.tolist()), ()
-        if request.key.estimator_id == "area_per_lipid" and table.bonded_population_bound:
+        if request.key.estimator_id in _ANCHORED_POPULATIONS and table.bonded_population_bound:
+            # Comparable anchors: the configured one-per-lipid marker subset, by species.
             eligible = census(markers.intersection(receipt.selections[0].atom_indices.tolist()))
+        elif request.key.estimator_id == "lipid_order":
+            # The tail mapping: each species' per-molecule carbon-site names with their molecule counts.
+            eligible = _surface_population(table, receipt.selections[0].atom_indices, ("molecular_type",))
         elif request.key.estimator_id in {"sasa", "sasa_burial"}:
             eligible = _surface_population(table, receipt.selections[0].atom_indices, request.grouping)
         return cls(request.key, table.topology_id, table.grouping_id, receipt.fingerprint,
                    table.bonded_population_bound, request.grouping,
                    census(markers) if table.bonded_population_bound else (), eligible)
+
+
+# Estimators whose evidence counts bound one-per-lipid markers, and those whose
+# first selection is the comparable anchor subset of those markers.
+_ANCHORED_POPULATIONS = frozenset({"area_per_lipid", "thickness", "bilayer_normal", "signed_surface_distance"})
+_MEMBRANE_POPULATIONS = _ANCHORED_POPULATIONS | {"lipid_order"}
 
 
 def _surface_population(table, target, grouping):

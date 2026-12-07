@@ -97,7 +97,8 @@ _DEFINITIONS = (
         'bilayer_normal', 'membrane', ('leaflet',), (),
         '°', 'source', 'configured',
         'Mean local angular deviation from global normal; comparable one-per-lipid anchors.',
-        ('angle_and_support',), 'valid_eligible_observations', ('scalar',),
+        ('normal_deviation', 'fitted_anchor_count', 'leaflet_anchor_count'), 'valid_eligible_observations',
+        ('scalar',),
     ),
     EstimatorDefinition(
         'orientation_relative_to_reference', 'geometry', ('selection',), (),
@@ -115,7 +116,7 @@ _DEFINITIONS = (
         'thickness', 'membrane', ('bilayer',), (),
         'Å', 'source', 'configured',
         'Mean upper–lower leaflet separation using comparable anchors.',
-        ('separation',), 'valid_eligible_observations', ('scalar',),
+        ('separation', 'lower_anchor_count', 'upper_anchor_count'), 'valid_eligible_observations', ('scalar',),
     ),
     EstimatorDefinition(
         'area_per_lipid', 'membrane', ('leaflet',), (),
@@ -127,7 +128,8 @@ _DEFINITIONS = (
         'lipid_order', 'membrane', ('molecular_type', 'leaflet'), (),
         'Dimensionless', 'source', 'configured',
         'Mean signed −S_CH; equal sites within molecule, then equal molecules within type.',
-        ('signed_order_counts',), 'valid_eligible_observations', ('categorical',),
+        ('molecule_order_sum', 'ordered_molecule_count', 'ordered_site_count'), 'valid_eligible_observations',
+        ('categorical',),
     ),
     EstimatorDefinition(
         'diffusion_coefficient', 'displacement', ('molecular_type', 'leaflet'), (),
@@ -181,7 +183,7 @@ _DEFINITIONS = (
         'signed_surface_distance', 'membrane', ('residue', 'surface'), (),
         'Å', 'source', 'configured',
         'Mean signed distance to configured reference surface with consistently oriented normal.',
-        ('signed_surface_distance',), 'valid_eligible_observations', ('scalar', 'profile'),
+        ('signed_surface_distance', 'surface_anchor_count'), 'valid_eligible_observations', ('scalar', 'profile'),
     ),
     EstimatorDefinition(
         'composition_enrichment', 'contacts', ('molecular_type', 'region', 'leaflet'), (),
@@ -440,6 +442,17 @@ _EVIDENCE_ROLES = {
     'aligned_positional_evidence': EvidenceRoleContract('Å', 'f', 'real', intrinsic_rank=2),
     'aligned_rmsd': EvidenceRoleContract('Å', 'f', 'nonnegative'),
     'separation': EvidenceRoleContract('Å', 'f', 'nonnegative'),
+    # Membrane support (#353): comparable anchors of each leaflet or surface, and local fits.
+    'lower_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive'),
+    'upper_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive'),
+    'normal_deviation': EvidenceRoleContract('°', 'f', 'nonnegative'),
+    'leaflet_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive'),
+    'fitted_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive', at_most='leaflet_anchor_count'),
+    'surface_anchor_count': EvidenceRoleContract('anchors', 'iu', 'positive'),
+    # Lipid order: the sum of per-molecule equal-site means, its molecules and their sites.
+    'molecule_order_sum': EvidenceRoleContract('dimensionless', 'f', 'real'),
+    'ordered_site_count': EvidenceRoleContract('sites', 'iu', 'positive'),
+    'ordered_molecule_count': EvidenceRoleContract('molecules', 'iu', 'positive', at_most='ordered_site_count'),
     'signed_surface_distance': EvidenceRoleContract('Å', 'f', 'real'),
     'circular_angle': EvidenceRoleContract('°', 'f', 'real'),
     'vector_reduce': EvidenceRoleContract(('°', 'dimensionless'), 'f', 'real'),
