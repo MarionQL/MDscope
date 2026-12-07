@@ -41,8 +41,10 @@ def apply_transform(
 ) -> np.ndarray:
     """Apply a previously calculated rigid-body transform."""
     mobile_center, rotation, reference_center = transform
-    coordinates = np.asarray(coordinates, dtype=np.float64)
-    return (coordinates - mobile_center) @ rotation + reference_center
+    moved = np.asarray(coordinates, dtype=np.float64) - mobile_center
+    moved = moved @ rotation
+    moved += reference_center
+    return moved
 
 
 def has_fit_rank(positions):
