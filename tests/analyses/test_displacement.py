@@ -11,7 +11,7 @@ import pytest
 from mdscope.analyses.displacement import fit_diffusion, multi_origin_msd
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
-from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
 from mdscope.core import evidence_io
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
@@ -45,8 +45,6 @@ def trajectory(speed=1., *, n=8, dt=1., damage=None):
         positions[3, 0, 0] = np.nan
     elif damage == "cell":
         boxes[3, 3] = 80
-    elif damage == "period":
-        boxes[3:, :2] = 24
     u = topology().load_new(positions, format=MemoryReader, dimensions=boxes, dt=dt)
     if damage == "topology":
         u.atoms.names = ["C"] * 4 + ["P"] * 4
@@ -117,7 +115,6 @@ def test_fft_matches_independent_direct_oracle():
 @pytest.mark.parametrize(("damage", "counts"), [
     ("position", [7, 5, 3, 1, 0, 0, 0, 0]),
     ("cell", [7, 5, 3, 1, 0, 0, 0, 0]),
-    ("period", [8, 6, 4, 2, 1, 0, 0, 0]),
 ])
 def test_only_original_continuous_blocks_contribute(tmp_path, damage, counts):
     single, multi = (request(name, name=name) for name in ("single_origin_msd", "multi_origin_msd"))
@@ -223,11 +220,13 @@ def test_forged_displacement_receipt_is_refused(tmp_path, failure):
 
 
 @pytest.mark.recovery
-def test_combined_and_missing_only_restart(tmp_path, monkeypatch):
+@pytest.mark.parametrize("opener", [trajectory, lambda: changing_cell()[0]], ids=["fixed", "changing"])
+def test_combined_and_missing_only_restart(tmp_path, monkeypatch, opener):
     reqs = tuple(request(est, name=est) for est in ("single_origin_msd", "multi_origin_msd", "diffusion_coefficient"))
-    _, complete = run(reqs, tmp_path / "complete")
+    _, complete = run(reqs, tmp_path / "complete", opener=opener)
     root = tmp_path / "restart"
-    run(reqs[:1], root)
+    _, standalone = run(reqs[:1], root, opener=opener)
+    assert standalone[reqs[0].key] == complete[reqs[0].key]
     sibling = evidence_root(root, reqs[0].key)
     prior = {p.name: p.read_bytes() for p in sibling.iterdir()}
     atomic = streaming.atomic_json
@@ -240,8 +239,8 @@ def test_combined_and_missing_only_restart(tmp_path, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(streaming, "atomic_json", interrupt)
         with pytest.raises(RuntimeError, match="interrupted"):
-            run(reqs, root)
-    planned, resumed = run(reqs, root)
+            run(reqs, root, opener=opener)
+    planned, resumed = run(reqs, root, opener=opener)
     assert planned.ready == {reqs[0].key}
     assert resumed == {req.key: complete[req.key] for req in reqs[1:]}
     assert {p.name: p.read_bytes() for p in sibling.iterdir()} == prior
@@ -307,7 +306,7 @@ def test_staged_generation_rejects_omitted_cohort(tmp_path):
     assert not (tmp_path / "refused").exists()
 
 
-def wide_source(root, *, n=192, count=96):
+def wide_source(root, *, n=192, count=96, segmented=False, replica=REPLICA, estimator="multi_origin_msd"):
     """Unequal deterministic speeds and a cohort wider than the admitted FFT tile."""
     def wide_topology():
         u = mda.Universe.empty(2 * count, n_residues=count, atom_resindex=np.tile(np.arange(count), 2),
@@ -316,22 +315,29 @@ def wide_source(root, *, n=192, count=96):
         u.add_TopologyAttr("bonds", [(i, i + count) for i in range(count)])
         return u
 
-    config = request("multi_origin_msd", grouping="leaflet")
+    config = request(estimator, grouping="leaflet")
     speeds = np.tile(np.linspace(0., .5, count), 2)
     xyz = np.zeros((n, 2 * count, 3), dtype=np.float32)
-    xyz[:, :, 0] = (19. + np.arange(n)[:, None] * speeds) % 20.
+    frames = np.arange(n)
+    boxes = np.repeat([BOX], n, axis=0).astype(float)
+    if segmented:
+        boxes[:, :2] += .01 * (frames % 7)[:, None]
+        boxes[15::16, 3] = 80
+        xyz[:, :, 0] = 3. + (frames % 16)[:, None] * speeds
+    else:
+        xyz[:, :, 0] = (19. + frames[:, None] * speeds) % 20.
     u = wide_topology()
-    planned = plan_replica((config,), u, root, replica=REPLICA, trajectory_id="wide",
+    planned = plan_replica((config,), u, root, replica=replica, trajectory_id="wide",
                            species_anchors={"lipid": np.arange(count)},
                            leaflet_cohort={"axis": "z", "lower": list(range(count // 2)),
                                            "upper": list(range(count // 2, count))})
     streaming.run_replica(planned, build_observers(planned),
                           lambda: wide_topology().load_new(xyz, format=MemoryReader,
-                                                           dimensions=np.repeat([BOX], n, axis=0), dt=1.),
-                          root, chunk_frames=8, encoding="npy")
+                                                           dimensions=boxes, dt=1.),
+                          root, chunk_frames=32 if segmented else 8, encoding="npy")
     manifest_source = ReplicaSource(evidence_root(root, config.key), planned.bindings[config.key],
                                     SystemDefinition((("lipid", count),), "synthetic", "wide"))
-    return config, {REPLICA: manifest_source}, speeds[:count // 2]
+    return config, {replica: manifest_source}, speeds[:count // 2]
 
 
 def test_large_cohort_uses_bounded_particle_tiles(tmp_path, monkeypatch):
@@ -365,3 +371,149 @@ def test_single_origin_histories_keep_distinct_sampling_and_saved_ranges(tmp_pat
     assert [r.value for r in group if r.metric_coordinate == (2.,)] == [4., 1.]
     assert {r.sample_windows_ps for r in group} == {((0., 7.),), ((0., 14.),)}
     write_statistics(tmp_path / "saved", rows)
+
+
+def changing_cell():
+    """Analytic paths with an expansion crossing and a reverse contraction crossing."""
+    periods = np.array([20., 20.1, 20.2, 20.15, 20.1, 20.05, 20., 19.95])
+    boxes = np.repeat([BOX], len(periods), axis=0).astype(float)
+    boxes[:, 0] = periods
+    boxes[:, 1] += np.arange(len(periods)) * .01
+    pos = np.zeros((len(periods), 8, 3))
+    pos[:, :, 0] = np.tile(np.stack((
+        [19.6, 19.9, .1, .4, .2, 19.95, 19.8, 19.6],
+        periods * .25,
+        np.full(len(periods), 5.),
+        2. + np.arange(len(periods)) * .2,
+    ), axis=1), (1, 2))
+    # Written by hand from the two known images and the interior paths.
+    expected = {
+        ("alpha", "lower"): np.r_[0., np.cumsum([.3, .4, .3, -.2, -.3, -.15, -.2])],
+        ("alpha", "upper"): (periods - periods[0]) * .25,
+        ("beta", "lower"): np.zeros(len(periods)),
+        ("beta", "upper"): np.arange(len(periods)) * .2,
+    }
+    return topology().load_new(pos, format=MemoryReader, dimensions=boxes, dt=1.), expected
+
+
+def test_destination_cell_motion_and_crossings_against_cartesian_oracles(tmp_path):
+    reqs = tuple(request(est, name=est) for est in ("single_origin_msd", "multi_origin_msd", "diffusion_coefficient"))
+    trajectory, expected = changing_cell()
+    planned, _ = run(reqs, tmp_path, opener=lambda: trajectory)
+    single, multi, diffusion = [list(infer_displacement(r, saved(tmp_path, r, planned))) for r in reqs]
+    for group, track in expected.items():
+        np.testing.assert_allclose([r.value for r in points(single, group)], track**2, atol=5e-6)
+        direct = [0.] + [np.mean((track[lag:] - track[:-lag])**2) for lag in range(1, len(track))]
+        curve = points(multi, group)
+        np.testing.assert_allclose([r.value for r in curve], direct, atol=5e-6)
+        assert [r.eligible_count for r in curve] == list(range(8, 0, -1))
+    zero, = points(diffusion, ("beta", "lower"))
+    motion, = points(diffusion, ("beta", "upper"))
+    assert zero.value == 0 and zero.diffusion_fit.status == "zero_motion"
+    assert motion.value == pytest.approx(.5, abs=1e-6) and motion.diffusion_fit.points == 4
+
+
+@pytest.mark.parametrize(("second_period", "wrapped_x"), [(12., 1.), (4., 1.)])
+def test_variable_cell_ambiguous_or_nonlocal_step_breaks_origins(tmp_path, second_period, wrapped_x):
+    req = request("multi_origin_msd")
+    xyz = np.zeros((6, 8, 3))
+    xyz[:, :, 0] = np.array([18., 19., wrapped_x, 2., 3., 4.])[:, None]
+    boxes = np.repeat([BOX], len(xyz), axis=0).astype(float)
+    boxes[2:, 0] = second_period
+    if second_period == 4.:
+        xyz[-1, :, 0] = 3.5
+    planned, _ = run((req,), tmp_path, opener=lambda: topology().load_new(xyz, format=MemoryReader,
+                                                                         dimensions=boxes, dt=1.))
+    curve = points(infer_displacement(req, saved(tmp_path, req, planned)), ("alpha", "lower"))
+    # 19 -> 1 is either a three-halves tie in the new 12 Å cell or a
+    # multi-image jump in the 4 Å cell. Only the original 2- and 4-frame blocks count.
+    assert [r.eligible_count for r in curve] == [6, 4, 2, 1, 0, 0]
+
+
+@pytest.mark.parametrize(("n", "window", "damage", "state", "fit_points"), [
+    (1, None, None, ObservationState.INVALID_DENOMINATOR, 0),
+    (8, (.1, .2), None, ObservationState.MISSING_OBSERVATION, 0),
+    (8, (3., 3.), "position", ObservationState.MISSING_OBSERVATION, 0),
+    (8, (1., 1.), None, ObservationState.INVALID_DENOMINATOR, 0),
+    (4, None, None, ObservationState.INVALID_DENOMINATOR, 3),
+])
+def test_unavailable_diffusion_fit_has_typed_support(tmp_path, n, window, damage, state, fit_points):
+    req = request("diffusion_coefficient")
+    planned, _ = run((req,), tmp_path, opener=lambda: trajectory(n=n, damage=damage))
+    rows = list(infer_displacement(req, saved(tmp_path, req, planned), InferencePolicy(window_ps=window)))
+    level, = points(rows, ("alpha", "lower"))
+    assert level.value is None and level.observation_status == state
+    assert level.diffusion_fit.status == "insufficient_common_positive_lags"
+    assert level.diffusion_fit.points == fit_points
+    if window is not None and window[0] == .1:
+        assert level.sample_windows_ps == (None,)
+    absent, = points(rows, ("absent", "upper"))
+    assert absent.value is None
+    if state != ObservationState.MISSING_OBSERVATION:
+        assert absent.observation_status == ObservationState.ABSENT_POPULATION
+
+
+def test_short_replica_preserves_other_replica_diffusion_and_absence(tmp_path):
+    req = request("diffusion_coefficient")
+    sources = {}
+    for rid, n in (("short", 1), ("long", 8)):
+        replica = (*REPLICA[:2], rid)
+        root = tmp_path / rid
+        planned, _ = run((req,), root, replica=replica, opener=lambda: trajectory(n=n))
+        sources.update(saved(root, req, planned))
+    rows = list(infer_displacement(req, sources))
+    r = {r.replica[-1]: r for r in points(rows, ("alpha", "lower"))}
+    assert r["short"].value is None and r["short"].observation_status == ObservationState.INVALID_DENOMINATOR
+    assert r["long"].value == pytest.approx(12.5)
+    result, = points(rows, ("alpha", "lower"), kind="system")
+    assert result.value == pytest.approx(12.5)
+    assert result.contributing_replicas == (r["long"].replica,)
+    assert all(r.observation_status == ObservationState.ABSENT_POPULATION for r in points(rows, ("absent", "lower")))
+
+
+def long_segmented_sources(tmp_path, *, estimator="multi_origin_msd"):
+    sources = {}
+    for index in (1, 2):
+        req, saved_sources, speeds = wide_source(tmp_path / str(index), n=1024, count=32, segmented=True,
+                                                 replica=(*REPLICA[:2], f"long{index}"), estimator=estimator)
+        sources.update(saved_sources)
+    return req, sources, speeds
+
+
+def test_long_changing_history_has_bounded_original_segments(tmp_path, monkeypatch):
+    from mdscope.statistics import displacement
+
+    req, sources, speeds = long_segmented_sources(tmp_path)
+    records = points(infer_displacement(req, sources, budget_bytes=12 << 20), ("lower",), kind="system")
+    assert len(records) == 1024
+    assert [r.eligible_count for r in records[:15]] == [128 * i for i in range(15, 0, -1)]
+    np.testing.assert_allclose([r.value for r in records[:15]], np.arange(15)**2 * np.mean(speeds**2), atol=1e-6)
+    assert all(r.value is None and r.eligible_count == 0 for r in records[15:])
+    def prohibited(*args, **kwargs):
+        pytest.fail("entered FFT before refusing the insufficient saved budget")
+
+    monkeypatch.setattr(displacement, "multi_origin_msd", prohibited)
+    with pytest.raises(ValueError, match="exceeds byte budget"):
+        next(infer_displacement(req, sources, budget_bytes=4 << 20))
+
+
+def test_long_single_origin_histories_merge_elapsed_axes(tmp_path):
+    req, sources, speeds = long_segmented_sources(tmp_path, estimator="single_origin_msd")
+    last_time = -1
+    last_replica = None
+    seen = 0
+    for row in infer_displacement(req, sources, budget_bytes=12 << 20):
+        if row.group != ("lower",):
+            continue
+        time, = row.metric_coordinate
+        if time == last_time:
+            assert last_replica < row.replica
+        else:
+            assert time > last_time
+        if time < 15:
+            assert row.value == pytest.approx(time**2 * np.mean(speeds**2), abs=1e-6)
+        else:
+            assert row.value is None
+        last_time, last_replica = time, row.replica
+        seen += 1
+    assert seen == 2048

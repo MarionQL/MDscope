@@ -101,25 +101,39 @@ class DisplacementSource:
 
 
 def continuous_step(previous, current):
-    """A fixed orthorhombic lateral cell and a unique component-wise image."""
+    """Check for a unique local image in the destination orthorhombic cell."""
     periods = current[0, 2:]
-    delta = np.abs(current[:, :2] - previous[:, :2])
-    return (np.array_equal(periods, previous[0, 2:])
-            and not np.any(np.isclose(delta, periods / 2, rtol=1e-7, atol=1e-8)))
+    delta = current[:, :2] - previous[:, :2]
+    images = _image_shift(delta, periods)
+    # A jump requiring multiple images is outside the local-step convention.
+    remainder = np.abs(delta - images * periods)
+    return (np.all(np.abs(images) <= 1)
+            and not np.any(np.isclose(remainder, periods / 2, rtol=1e-7, atol=1e-8)))
+
+
+def _image_shift(delta, periods):
+    """Component-wise lattice indices for a displacement in the destination cell."""
+    return np.rint(delta / periods)
 
 
 def displacement_evidence(wrapped, periods, *, budget_bytes):
-    """Accumulate minimum-image increments within one validated original source block.
+    """Accumulate Cartesian minimum-image increments in the destination frame's cell.
 
-    Input has shape [frame, particle, 2] in Å and the two constant lateral
-    periods in Å. The caller establishes adjacency and unique images before
-    supplying a block. Return a lateral trajectory in the historical 3D shape.
+    Wrapped coordinates have shape [frame, particle, 2] and periods have shape
+    [frame, 2], both in Å. The caller establishes adjacency and unique local
+    images. Affine motion present in Cartesian steps contributes to the MSD.
     """
     n, particles, _ = wrapped.shape
+    if periods.shape != (n, 2):
+        raise ValueError("Displacement requires two lateral periods for each frame")
     if 4096 + 128 * n * particles > budget_bytes:
         raise ValueError("Displacement unwrapping exceeds byte budget. Narrow the particle batch")
     delta = np.diff(wrapped, axis=0)
-    delta -= np.rint(delta / periods) * periods
+    step_periods = periods[1:, None, :]
+    shifts = _image_shift(delta, step_periods)
+    shifts *= step_periods
+    delta -= shifts
+    del shifts
     xyz = np.zeros((n, particles, 3))
     np.cumsum(delta, axis=0, out=xyz[1:, :, :2])
     return xyz
@@ -180,6 +194,19 @@ def multi_origin_msd(
     return lags, msd
 
 
+def positive_fit_lags(lags, interval):
+    """Use the same physical endpoint tolerance for qualification and fitting."""
+    low, high = interval
+    after_start = (lags >= low) | np.isclose(lags, low, rtol=1e-10, atol=1e-10)
+    before_stop = (lags <= high) | np.isclose(lags, high, rtol=1e-10, atol=1e-10)
+    return (lags > 0) & after_start & before_stop
+
+
+def spans_fit_interval(last_lag, interval):
+    high = interval[1]
+    return last_lag >= high or np.isclose(last_lag, high, rtol=1e-10, atol=1e-10)
+
+
 def fit_diffusion(lag_ps, msd_A2, counts, *, fit_window_ps):
     """Fit the historical intercept/slope model over explicit common positive lags."""
     interval = diffusion_fit_window(fit_window_ps)
@@ -188,13 +215,10 @@ def fit_diffusion(lag_ps, msd_A2, counts, *, fit_window_ps):
             or np.any(t < 0) or np.any(np.diff(t) <= 0) or n.dtype.kind not in "iu" or np.any(n < 0)
             or np.any((n > 0) & (~np.isfinite(y) | (y < 0)))):
         raise ValueError("Invalid diffusion lag coordinates, counts or observed MSD")
-    low, high = interval
-    after_start = (t >= low) | np.isclose(t, low, rtol=1e-10, atol=1e-10)
-    before_stop = (t <= high) | np.isclose(t, high, rtol=1e-10, atol=1e-10)
-    mask = (t > 0) & after_start & before_stop & (n > 0)
+    mask = positive_fit_lags(t, interval) & (n > 0)
     x, values, origins = t[mask], y[mask], n[mask]
     support = (float(x[0]), float(x[-1]), int(origins.min())) if x.size else (None, None, None)
-    if len(x) < 4 or (high > t[-1] and not np.isclose(t[-1], high, rtol=1e-10, atol=1e-10)):
+    if len(x) < 4 or not spans_fit_interval(t[-1], interval):
         return DiffusionFit(interval, "insufficient_common_positive_lags", len(x), *support)
     if not np.any(values):
         return DiffusionFit(interval, "zero_motion", len(x), *support, 0., 0., 0.)
