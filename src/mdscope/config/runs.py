@@ -11,7 +11,10 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from ..contracts.measurements import CoordinateRole, MeasurementKey, estimator_definition
+from ..contracts.measurements import (
+    CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, SINGLE_ROLE_OBSERVABLES, STATE_ROLES, CoordinateRole, GapPolicy,
+    MeasurementKey, estimator_definition,
+)
 
 from ..contracts.outputs import EXTENSION_ANALYSES, MEMBRANE_ANALYSES
 from ..core.periodic import RECONSTRUCTION
@@ -621,6 +624,115 @@ def _contact_requests(runs, family="contacts"):
         yield _measurement_request(estimator, name, selections, options, grouping, resources=resources)
 
 
+def _parent(name, role, spec, prior, allowed):
+    """The exact configured parent request a derived run names by estimator and run."""
+    if not isinstance(spec, dict) or not {"estimator", "run"} <= set(spec):
+        raise ValueError(f"{name}: {role} names its saved parent by estimator and run")
+    matches = [request for request in prior
+               if (request.key.estimator_id, request.key.run_id) == (spec["estimator"], spec["run"])]
+    if spec["estimator"] not in allowed:
+        raise ValueError(f"{name}: {role} cannot use {spec['estimator']}; supported: {sorted(allowed)}")
+    if not matches:
+        raise ValueError(f"{name}: {role} parent {spec['estimator']}/{spec['run']} is not configured")
+    return matches[0]
+
+
+def _group(name, role, spec):
+    group = spec.get("group")
+    if not isinstance(group, (list, tuple)) or not group or not all(isinstance(x, str) and x for x in group):
+        raise ValueError(f"{name}: {role} needs its exact canonical group, a list of identity labels")
+    return list(group)
+
+
+def _derived_requests(runs, prior):
+    """Expand explicit saved-only derived runs on configured parents (#355, #368).
+
+    Episodes take ``events`` (a binary event identity producer), a physical
+    restriction ``horizon_ps`` common to every compared system and an
+    optional ``gap_ps`` (default 0); survival adds ``duration_step_ps``,
+    which divides the horizon. A state-conditioned mean pairs an explicit
+    ``state`` (a conformational bin group, DSSP ``codes`` with a ``label`` at
+    one residue, or ``present`` true/false of an event identity) with an
+    ``outcome`` observable group; a correlation pairs observables ``x`` and
+    ``y`` with ``method`` pearson (default) or spearman. Groups are the
+    parents' canonical identities, matched exactly at inference.
+    """
+    observables = CONTACT_OBSERVABLES | set(SINGLE_ROLE_OBSERVABLES)
+    for name, run in runs.items():
+        if not isinstance(run, dict):
+            raise ValueError(f"{name}: expected a derived run mapping")
+        estimator = run.get("estimator")
+        definition = estimator_definition(estimator) if isinstance(estimator, str) else None
+        if definition is None or definition.family != "derived":
+            raise ValueError(f"{name}: expected a derived estimator")
+        if estimator in ("restricted_mean_episode_duration", "event_survival_function"):
+            survival = estimator == "event_survival_function"
+            allowed = {"estimator", "events", "horizon_ps", "gap_ps"} | ({"duration_step_ps"} if survival else set())
+            if set(run) - allowed:
+                raise ValueError(f"{name}: unsupported episode options {sorted(set(run) - allowed)}")
+            parent = _parent(name, "events", run.get("events"), prior, EVENT_ROLES)
+            if parent.key.estimator_id == "coordination_occupancy" and json.loads(
+                    dict(parent.criterion_values)["axis_kinds"])[0] == "molecular_type":
+                raise ValueError(f"{name}: a molecular-type population target is a count, not one event identity")
+            horizon = run.get("horizon_ps")
+            if type(horizon) not in (int, float) or not 0 < horizon < np.inf:
+                raise ValueError(f"{name}: episodes need an explicit positive finite common horizon_ps")
+            criterion = {"gap_ps": GapPolicy(run.get("gap_ps", 0.)).gap_ps, "convention": "observed_span",
+                         "horizon_ps": float(horizon)}
+            if survival:
+                step = run.get("duration_step_ps")
+                if (type(step) not in (int, float) or not 0 < step <= horizon
+                        or abs(horizon / step - round(horizon / step)) > 1e-9):
+                    raise ValueError(f"{name}: duration_step_ps must be positive and divide horizon_ps")
+                criterion["duration_step_ps"] = float(step)
+            yield _measurement_request(estimator, name, (), criterion, definition.group_axes, (parent.key,))
+        elif estimator == "state_conditioned_mean":
+            if set(run) - {"estimator", "state", "outcome"}:
+                raise ValueError(f"{name}: a state-conditioned mean takes only state and outcome")
+            state_spec, outcome_spec = run.get("state"), run.get("outcome")
+            state = _parent(name, "state", state_spec, prior, STATE_ROLES)
+            outcome = _parent(name, "outcome", outcome_spec, prior, observables)
+            definition_state = {"group": _group(name, "state", state_spec)}
+            extra = set(state_spec) - {"estimator", "run", "group", "codes", "label", "present"}
+            if state.key.estimator_id == "dssp":
+                codes = state_spec.get("codes")
+                if (not isinstance(codes, str) or not codes or set(codes) - set(DSSP_STATES)
+                        or len(set(codes)) != len(codes) or not isinstance(state_spec.get("label"), str)):
+                    raise ValueError(f"{name}: a DSSP state needs distinct codes from {DSSP_STATES} and a label")
+                definition_state.update(codes="".join(sorted(codes, key=DSSP_STATES.index)),
+                                        label=state_spec["label"])
+                extra -= {"codes", "label"}
+            elif state.key.estimator_id == "conformational_categories":
+                definition_state["label"] = definition_state["group"][-1]
+            else:
+                if type(state_spec.get("present")) is not bool:
+                    raise ValueError(f"{name}: an event state declares present: true or false")
+                definition_state.update(present=state_spec["present"],
+                                        label="present" if state_spec["present"] else "absent")
+                extra -= {"present"}
+            if extra:
+                raise ValueError(f"{name}: unsupported state options {sorted(extra)}")
+            criterion = {"state": definition_state, "outcome_group": _group(name, "outcome", outcome_spec)}
+            yield _measurement_request(estimator, name, (), criterion, definition.group_axes,
+                                       tuple(dict.fromkeys((state.key, outcome.key))))
+        else:
+            if set(run) - {"estimator", "x", "y", "method"}:
+                raise ValueError(f"{name}: a correlation takes only x, y and method")
+            method = run.get("method", "pearson")
+            if method not in ("pearson", "spearman"):
+                raise ValueError(f"{name}: correlation method must be pearson or spearman")
+            x = _parent(name, "x", run.get("x"), prior, observables)
+            y = _parent(name, "y", run.get("y"), prior, observables)
+            groups = _group(name, "x", run["x"]), _group(name, "y", run["y"])
+            if x.key == y.key and groups[0] == groups[1]:
+                raise ValueError(f"{name}: a correlation pairs two different observables")
+            if any(set(run[axis]) - {"estimator", "run", "group"} for axis in ("x", "y")):
+                raise ValueError(f"{name}: correlated observables take only estimator, run and group")
+            yield _measurement_request(estimator, name, (), {"method": method, "x_group": groups[0],
+                                                              "y_group": groups[1]},
+                                       definition.group_axes, tuple(dict.fromkeys((x.key, y.key))))
+
+
 def _displacement_requests(runs):
     for name, run in runs.items():
         if not isinstance(run, dict):
@@ -835,6 +947,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
     requests.extend(_distribution_requests(analysis_spec(cfg, "distributions").get("runs", {})))
     requests.extend(_contact_requests(analysis_spec(cfg, "contacts").get("runs", {})))
     requests.extend(_contact_requests(analysis_spec(cfg, "hydrogen_bonds").get("runs", {}), "hydrogen_bonds"))
+    requests.extend(_derived_requests(analysis_spec(cfg, "derived").get("runs", {}), requests))
     result = tuple(requests)
     validate_measurement_requests(result)
     return result

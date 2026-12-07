@@ -95,6 +95,10 @@ def validate_measurement_requests(requests: tuple[MeasurementRequest, ...]) -> N
             dependency not in by_key or dependency == key for dependency in request.dependencies
         ):
             raise ValueError(f"{slot}: invalid measurement dependency")
+        if definition.family == "derived" and (
+                request.selections or not 1 <= len(request.dependencies) <= 2
+                or any(by_key[dependency].coordinate_role == "saved" for dependency in request.dependencies)):
+            raise ValueError(f"{slot}: a derived run reduces one or two saved frame-evidence parents")
         if definition.criterion == "matched_surface":
             if (len(request.dependencies) != 2
                     or any(dependency.estimator_id != "sasa" for dependency in request.dependencies)
