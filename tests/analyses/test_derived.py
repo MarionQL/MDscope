@@ -199,6 +199,17 @@ def test_historical_intermittent_residence_in_physical_time():
     assert _episodes(_table(codes, 0, times=times)) == [(0, 0, 0., False, False), (2, 3, 15., True, False)]
 
 
+def test_historical_stride_and_irregular_interval_oracles():
+    # Adapted from tests/integration/test_scientific_reference_oracles.py at 3d98d42: detection
+    # depends on the sampling stride; a tolerance bridges only what was observed as absent.
+    assert [e[:3] for e in _episodes(_table([1, 0, 1, 0, 1], 0, step=1.))] == [(0, 0, 0.), (2, 2, 0.), (4, 4, 0.)]
+    assert _episodes(_table([1, 1, 1], 0, step=2.)) == [(0, 2, 4., False, True)]
+    assert _episodes(_table([1, 0, 1, 0, 1], 2, step=1.)) == [(0, 4, 4., False, True)]
+    # Irregular spacing 3, 4, 5 ps: spans are exact (no median-interval extrapolation).
+    assert _episodes(_table([1, 1, 0, 1], 0, times=[0., 3., 7., 12.])) == [
+        (0, 1, 3., False, False), (3, 3, 0., True, True)]
+
+
 def test_state_conditioned_mean_keeps_occupancy_and_absent_state_separate():
     assert state_conditioned_mean(np.array([0, 1, 1]), np.array([1., 2., 4.]), np.ones(3, bool), 1) == (3., 2 / 3)
     # An unvisited state has occupancy zero and no conditional mean (not zero).
@@ -224,6 +235,13 @@ def test_pearson_and_average_rank_spearman_coefficients():
         frame.x.rank().corr(frame.y.rank()))
     assert paired_correlation(x, y, valid, method="spearman") == pytest.approx(
         frame.x.corr(frame.y, method="spearman"))
+    # Adapted from tests/statistics/test_residue_correlations.py at 3d98d42: one unmatched sample
+    # leaves 19 exact pairs of a perfect linear relation; a constant partner has no coefficient.
+    water = np.arange(20.)
+    matched = np.arange(20) != 3
+    for method in ("pearson", "spearman"):
+        assert paired_correlation(water, np.where(matched, 2 * water, np.nan), matched, method=method) == 1
+        assert paired_correlation(water, np.zeros(20), matched, method=method) is None
     ones = np.ones(5, bool)
     assert paired_correlation(np.arange(5.), -np.arange(5.) ** 3, ones, method="spearman") == -1
     assert paired_correlation(np.arange(5.), np.ones(5), ones, method="pearson") is None  # Constant.
