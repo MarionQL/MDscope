@@ -266,6 +266,43 @@ def test_fitted_measurement_is_independent_of_unrelated_fitted_measurements(tmp_
     np.testing.assert_array_equal(replay["other"][1], together["other"][1])
 
 
+def test_fitted_views_are_released_before_the_next_site_set_is_fitted(tmp_path):
+    # Four fitted measurements on distinct site sets of one frame: each is built from its own
+    # full fitted coordinate array, which must be released before the next set is fitted.
+    import gc
+    import weakref
+
+    topology = mda.Universe.empty(11, trajectory=True)
+    topology.add_TopologyAttr("names", ["F", "F", "F", "A", "A", "B", "B", "C", "C", "D", "D"])
+    fit = FitReference(np.arange(3), REFERENCE[:3], np.r_[REFERENCE[:3], np.arange(24.).reshape(8, 3)])
+    runs = {name: {"selection": f"name {name}"} for name in "ABCD"} | {"again": {"selection": "name A"}}
+    requests = measurement_requests({"analyses": {"rmsd": {"runs": runs}}})
+    plan = plan_replica(requests, topology, tmp_path, replica=("p", "s", "r"), trajectory_id="lifetime", fit=fit)
+    observers = build_observers(plan)
+    alive, shared = [], {}
+
+    def watch(observer):
+        update = observer.update
+
+        def checked(frame):
+            gc.collect()
+            # Every earlier fitted array of this frame is gone, except the one now in use.
+            assert all(ref() is None or ref() is frame.positions for ref in alive)
+            if not alive or alive[-1]() is not frame.positions:
+                shared[frame.ordinal] = shared.get(frame.ordinal, 0) + 1
+            alive.append(weakref.ref(frame.positions))
+            update(frame)
+        observer.update = checked
+
+    for observer in observers:
+        if observer.coordinate_role == "fitted":
+            watch(observer)
+    frames = [np.r_[ROTATED[:3], np.arange(24.).reshape(8, 3) + f] for f in range(3)]
+    run_replica(plan, observers, _wrapped_reader(topology, frames, 60), tmp_path, chunk_frames=3, encoding="npy")
+    # The two measurements of A share one site set, hence one view; B, C and D have their own.
+    assert shared == {0: 4, 1: 4, 2: 4}
+
+
 def _strand(count, phi=-139., psi=135.):
     """Ideal backbone by natural-extension reference frames (Å, degrees)."""
     def place(a, b, c, bond, angle, torsion):
