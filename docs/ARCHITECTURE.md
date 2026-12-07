@@ -436,6 +436,115 @@ requires at least four contiguous positions supported in the displayed
 series. DSSP state publication belongs to #369. Figures and exact exports
 are committed together as immutable generations.
 
+## Geometric pair evidence
+
+Named `analyses.contacts.runs` define exact left and right selections,
+residue or bonded molecular-type entity axes, a distance cutoff in Å,
+inclusive or strict equality, optional `exclude_neighbors` sequence separation for
+residue × residue axes and optional `salt_bridge` chemistry. Requests on the
+same left and right atoms share one source search per frame at their largest
+cutoff. `contact_pairs` takes MDAnalysis grid candidates with a guard band,
+re-measures each candidate with the canonical `PeriodicCell` minimum image
+in float64 and filters it exactly; each criterion then filters those hits at
+its own cutoff and equality, which equals a direct search. A cutoff must stay
+below half the narrowest cell width, where the minimum image is unique.
+
+The contact `budget_bytes` (default 64 MiB) is a computational resource
+outside the scientific identity; one shared search uses the smallest
+declared budget and holds it for every allocation that is live during one
+of its frames. `budget_shares` divides it once, at construction:
+
+| Share | Holds | Accounting | Enforced |
+|---|---|---|---|
+| candidates, ¼ | grid candidates, exact re-measurement, one chunk's hits | `CANDIDATE_BYTES` per bounded candidate | left atoms are chunked to fit; a single site above it is refused |
+| sites, ⅛ | per-atom bins, bounds, census and native grid coordinates | `SITE_BYTES` per searched atom | refused at construction |
+| retained, ⅛ | every reduction's frame rows until a flush and the flush payload | `FRAME_BYTES` per group per frame | `max_frames`; the first frame beyond it is refused before it is kept |
+| reduction, ½ ÷ criteria | each criterion's groups, accumulators and deduplication copies | `GROUP_BYTES` per group, `ROW_BYTES` per accumulated row | groups refused at construction; distinct pairs refused once they exceed it; each chunk's incoming copies are in the candidate share |
+
+Concurrently active criteria therefore divide the reduction half rather
+than each assuming the whole budget, and separate searches (different
+atom sets or chemistries) each hold their own budget. Before any grid search,
+`candidate_bounds` bins only the searched atoms, never the whole frame, in
+a periodic fractional grid whose bins are at least the search radius wide
+along every cell normal, so each left atom's 3×3×3 bin block bounds its
+candidates. A frame whose retained rows do not fit is refused with the
+largest admissible `trajectory.chunk_frames`.
+
+The constants are upper bounds calibrated with `tracemalloc`: resident
+groups measured about 150 bytes, retained rows 16 and flush payload about
+36 bytes per group per frame. `scripts/contact_budget_evidence.py` builds,
+updates one full retained chunk and flushes a dense residue × residue search
+at liquid density (4.5 Å) under the default budget:
+
+| Residues (atoms) | Criteria | Groups per criterion | Frames per flush | Traced peak | Peak RSS growth |
+|---|---|---|---|---|---|
+| 120 (360) | 1 | 7,260 | 12 | 7.7 MB | 12.5 MB |
+| 250 (750) | 2 | 31,375 | 1 | 12.6 MB | 31.1 MB |
+| 360 (1,080) | 1 | 64,980 | 1 | 14.4 MB | 33.1 MB |
+
+Each chunk's search releases its candidate pair array and displacement
+vectors before the reductions consume the exact hits, so only the hits
+(`li`, `ri`, `d2`) and one reduction's transient copies are live together.
+In an adversarial cluster (ten 60-atom residues within 2 Å, every bounded
+candidate an exact hit, 8 MB budget) one frame's traced peak is 1.6 MB
+against the 2.0 MB candidate share; it was 2.2 MB while the search kept
+those arrays (`test_dense_chunk_transients_stay_within_the_candidate_share`).
+
+The enforced ledger is the guarantee for allocations Python can see; traced
+peaks are observations within it. There is no enforceable total-memory
+guarantee. Process peak RSS also counts allocations outside the ledger's
+reach:
+
+| Allocation | Scale | Characterization | Enforced |
+|---|---|---|---|
+| FastNS native result buffers | per candidate pair of one chunk | 81–92 B per pair beyond the returned array (`contact_budget_evidence.py --native`, 1–16 million pairs); released when the search returns, before any reduction runs | no; estimated within `CANDIDATE_BYTES`, so chunking bounds it in proportion |
+| FastNS native cell grid | per searched atom and grid cell | float32 coordinates and cell lists | no; estimated within `SITE_BYTES` |
+| Allocator arenas, capacity growth and fragmentation | process | not attributable to one allocation | no |
+
+Peak RSS growth in the table above therefore exceeds the traced peak and is
+not bounded by the ledger. Retained frame rows are dense over every group, which makes them the
+binding share for large residue × residue axes at the default
+`trajectory.chunk_frames`; sparse retained rows, a native-grid accounting
+term and a whole-run peak-RSS benchmark are documented optimization
+opportunities, not implemented here.
+
+MDAnalysis is pinned at ≥ 2.11. `scripts/fastns_triclinic_evidence.py`
+compares FastNS self-search pairs with exhaustive lattice minimum images for
+40 random cells (24–34 Å edges, 120 atoms, 5 Å cutoff) per angle set:
+
+| Cell angles | 2.10.0 missed pairs | 2.11.0 missed pairs |
+|---|---|---|
+| 90/90/90 | 0 | 0 |
+| 70/80/110 | 51 | 0 |
+| 60/60/90 | 0 | 0 |
+| 60/70/60 | 50 | 0 |
+| 110/100/70 | 10 | 0 |
+
+Neither version returned a pair beyond the cutoff. Missed candidates cannot
+be recovered by exact re-measurement, so 2.10 would silently drop contacts
+in skewed cells.
+
+`PairReduction` keeps atom-pair multiplicity, distinct physical pairs and
+possible-pair exposures apart. Residue entities carry canonical
+`chain:RESNAME:resid` labels. Physical self pairs and declared sequence
+neighbours are excluded from hits and possible pairs alike. Sequence
+neighbours are residues of one labelled chain whose biological resids differ
+by at most `exclude_neighbors`; the bound residues need chain or segment
+labels, one resid per residue in each chain and no insertion codes, so
+topology order is never taken as sequence separation. Identical populations
+use unordered pairs with `N(N-1)/2` same-type exposures and two directed
+incidences per same-type pair; other populations must be physically
+disjoint. A residue × molecular-type pair is a self pair when the residue
+belongs to that bonded molecule: the residue counts only other molecules of
+the type, in hits and exposures. Molecular-type axes require bonded
+ownership, so a multi-residue lipid is one molecular entity but several
+residue entities.
+Every pair estimator also saves matched sparse presence and eligibility for
+screening, including measured zeros on event-free supported frames; an
+invalid or cell-less frame is a missing observation. The writer expands
+sparse presence within bounded stripes. Salt bridges require verified
+opposite charged protein atom roles and exclude inorganic ions.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),

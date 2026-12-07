@@ -12,7 +12,7 @@ dependencies:
   - pandas>=2.1
   - pyarrow>=14
   - pyyaml>=6.0
-  - mdanalysis>=2.8
+  - mdanalysis>=2.11
   - scipy>=1.11
   - pytest
   - pip
