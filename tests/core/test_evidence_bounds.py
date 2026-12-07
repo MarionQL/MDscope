@@ -228,18 +228,21 @@ def _role_major(groups, frames, *, contradiction=False):
 
 
 def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
-    """512 groups whose unmatched occupied-count stripes (20 MiB) exceed the 16 MiB admission budget.
+    """128 groups whose unmatched occupied-count stripes (20 MiB) exceed the 16 MiB admission budget.
 
     The occupied counts of every group arrive before any population. Only
     each unmatched stripe's staged receipt is kept; the stripe is reread when
-    its population arrives. Holding the stripes instead retained 22.4 MB at
-    the hand-off and peaked at 43.4 MB.
+    its population arrives. Measured: 0.92 MB retained between the batches
+    (the live grid stripe and per-stream receipts) and a 21.9 MB peak, the
+    validation of the caller's own batch; holding the stripes instead
+    retained 21.7 MB and peaked at 42.7 MB.
     """
+    import gc
     import tracemalloc
 
     from mdscope.core.evidence_io import _DEFAULT_ADMISSION_BYTES, _row_dtype
 
-    groups, frames = 512, 4096
+    groups, frames = 128, 16384
     unmatched = groups * frames * _row_dtype(np.int64, ()).itemsize
     assert unmatched > _DEFAULT_ADMISSION_BYTES
     request, batches = _role_major(groups, frames)
@@ -247,6 +250,8 @@ def test_role_major_publication_holds_no_unmatched_validation_payload(tmp_path):
 
     def feed():
         for batch in batches:
+            # Live retention only: collected cyclic garbage depends on test order, not on the writer.
+            gc.collect()
             marks.append(tracemalloc.get_traced_memory()[0])
             yield batch
 
