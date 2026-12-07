@@ -449,3 +449,66 @@ def test_unit_partner_reach_is_charged_before_it_is_allocated(tmp_path):
         build(25_000_000)
     observer, peak = build(1 << 26)
     assert peak <= observer.shares["reduction"]
+
+
+def _absent_category_peak(tmp_path, budget, n=2000, absent=999):
+    """Traced peak of building and updating one frame of a population coordination search.
+
+    ``n`` one-atom SOL molecules form the population target; the partner axis
+    declares the one present ion type and ``absent`` types with no molecule,
+    so per-unit arrays span ``n × (absent + 1)`` unit × partner groups.
+    """
+    import tracemalloc
+
+    from mdscope.core.coordinate_contracts import FrameView
+
+    topo = mda.Universe.empty(n + 1, n_residues=n + 1, atom_resindex=np.arange(n + 1), trajectory=True)
+    topo.add_TopologyAttr("bonds", [])
+    topo.add_TopologyAttr("names", ["OW"] * n + ["NA"])
+    topo.add_TopologyAttr("resnames", ["SOL"] * n + ["NA"])
+    topo.add_TopologyAttr("resids", np.arange(1, n + 2))
+    topo.add_TopologyAttr("chainIDs", ["W"] * n + ["I"])
+    declared = ["NA", *(f"X{i:04d}" for i in range(absent))]
+    runs = {name: {"estimator": estimator, "left": "resname SOL", "right": "resname NA", "cutoff_A": 3.,
+                   "axis_kinds": ["molecular_type", "molecular_type"], "axis_groups": [[], declared],
+                   "budget_bytes": budget}
+            for name, estimator in (("occupancy", "coordination_occupancy"),
+                                    ("fraction", "connected_partner_fraction"))}
+    plan = plan_replica(measurement_requests({"analyses": {"contacts": {"runs": runs}}}), topo,
+                        tmp_path / str(budget), replica=REPLICA, trajectory_id="absent",
+                        species_anchors={"SOL": np.arange(n), "NA": np.array([n])})
+    # Waters on a 2.5 Å lattice in a 40 Å cell; the ion sits in one lattice cube, 2.17 Å from its
+    # eight corner waters and over 4 Å from every other water.
+    lattice = np.stack(np.meshgrid(*[np.arange(13) * 2.5] * 3, indexing="ij"), -1).reshape(-1, 3)[:n]
+    positions = np.vstack([lattice, [[1.25, 1.25, 1.25]]])
+    positions.flags.writeable = False
+    tracemalloc.start()
+    try:
+        observer, = build_observers(plan)
+        observer.update(FrameView(0, 0, 0., positions, np.eye(3) * 40, "source", True))
+        return observer, tracemalloc.get_traced_memory()[1], positions
+    finally:
+        tracemalloc.stop()
+
+
+def test_population_counts_with_absent_categories_fit_the_share_or_are_refused(tmp_path):
+    # 2000 target units × 1000 declared partner types, only one present. Per-frame counts used to
+    # build unit × partner mappings, fractions, masks and float casts uncharged (each 16 MB) beside
+    # the retained denominators; eligibility sized class rows without the declared categories.
+    observer, peak, positions = _absent_category_peak(tmp_path, 1 << 27)
+    assert peak <= observer.shares["reduction"]
+    (_, reduction, _, rows), = observer.reductions
+    # Chunked counts still give every unit its own result (the units span many count chunks).
+    assert reduction.count_units < 2000
+    partners, touched, occupied, fractions = rows[-1]
+    near = int((np.linalg.norm(positions[:-1] - positions[-1], axis=1) <= 3.).sum())
+    na = reduction.groups.index(("SOL", "NA"))
+    # Each near water has the one ion as its only eligible partner: fraction 1 each.
+    assert near == 8 and (partners[na], occupied[na]) == (near, near) and fractions[na] == pytest.approx(near)
+    assert occupied.sum() == near and reduction.target_population[na] == 2000
+    # Declared absent types are absent populations, never eligible zeros.
+    assert reduction.target_population.sum() == 2000 and reduction.eligible.sum() == 1
+    # A share that cannot hold the run's per-unit denominators and one count chunk is refused
+    # before either is allocated, with guidance.
+    with pytest.raises(ValueError, match="raise budget_bytes"):
+        _absent_category_peak(tmp_path, 1 << 24)
