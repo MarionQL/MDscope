@@ -699,9 +699,10 @@ is sized at `GROUP_BYTES` per group against the reduction share before it is
 built. Each frame's join expansion is the sum of the squared touching counts
 per bridge entity; it and the accumulated contacts split the rest of the
 share (`JOIN_BYTES`, `ROW_BYTES`) and the expansion is checked before it is
-allocated. Bridges are geometric: the salt-bridge
-criterion is approved only for occupancy, counts, coordination, neighbors and
-episodes, so a `salt_bridge` bridge is refused.
+allocated. A contacts bridge is geometric: the
+salt-bridge criterion is approved only for occupancy, counts, coordination,
+neighbors and episodes, so a `salt_bridge` bridge is refused. The
+hydrogen-bond water bridge reuses this join (Hydrogen-bond triplets).
 
 Deferred variants of rows 16 and 27–32, with their dependencies:
 
@@ -709,7 +710,101 @@ Deferred variants of rows 16 and 27–32, with their dependencies:
 |---|---|
 | Leaflet-resolved composition enrichment (`leaflet` axis) | Per-molecule leaflet assignment from membrane surface geometry, #353 |
 | Spatial (non-contact) composition regions | Region membership from density and radial evidence, #367 |
-| Hydrogen-bond-qualified bridges | The accepted #351 triplet detector; the bridge join is reused unchanged |
+
+## Hydrogen-bond triplets
+
+`analyses.hydrogen_bonds.runs` expands H-bond occupancy, counts, unique
+H-bonded partners, bonds per reference entity, H-bonded neighbors per
+entity and the H-bond-qualified connected partner fraction. Each run names `left`/`right` populations as contacts do, plus
+`hydrogens` and `acceptors` chemistry selections; only their atoms within the
+populations take part. Chemistry is validated from topology elements before
+any frame is read; atom names never stand in for a missing element. Each
+declared hydrogen must have element H and exactly one bond, to a donor of
+element N, O or S in its own population (`IdentityTable.bonds`); each
+acceptor must be N, O, S, F or Cl (`DONOR_ELEMENTS`, `ACCEPTOR_ELEMENTS`).
+
+The user declares which atoms act as hydrogens and acceptors; MDscope does not
+infer chemistry. Validation proves only that the declarations are physically
+admissible: elements present and in the allowed sets, and a single covalent
+donor per hydrogen taken from topology bonds. It does not judge protonation
+states, tautomers, charge, or whether an admissible atom is a chemically
+sensible acceptor (a carbonyl and an ether oxygen are both O). Those choices
+stay with the declaration, which is part of the request's scientific identity.
+
+`hydrogen_bond_triplets` reuses `contact_pairs` for exact donor–acceptor
+distances and measures the D–H···A angle at the hydrogen from minimum-image
+vectors. The search and its expansion to every bonded hydrogen share the
+candidate share of the search budget: donor–acceptor chunks are sized for
+the donor with the most hydrogens (`CANDIDATE_BYTES` plus that many
+`TRIPLET_BYTES` per candidate) before any hit is expanded. `cutoff_A` (default 3.0 Å) and
+`angle_deg` (default 150°) share one `inclusive` convention. A D–H bond or
+candidate H···A arm of at most `ARM_TOLERANCE_A` (10⁻⁶ Å) has no direction:
+the detector raises `UndefinedGeometry` and the shared search leaves that
+frame a missing observation instead of assigning an angle.
+
+`HydrogenBondSearch` is the contact search with those triplets as hits: each
+triplet is one left × right row in whichever direction donates, so
+`PairReduction` counts triplet multiplicity apart from distinct physical
+pairs (pair presence) and `CoordinationReduction` counts distinct partners.
+On identical populations a triplet maps both ways but stays one row (donor
+left); their reducers count it as one unordered pair or symmetrize it. On
+partially overlapping target and partner populations (partner reducers only,
+with `exclude_neighbors`; pair and bridge reducers refuse them) a triplet
+between two atoms in both populations is one row per direction, so each
+target counts its connected partner: for targets A, B and partners A, B, C,
+one A→B bond gives each target one connected partner of its two eligible
+ones. The partner reducers count distinct target × partner identities, so
+the second row adds no triplet or physical pair
+(`test_partially_overlapping_targets_each_count_a_shared_hydrogen_bond`).
+Both reducers receive every atom's donor/acceptor role bits. An entity pair is
+possible only when one entity holds a donor facing an acceptor of the other,
+after the self, intramolecular and sequence exclusions of its axes; a group
+with no such pair is an absent population, distinct from an eligible
+event-free zero. Identical populations count each triplet once and normalize
+bonds per reference as `2 H_AA / N_A`. The directed reference population
+`N_A` of a type pair (A, B) counts the A entities that hold a role facing some
+B entity other than themselves, so entities that cannot donate to or accept
+from B are not in the denominator. Without roles (geometric contacts) every
+A entity with a B partner counts.
+
+`PairReduction` counts possible pairs from each label's census of entity
+role classes and enumerates only excluded entity pairs (a residue with its
+own molecule, or sequence neighbors within `exclude_neighbors`). Their count
+is fixed before any pair array is built (at most one molecule's residues per
+entity, or `2 exclude_neighbors + 1` neighbors per residue), and they are
+removed in chunks of `EXCLUSION_BYTES` per pair within the reduction share,
+after its groups and the per-entity index arrays. The directed references
+are built only when an incidence estimator first reads them, as one label
+× label matrix within the groups' share; participation profiles never build
+them. A 2000-residue participation profile measured a 1.6 MB construction
+peak (289 MB before, against a 16.8 MB share), and a 10000-residue union
+total excluding 200 sequence neighbors 5.4 MB (248 MB before, against
+67.1 MB).
+
+H-bond runs also take `unique_hbonded_partner_count` and
+`connected_partner_fraction` population targets (`molecular_type` target
+axis): `CoordinationReduction` applies the same facing-role eligibility to
+each target entity's own partner denominator, so the saved
+`target_population` and `connected_fraction_sum` follow the coordination
+roles above with H-bond-qualified connections.
+
+`hydrogen_bond_count` also takes a `union` partner axis. `["union", "union"]`
+is the selection-wide total, each triplet once. `["residue", "union"]` or
+`["molecular_type", "union"]` on identical populations is a participation
+profile: each triplet counts once for each distinct label it touches, so a
+bond between two reported residues counts for both and the profile is not
+summed to a total. On disjoint populations it counts each label's triplets
+with any partner. These are `PairReduction` groupings of the same triplets,
+not a separate detector.
+
+`shared_entity_bridge_occupancy` under `hydrogen_bonds` is the water-bridge
+criterion on the same triplets: the bridge entity must donate two different
+hydrogens to acceptors of the two target residues in one frame. The search
+passes each hit's donated hydrogen to `BridgeReduction`, whose join also
+requires distinct hydrogens; a bifurcated single hydrogen or a one-sided
+(accepted then donated) path is not a bridge. Target residues without an
+acceptor, and bridge types without an entity holding two declared hydrogens,
+are absent populations. Other bridge orientations are not covered.
 
 ## Adding a measurement producer
 
@@ -755,6 +850,7 @@ and `tests/core/test_evidence_io.py`.
 | Observer `update / flush / prune_from / finalize` | `update / flush(grid)` | The pipeline owns pruning, commit and publication; per-observer pruning and finalization have no remaining responsibility |
 | `commit_evidence_part(repout, part, batches, *, checkpoint) -> None` | takes the bound plan and pipeline grids, returns the new checkpoint | The plan supplies exact requests and bindings. Independent pipeline grids establish sample identity and coverage. |
 | Separate stream and replay entry points in the historical design | One `run_replica` | Missing-only replay uses the same stream over the pending keys |
+| `hydrogen_bond_triplets(frame, selection, *, criterion) -> TripletHits` and `reduce_hydrogen_bonds` | `hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, scratch_bytes)` feeding `HydrogenBondSearch`, the contact search with triplet hits | Triplets reduce through the accepted pair and partner reducers instead of a parallel H-bond reducer; evidence for estimators 25/26 is `triplet_incidence` or `incidence_count` with `incidence_population` and pair presence/eligibility, not `triplet_population` alone |
 | Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 
 ## Validation

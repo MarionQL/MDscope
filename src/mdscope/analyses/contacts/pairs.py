@@ -19,6 +19,7 @@ proceeds in chunks whose summed bound fits the candidate share.
 """
 
 from collections import Counter
+import functools
 import json
 
 from MDAnalysis.lib.mdamath import triclinic_box, triclinic_vectors
@@ -32,6 +33,10 @@ from ...core.periodic import PeriodicCell
 
 _NEGATIVE = {("ASP", "OD1"), ("ASP", "OD2"), ("GLU", "OE1"), ("GLU", "OE2")}
 _POSITIVE = {("LYS", "NZ"), ("ARG", "NH1"), ("ARG", "NH2")}
+
+
+class UndefinedGeometry(ValueError):
+    """A frame's coordinates leave a contact criterion undefined; the frame stays a missing observation."""
 
 
 def _guard(cell, positions, cutoff, atoms):
@@ -56,6 +61,11 @@ SITE_BYTES = 384
 # counts) and per accumulated identity row (its int64 code and the
 # concatenation and deduplication copies made when a chunk is added).
 GROUP_BYTES, ROW_BYTES = 256, 64
+# Bytes per excluded entity pair while possible pairs are counted at
+# construction (its two entity positions, gathered labels and role classes,
+# compatibility mask and incident groups), and per entity of the index
+# arrays that find those pairs; all are freed before the first frame.
+EXCLUSION_BYTES = 64
 # Bytes per group per retained frame: its row until the flush and the flush
 # payload built from it (counts, states, eligibility and per-role copies).
 FRAME_BYTES = 96
@@ -204,6 +214,31 @@ def _axis(table, atoms, kind, requested):
     return identities.astype(np.int64), codes, names, population
 
 
+# Optional per-atom role bits: an entity pair can interact only when one side
+# donates (bit 1) to an acceptor (bit 2) of the other. Without roles every
+# entity is class 0 and every pair of classes is compatible.
+DONOR, ACCEPTOR = 1, 2
+_CLASSES = np.arange(4)
+FACING = ((((_CLASSES[:, None] & DONOR) > 0) & ((_CLASSES & ACCEPTOR) > 0))
+          | (((_CLASSES[:, None] & ACCEPTOR) > 0) & ((_CLASSES & DONOR) > 0)))
+_ANY = np.ones((4, 4), dtype=bool)
+
+
+def _entity_kind(kind):
+    return "molecule" if kind == "molecular_type" else "residue"
+
+
+def _entities(table, atoms, entity, code, bits):
+    """Distinct entities: label code, role class (union of their atoms' bits), owner molecule and an atom row."""
+    ids, first, inverse = np.unique(entity, return_index=True, return_inverse=True)
+    classes = np.zeros(len(ids), dtype=np.int64)
+    np.bitwise_or.at(classes, inverse.ravel(), bits)
+    owner = table.molecule_id[atoms]
+    if np.unique(np.column_stack([entity, owner]), axis=0).shape[0] != len(ids):
+        raise ValueError("A residue contact entity must lie within one bonded molecule")
+    return ids, code[first], classes, owner[first], first
+
+
 class PairReduction:
     """One topology-bound pair population, its criterion and exact grouped exposures.
 
@@ -211,6 +246,12 @@ class PairReduction:
     are excluded, each unordered pair counts once and a same-type pair has
     ``N(N-1)/2`` possible pairs. Otherwise the populations must be physically
     disjoint and pairs are ordered left × right with ``N_A N_B`` possible pairs.
+    A ``union`` axis is one label over residue entities.
+
+    A ``union`` partner axis on identical sets is a participation profile:
+    groups are ``(label, "union")`` and each pair is incident once on each
+    distinct label it touches, so a pair between two reported labels counts
+    for both and the profile does not sum to the selection-wide total.
 
     A residue × molecular-type pair is a self pair when the residue belongs
     to that bonded molecule. Self pairs are excluded from hits and possible
@@ -219,69 +260,184 @@ class PairReduction:
     ``exclude_neighbors`` removes residue pairs of one labelled chain whose
     biological resids differ by at most that many, from hits and possible
     pairs alike. It needs unique resids without insertion codes per chain.
+
+    ``roles`` (per-atom bits of left and right) restrict possible pairs to
+    entity pairs with a donor facing an acceptor in either direction; a
+    group with none is unavailable rather than a measured zero.
     """
 
-    def __init__(self, table, left, right, options, *, budget_bytes):
+    context = ("roles",)
+
+    def __init__(self, table, left, right, options, *, budget_bytes, roles=None):
         kinds, requested = tuple(options["axis_kinds"]), options.get("axis_groups", ((), ()))
         exclude_neighbors = options["exclude_neighbors"]
         if options["chemistry"] == "salt_bridge":
             _require_salt_bridge(table, left, right)
+        identical = np.array_equal(left, right) and bool(len(left))
+        self.participation = identical and kinds[1] == "union"
+        right_kind = kinds[0] if self.participation else kinds[1]
         self.left_entity, self.left_code, left_names, self.left_counts = _axis(table, left, kinds[0], requested[0])
         self.right_entity, self.right_code, right_names, self.right_counts = _axis(
-            table, right, kinds[1], requested[1])
-        self.same_kind = kinds[0] == kinds[1]
-        self.unordered = self.same_kind and np.array_equal(left, right) and bool(len(left))
+            table, right, right_kind, requested[1])
+        self.same_kind = _entity_kind(kinds[0]) == _entity_kind(right_kind)
+        self.unordered = identical and kinds[0] == right_kind
         if not self.unordered and (np.intersect1d(left, right).size or (
                 self.same_kind and np.intersect1d(self.left_entity, self.right_entity).size)):
             raise ValueError("Pair populations must be exact identical sets or disjoint physical populations")
-        if exclude_neighbors and kinds != ("residue", "residue"):
-            raise ValueError("Sequence-neighbor exclusions apply to residue × residue axes")
+        if exclude_neighbors and not (self.same_kind and _entity_kind(kinds[0]) == "residue"):
+            raise ValueError("Sequence-neighbor exclusions apply to residue entities on both axes")
         self.exclude = exclude_neighbors
-        self.residue = {}
         if exclude_neighbors:
             sequence_positions(table, np.union1d(left, right))
             self.left_chain, self.left_number = sequence_positions(table, left)
             self.right_chain, self.right_number = sequence_positions(table, right)
-            for names, codes, chains, numbers in ((left_names, self.left_code, self.left_chain, self.left_number),
-                                                  (right_names, self.right_code, self.right_chain,
-                                                   self.right_number)):
-                self.residue.update(zip((names[c] for c in codes), zip(chains.tolist(), numbers.tolist())))
-        self.self_pairs = Counter()
-        if not self.same_kind:
-            self.left_owner, self.right_owner = table.molecule_id[left], table.molecule_id[right]
-            owners = [_owners(owner, entity, codes, names) for owner, entity, codes, names in (
-                (self.left_owner, self.left_entity, self.left_code, left_names),
-                (self.right_owner, self.right_entity, self.right_code, right_names))]
-            for molecule in owners[0].keys() & owners[1].keys():
-                self.self_pairs.update((a, b) for a in owners[0][molecule] for b in owners[1][molecule])
+        self.left_owner, self.right_owner = table.molecule_id[left], table.molecule_id[right]
         n_left, n_right = len(left_names), len(right_names)
-        if (n_left * (n_left + 1) // 2 if self.unordered else n_left * n_right) * GROUP_BYTES > budget_bytes:
+        size = n_left if self.participation else n_left * (n_left + 1) // 2 if self.unordered else n_left * n_right
+        if size * GROUP_BYTES > budget_bytes:
             raise ValueError("Eligible pair groups exceed the reduction's share of the frame budget")
-        self.groups = tuple((a, b) for a in left_names for b in right_names if not self.unordered or a <= b)
-        self.index = {group: i for i, group in enumerate(self.groups)}
-        lookup = np.full((n_left, n_right), -1, dtype=np.int64)
-        for i, a in enumerate(left_names):
-            for j, b in enumerate(right_names):
-                lookup[i, j] = self.index.get((a, b), self.index.get((b, a), -1))
-        self.lookup = lookup
-        self.possible = np.array([self._possible(a, b) for a, b in self.groups], dtype=np.int64)
+        if self.participation:
+            self.groups = tuple((a, "union") for a in left_names)
+        else:
+            self.groups = tuple((a, b) for a in left_names for b in right_names if not self.unordered or a <= b)
+            self.index = {group: i for i, group in enumerate(self.groups)}
+            lookup = np.full((n_left, n_right), -1, dtype=np.int64)
+            for i, a in enumerate(left_names):
+                for j, b in enumerate(right_names):
+                    lookup[i, j] = self.index.get((a, b), self.index.get((b, a), -1))
+            self.lookup = lookup
         self.span = int(table.atom_index.size) + 1
+        if self.span * self.span * max(1, len(self.groups)) >= 1 << 62:
+            raise ValueError("Physical pair identity codes exceed 64-bit integers")
+        bits = roles if roles is not None else (np.zeros(len(left), np.int64), np.zeros(len(right), np.int64))
+        self.possible = self._possible(table, (left, right), bits, FACING if roles is not None else _ANY,
+                                       (n_left, n_right), budget_bytes - len(self.groups) * GROUP_BYTES)
         self.max_pairs = max(1, (budget_bytes - len(self.groups) * GROUP_BYTES) // ROW_BYTES)
 
-    def _possible(self, a, b):
-        n_a, n_b = self.left_counts[a], self.right_counts[b]
-        if self.unordered and a == b:
-            return n_a * (n_a - 1) // 2
-        if self.exclude and n_a and n_b and self._excluded(*self.residue[a], *self.residue[b]):
-            return 0
-        return n_a * n_b - self.self_pairs[a, b]
+    def _incident(self, ga, gb, code):
+        """Each pair's group and identity code; a participation pair also counts for its partner's distinct label."""
+        if not self.participation:
+            return self.lookup[ga, gb], code
+        other = gb != ga
+        return np.concatenate([ga, gb[other]]), np.concatenate([code, code[other]])
+
+    def _possible(self, table, atoms, bits, compatible, sizes, scratch):
+        """Exact possible entity pairs per group: compatible role classes, less self and neighbor exclusions.
+
+        Counts come from each label's census of entity role classes; only the
+        excluded entity pairs are enumerated, in chunks sized to ``scratch``
+        bytes before they are allocated.
+        """
+        sides = [_entities(table, a, e, c, b) for a, e, c, b in (
+            (atoms[0], self.left_entity, self.left_code, bits[0]),
+            (atoms[1], self.right_entity, self.right_code, bits[1]))]
+        census = []
+        for (_, codes, classes, _, _), size in zip(sides, sizes):
+            census.append(np.zeros((size, 4), dtype=np.int64))
+            np.add.at(census[-1], (codes, classes), 1)
+        # Label × role-class censuses: the directed reference populations are derived from them on use.
+        self._census, self._compatible = census, compatible
+        weight = census[0] @ compatible.astype(np.int64)
+        # Same-label unordered pairs of distinct entities.
+        same = ((weight * census[0]).sum(axis=1) - census[0] @ np.diag(compatible).astype(np.int64)) // 2
+        if self.participation:
+            possible = (weight * (census[1].sum(axis=0) - census[0])).sum(axis=1) + same
+        else:
+            order = [{name: i for i, name in enumerate(sorted(counts))} for counts in (self.left_counts,
+                                                                                    self.right_counts)]
+            ga = np.array([order[0][a] for a, _ in self.groups], dtype=np.int64)
+            gb = np.array([order[1][b] for _, b in self.groups], dtype=np.int64)
+            possible = (weight[ga] * census[1][gb]).sum(axis=1)
+            if self.unordered:
+                possible = np.where(ga == gb, same[ga], possible)
+        possible = possible.astype(np.int64)
+        # Excluded entity pairs that would otherwise be possible.
+        (_, l_codes, l_class, _, _), (_, r_codes, r_class, _, _) = sides
+        for i, j in self._exclusion_pairs(sides, scratch):
+            keep = compatible[l_class[i], r_class[j]]
+            groups, _ = self._incident(l_codes[i][keep], r_codes[j][keep], np.zeros(int(keep.sum()), np.int64))
+            possible -= np.bincount(groups, minlength=len(self.groups))
+            del i, j, keep, groups
+        return possible
+
+    def _exclusion_pairs(self, sides, scratch):
+        """Yield ``(left, right)`` entity positions removed by self or sequence exclusions, in bounded chunks.
+
+        A residue × molecule axis pair excludes a residue and its own
+        molecule; a sequence exclusion pairs each left residue with at most
+        ``2 exclude_neighbors + 1`` right residues. Chunk sizes are fixed from
+        these counts before any pair array is built.
+        """
+        if self.same_kind and not self.exclude:
+            return
+        (l_ids, _, _, l_owner, l_first), (r_ids, _, _, r_owner, r_first) = sides
+        capacity = (scratch - (len(l_ids) + len(r_ids)) * EXCLUSION_BYTES) // EXCLUSION_BYTES
+        if not self.same_kind:
+            order = np.argsort(r_owner, kind="stable")
+            ranked = r_owner[order]
+            lo = np.searchsorted(ranked, l_owner, "left")
+            size = np.where(l_owner >= 0, np.searchsorted(ranked, l_owner, "right") - lo, 0)
+            if size.max(initial=0) > capacity:
+                raise ValueError(f"Self-pair exclusions of {int(size.max())} entities of one molecule exceed the "
+                                 "reduction's share of the frame budget; raise budget_bytes or narrow the selections")
+            ends = np.cumsum(size)
+            start = 0 if ends.size and ends[-1] else len(size)
+            while start < len(size):
+                stop = max(start + 1, int(np.searchsorted(ends, (ends[start - 1] if start else 0) + capacity,
+                                                          "right")))
+                counts = size[start:stop]
+                i = np.repeat(np.arange(start, stop), counts)
+                offset = np.arange(len(i)) - np.repeat(np.cumsum(counts) - counts, counts)
+                yield i, order[np.repeat(lo[start:stop], counts) + offset]
+                start = stop
+            return
+        if capacity < 1:
+            raise ValueError("Sequence-neighbor exclusions exceed the reduction's share of the frame budget; "
+                             "raise budget_bytes or narrow the selections")
+        # Residues keyed by (chain, resid): one biological residue per key (sequence_positions).
+        chains, chain_code = np.unique(np.r_[self.left_chain[l_first], self.right_chain[r_first]],
+                                       return_inverse=True)
+        numbers = np.r_[self.left_number[l_first], self.right_number[r_first]].astype(np.int64)
+        width = int(numbers.max() - numbers.min()) + 2 * self.exclude + 1
+        key = chain_code.ravel().astype(np.int64) * width + (numbers - numbers.min() + self.exclude)
+        l_key, r_key = key[:len(l_ids)], key[len(l_ids):]
+        order = np.argsort(r_key, kind="stable")
+        ranked = r_key[order]
+        for offset in range(-self.exclude, self.exclude + 1):
+            for start in range(0, len(l_ids), capacity):
+                i = np.arange(start, min(start + capacity, len(l_ids)))
+                query = l_key[i] + offset
+                at = np.minimum(np.searchsorted(ranked, query), len(ranked) - 1)
+                j = order[at]
+                keep = (ranked[at] == query) & (l_ids[i] != r_ids[j])
+                if self.unordered:
+                    keep &= l_ids[i] < r_ids[j]
+                yield i[keep], j[keep]
+
+    @functools.cached_property
+    def reference(self):
+        """Directed reference populations, ``(left label, right label)``: entities of the left label with a
+        compatible partner entity of the right label other than themselves.
+
+        Only type × type incidence estimators read it, so it is built on first
+        use as one label × label matrix (within the groups' share), never for
+        participation profiles.
+        """
+        left, right = self._census
+        reach = right @ self._compatible.T.astype(np.int64)
+        reference = left @ (reach > 0).T.astype(np.int64)
+        if self.unordered:
+            # A same-label entity is not its own partner: discount its own compatible class.
+            own = (reach - np.diag(self._compatible).astype(np.int64)) > 0
+            reference[np.diag_indices_from(reference)] = (left * own).sum(axis=1)
+        return reference
 
     def _excluded(self, chain_a, a, chain_b, b):
         return (chain_a == chain_b) & (np.abs(a - b) <= self.exclude)
 
     def tally(self):
-        """Empty frame accumulator: atom-pair counts and distinct (pair code, group) rows."""
-        return [np.zeros(len(self.groups), dtype=np.int64), np.empty(0, np.int64), np.empty(0, np.int64)]
+        """Empty frame accumulator: pair multiplicity per group and distinct (pair, group) identity codes."""
+        return [np.zeros(len(self.groups), dtype=np.int64), np.empty(0, np.int64)]
 
     def add(self, tally, li, ri):
         """Accumulate one chunk of exact hits, given as positions into left and right."""
@@ -300,16 +456,15 @@ class PairReduction:
             swap = a > b
             a, b = np.where(swap, b, a), np.where(swap, a, b)
             ga, gb = np.where(swap, gb, ga), np.where(swap, ga, gb)
-        groups = self.lookup[ga, gb]
+        groups, codes = self._incident(ga, gb, a * self.span + b)
         tally[0] += np.bincount(groups, minlength=len(self.groups))
-        codes, first = np.unique(np.concatenate([tally[1], a * self.span + b]), return_index=True)
-        if len(codes) > self.max_pairs:
+        tally[1] = np.unique(np.concatenate([tally[1], codes * len(self.groups) + groups]))
+        if len(tally[1]) > self.max_pairs:
             raise ValueError("Observed physical pair identities exceed the reduction's share of the frame budget")
-        tally[1], tally[2] = codes, np.concatenate([tally[2], groups])[first]
 
     def counts(self, tally):
-        """Atom-pair multiplicity and distinct physical pairs per group."""
-        return tally[0], np.bincount(tally[2], minlength=len(self.groups))
+        """Pair multiplicity and distinct physical pairs per group."""
+        return tally[0], np.bincount(tally[1] % len(self.groups), minlength=len(self.groups))
 
     def batches(self, entries, rows, grid):
         """Emit each pair estimator's roles on its shared eligible pair axes."""
@@ -336,17 +491,6 @@ def sequence_positions(table, atoms):
     return chains, numbers
 
 
-def _owners(owner, entity, codes, names):
-    """Labels of each bonded molecule's axis entities; an entity lies in one molecule."""
-    seen, owners = {}, {}
-    for molecule, item, code in zip(owner.tolist(), entity.tolist(), codes.tolist()):
-        if seen.setdefault(item, molecule) != molecule:
-            raise ValueError("A residue contact entity must lie within one bonded molecule")
-        if molecule >= 0:
-            owners.setdefault(molecule, {})[item] = names[code]
-    return {molecule: list(items.values()) for molecule, items in owners.items()}
-
-
 def _require_salt_bridge(table, left, right):
     roles = [{(table.residue_name[i], table.atom_name[i]) for i in atoms} for atoms in (left, right)]
     if not ((roles[0] <= _POSITIVE and roles[1] <= _NEGATIVE) or (roles[0] <= _NEGATIVE and roles[1] <= _POSITIVE)):
@@ -369,14 +513,16 @@ class ContactSearch:
     coordinate_role = "source"
 
     def __init__(self, entries, table):
-        left, self.right, *reference = (selection.atom_indices for selection in entries[0][2].selections)
+        selections = {item.selection.id: item.atom_indices for item in entries[0][2].selections}
+        left, self.right = selections["left"], selections["right"]
         # A matched local reference region is searched with its target in one pass.
-        self.reference = reference[0] if reference else None
+        self.reference = selections.get("reference")
         self.left = left if self.reference is None else np.union1d(left, self.reference)
         if self.reference is not None and np.intersect1d(left, self.reference).size:
             raise ValueError("A matched local reference region must be disjoint from its target")
         # One search serves every request, so it runs within the smallest declared budget.
         self.budget = min(json.loads(dict(request.resources)["budget_bytes"]) for request, *_ in entries)
+        extra = self._bind(table, selections)
         members = {}
         for request, binding, bound, reduction in entries:
             members.setdefault((request.criterion_values, reduction), []).append((request, binding, bound))
@@ -388,13 +534,18 @@ class ContactSearch:
         self.reductions = []
         for (criterion, reduction), grouped in members.items():
             options = {key: json.loads(value) for key, value in criterion}
-            extra = {} if self.reference is None else {"reference": self.reference}
+            # Each reduction receives the search context it declares.
+            context = {name: value for name, value in extra.items() if name in reduction.context}
             self.reductions.append((options, reduction(table, self.left, self.right, options,
-                                                       budget_bytes=self.shares["reduction"], **extra), grouped, []))
+                                                       budget_bytes=self.shares["reduction"], **context), grouped, []))
         self.max_frames = retained_frames(self.shares, [len(r.groups) for _, r, _, _ in self.reductions])
         self.keys = tuple(request.key for _, _, grouped, _ in self.reductions for request, _, _ in grouped)
         self.cutoff = max(options["cutoff_A"] for options, *_ in self.reductions)
         self.unordered = np.array_equal(self.left, self.right)
+
+    def _bind(self, table, selections):
+        """Keyword arguments every reduction of this search receives."""
+        return {} if self.reference is None else {"reference": self.reference}
 
     def update(self, frame):
         """Search once at the largest cutoff and reduce each criterion's exact hits."""
@@ -409,15 +560,32 @@ class ContactSearch:
                 retain(rows, None, self.max_frames)
             return
         tallies = [reduction.tally() for _, reduction, _, _ in self.reductions]
-        for li, ri, d2 in contact_pairs(cell, frame.positions, self.left, self.right,
-                                        cutoff=self.cutoff, scratch_bytes=self.shares["candidates"],
-                                        unordered=self.unordered):
-            for (options, reduction, _, _), tally in zip(self.reductions, tallies):
-                square = options["cutoff_A"] ** 2
-                keep = d2 <= square if options["inclusive"] else d2 < square
-                reduction.add(tally, li[keep], ri[keep])
+        try:
+            for li, ri, qualification in self._hits(cell, frame.positions):
+                for (options, reduction, _, _), tally in zip(self.reductions, tallies):
+                    keep = self._qualifies(options, qualification)
+                    self._reduce(reduction, tally, li[keep], ri[keep], qualification, keep)
+        except UndefinedGeometry:
+            # Coordinates that cannot define the criterion leave the frame unobserved.
+            for *_, rows in self.reductions:
+                retain(rows, None, self.max_frames)
+            return
         for (_, reduction, _, rows), tally in zip(self.reductions, tallies):
             retain(rows, reduction.counts(tally), self.max_frames)
+
+    def _hits(self, cell, positions):
+        """Exact left × right hits at the largest cutoff, with squared distances."""
+        return contact_pairs(cell, positions, self.left, self.right, cutoff=self.cutoff,
+                             scratch_bytes=self.shares["candidates"], unordered=self.unordered)
+
+    @staticmethod
+    def _reduce(reduction, tally, li, ri, qualification, keep):
+        reduction.add(tally, li, ri)
+
+    @staticmethod
+    def _qualifies(options, d2):
+        square = options["cutoff_A"] ** 2
+        return d2 <= square if options["inclusive"] else d2 < square
 
     def flush(self, grid):
         """Emit every reduction's evidence for the rows since the last flush."""
@@ -436,28 +604,33 @@ def _batches(pairs, entries, rows, grid):
         if row is not None:
             atom_counts[index], counts[index] = row
             state[index] = np.where(pairs.possible > 0, ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION)
-    payload = {"physical_pair_count": counts, "atom_pair_count": atom_counts,
+    # A same-type unordered pair or triplet is incident on both of its entities.
+    incident = np.array([2 if pairs.unordered and not pairs.participation and a == b else 1 for a, b in groups])
+    payload = {"physical_pair_count": counts, "atom_pair_count": atom_counts, "triplet_count": atom_counts,
                "observed_possible_pairs": np.broadcast_to(pairs.possible, shape),
                "contact_total": np.broadcast_to(counts.sum(axis=1)[:, None], shape),
                "possible_total": np.full(shape, pairs.possible.sum(), dtype=np.int64),
-               "incidence_count": counts * np.array([2 if pairs.unordered and a == b else 1 for a, b in groups])}
+               "incidence_count": counts * incident, "triplet_incidence": atom_counts * incident}
+    left, right = ({name: i for i, name in enumerate(sorted(counts))} for counts in (pairs.left_counts,
+                                                                                    pairs.right_counts))
     for request, binding, _ in entries:
         estimator = request.key.estimator_id
+        roles = estimator_definition(estimator).required_evidence_roles
         columns, keys = slice(None), groups
-        if estimator == "contact_neighbors_per_entity" and pairs.unordered:
+        if "incidence_population" in roles and pairs.unordered:
             # Directed reference × partner incidences of the unordered pairs.
             keys = tuple((a, b) for a in sorted(pairs.left_counts) for b in sorted(pairs.right_counts))
             columns = [pairs.index[min(a, b), max(a, b)] for a, b in keys]
         role_state = state[:, columns]
         support = role_state == ObservationState.OBSERVED
-        for role in estimator_definition(estimator).required_evidence_roles:
+        for role in roles:
             unit = estimator_definition(estimator).evidence_role(role).unit
             if role == "pair_presence":
                 sparse = np.argwhere((counts[:, columns] > 0) & support)
                 yield EvidenceBatch(binding, grid, role, unit, keys, np.ones(len(sparse), np.uint8),
                                     role_state, support, sparse_indices=sparse, omitted_zero=True)
                 continue
-            values = (np.broadcast_to([pairs.left_counts[a] for a, _ in keys], shape[:1] + (len(keys),))
+            values = (np.broadcast_to([pairs.reference[left[a], right[b]] for a, b in keys], shape[:1] + (len(keys),))
                       if role == "incidence_population" else support if role == "pair_eligibility"
                       else payload[role][:, columns])
             yield EvidenceBatch(binding, grid, role, unit, keys, values, role_state, support)

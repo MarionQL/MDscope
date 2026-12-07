@@ -113,7 +113,7 @@ class IdentityTable:
     residue_name: NDArray[np.str_]
     # Sorted unique topology bonds as (lower, higher) atom index rows; empty
     # when the topology declares none. Periodic reconstruction and chemical
-    # roles bind to these.
+    # roles (D–H) bind to these.
     bonds: NDArray[np.int64]
 
 

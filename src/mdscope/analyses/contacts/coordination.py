@@ -12,7 +12,7 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import GROUP_BYTES, ROW_BYTES, _axis, _require_salt_bridge, sequence_positions
+from .pairs import _ANY, FACING, GROUP_BYTES, ROW_BYTES, _axis, _require_salt_bridge, sequence_positions
 
 REGION = "contact"
 # Bytes per class-pair element of the exclusion eligibility: the exclusion
@@ -58,7 +58,9 @@ class CoordinationReduction:
     its units' connected fractions (each over that unit's own eligible
     partners) and its distinct touched target sites. With ``reference``
     atoms (matched local-reference composition), targets form the
-    ``contact`` and ``reference`` regions.
+    ``contact`` and ``reference`` regions. ``roles`` (per-atom bits of target
+    and partner, as for ``pairs.PairReduction``) restrict eligible atom pairs
+    to a donor facing an acceptor in either direction.
 
     Every allocation is charged to the reduction's share before it is made:
     its groups, then the per-unit denominators kept for the run and one
@@ -69,7 +71,9 @@ class CoordinationReduction:
     never widened per class row.
     """
 
-    def __init__(self, table, target, partner, options, *, budget_bytes, reference=None):
+    context = ("reference", "roles")
+
+    def __init__(self, table, target, partner, options, *, budget_bytes, reference=None, roles=None):
         target_kind, partner_kind = options["axis_kinds"]
         if options["chemistry"] == "salt_bridge":
             _require_salt_bridge(table, target, partner)
@@ -99,6 +103,9 @@ class CoordinationReduction:
                              f"({budget_bytes} bytes) of the frame budget; raise budget_bytes or declare fewer groups")
         self.groups = tuple((t, p) for t in self.targets for p in self.partners)
         self.population = target_kind == "molecular_type"
+        self.compatible = _ANY if roles is None else FACING
+        self.roles = roles if roles is not None else (np.zeros(len(target), np.int64),
+                                                      np.zeros(len(partner), np.int64))
         # Target units, sorted by group then entity: a population target's entities, otherwise its groups.
         keys = np.column_stack([self.target_code, target_entity if self.population else self.target_code])
         units, self.unit = np.unique(keys, axis=0, return_inverse=True) if len(target) else (
@@ -126,8 +133,8 @@ class CoordinationReduction:
         """Exact eligible sites, partners and target units of every group, and each unit's eligible partners.
 
         ``scratch`` is in bytes. Exclusions depend only on each atom's unit,
-        own entity and sequence position, so pairs are evaluated on those
-        classes, in target row chunks whose scratch is sized before
+        own entity, sequence position and role bits, so pairs are evaluated
+        on those classes, in target row chunks whose scratch is sized before
         allocation after the class tables and the unit × partner-entity
         reach are charged.
         """
@@ -148,11 +155,11 @@ class CoordinationReduction:
             p_seq = (np.array([chains[c] for c in pc.tolist()], np.int64), pr.astype(np.int64))
         else:
             t_seq, p_seq = (zeros[0], zeros[0]), (zeros[1], zeros[1])
-        t_rows, t_class = np.unique(np.column_stack([self.unit, self.target_self, *t_seq]),
+        t_rows, t_class = np.unique(np.column_stack([self.unit, self.target_self, *t_seq, self.roles[0]]),
                                     axis=0, return_inverse=True)
         t_count = np.bincount(t_class.ravel(), minlength=len(t_rows))
         del t_class
-        p_rows = np.unique(np.column_stack([self.partner_code, self.partner_entity, *p_seq]), axis=0)
+        p_rows = np.unique(np.column_stack([self.partner_code, self.partner_entity, *p_seq, self.roles[1]]), axis=0)
         # Partner classes are sorted by type, then entity, so both reductions are contiguous.
         entity_start = np.flatnonzero(np.r_[True, np.diff(p_rows[:, 1]) != 0])
         entity_type = p_rows[entity_start, 0]
@@ -173,7 +180,8 @@ class CoordinationReduction:
         chunk = max(1, capacity // width)
         for start in range(0, len(t_rows), chunk):
             rows = t_rows[start:start + chunk]
-            excluded = (rows[:, 1, None] >= 0) & (rows[:, 1, None] == p_rows[None, :, 1])
+            excluded = ((rows[:, 1, None] >= 0) & (rows[:, 1, None] == p_rows[None, :, 1])
+                        | ~self.compatible[rows[:, 4, None], p_rows[None, :, 4]])
             if self.exclude is not None:
                 excluded |= (rows[:, 2, None] == p_rows[None, :, 2]) & (
                     np.abs(rows[:, 3, None] - p_rows[None, :, 3]) <= self.exclude)
