@@ -1330,6 +1330,89 @@ requires distinct hydrogens; a bifurcated single hydrogen or a one-sided
 acceptor, and bridge types without an entity holding two declared hydrogens,
 are absent populations. Other bridge orientations are not covered.
 
+## Derived episodes, survival and matched-state statistics
+
+Estimators 46–49 are saved-only reductions of their exact configured
+parents' committed framewise evidence. Nothing is decoded from a trajectory
+and no derived evidence is persisted: the parents already retain the event
+identity, sampled coverage and matched observations that MEASUREMENTS.md §6
+requires ("shared episode records for KM and RMST"; "reuse existing exactly
+matched framewise states/observables; no duplicate input series"). Requests
+come from `analyses.derived.runs` (`config/runs.py::_derived_requests`) with
+the `saved` coordinate role, no selections, and the parents' keys as
+dependencies. The frame stream never plans them. The accepted parents and
+the episode joining rule (`GapPolicy`) are contract data in
+`contracts/measurements.py`, shared by authoring and the kernels.
+
+| Run | Parents | Group | Criterion |
+|---|---|---|---|
+| `restricted_mean_episode_duration`, `event_survival_function` | `events`: contact or H-bond pair occupancy, shared-entity bridge occupancy, or residue/union coordination occupancy | the parent's identity | `horizon_ps` (required), `gap_ps` (default 0), survival `duration_step_ps` dividing the horizon |
+| `state_conditioned_mean` | `state`: DSSP `codes` + `label` at one residue, a conformational-category bin, or an event identity `present: true/false`; `outcome`: a linear framewise observable | (`outcome feature`, label) | exact state and outcome groups |
+| `correlations` | `x`, `y`: two different linear framewise observables | (`x feature~y feature`,) | `method` pearson (default) or spearman |
+
+Linear framewise observables are the contact-family frame quotients that
+pair inference already defines and SASA, minimum distance, RMSD and
+endpoint distance. Wrapped angles and other pairings are refused until the
+#373 audit.
+
+**Kernels** (`analyses/derived.py`, canonical numerical owner):
+
+- `extract_episodes` codes each sample as detected, confirmed absent
+  (observed, eligible, valid frame) or unknown. Detections join when no
+  unknown sample lies between them and they are adjacent or at most
+  `gap_ps` apart. An episode's duration is its observed span
+  `t[last] − t[first]`, so a one-frame episode lasts 0 ps. Its onset is
+  observed only after a confirmed absence. It ends as an event when a
+  confirmed absence outlasts the tolerance; unknown coverage or the window
+  end before that censors it. Unknown coverage is never bridged or imputed.
+- `survival_curve` is onset-defined Kaplan–Meier: tied failures act against
+  the risk set before their time, censored episodes stay at risk at their
+  own time and leave afterwards. It returns the step knots with risk, event
+  and censor counts and evaluates the grid without extrapolation (NaN beyond
+  the largest observed duration unless survival reached zero).
+- `restricted_mean` is the exact finite step integral to the horizon, or
+  `None` when the curve does not support it.
+- `state_conditioned_mean` and `paired_correlation` (Pearson, or Spearman
+  with average ranks) are the matched-sample reductions; a constant variable
+  or fewer than two pairs has no coefficient.
+
+**Inference** (`statistics/derived.py`): `_column` projects one parent
+group's role columns on the common window with `iter_evidence`, one stripe
+lease at a time, into arrays sized by the manifest.
+
+- `infer_episodes` extracts episodes per replica and identity. Replicas
+  whose curve supports the horizon form one fixed membership for every
+  duration; systems average their curves (or RMSTs) equally. System
+  intervals resample those replica curves with replacement
+  (`draw_key(seed, identity, group, system, "replica_clusters")`); episodes
+  are never resampled. Contrasts subtract the systems' draws on the same
+  ordinal. A replica without support keeps its own record with
+  `EpisodeSupport.status` `horizon_unsupported`; an identity a replica does
+  not publish is an absent population, and one that is never detected has
+  an empty risk set (an invalid denominator, never zero). Pair-shaped
+  parents apply the exact 20% occupancy screen to the draws only.
+- `infer_paired` admits every parent and requires the same replicas and
+  systems. For each replica both features must share topology, source,
+  frame range and window, and the projected ordinals, source indices and
+  times must be equal. Per-sample states keep absent population, missing
+  observation and invalid denominator apart. A conditional mean is the
+  ratio of in-state outcome sums over jointly valid samples, passed to
+  `infer_scalar` as `(outcome · in-state, in-state)` rows so every paired
+  moving-block draw recomputes it; a state with no jointly valid sample is
+  an absent population. Occupancy is a separate record
+  (`metric_coordinate ("state_occupancy",)`) over every valid label.
+  Correlations pass matched `(x, y)` rows, so each draw resamples x and y
+  together and recomputes (re-ranks) the coefficient.
+
+Each adapter charges half its budget to the decoder lease and checks, before
+any column is decoded, that the other half covers one replica's projected
+columns and scratch, the retained matched rows or replica curves, every draw
+distribution and one coordinate's records.
+`tests/statistics/test_derived.py` measures the run-owned `tracemalloc`
+peak at the least budget each adapter accepts, after a warm-up run so
+interpreter-global growth (interned paths, imports) is not charged to the
+run.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),
@@ -1380,6 +1463,8 @@ and `tests/core/test_evidence_io.py`.
 | Leaflet membership in the observer | Fixed cohort as `plan_replica(leaflet_cohort=...)`, folded into bound identity | Observers keep no state across a flush and are rebuilt on resume |
 | One value role per estimator (`separation`, `angle_and_support`, `signed_order_counts`, `signed_surface_distance`) | Explicit support roles beside each value (thickness 3, normal 3, order 3, distance 2) | The accepted precedent replaced compound roles with explicit, unit-checked roles |
 | Normal shear refused | Missing observation per frame | A sheared frame is unsupported geometry, not a configuration error; the replica keeps its other frames |
+| `survival_curve(...) -> EvidenceBatch`, `restricted_mean(curve: EvidenceBatch, ...)` | `SurvivalCurve`, a typed step curve with knots, risk, event and censor counts and grid values | Survival curves are not persisted evidence; a typed curve keeps the knots and counts the step integral and `EpisodeSupport` need |
+| Derived evidence (`replica_risk_curve`, `paired_state_outcome`, `paired_observables`) | Saved-only reductions of the parents' committed framewise evidence, with typed `EpisodeSupport` on the records | MEASUREMENTS.md §6 asks for shared episode records and no duplicate input series; the parents' evidence already holds them |
 | Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 
 ## Validation
