@@ -320,6 +320,8 @@ class SavedFigureRequest:
     history: bool = False
     category_order: tuple[GroupKey, ...] = ()
     connectivity: ConnectivitySelection | None = None
+    pair_order: tuple[tuple[str, ...], ...] = ()
+    pair_sequence: tuple[tuple[tuple[str, str, int], ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -330,3 +332,6 @@ class SavedFigurePlan(FigurePlan):
     slice_at: tuple[int, float] | None = None
     category_order: tuple[GroupKey, ...] = ()
     connectivity: ConnectivitySelection | None = None
+    pair_order: tuple[tuple[str, ...], ...] = ()
+    pair_sequence: tuple[tuple[tuple[str, str, int], ...], ...] = ()
+    measurement: MeasurementKey | None = None

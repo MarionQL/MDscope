@@ -30,6 +30,11 @@ def write_statistics(destination, records):
                     "measurement": asdict(record.measurement), "group": record.group,
                     "coordinate": record.metric_coordinate, "units": record.units,
                     "window": asdict(record.window)}, sha256()))
+                features = record.pair_features
+                if not entry["rows"] and features is not None:
+                    entry["pair_features"] = features
+                if entry.get("pair_features") != features:
+                    raise ValueError("Incompatible feature identities within a statistical range")
                 if stream.tell() != entry["offset"] + entry["bytes"]:
                     raise ValueError("Statistical records must be contiguous per exact scalar identity")
                 if entry["units"] != record.units or entry["window"] != asdict(record.window):
@@ -39,7 +44,7 @@ def write_statistics(destination, records):
                     raise ValueError("A statistics generation records one resampling algorithm for its draws")
                 row = asdict(record)
                 # Family-specific diagnostics are stored only by the records that carry them.
-                for name in ("diffusion_fit", "episode_support", "conditional_support"):
+                for name in ("diffusion_fit", "episode_support", "conditional_support", "pair_features"):
                     if row[name] is None:
                         del row[name]
                 payload = (json.dumps(row, allow_nan=False, sort_keys=True) + "\n").encode()
@@ -53,5 +58,8 @@ def write_statistics(destination, records):
         atomic_json(stage / "manifest.json", {"version": STATISTICS_VERSION, "complete": True, "rows": count,
             "resampling_algorithm": RESAMPLING_ALGORITHM,
             "bytes": data.stat().st_size, "sha256": file_digest(data),
-            "scalars": [{**entry, "sha256": digest.hexdigest()} for entry, digest in ranges.values()]})
+            "scalars": [{**entry, "sha256": digest.hexdigest(),
+                         **({"pair_features": [(asdict(measurement), group) for measurement, group in entry["pair_features"]]}
+                            if "pair_features" in entry else {})}
+                        for entry, digest in ranges.values()]})
         stage.rename(destination)

@@ -98,7 +98,7 @@ def saved_figure_requests(spec):
 
     requests = []
     for item in spec.get("figures", ()):
-        if not isinstance(item, dict) or set(item) - {"measurement", "family", "slices", "history", "category_order", "connectivity"}:
+        if not isinstance(item, dict) or set(item) - {"measurement", "family", "slices", "history", "category_order", "connectivity", "pair_order"}:
             raise ValueError("Unknown saved figure option")
         family = item.get("family")
         if family not in {"categorical", "profile", "pairwise"}:
@@ -126,11 +126,49 @@ def saved_figure_requests(spec):
         connection = item.get("connectivity")
         if connection is not None and family != "pairwise":
             raise ValueError("Connectivity is an optional pairwise composition")
+        pair_order, pair_sequence = _pair_order(item.get("pair_order"), family)
         requests.append(SavedFigureRequest(key, family, tuple(slices), history, categories,
-                                           _connectivity_selection(connection) if connection is not None else None))
+                                           _connectivity_selection(connection) if connection is not None else None,
+                                           pair_order, pair_sequence))
     if not requests or len(set(requests)) != len(requests):
         raise ValueError("Select unique saved figure compositions")
     return tuple(requests)
+
+
+def _pair_order(spec, family):
+    if spec is None:
+        return (), ()
+    if family != "pairwise" or not isinstance(spec, list) or len(spec) != 2:
+        raise ValueError("Pair order needs two ordered exact saved axes")
+    orders, sequences = [], []
+    for axis in spec:
+        if not isinstance(axis, list) or not axis:
+            raise ValueError("Pair order needs two nonempty saved axes")
+        names, sequence, last, closed = [], [], {}, set()
+        previous = None
+        for node in axis:
+            if isinstance(node, str):
+                name = node
+            elif (isinstance(node, dict) and set(node) == {"id", "chain", "position"}
+                  and isinstance(node["chain"], str) and node["chain"]
+                  and type(node["position"]) is int and node["position"] > 0):
+                name, chain, position = node["id"], node["chain"], node["position"]
+                if chain in closed or position <= last.get(chain, 0):
+                    raise ValueError("Pair sequence axes require separate chains and increasing positions")
+                if previous is not None and previous != chain:
+                    closed.add(previous)
+                last[chain], previous = position, chain
+                sequence.append((name, chain, position))
+            else:
+                raise ValueError("Use an exact pair identity or an identity with explicit chain and position")
+            if not isinstance(name, str) or not name:
+                raise ValueError("Pair order needs nonempty exact identities")
+            names.append(name)
+        if len(set(names)) != len(names):
+            raise ValueError("Pair order cannot repeat an identity")
+        orders.append(tuple(names))
+        sequences.append(tuple(sequence))
+    return tuple(orders), tuple(sequences)
 
 
 def _connectivity_selection(spec):

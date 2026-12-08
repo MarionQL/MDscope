@@ -198,3 +198,136 @@ def test_saved_step_intervals_are_split_at_unobserved_knots(tmp_path, monkeypatc
     publish_project(config(figure(key, "profile")), stats, out)
     assert sorted(extents) == [(0., 1.), (0., 1.), (3., 4.), (3., 4.)]
     assert (stats / "records.jsonl").read_bytes() == (out / "records.jsonl").read_bytes()
+
+
+def test_matched_profile_does_not_bridge_omitted_system_or_contrast_coordinates(tmp_path, monkeypatch):
+    from mdscope.reporting import spatial
+
+    key = MeasurementKey("multi_origin_msd", "diffusion", "motion")
+    rows = [record(key, ("lipid",), (t,), 2 * t, units="Å²")
+            for t in (0., 1., 3.)]
+    rows += [record(key, ("lipid",), (t,), t, system=B, units="Å²") for t in (1., 2., 3.)]
+    rows += [record(key, ("lipid",), (t,), -t, system=B, reference=A, units="Å²") for t in (0., 3.)]
+    rows.sort(key=lambda r: r.metric_coordinate)
+    stats, output = tmp_path / "stats", tmp_path / "out"
+    write_statistics(stats, rows)
+    captured = []
+    save = spatial.save_figure
+
+    def capture(fig, *args):
+        captured.extend((tuple(line.get_xdata()), line.get_label()) for ax in fig.axes for line in ax.lines)
+        return save(fig, *args)
+
+    monkeypatch.setattr(spatial, "save_figure", capture)
+    publish_project(config(figure(key, "profile")), stats, output)
+    points = [x for x, _ in captured]
+    assert (0., 1.) in points and (1., 2., 3.) in points
+    assert (0., 1., 3.) not in points and (0., 3.) not in points
+    assert (1., 2., 3.) == next(x for x, label in captured if label == "B")
+    assert (0.,) == next(x for x, label in captured if label == "B − A")
+
+
+def test_slices_with_unequal_values_share_norm_and_mark_omitted_cells(tmp_path, monkeypatch):
+    from mdscope.reporting import spatial
+
+    key = MeasurementKey("density_3d", "volume", "grid")
+    rows = []
+    for x in (0., 1.):
+        for y in (0., 1.):
+            for z in (0., 1.):
+                coord = (x, y, z)
+                rows.append(record(key, ("waters",), coord, (x + y + 1) * 10**z, units="nm⁻³"))
+                if coord != (0., 0., 0.):
+                    rows.append(record(key, ("waters",), coord, 2 * (x + y + 1) * 10**z, system=B, units="nm⁻³"))
+                    rows.append(record(key, ("waters",), coord, (x + y + 1) * 10**z, system=B, reference=A,
+                                       units="nm⁻³"))
+    stats, output = tmp_path / "stats", tmp_path / "out"
+    write_statistics(stats, rows)
+    norm, marked = [], []
+    save = spatial.save_figure
+
+    def capture(fig, *args):
+        norm.append([c.get_clim() for ax in fig.axes for c in ax.collections
+                     if c.get_array() is not None and c.get_clim()[0] is not None][:3])
+        return save(fig, *args)
+
+    marks = spatial.draw_cell_marks
+
+    def capture_marks(ax, cells):
+        marked.extend(cells)
+        return marks(ax, cells)
+
+    monkeypatch.setattr(spatial, "save_figure", capture)
+    monkeypatch.setattr(spatial, "draw_cell_marks", capture_marks)
+    publish_project(config(figure(key, "profile", slices=[{"axis": "z", "at": p} for p in (0., 1.)])),
+                    stats, output)
+    assert norm == [[(0., 60.), (0., 60.), (-30., 30.)]] * 2
+    assert marked.count((0., 0., "x")) == 2
+
+
+def test_large_spatial_refuses_before_decoding_or_overwrite(tmp_path, monkeypatch):
+    from mdscope.reporting import saved_products
+
+    key = MeasurementKey("density_2d", "large_grid", "grid")
+    stats, output = tmp_path / "stats", tmp_path / "out"
+    write_statistics(stats, (record(key, ("water",), (float(i), float(j)), 1., system=system, units="nm⁻²")
+                             for i in range(30) for j in range(30) for system in (A, B)))
+    cfg = config(figure(key, "profile"))
+    monkeypatch.setattr(saved_products, "_decode_record", lambda *args: pytest.fail("oversized projection decoded"))
+    with pytest.raises(ValueError, match="presentation budget"):
+        publish_project(cfg, stats, output, budget_bytes=60 << 20)
+    assert not output.exists()
+    output.mkdir()
+    protected = output / "existing"
+    protected.write_bytes(b"previous generation")
+    with pytest.raises(FileExistsError):
+        publish_project(cfg, stats, output, budget_bytes=60 << 20)
+    assert protected.read_bytes() == b"previous generation"
+
+
+def test_disposable_lollipop_renderer_uses_same_prepared_profile(tmp_path, monkeypatch):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from mdscope.reporting import production
+    from mdscope.reporting.render import save_figure
+
+    key = MeasurementKey("multi_origin_msd", "motion", "prepared")
+    rows = [record(key, ("lipid",), (x,), y, system=system, units="Å²")
+            for x, y in [(1., 1.), (3., 9.), (5., 25.)] for system in (A, B)]
+    stats, reference, alternate = (tmp_path / n for n in ("stats", "reference", "lollipop"))
+    write_statistics(stats, rows)
+    cfg = config(figure(key, "profile"), formats=["svg"])
+    publish_project(cfg, stats, reference)
+    stems = []
+
+    def lollipops(prepared, systems, _annotations, *, formats, destination):
+        # Deliberately independent composition. The only substituted production
+        # interface is the already prepared ordered-series rendering callback.
+        fig = Figure()
+        FigureCanvasAgg(fig)
+        ax = fig.subplots()
+        for series in prepared.ordered[("lipid",)]:
+            xs, ys = zip(*((x, row.value) for x, row in zip(series.coordinates, series.rows, strict=True)
+                           if row is not None and row.value is not None), strict=True)
+            stems.append((xs, ys))
+            ax.stem(xs, ys, label=systems[series.identity[0]][0])
+        ax.set(xlabel="Lag (ps)", ylabel=prepared.summary.units, title="Disposable lollipops")
+        return save_figure(fig, "lollipops", destination, formats)
+
+    monkeypatch.setattr(production, "render_spatial", lollipops)
+    publish_project(cfg, stats, alternate)
+    assert stems == [((1., 3., 5.), (1., 9., 25.))] * 2
+    assert (reference / "records.jsonl").read_bytes() == (alternate / "records.jsonl").read_bytes()
+    assert manifest(alternate)["statistics_manifest_sha256"] == manifest(reference)["statistics_manifest_sha256"]
+    assert "Disposable lollipops" in (alternate / "lollipops.svg").read_text()
+
+
+def test_shifted_spatial_grid_between_groups_is_rejected(tmp_path):
+    key = MeasurementKey("density_2d", "shifted_grid", "grid")
+    stats, output = tmp_path / "stats", tmp_path / "out"
+    write_statistics(stats, (record(key, (group,), (x, y), 1., system=system, units="nm⁻²")
+                             for group, axis in (("headgroups", (0., 1.)), ("water", (1., 2.)))
+                             for x in axis for y in (0., 1.) for system in (A, B)))
+    with pytest.raises(ValueError, match="complete matched Cartesian grid"):
+        publish_project(config(figure(key, "profile")), stats, output)
+    assert not output.exists()

@@ -58,6 +58,22 @@ def _series(rows):
     return output
 
 
+def sequence_overlays(annotations, chain, points):
+    """Use exact supported positions and never shade across a sequence gap."""
+    for annotation in annotations:
+        if annotation["chain"] != chain:
+            continue
+        if annotation["kind"] == "line":
+            position = annotation["position"]
+            if position in points:
+                yield annotation, position, position
+        else:
+            mask = (points >= annotation["start"]) & (points <= annotation["end"])
+            for segment in contiguous_segments(points, mask):
+                if len(segment) >= 4:
+                    yield annotation, points[segment[0]], points[segment[-1]]
+
+
 def _profile_panel(ax, rows, systems, annotations, chain, contrast):
     if contrast:
         ax.axhline(0, color=".55", lw=.8, ls="--")
@@ -88,19 +104,14 @@ def _profile_panel(ax, rows, systems, annotations, chain, contrast):
         supported.append(set(x[np.isfinite(values)]))
     shared = set.intersection(*supported) if supported else set()
     points = np.array(sorted(shared), dtype=int)
-    for annotation in annotations:
-        if annotation["chain"] != chain:
-            continue
+    for annotation, start, end in sequence_overlays(annotations, chain, points):
         color = annotation.get("color", "#82949c")
-        if annotation["kind"] == "line" and annotation["position"] in shared:
-            ax.axvline(annotation["position"], color=color, lw=.7, ls=":")
-        elif annotation["kind"] == "region":
-            mask = (points >= annotation["start"]) & (points <= annotation["end"])
-            for segment in contiguous_segments(points, mask):
-                if len(segment) >= 4:
-                    ax.axvspan(points[segment[0]], points[segment[-1]], color=color, alpha=.12, linewidth=0)
-                    ax.text(points[segment[0]], .98, annotation["label"], color=color, fontsize=8,
-                            va="top", transform=ax.get_xaxis_transform())
+        if annotation["kind"] == "line":
+            ax.axvline(start, color=color, lw=.7, ls=":")
+        else:
+            ax.axvspan(start, end, color=color, alpha=.12, linewidth=0)
+            ax.text(start, .98, annotation["label"], color=color, fontsize=8,
+                    va="top", transform=ax.get_xaxis_transform())
     if ax.get_legend_handles_labels()[0]:
         ax.legend(frameon=False, fontsize=8)
 

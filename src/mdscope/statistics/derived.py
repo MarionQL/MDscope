@@ -788,5 +788,7 @@ def _correlation(request, method, group, features, manifests, sources, window, r
         x, y = ((column - column.mean()) / (column.std() or 1.) for column in (x, y))
         return x, y, x * y
 
-    yield from infer_scalar(request.key, group, "Dimensionless", window, series(), policy, identity, contrast,
-                            nonlinear=coefficient, diagnostics=diagnostics)
+    endpoints = tuple((parent.key, groups) for parent, groups, _ in features)
+    for record in infer_scalar(request.key, group, "Dimensionless", window, series(), policy, identity, contrast,
+                               nonlinear=coefficient, diagnostics=diagnostics):
+        yield replace(record, pair_features=endpoints)

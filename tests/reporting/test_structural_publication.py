@@ -114,6 +114,16 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
         svg = path.read_text()
         assert "Chain A" in svg and "Chain B" in svg and "Supported sequence" in svg
 
+    from tests.reporting.test_saved_profiles import figure
+
+    saved = tmp_path / "publication-saved"
+    publish_project({"saved_publication": {**cfg["structural_publication"], "formats": ["svg"],
+                                          "figures": [figure(parents[1].key, "profile")]}}, numerical, saved)
+    assert file_digest(saved / "records.jsonl") == file_digest(numerical / "records.jsonl")
+    svg, = saved.glob("*.svg")
+    assert "Supported sequence" in svg.read_text()
+
+
 
 
 def _lipid_system(root, request, replica, *, sterol, names=("C1", "C2")):

@@ -86,6 +86,18 @@ jobs:
             /tmp/mdscope-ci-tests/test_absent_lipid_type_categor0/publication/
           if-no-files-found: error
           retention-days: 30
+      - name: Attach synthetic saved publication batch for visual review
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mdscope-saved-publication-review
+          path: |
+            /tmp/mdscope-ci-tests/publication-review-derived/publication/
+            /tmp/mdscope-ci-tests/publication-review-physical/publication/
+            /tmp/mdscope-ci-tests/test_structural_publication_wo0/publication-saved/
+            /tmp/mdscope-ci-tests/test_large_complete_atlas_read0/out/
+          if-no-files-found: error
+          retention-days: 30
       - name: Generate current static architecture graphs
         if: matrix.python-version == '3.11'
         run: python scripts/architecture_map.py --output /tmp/mdscope-architecture

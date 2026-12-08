@@ -1,6 +1,7 @@
 """Rectangular saved pair atlases and optional ordered connections."""
 
 from dataclasses import dataclass
+from gc import collect
 from itertools import product
 from math import isclose
 
@@ -12,11 +13,13 @@ from matplotlib.ticker import PercentFormatter
 import numpy as np
 
 from ..contracts.measurements import estimator_definition
-from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR
+from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR, SavedFigurePlan
 from ..contracts.statistics import StatisticalRecord
-from .prepare import PreparedSavedFigure
+from .prepare import admit_page, page_charge, saved_row_charge, summarize_display
+from .profiles import sequence_overlays
 from .render import (
-    POINTWISE_KEY, cell_palette, mark_cells, pages, panel_label, panels, save_figure, shared_scales, visible,
+    POINTWISE_KEY, cell_mark, cell_palette, display_scales, draw_cell_marks, measurement_label,
+    pages, panel_label, save_figure, visible,
 )
 
 _TILE = 24
@@ -32,128 +35,241 @@ class Connection:
 
 @dataclass(frozen=True)
 class PreparedAtlas:
-    figure: PreparedSavedFigure
+    plan: SavedFigurePlan
+    units: str
+    kind: str
+    scales: tuple
+    axes: tuple
+    facets: dict
+    panels: tuple
+    support: dict
     connections: tuple[Connection, ...]
     neutral_difference: float
     diagnostic_reason: str | None
+    overlays: tuple
 
 
-def _scale_kind(rows):
-    units = rows[0].units.casefold()
-    if units == "fraction":
-        return "occupancy"
-    definition = estimator_definition(rows[0].measurement.estimator_id)
-    if units == "dimensionless" and definition.group_axes == ("feature_pair",):
-        return "correlation"
-    return "native"
+def _feature_label(endpoint):
+    measurement, group = endpoint
+    return f"{measurement.estimator_id}/{measurement.run_id}\n" + " / ".join(group)
 
 
-def prepare_atlas(figure, systems, *, budget_bytes):
-    """Qualify an optional exact, sparse comparison before creating panels."""
-    rows, selection = figure.rows, figure.plan.connectivity
-    # A tile holds its masked values, status marks and exact row pointers.
-    nrows = len({row.group[0] for row in rows})
-    ncols = len({row.group[1] for row in rows})
-    if 256 * min(_TILE, nrows) * min(_TILE, ncols) * min(3, len(panels(rows, systems))) > budget_bytes:
-        raise ValueError("Pair atlas tile exceeds the presentation budget")
-    kind = _scale_kind(rows)
-    if kind in {"occupancy", "correlation"}:
-        low = 0. if kind == "occupancy" else -1.
-        if any(not low <= r.value <= 1. for r in rows if r.reference_system is None and r.value is not None):
-            raise ValueError("Saved pair estimate is outside its scientific display domain")
-    if selection is None:
-        return PreparedAtlas(figure, (), 0., None)
-
-    def refuse(reason):
-        return PreparedAtlas(figure, (), 0., reason)
-
-    if len(systems) != 2:
-        return refuse("Connectivity needs exactly two compared systems")
-    if len({(r.group[2:], r.metric_coordinate) for r in rows}) != 1:
-        return refuse("Connectivity needs one unambiguous saved pair facet")
-    if kind == "correlation" or any(r.value < 0 for r in rows if r.reference_system is None and visible(r)):
-        return refuse("Connectivity requires a nonnegative estimator")
-    threshold = selection.neutral_difference
-    if threshold is None:
-        if kind != "occupancy":
-            return refuse("Connectivity needs an explicit neutral difference in the estimator's units")
-        threshold = .10
-    names = {name for _, track in selection.tracks for name, _ in track}
-    observed_nodes = {node for row in rows for node in row.group[:2]}
-    if not names <= observed_nodes:
-        return refuse("A configured connectivity node has no exact saved identity")
-    reference, target = tuple(systems)
-    indexed = {(r.group[0], r.group[1], r.system, r.reference_system): r for r in rows}
-    edges = []
-    for first, second in sorted({r.group[:2] for r in rows}):
-        if first == second or first not in names or second not in names:
-            continue
-        matched = [indexed.get((first, second, s, ref)) for s, ref in (
-            (reference, None), (target, None), (target, reference))]
-        if any(row is None or not visible(row) for row in matched):
-            continue
-        left, right, effect = matched
-        magnitude = max(left.value, right.value)
-        if magnitude > 0:
-            edges.append(Connection(first, second, magnitude, effect))
-    if not edges:
-        return refuse("No supported positive pair has both estimates and the exact ordered contrast")
-    if len(edges) > min(48, 2 * len(names)):
-        return refuse("Connectivity is too dense for a legible ordered view")
-    return PreparedAtlas(figure, tuple(edges), threshold, None)
-
-
-def _atlas_pages(atlas, systems):
-    plan, rows = atlas.figure.plan, atlas.figure.rows
+def prepare_atlas(plan, inventory, load, systems, annotations):
+    """Join exact axis metadata and stream a shared scale and diagnostics pass."""
     facets = {}
-    for row in rows:
-        facet = row.group[2:], row.metric_coordinate
-        indexed = facets.setdefault(facet, {})
-        indexed[(row.group[0], row.group[1], row.system, row.reference_system)] = row
-    kind = _scale_kind(rows)
-    absolute = (0., 1.) if kind == "occupancy" else (-1., 1.) if kind == "correlation" else None
-    if rows[0].units.casefold() == "fold":
-        absolute = (0., max((1., *(r.value for r in rows if r.reference_system is None and visible(r)))))
-    scales = shared_scales(rows, absolute=absolute)
-    all_panels = panels(rows, systems)
-    yaxis = sorted({row.group[0] for row in rows})
-    xaxis = sorted({row.group[1] for row in rows})
-    for facet, indexed in sorted(facets.items(), key=lambda item: repr(item[0])):
+    axis_values = (set(), set())
+    selection = plan.connectivity
+    tracks = {name for _, track in selection.tracks for name, _ in track} if selection else set()
+    candidates = len(systems) == 2 and selection and len(tracks) <= 48
+    reference, target = tuple(systems) if len(systems) == 2 else (None, None)
+    edges = []
+    labels = ({}, {})
+    negative = False
+    shared_nodes = (set(), set())
+    definition = estimator_definition(plan.measurement.estimator_id)
+    first = inventory[plan.record_keys[0]]
+    units = first["units"].casefold()
+    kind = ("occupancy" if units == "fraction" else "correlation"
+            if units == "dimensionless" and definition.group_axes == ("feature_pair",) else "native")
+
+    def global_rows():
+        nonlocal negative
+        for key in plan.record_keys:
+            item = inventory[key]
+            if (item["units"], item["window"]) != (first["units"], first["window"]):
+                raise ValueError("Pair atlas requires compatible units and physical windows")
+            _, group, coordinates = key
+            if definition.group_axes == ("feature_pair",):
+                pair = tuple(map(_feature_label, item["pair_features"]))
+                for label, endpoint, axis in zip(pair, item["pair_features"], labels, strict=True):
+                    if axis.setdefault(label, endpoint) != endpoint:
+                        raise ValueError("Saved feature endpoints require distinct atlas display identities")
+                facet = (), coordinates
+            else:
+                pair = group[:2]
+                facet = group[2:], coordinates
+            cells = facets.setdefault(facet, {})
+            if pair in cells:
+                raise ValueError("Competing saved identities for one directed atlas cell")
+            cells[pair] = key
+            for axis, value in zip(axis_values, pair, strict=True):
+                axis.add(value)
+            rows = load((key,))
+            if all(any(r.system == system and r.reference_system is None and visible(r) for r in rows)
+                   for system in systems):
+                for nodes, identity in zip(shared_nodes, pair, strict=True):
+                    nodes.add(identity)
+            if candidates and pair[0] != pair[1] and all(node in tracks for node in pair):
+                indexed = {(r.system, r.reference_system): r for r in rows}
+                matched = [indexed.get(panel) for panel in ((reference, None), (target, None), (target, reference))]
+                if all(row is not None and visible(row) for row in matched):
+                    left, right, effect = matched
+                    magnitude = max(left.value, right.value)
+                    if magnitude > 0 and len(edges) <= 48:
+                        edges.append(Connection(*pair, magnitude, effect))
+                del indexed, matched
+            for row in rows:
+                if row.reference_system is None and row.value is not None:
+                    negative |= row.value < 0.
+                    if kind in {"occupancy", "correlation"} and not (-1. if kind == "correlation" else 0.) <= row.value <= 1.:
+                        raise ValueError("Saved pair estimate is outside its scientific display domain")
+                yield row
+            del rows
+            row = None
+
+    summary = summarize_display(global_rows(), systems)
+    absolute = ((0., 1.) if kind == "occupancy" else (-1., 1.) if kind == "correlation"
+                else (0., max(1., summary.absolute[1])) if units == "fold" else summary.absolute)
+    axes = tuple(tuple(sorted(axis)) for axis in axis_values)
+    if plan.pair_order:
+        if any(set(configured) != existing for configured, existing in zip(plan.pair_order, axis_values, strict=True)):
+            raise ValueError("Pair order must cover the complete exact saved identities on each axis")
+        axes = plan.pair_order
+    neutral = selection.neutral_difference if selection else None
+    reason = None
+    if selection:
+        if len(systems) != 2:
+            reason = "Connectivity needs exactly two compared systems"
+        elif len(facets) != 1:
+            reason = "Connectivity needs one unambiguous saved pair facet"
+        elif kind == "correlation" or negative:
+            reason = "Connectivity requires a nonnegative estimator"
+        elif neutral is None and kind != "occupancy":
+            reason = "Connectivity needs an explicit neutral difference in the estimator's units"
+        elif not tracks <= axis_values[0] | axis_values[1]:
+            reason = "A configured connectivity node has no exact saved identity"
+        elif len(tracks) > 48 or len(edges) > min(48, 2 * len(tracks)):
+            reason = "Connectivity is too dense for a legible ordered view"
+        elif not edges:
+            reason = "No supported positive pair has both estimates and the exact ordered contrast"
+        elif len({frozenset((edge.source, edge.target)) for edge in edges}) != len(edges):
+            reason = "Reciprocal directed pairs require a layout with distinct paths"
+    overlays = []
+    for axis, sequence in enumerate(plan.pair_sequence):
+        chains = {}
+        for identity, chain, position in sequence:
+            if identity in shared_nodes[axis]:
+                chains.setdefault(chain, {})[position] = identity
+        for chain, positions in chains.items():
+            for annotation, start, end in sequence_overlays(annotations, chain, np.array(tuple(positions))):
+                overlays.append((axis, positions[start], positions[end], annotation))
+    return PreparedAtlas(plan, summary.units, kind, display_scales(absolute, summary.contrast), axes,
+                         facets, summary.panels, summary.support, tuple(edges) if reason is None else (),
+                         .10 if neutral is None else neutral, reason, tuple(overlays))
+
+
+@dataclass(frozen=True)
+class AtlasPage:
+    prefix: str
+    yaxis: tuple
+    xaxis: tuple
+    panels: tuple
+    dimensions: tuple
+    values: tuple
+    marks: tuple
+
+
+def iter_atlas_pages(atlas, inventory, load, budget_bytes):
+    """Admit and prepare one tile at a time, releasing records before drawing."""
+    yaxis, xaxis = atlas.axes
+    def tile(prefix, lookup, ys, xs, subset):
+        dimensions = (max(4., .25 * len(xs) + 2.) * len(subset), max(3.8, .22 * len(ys) + 2.4))
+        charge = page_charge(*dimensions, len(xs) * len(ys) * len(subset))
+        pair_by_key = {lookup[pair]: pair for pair in product(ys, xs) if pair in lookup}
+        if charge + saved_row_charge(pair_by_key, inventory) > budget_bytes:
+            if len(ys) >= len(xs) and len(ys) > 1:
+                middle = len(ys) // 2
+                yield from tile(prefix, lookup, ys[:middle], xs, subset)
+                yield from tile(prefix, lookup, ys[middle:], xs, subset)
+            elif len(xs) > 1:
+                middle = len(xs) // 2
+                yield from tile(prefix, lookup, ys, xs[:middle], subset)
+                yield from tile(prefix, lookup, ys, xs[middle:], subset)
+            else:
+                raise ValueError("One atlas cell exceeds the presentation budget; raise budget_bytes")
+            return
+        rows = load(tuple(pair_by_key), budget_bytes - charge)
+        indexed = {(*pair_by_key[(r.measurement, r.group, r.metric_coordinate)], r.system, r.reference_system): r
+                   for r in rows}
+        values, marks = [], []
+        for panel in subset:
+            matrix = np.full((len(ys), len(xs)), np.nan)
+            cells = []
+            for i, y in enumerate(ys):
+                for j, x in enumerate(xs):
+                    row = indexed.get((y, x, *panel))
+                    if row is not None and visible(row):
+                        matrix[i, j] = row.value
+                    cells.append((j, i, cell_mark(row)))
+            values.append(matrix)
+            marks.append(tuple(cells))
+        del rows, indexed, row
+        yield AtlasPage(prefix, ys, xs, subset, dimensions, tuple(values), tuple(marks))
+
+    for facet, lookup in sorted(atlas.facets.items(), key=lambda item: repr(item[0])):
         prefix = " / ".join(map(str, (*facet[0], *facet[1]))) or "Pairs"
         for ytile, xtile in product(pages(yaxis, _TILE), pages(xaxis, _TILE)):
-            for subset in pages(all_panels, 3):
-                fig = Figure(figsize=(max(4., .25 * len(xtile) + 2.) * len(subset),
-                                      max(3.8, .22 * len(ytile) + 2.4)), layout="constrained")
-                FigureCanvasAgg(fig)
-                for ax, panel in zip(fig.subplots(1, len(subset), squeeze=False)[0], subset, strict=True):
-                    values = np.full((len(ytile), len(xtile)), np.nan)
-                    cells = []
-                    for i, y in enumerate(ytile):
-                        for j, x in enumerate(xtile):
-                            record = indexed.get((y, x, *panel))
-                            if record is not None and visible(record):
-                                values[i, j] = record.value
-                            cells.append((j, i, record))
-                    contrast = panel[1] is not None
-                    image = ax.imshow(np.ma.masked_invalid(values), norm=scales[contrast],
-                                      cmap=cell_palette(panel, systems), interpolation="none", aspect="auto")
-                    ax.set_facecolor("#e9ecee")
-                    mark_cells(ax, cells)
-                    ax.set_xticks(range(len(xtile)), xtile, rotation=60, ha="right")
-                    ax.set_yticks(range(len(ytile)), ytile)
-                    ax.set(title=f"{prefix} · {panel_label(panel, systems)}",
-                           xlabel=plan.axes[1].replace("_", " "), ylabel=plan.axes[0].replace("_", " "))
-                    scale = fig.colorbar(image, ax=ax, format=PercentFormatter(1., symbol="" if contrast else "%")
-                                         if kind == "occupancy" else None)
-                    scale.set_label("Percentage points" if contrast and kind == "occupancy" else rows[0].units)
-                    if not contrast and rows[0].units.casefold() == "fold":
-                        scale.ax.axhline(1., color="#222222", lw=.7)
-                fig.supxlabel(POINTWISE_KEY, fontsize=8)
-                yield fig
+            for subset in pages(atlas.panels, 3):
+                yield from tile(prefix, lookup, ytile, xtile, subset)
+
+
+def _draw_atlas_page(atlas, page, systems):
+    fig = Figure(figsize=page.dimensions, layout="constrained")
+    FigureCanvasAgg(fig)
+    axes = fig.subplots(1, len(page.panels), squeeze=False)[0]
+    for ax, panel, values, marks in zip(axes, page.panels, page.values, page.marks, strict=True):
+        contrast = panel[1] is not None
+        image = ax.imshow(np.ma.masked_invalid(values), norm=atlas.scales[contrast],
+                          cmap=cell_palette(panel, systems), interpolation="none", aspect="auto")
+        ax.set_facecolor("#e9ecee")
+        draw_cell_marks(ax, marks)
+        if atlas.kind == "correlation":
+            ax.set_xticks(range(len(page.xaxis)), page.xaxis, fontsize=7)
+            ax.set_yticks(range(len(page.yaxis)), page.yaxis, fontsize=7)
+        else:
+            ax.set_xticks(range(len(page.xaxis)), page.xaxis, rotation=60, ha="right")
+            ax.set_yticks(range(len(page.yaxis)), page.yaxis)
+        for direction, sequence in enumerate(atlas.plan.pair_sequence):
+            axis = page.yaxis if direction == 0 else page.xaxis
+            chains = {identity: chain for identity, chain, _ in sequence}
+            line = ax.axhline if direction == 0 else ax.axvline
+            for i, (left, right) in enumerate(zip(axis, axis[1:])):
+                if left in chains and right in chains and chains[left] != chains[right]:
+                    line(i + .5, color="#49555a", lw=.8)
+        for direction, start, end, annotation in atlas.overlays:
+            axis = page.yaxis if direction == 0 else page.xaxis
+            full_axis = atlas.axes[direction]
+            first = max(full_axis.index(start), full_axis.index(axis[0]))
+            last = min(full_axis.index(end), full_axis.index(axis[-1]))
+            if first > last:
+                continue
+            begin, finish = first - full_axis.index(axis[0]), last - full_axis.index(axis[0])
+            color = annotation.get("color", "#82949c")
+            if annotation["kind"] == "line":
+                line = ax.axhline if direction == 0 else ax.axvline
+                line(begin, color=color, lw=.7, ls=":", label=annotation["label"])
+            else:
+                span = ax.axhspan if direction == 0 else ax.axvspan
+                span(begin - .5, finish + .5, color=color, alpha=.12, linewidth=0, label=annotation["label"])
+        handles, labels = ax.get_legend_handles_labels()
+        if labels:
+            by_label = dict(zip(labels, handles, strict=True))
+            ax.legend(by_label.values(), by_label.keys(), loc="upper left", frameon=False, fontsize=7)
+        ax.set(title=f"{page.prefix} · {panel_label(panel, systems)}",
+               xlabel=atlas.plan.axes[1].replace("_", " "), ylabel=atlas.plan.axes[0].replace("_", " "))
+        fraction = atlas.kind == "occupancy"
+        scale = fig.colorbar(image, ax=ax, format=PercentFormatter(1., symbol="" if contrast else "%")
+                             if fraction else None)
+        scale.set_label("Percentage points" if contrast and fraction else atlas.units)
+        if not contrast and atlas.units.casefold() == "fold":
+            scale.ax.axhline(1., color="#222222", lw=.7)
+    fig.suptitle(measurement_label(atlas.plan.measurement))
+    fig.supxlabel(POINTWISE_KEY, fontsize=8)
+    return fig
 
 
 def _connections(atlas, systems):
-    selection = atlas.figure.plan.connectivity
+    selection = atlas.plan.connectivity
     fig = Figure(figsize=(10., 4.5), layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.subplots()
@@ -190,14 +306,23 @@ def _connections(atlas, systems):
     return fig
 
 
-def render_atlas(atlas, systems, *, formats, destination):
+def render_atlas(atlas, tiles, systems, *, formats, destination, budget_bytes):
     """Render bounded complete pages and the optional qualified connection view."""
     out = []
-    identifier = atlas.figure.plan.id
+    identifier = atlas.plan.id
     with rc_context({"svg.hashsalt": "mdscope", "font.family": "sans-serif"}):
-        for i, fig in enumerate(_atlas_pages(atlas, systems), 1):
+        i = 0
+        for tile in tiles:
+            i += 1
+            fig = _draw_atlas_page(atlas, tile, systems)
             out.extend(save_figure(fig, f"{identifier}_p{i:02}", destination, formats))
             fig.clear()
+            del tile, fig
+            collect()
         if atlas.connections:
-            out.extend(save_figure(_connections(atlas, systems), f"{identifier}_connections", destination, formats))
+            admit_page(10., 4.5, len(atlas.connections) * 3, budget_bytes)
+            fig = _connections(atlas, systems)
+            fig.suptitle(measurement_label(atlas.plan.measurement))
+            out.extend(save_figure(fig, f"{identifier}_connections", destination, formats))
+            fig.clear()
     return tuple(out)

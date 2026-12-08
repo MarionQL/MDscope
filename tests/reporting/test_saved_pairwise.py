@@ -1,6 +1,8 @@
 """Independent atlas and sparse ordered connectivity publication references."""
 
+from dataclasses import replace
 from fractions import Fraction
+from weakref import ref
 
 import numpy as np
 import pytest
@@ -124,8 +126,14 @@ def test_correlation_atlas_pages_keep_common_scale_and_complete_axes(tmp_path, m
 
     key = MeasurementKey("correlations", "matched", "corr-id")
     stats = tmp_path / "stats"
-    rows = [row for i in range(25) for j in ("partner1", "partner2") for row in pair_records(
-        key, (f"source{i:02}", j), -.6 if i == 24 else .25, .1, screen="not_applicable", units="Dimensionless")]
+    rows = []
+    parent = MeasurementKey("coordination_count", "water", "source")
+    for i in range(25):
+        for j in ("partner1", "partner2"):
+            x, y = f"source{i:02}", j
+            rows.extend(replace(row, pair_features=((parent, (x,)), (parent, (y,)))) for row in pair_records(
+                key, (f"source[{x}]~source[{y}]",), -.6 if i == 24 else .25, .1,
+                screen="not_applicable", units="Dimensionless"))
     write_statistics(stats, rows)
     observed = []
     save = pairwise.save_figure
@@ -141,3 +149,88 @@ def test_correlation_atlas_pages_keep_common_scale_and_complete_axes(tmp_path, m
     assert [[entry[1] for entry in page] for page in observed] == [[(24, 2)] * 3, [(1, 2)] * 3]
     assert [[entry[0] for entry in page] for page in observed] == [[(-1., 1.), (-1., 1.), (-.7, .7)]] * 2
     assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+
+
+def test_large_complete_atlas_reads_bounded_tiles_and_releases_rows(tmp_path, monkeypatch):
+    from mdscope.reporting import pairwise, production
+
+    key = MeasurementKey("contact_occupancy", "large_directed", "pair-id")
+    first = tuple(f"A:GLY:{i}" for i in range(1, 26))
+    second = tuple(f"B:GLY:{i}" for i in range(1, 27))
+    rows = (row for i, x in enumerate(first) for j, y in enumerate(second)
+            for row in pair_records(key, (x, y), .2 + i / 100, .4 + j / 100))
+    stats, output = tmp_path / "stats", tmp_path / "out"
+    write_statistics(stats, rows)
+    observed, working, previous, matrices = {}, [], [], []
+    load, draw = production.saved_rows, pairwise._draw_atlas_page
+
+    def track(plan, keys, inventory, read, *, budget_bytes):
+        assert not any(pointer() is not None for pointer in previous + matrices)
+        rows = load(plan, keys, inventory, read, budget_bytes=budget_bytes)
+        if len(keys) > 1:
+            working.append(len(rows))
+            previous[:] = [ref(row) for row in rows]
+        return rows
+
+    def capture(atlas, tile, systems):
+        assert not any(pointer() is not None for pointer in previous + matrices)
+        matrices[:] = [ref(array) for array in tile.values]
+        for panel, values in zip(tile.panels, tile.values, strict=True):
+            for i, x in enumerate(tile.yaxis):
+                for j, y in enumerate(tile.xaxis):
+                    cell = panel, x, y
+                    assert cell not in observed
+                    observed[cell] = values[i, j]
+        return draw(atlas, tile, systems)
+
+    monkeypatch.setattr(production, "saved_rows", track)
+    monkeypatch.setattr(pairwise, "_draw_atlas_page", capture)
+    order = [[dict(id=name, chain="A", position=i) for i, name in enumerate(first, 1)], list(second)]
+    annotations = {"sequence": [{"kind": "region", "label": "Mapped domain", "chain": "A", "start": 7, "end": 10}]}
+    cfg = config(figure(key, "pairwise", pair_order=order), annotations=annotations, formats=["png"])
+    publish_project(cfg, stats, output, budget_bytes=56 << 20)
+    assert 0 < max(working) < 3 * len(first) * len(second) // 2
+    assert len(observed) == len(first) * len(second) * 3
+    assert observed[(B, A), first[24], second[24]] == pytest.approx(.64 - .44)
+    assert not any(pointer() is not None for pointer in previous + matrices)
+    assert len(manifest(output)["figures"][0]["artifacts"]) > 1
+    assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+
+
+def test_reciprocal_connectivity_is_explicitly_refused_without_losing_atlas(tmp_path):
+    key = MeasurementKey("contact_occupancy", "reciprocal", "pair-id")
+    stats, output = tmp_path / "stats", tmp_path / "out"
+    write_statistics(stats, [*pair_records(key, ("a", "b"), .4, .9), *pair_records(key, ("b", "a"), .8, .1)])
+    tracks = [{"label": name, "nodes": [{"id": name, "position": 1}]} for name in ("a", "b")]
+    publish_project(config(figure(key, "pairwise", connectivity={"tracks": tracks, "local_separation": 2})),
+                    stats, output)
+    entry, = manifest(output)["figures"]
+    assert "Reciprocal directed pairs" in entry["diagnostic_unavailable_reason"]
+    assert len(entry["artifacts"]) == 1
+
+
+def test_forbidden_metadata_and_interrupted_page_leave_no_generation(tmp_path, monkeypatch):
+    from mdscope.reporting import pairwise, saved_products
+
+    key = MeasurementKey("contact_occupancy", "interrupted", "pair-id")
+    stats, output = tmp_path / "stats", tmp_path / "out"
+    write_statistics(stats, (row for n in range(25) for row in pair_records(key, (str(n), "y"), .3, .4)))
+    cfg = config(figure(key, "pairwise"))
+    with monkeypatch.context() as guard:
+        guard.setattr(saved_products.json, "loads", lambda *_: pytest.fail("oversized metadata decoded"))
+        with pytest.raises(ValueError, match="inventory exceeds the metadata budget"):
+            publish_project(cfg, stats, output, budget_bytes=128 << 10)
+    save = pairwise.save_figure
+
+    def interrupted(fig, stem, path, formats):
+        if stem.endswith("p02"):
+            raise RuntimeError("interrupted second page")
+        return save(fig, stem, path, formats)
+
+    monkeypatch.setattr(pairwise, "save_figure", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted second page"):
+        publish_project(cfg, stats, output)
+    assert not output.exists() and not list(tmp_path.glob(".publication-*"))
+    monkeypatch.setattr(pairwise, "save_figure", save)
+    publish_project(cfg, stats, output)
+    assert len(manifest(output)["figures"][0]["artifacts"]) == 2
