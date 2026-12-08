@@ -30,9 +30,11 @@ from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, Ep
 from ..core.evidence_io import iter_evidence
 from .common import (admit_replicas, common_window, draw_key, draw_rng, interval, ratio_linearization,
                      ratio_of_sums, validate_policy)
-from .pairwise import _TERMS, KEY_BYTES, RECORD_BYTES, pair_shaped, presence_occupancy, screen_occupancies
+from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
+                       presence_occupancy, screen_occupancies)
 from .scalar import infer_scalar, ordered_contrast
 from .selection import SCREEN_THRESHOLD
+from .surface import surface_group_chemistry
 
 OBSERVED = ObservationState.OBSERVED
 ABSENT = ObservationState.ABSENT_POPULATION
@@ -261,7 +263,8 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
                 [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
     screened = pair_shaped(parent)
     units = estimator_definition(request.key.estimator_id).units
-    groups = sorted({stream.group for m in manifests.values() for stream in m.streams})
+    # Every replica of one system publishes the same identities; a system without one is an absent population.
+    groups = sorted(set().union(*group_inventory(manifests).values()))
     reference = None
     for group in groups:
         curves, supports, counts, occupancy, spans = {}, {}, {}, {}, {}
@@ -394,7 +397,7 @@ def _observable_roles(parent):
     if estimator in SINGLE_ROLE_OBSERVABLES:
         return (SINGLE_ROLE_OBSERVABLES[estimator],), ()
     if estimator in CONTACT_OBSERVABLES:
-        return _TERMS[estimator]
+        return FRAME_TERMS[estimator]
     raise ValueError(f"{estimator} is not a supported linear framewise observable; wrapped angles and other "
                      "producer pairings are unsupported until audited (#373)")
 
@@ -410,8 +413,7 @@ def _sample_state(samples, state, defined=True):
 def _observable(column, terms):
     """Per-sample observable value (the frame quotient) and its observation state."""
     samples, state, values = column
-    numerator = np.prod([values[role] for role in terms[0]], axis=0)
-    denominator = np.prod([values[role] for role in terms[1]], axis=0) if terms[1] else np.ones(len(state))
+    numerator, denominator = frame_terms(values, terms)
     status = _sample_state(samples, state, denominator > 0)
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(status == OBSERVED, numerator / denominator, np.nan), status
@@ -442,26 +444,33 @@ def _feature(parent, group):
     return f"{parent.key.estimator_id}/{parent.key.run_id}[{','.join(group)}]"
 
 
+def _correspondence(manifests):
+    """Exact parent manifest correspondence of every replica, whether or not a selected group exists.
+
+    Both parents of a replica must come from one topology, coordinate source,
+    frame range, window and shared sample grid (its digest covers ordinals,
+    source indices, times and validity).
+    """
+    for replica in manifests[0]:
+        identities = {(m[replica].binding.topology_id, m[replica].source_id, m[replica].frames, m[replica].window,
+                       m[replica].grid_sha256) for m in manifests}
+        if len(identities) != 1:
+            raise ValueError(f"Paired evidence of {replica} does not share one exact topology and sample grid")
+
+
 def _matched_columns(features, manifests, sources, window, read_budget):
-    """Each replica's feature columns after exact sample-grid and topology correspondence checks."""
+    """Each replica's feature columns, decoded one replica at a time, with equal projected samples."""
     for replica in manifests[0]:
         columns = []
-        reference = None
         for (parent, group, roles), admitted in zip(features, manifests):
-            manifest = admitted[replica]
-            column = _column(manifest, sources[parent.key][replica].root, window, group, roles, read_budget)
-            if column is None:
-                columns.append(None)
-                continue
-            identity = (manifest.binding.topology_id, manifest.source_id, manifest.frames, manifest.window)
-            if reference is None:
-                reference = identity, column[0]
-            elif (identity != reference[0] or not np.array_equal(column[0].ordinals, reference[1].ordinals)
-                  or not np.array_equal(column[0].time_ps, reference[1].time_ps)
-                  or not np.array_equal(column[0].source_indices, reference[1].source_indices)):
-                raise ValueError(f"Paired evidence of {replica} does not share one exact topology and sample grid")
-            columns.append(column)
+            columns.append(_column(admitted[replica], sources[parent.key][replica].root, window, group, roles,
+                                   read_budget))
+        grids = [column[0] for column in columns if column is not None]
+        if any(not (np.array_equal(grid.ordinals, grids[0].ordinals) and np.array_equal(grid.time_ps, grids[0].time_ps)
+                    and np.array_equal(grid.source_indices, grids[0].source_indices)) for grid in grids[1:]):
+            raise ValueError(f"Paired evidence of {replica} does not share one exact topology and sample grid")
         yield replica, columns
+        del columns, grids
 
 
 def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contrast=None, budget_bytes=64 << 20):
@@ -499,9 +508,16 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
            for (p, _, _), m in zip(features, manifests)):
         raise ValueError("Paired parents must cover the same replicas of the same configured systems")
     _contrast(contrast, systems)
-    if not any(features[0][1] == stream.group for m in manifests[0].values() for stream in m.streams) or not any(
-            features[1][1] == stream.group for m in manifests[1].values() for stream in m.streams):
-        raise ValueError("A configured paired group is not a canonical group of its saved parent")
+    _correspondence(manifests)
+    for (parent, group, _), admitted_ in zip(features, manifests):
+        # Within a system every replica publishes one canonical inventory; a whole system may lack the group.
+        if not any(group in identities for identities in group_inventory(admitted_).values()):
+            raise ValueError("A configured paired group is not a canonical group of its saved parent")
+        if parent.key.estimator_id == "sasa":
+            chemistry = {sites for m in admitted_.values() if any(stream.group == group for stream in m.streams)
+                         for sites, count in surface_group_chemistry(m.binding, group) if count}
+            if len(chemistry) > 1:
+                raise ValueError("Surface groups need exact compatible residue or site chemistry")
     frames = sum(m.frames.stop - m.frames.start for m in manifests[0].values())
     rows = len(manifests[0]) + len(systems) + 1
     largest = max(sum(1 for r in manifests[0] if r[:2] == system) for system in systems)

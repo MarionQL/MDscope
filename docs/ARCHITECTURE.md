@@ -1420,14 +1420,22 @@ lease at a time, into arrays sized by the manifest.
   descriptive mean (`EpisodeSupport.status` `incomplete_support`, explicit
   expected and contributing replicas); the small-replica warning counts
   contributing replicas. A replica without support keeps its own record with
-  status `horizon_unsupported`; an identity a replica does not publish is an
-  absent population, and one that is never detected has an empty risk set
+  status `horizon_unsupported`. Replicas of one system must publish one
+  identity inventory, so only a whole system can lack an identity (an
+  absent population); one that is never detected has an empty risk set
   (an invalid denominator, never zero). Pair-shaped parents apply the exact
   20% occupancy screen to the draws only.
 - `infer_paired` admits every parent and requires the same replicas and
-  systems. For each replica both features must share topology, source,
-  frame range and window, and the projected ordinals, source indices and
-  times must be equal. Per-sample states keep absent population, missing
+  systems. Before any column is decoded, every replica's parent manifests
+  must share topology, source, frame range, window and grid digest, whether
+  or not the selected group exists there; the projected ordinals, source
+  indices and times are compared again once decoded. Each parent reuses the
+  pair inventory check (`pairwise.group_inventory`): replicas of one system
+  publish the same canonical identities, so only a whole system can lack a
+  group (an absent population). A SASA parent reuses the surface check of
+  bound site chemistry (`surface.surface_group_chemistry`). Linear
+  observables use the pair frame quotients (`pairwise.FRAME_TERMS`,
+  `frame_terms`), not a copy. Per-sample states keep absent population, missing
   observation and invalid denominator apart. A conditional mean is the
   ratio of in-state outcome sums, passed to `infer_scalar` as rows
   `(outcome, 1)` in the state and `(0, 0)` outside it (any sample with a

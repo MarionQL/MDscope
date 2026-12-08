@@ -28,11 +28,12 @@ from .common import admit_replicas, common_window, ratio_linearization, ratio_of
 from .scalar import infer_scalar
 from .selection import SCREEN_THRESHOLD, occupancy_union
 
-# Frame numerator and denominator roles of each estimator. A frame's estimate
+# Frame numerator and denominator roles of each estimator, shared with the
+# derived reducers' linear observables (#368). A frame's estimate
 # is the product of its numerator roles over the product of its denominator
 # roles (one when there are none), averaged over observed frames; estimators
 # in _RATIO_OF_SUMS instead divide the sums.
-_TERMS = {
+FRAME_TERMS = {
     "contact_occupancy": (("pair_presence",), ()),
     "hydrogen_bond_occupancy": (("pair_presence",), ()),
     "contact_count": (("physical_pair_count",), ()),
@@ -75,7 +76,7 @@ RECORD_BYTES, KEY_BYTES = 4096, 256
 _RATIO_OF_SUMS = frozenset({"contact_pair_enrichment"})
 
 
-def _correspondence(manifests):
+def group_inventory(manifests):
     """Pair identities by system; every replica of one system must publish the same canonical identities.
 
     Producers label residues ``chain:RESNAME:resid`` and bonded species by
@@ -162,14 +163,21 @@ def screen_occupancies(replicas, occupancies, threshold=SCREEN_THRESHOLD):
     return occupancy_union(mapping, threshold=threshold)
 
 
+def frame_terms(values, terms):
+    """One frame quotient's numerator and denominator: products of its ``FRAME_TERMS`` roles (one when none)."""
+    numerator = np.prod([values[role] for role in terms[0]], axis=0)
+    denominator = (np.prod([values[role] for role in terms[1]], axis=0) if terms[1]
+                   else np.ones(len(numerator)))
+    return numerator, denominator
+
+
 def _frame_values(series, terms, ratio):
     """Per-frame estimate inputs: NaN off observed support, or (numerator, denominator) columns."""
     _, state, values = series
     observed = state == ObservationState.OBSERVED
     if values is None:
         return np.full((len(state), 2) if ratio else len(state), np.nan)
-    numerator = np.prod([values[role] for role in terms[0]], axis=0)
-    denominator = np.prod([values[role] for role in terms[1]], axis=0) if terms[1] else np.ones(len(state))
+    numerator, denominator = frame_terms(values, terms)
     if ratio:
         return np.where(observed[:, None], np.column_stack([numerator, denominator]), np.nan)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -189,18 +197,18 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
     ``tile_groups`` bounds the groups decoded together and never changes a
     record. A replica without a frame in the common window is refused.
     """
-    if request.key.estimator_id not in _TERMS:
+    if request.key.estimator_id not in FRAME_TERMS:
         raise ValueError("Pair inference requires an exact contact or hydrogen-bond pair or coordination request")
     validate_policy(policy)
     if type(tile_groups) is not int or tile_groups < 1:
         raise ValueError("Pair tiles need at least one group")
     read_budget = budget_bytes // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
-    _correspondence(manifests)
+    group_inventory(manifests)
     if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
         raise ValueError("Choose two explicitly configured independent systems")
     definition = estimator_definition(request.key.estimator_id)
-    terms = _TERMS[definition.id]
+    terms = FRAME_TERMS[definition.id]
     ratio = definition.id in _RATIO_OF_SUMS
     screened = pair_shaped(request)
     presence = _PRESENCE.get(definition.id, "pair_presence")

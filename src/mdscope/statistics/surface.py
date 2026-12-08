@@ -33,7 +33,7 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
         if not all(any(stream.group == group and stream.role == role for stream in manifest.streams)
                    for role in roles):
             raise ValueError(f"Replica {replica} publishes no surface evidence for canonical group {group}")
-        chemistry.update(sites for sites, count in _group_population(manifest.binding, group) if count)
+        chemistry.update(sites for sites, count in surface_group_chemistry(manifest.binding, group) if count)
         if len(chemistry) > 1:
             raise ValueError("Surface groups need exact compatible residue or site chemistry")
     if (contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2
@@ -66,7 +66,7 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
                            coordinate=coordinate)
 
 
-def _group_population(binding, group):
+def surface_group_chemistry(binding, group):
     """The bound chemistry and eligible count of one canonical surface group."""
     prefix = f"{group[-1]}="
     entries = tuple((name[len(prefix):], count) for name, count in binding.eligible_population

@@ -275,23 +275,24 @@ def test_unknown_coverage_horizon_support_and_absent_populations(tmp_path):
     assert {r.value for r in _rows(records, VACANT).values()} == {None}
 
 
-def test_absent_identity_is_not_zero_and_missing_parent_groups_are_absent(tmp_path, monkeypatch):
-    built = _build(tmp_path)
-    request, parent = REQUESTS["rmst"], built[(*X, "1")]["pairs"][0]
-    real = derived._column
-
-    def drop_pair_in_y(manifest, root, window, group, roles, budget):
-        # A system whose replicas publish no such identity: an absent population.
-        return None if manifest.replica[:2] == Y and group == RESIDENT else real(manifest, root, window, group, roles,
-                                                                              budget)
-
-    monkeypatch.setattr(derived, "_column", drop_pair_in_y)
-    rows = _rows(infer_episodes(request, parent, _sources(built, "pairs"), POLICY, contrast=(X, Y)), RESIDENT)
-    assert {rows["replica", r, ()].observation_status for r in W1 if r[:2] == Y} == {ABSENT}
+def test_absent_identity_is_not_zero_and_within_system_inventories_must_agree(tmp_path):
+    request = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 2})["rmst"]
+    rng = np.random.default_rng(6)
+    codes = {replica: np.r_[0, (rng.random(60) < .6).astype(int), 0] for replica in
+             [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]}
+    # System Y publishes no (A, B) identity at all: an absent population, not zero.
+    sources = _contact_sources(tmp_path / "absent", codes, publish={(*Y, "1"): (1,), (*Y, "2"): (1,)})
+    rows = _rows(infer_episodes(request, CONTACTS, sources, POLICY, contrast=(X, Y)), ("A", "B"))
+    assert {rows["replica", r, ()].observation_status for r in codes if r[:2] == Y} == {ABSENT}
+    assert {rows["replica", r, ()].episode_support.status for r in codes if r[:2] == Y} == {"absent_population"}
     assert rows["system", Y, ()].observation_status == ABSENT and rows["system", Y, ()].value is None
     assert rows["contrast", Y, ()].observation_status == ABSENT and rows["contrast", Y, ()].value is None
     # The present system is still a qualified identity with intervals.
     assert rows["system", X, ()].confidence_interval is not None
+    # One replica of a system without the identity its sibling publishes does not correspond.
+    inconsistent = _contact_sources(tmp_path / "inconsistent", codes, publish={(*Y, "2"): (1,)})
+    with pytest.raises(ValueError, match="differ between replicas"):
+        list(infer_episodes(request, CONTACTS, inconsistent, POLICY))
 
 
 def test_state_conditioned_mean_and_occupancy_match_matched_frame_oracles(tmp_path):
@@ -399,12 +400,17 @@ def test_saved_records_round_trip_with_episode_support(tmp_path):
                                                    and r.record_kind != "contrast") for r in records)
 
 
-def _synthetic(tmp_path, request, replica, role, unit, groups, values, state, ident="a" * 64, frames=None):
+def _synthetic(tmp_path, request, replica, role, unit, groups, values, state, ident="a" * 64, frames=None,
+               source="c" * 64, chemistry="N,CA,C,O,CB"):
+    """One valid saved generation (regenerated receipts); a SASA binding carries its bound site chemistry."""
     root = tmp_path / request.key.run_id / "-".join(replica)
     n = len(values)
     frames = np.arange(n) if frames is None else frames
-    binding = EvidenceBinding(request.key, ident, ident, "b" * 64, False, request.grouping)
-    grid = FrameGrid(replica, frames, frames, frames.astype(float), np.ones(n, bool), "c" * 64, "source",
+    population = (tuple((f"{group[-1]}={chemistry}", 1) for group in groups)
+                  if request.key.estimator_id == "sasa" else ())
+    binding = EvidenceBinding(request.key, ident, ident, "b" * 64, False, request.grouping,
+                              eligible_population=population)
+    grid = FrameGrid(replica, frames, frames, frames.astype(float), np.ones(n, bool), source, "source",
                      "trajectory")
     batch = EvidenceBatch(binding, grid, role, unit, groups, values, state, state == OBSERVED)
     write_evidence(root, (batch,), request, encoding="npy")
@@ -585,21 +591,38 @@ def test_paired_evidence_must_share_one_topology_grid_and_replica_set(tmp_path):
     replicas = [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]
     state = np.full((10, 1), OBSERVED, np.uint8)
     labels = np.full((10, 1), DSSP_STATES.index("H"), np.uint8)
+    here, there = ("A", "A:ALA:2"), ("A", "A:ALA:3")
 
-    labelled = {replica: _synthetic(tmp_path / "dssp", dssp, replica, "residue_state", "DSSP code",
-                                    (("A", "A:ALA:2"),), labels, state) for replica in replicas}
+    labelled = {replica: _synthetic(tmp_path / "dssp", dssp, replica, "residue_state", "DSSP code", (here,),
+                                    labels, state) for replica in replicas}
 
-    def sources(**changes):
+    def sources(changed=(), group=here, **changes):
+        """Valid saved SASA generations; ``changed`` replicas get ``changes`` (and may publish another group)."""
         root = tmp_path / str(len(list(tmp_path.iterdir())))
         return {dssp.key: dict(labelled), sasa.key: {replica: _synthetic(
-            root, sasa, replica, "residue_or_lipid_area", "nm²", (("A", "A:ALA:2"),), np.ones((10, 1)), state,
-            **changes) for replica in replicas}}
+            root, sasa, replica, "residue_or_lipid_area", "nm²", (group if replica in changed else here,),
+            np.ones((10, 1)), state, **(changes if replica in changed else {})) for replica in replicas}}
 
     assert len(list(infer_paired(conditional, (dssp, sasa), sources(), POLICY))) == 2 * (len(replicas) + 2)
-    with pytest.raises(ValueError, match="one exact topology and sample grid"):
-        list(infer_paired(conditional, (dssp, sasa), sources(ident="d" * 64), POLICY))
-    with pytest.raises(ValueError, match="one exact topology and sample grid"):
-        list(infer_paired(conditional, (dssp, sasa), sources(frames=np.arange(10) + 1), POLICY))
+    # Topology, coordinate source and sample identity are checked on the manifests, also where the
+    # selected outcome group is missing from that replica (the whole system Y lacks it below).
+    for changes in ({"ident": "d" * 64}, {"source": "e" * 64}, {"frames": np.arange(10) + 1}):
+        for group in (here, there):
+            with pytest.raises(ValueError, match="one exact topology and sample grid"):
+                list(infer_paired(conditional, (dssp, sasa), sources([(*Y, "1"), (*Y, "2")], group, **changes),
+                                  POLICY))
+    # A system that publishes no such outcome is an absent population; within one system it is inconsistent.
+    rows = _rows(r for r in infer_paired(conditional, (dssp, sasa), sources([(*Y, "1"), (*Y, "2")], there), POLICY,
+                                         contrast=(X, Y)) if not r.metric_coordinate)
+    assert {rows["replica", r, ()].observation_status for r in replicas if r[:2] == Y} == {ABSENT}
+    assert rows["replica", (*Y, "1"), ()].conditional_support.status == "outcome_absent"
+    assert rows["contrast", Y, ()].observation_status == ABSENT
+    with pytest.raises(ValueError, match="differ between replicas"):
+        list(infer_paired(conditional, (dssp, sasa), sources([(*Y, "2")], there), POLICY))
+    # Bound SASA site chemistry must agree across every replica that publishes the group.
+    with pytest.raises(ValueError, match="compatible residue or site chemistry"):
+        list(infer_paired(conditional, (dssp, sasa), sources([(*Y, "1"), (*Y, "2")], chemistry="N,CA,C,O"),
+                          POLICY))
     partial = sources()
     partial[sasa.key].pop((*Y, "2"))
     with pytest.raises(ValueError, match="same replicas"):
@@ -715,14 +738,17 @@ CONTACT_CONFIG = {"contacts": {"runs": {"pairs": {"estimator": "contact_occupanc
 CONTACTS, CONTACT_RMST, CONTACT_SURVIVAL, CONTACT_CORRELATION = measurement_requests({"analyses": CONTACT_CONFIG})
 
 
-def _contact_sources(tmp_path, presence, stripe=1000, times=None):
+def _contact_sources(tmp_path, presence, stripe=1000, times=None, publish=None):
     """Dense saved contact presence of groups (A, B) and (A, C) per replica, written in fixed stripes.
 
-    ``times`` optionally maps a replica to its sample times in ps (one per frame by default).
+    ``times`` optionally maps a replica to its sample times in ps (one per frame by default) and
+    ``publish`` to the indices of the groups it publishes (both by default).
     """
-    groups, sources = (("A", "B"), ("A", "C")), {}
+    sources = {}
     for replica, column in presence.items():
-        column = np.asarray(column, np.int64).reshape(len(column), -1)[:, [0, -1]]
+        chosen = list((publish or {}).get(replica, (0, 1)))
+        groups = tuple((("A", "B"), ("A", "C"))[i] for i in chosen)
+        column = np.asarray(column, np.int64).reshape(len(column), -1)[:, [0, -1]][:, chosen]
         n, root = len(column), tmp_path / "-".join(replica)
         time = np.arange(n, dtype=float) if times is None or replica not in times else np.asarray(times[replica])
         binding = EvidenceBinding(CONTACTS.key, "a" * 64, "a" * 64, "b" * 64, False, CONTACTS.grouping)
@@ -731,7 +757,8 @@ def _contact_sources(tmp_path, presence, stripe=1000, times=None):
             for lo in range(0, n, stripe):
                 f = np.arange(lo, min(n, lo + stripe))
                 grid = FrameGrid(replica, f, f, time[f], np.ones(len(f), bool), "c" * 64, "source", "trajectory")
-                state, support = np.full((len(f), 2), OBSERVED, np.uint8), np.ones((len(f), 2), bool)
+                state = np.full((len(f), len(groups)), OBSERVED, np.uint8)
+                support = np.ones((len(f), len(groups)), bool)
                 yield EvidenceBatch(binding, grid, "pair_presence", "indicator", groups, column[f], state, support)
                 yield EvidenceBatch(binding, grid, "pair_eligibility", "eligibility", groups, support, state, support)
 
