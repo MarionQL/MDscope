@@ -13,7 +13,7 @@ from mdscope.config.runs import measurement_requests
 from mdscope.contracts.measurements import DSSP_STATES, GapPolicy
 from mdscope.contracts.outputs import (EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState,
                                        PhysicalWindow)
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import ConditionalSupport, InferencePolicy, ReplicaSource, SystemDefinition
 from mdscope.core.evidence_io import load_evidence_manifest, write_evidence
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import evidence_root
@@ -462,6 +462,121 @@ def test_dssp_state_conditioned_sasa_distinguishes_absent_state_invalid_and_zero
     assert means["system", Y, ()].value == pytest.approx(means["replica", (*Y, "1"), ()].value)
     assert means["system", Y, ()].contributing_replicas == ((*Y, "1"),)
     assert means["replica", (*X, "1"), ()].group == ("sasa/default[A,A:ALA:2]", "helix")
+
+
+def _dssp_sasa(tmp_path, labels, areas, label_state=None, area_state=None):
+    """Saved DSSP labels and SASA outcomes at A:ALA:2 for each replica, written from code strings."""
+    requests = _dssp_requests()
+    dssp, sasa = requests["dssp"], requests["sasa"]
+    sources = {dssp.key: {}, sasa.key: {}}
+    for replica, codes in labels.items():
+        n = len(codes)
+        lstate = np.full((n, 1), OBSERVED, np.uint8) if label_state is None else label_state[replica][:, None]
+        astate = np.full((n, 1), OBSERVED, np.uint8) if area_state is None else area_state[replica][:, None]
+        sources[dssp.key][replica] = _synthetic(tmp_path, dssp, replica, "residue_state", "DSSP code",
+                                                (("A", "A:ALA:2"),), np.array([[DSSP_STATES.index(c)] for c in codes],
+                                                                              np.uint8), lstate)
+        sources[sasa.key][replica] = _synthetic(tmp_path, sasa, replica, "residue_or_lipid_area", "nm²",
+                                                (("A", "A:ALA:2"),), np.asarray(areas[replica], float)[:, None],
+                                                astate)
+    return requests["state_conditioned_mean"], (dssp, sasa), sources
+
+
+def _inefficiency(x):
+    """Statistical inefficiency written independently: 1 + 2·(initial positive autocorrelations); 1 if constant."""
+    x = np.asarray(x, float) - np.mean(x)
+    if not np.any(x):
+        return 1.
+    n, total, c0 = len(x), 1., np.dot(x, x)
+    for lag in range(1, n):
+        rho = np.dot(x[:-lag], x[lag:]) / c0
+        if rho <= 0:
+            break
+        total += 2 * rho
+    return total
+
+
+def _conditional_oracle(codes, areas):
+    inside = np.array([c == "H" for c in codes], float)
+    y = np.asarray(areas, float)
+    mean = (y * inside).sum() / inside.sum()
+    g = max(_inefficiency(inside * (y - mean)), _inefficiency(inside))
+    return mean, inside.sum() / g
+
+
+@pytest.mark.parametrize("case", ["rare", "clustered", "constant", "adequate"])
+def test_conditional_effective_support_never_exceeds_in_state_observations(tmp_path, case):
+    policy = InferencePolicy(seed=3, draws=200, block_frames=10)
+    rng = np.random.default_rng(["rare", "clustered", "constant", "adequate"].index(case))
+    n = 100 if case == "rare" else 400
+    labels, areas = {}, {}
+    for replica in [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]:
+        if case == "rare":  # Every tenth frame: every ten-frame block holds one in-state outcome.
+            codes = ["H" if t % 10 == 0 else "E" for t in range(n)]
+        elif case == "clustered":  # Two long dwells: 200 in-state frames, few independent visits.
+            codes = ["H" if (t // 100) % 2 == 0 else "E" for t in range(n)]
+        else:
+            codes = ["H" if u < .5 else "E" for u in rng.random(n)]
+        labels[replica] = "".join(codes)
+        areas[replica] = np.where([c == "H" for c in codes], 3. if case in ("rare", "constant")
+                                  else 3. + rng.random(n), rng.random(n) + 10)
+    request, parents, sources = _dssp_sasa(tmp_path, labels, areas)
+    records = [r for r in infer_paired(request, parents, sources, policy, contrast=(X, Y))
+               if not r.metric_coordinate]
+    rows = _rows(records)
+    for replica in labels:
+        record = rows["replica", replica, ()]
+        mean, effective = _conditional_oracle(labels[replica], areas[replica])
+        support = record.conditional_support
+        assert record.value == pytest.approx(mean) and support.status == "supported"
+        assert support.in_state_outcomes == support.state_assigned == labels[replica].count("H")
+        assert record.effective_observations[0] == pytest.approx(effective)
+        assert record.effective_observations[0] <= support.in_state_outcomes
+        assert (record.confidence_interval is not None) == (effective >= policy.min_effective)
+    expected = {"rare": False, "clustered": False, "constant": True, "adequate": True}[case]
+    assert (rows["system", X, ()].confidence_interval is not None) == expected
+    assert (rows["contrast", Y, ()].confidence_interval is not None) == expected
+    if case == "rare":
+        assert {r.effective_observations[0] for k, r in rows.items() if k[0] == "replica"} == {10.}
+    if case == "constant":
+        assert rows["replica", (*X, "1"), ()].confidence_interval == (3., 3.)
+
+
+def test_conditional_mean_distinguishes_absent_state_missing_outcomes_and_labels(tmp_path):
+    labels = {(*X, "1"): "HEHE", (*X, "2"): "EEEE", (*Y, "1"): "HEHE", (*Y, "2"): "HEHE"}
+    areas = {(*X, "1"): [1., 2., 3., 4.], (*X, "2"): [1., 2., 3., 4.], (*Y, "1"): [0., 5., 0., 5.],
+             (*Y, "2"): [1., 2., 3., 4.]}
+    label_state = {replica: np.full(4, OBSERVED, np.uint8) for replica in labels}
+    label_state[(*Y, "2")][:] = MISSING  # No state-label coverage at all.
+    area_state = {replica: np.full(4, OBSERVED, np.uint8) for replica in labels}
+    area_state[(*X, "1")][[0, 2]] = MISSING  # The state occurs, but both in-state outcomes are missing.
+    request, parents, sources = _dssp_sasa(tmp_path, labels, areas, label_state, area_state)
+    records = list(infer_paired(request, parents, sources, POLICY, contrast=(X, Y)))
+    means = _rows(r for r in records if not r.metric_coordinate)
+    occupancy = _rows(r for r in records if r.metric_coordinate)
+    present = means["replica", (*X, "1"), ()]
+    assert (present.value, present.observation_status) == (None, MISSING)  # Not a state absence.
+    assert present.conditional_support == ConditionalSupport(4, 2, 2, 0, "outcome_missing")
+    assert occupancy["replica", (*X, "1"), ("state_occupancy",)].value == pytest.approx(.5)
+    absent = means["replica", (*X, "2"), ()]
+    assert (absent.value, absent.observation_status, absent.conditional_support.status) == (
+        None, ABSENT, "state_absent")
+    assert occupancy["replica", (*X, "2"), ("state_occupancy",)].value == 0.
+    zero = means["replica", (*Y, "1"), ()]
+    assert (zero.value, zero.observation_status, zero.conditional_support.status) == (0., OBSERVED, "supported")
+    unlabelled = means["replica", (*Y, "2"), ()]
+    assert (unlabelled.value, unlabelled.observation_status) == (None, MISSING)
+    assert unlabelled.conditional_support == ConditionalSupport(0, 0, 0, 0, "label_missing")
+    assert occupancy["replica", (*Y, "2"), ("state_occupancy",)].value is None
+    # Systems keep explicit membership and support; neither is a complete population.
+    assert means["system", X, ()].value is None and means["system", X, ()].observation_status == MISSING
+    assert means["system", Y, ()].value == 0. and means["system", Y, ()].conditional_support.status == (
+        "incomplete_support")
+    assert means["system", Y, ()].contributing_replicas == ((*Y, "1"),)
+    # An observed in-state outcome with no positive denominator is invalid, not missing or absent.
+    invalid = derived._conditional_support(np.array([True, False]), np.array([OBSERVED, OBSERVED], np.uint8),
+                                           np.array([INVALID, OBSERVED], np.uint8))
+    assert invalid == ConditionalSupport(2, 1, 1, 0, "outcome_invalid")
 
 
 def test_paired_evidence_must_share_one_topology_grid_and_replica_set(tmp_path):

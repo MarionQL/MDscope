@@ -25,8 +25,8 @@ from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_RO
                                       STATE_ROLES, GapPolicy, estimator_definition,
                                       residence_refusal)
 from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
-from ..contracts.statistics import (RESAMPLING_ALGORITHM, EpisodeSupport, InferencePolicy, StatisticalRecord,
-                                    SurvivalStep)
+from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
+                                    StatisticalRecord, SurvivalStep)
 from ..core.evidence_io import iter_evidence
 from .common import (admit_replicas, common_window, draw_key, draw_rng, interval, ratio_linearization,
                      ratio_of_sums, validate_policy)
@@ -536,20 +536,68 @@ def _absent(replica, window, width, receipts):
             np.array([ABSENT], np.uint8), *receipts)
 
 
+def _conditional_support(inside, labelled, outcome_state):
+    """Sample counts of one replica and why its conditional mean is unavailable, if it is."""
+    valid_labels = labelled == OBSERVED
+    in_state = inside & valid_labels
+    measured = in_state & (outcome_state == OBSERVED)
+    counts = dict(valid_labels=int(valid_labels.sum()), state_assigned=int(in_state.sum()),
+                  jointly_valid=int((valid_labels & (outcome_state == OBSERVED)).sum()),
+                  in_state_outcomes=int(measured.sum()))
+    if not counts["valid_labels"]:
+        status = "label_missing"
+    elif not counts["state_assigned"]:
+        status = "state_absent"
+    elif counts["in_state_outcomes"]:
+        status = "supported"
+    elif np.all(outcome_state[in_state] == ABSENT):
+        status = "outcome_absent"
+    elif np.any(outcome_state[in_state] == INVALID):
+        status = "outcome_invalid"
+    else:
+        status = "outcome_missing"
+    return ConditionalSupport(**counts, status=status)
+
+
+# The state of an unavailable conditional mean: a state never visited is an absent population,
+# a visited state without any valid in-state outcome is missing (or invalid), not absent.
+_UNAVAILABLE = {"state_absent": ABSENT, "state_population_absent": ABSENT, "outcome_absent": ABSENT,
+                "outcome_invalid": INVALID, "outcome_missing": MISSING, "label_missing": MISSING}
+
+
+def _system_support(records, supports):
+    """Conditional support of a system or contrast record: its contributing replicas' counts."""
+    members = [supports[r] for r in records.expected_replicas]
+    contributing = [supports[r] for r in records.contributing_replicas]
+    totals = {name: sum(getattr(item, name) for item in contributing)
+              for name in ("valid_labels", "state_assigned", "jointly_valid", "in_state_outcomes")}
+    statuses = {item.status for item in members}
+    status = ("supported" if statuses == {"supported"} else "incomplete_support" if contributing
+              else statuses.pop() if len(statuses) == 1 else "unavailable")
+    return ConditionalSupport(**totals, status=status)
+
+
 def _conditional(request, outcome, group, state_spec, features, manifests, sources, window, read_budget, policy,
                  identity, contrast):
     """Conditional mean as the ratio of in-state outcome sums, and state occupancy, per replica.
 
-    Rows are (outcome · in-state, in-state) on jointly valid samples, so the
-    ratio of their sums is the in-state mean, recomputed inside every draw.
-    Occupancy uses every sample with a valid label, outcome or not.
+    A sample with a valid label contributes (outcome, 1) in the state and
+    (0, 0) outside it, whatever its outcome; an in-state sample needs a valid
+    outcome. The ratio of the row sums is the in-state mean, recomputed in
+    every paired draw. Its dependence diagnostics are the ratio
+    linearization and the in-state indicator, and its effective support is
+    the in-state outcome count over their largest statistical inefficiency,
+    so it never exceeds the in-state observations. Occupancy uses every
+    sample with a valid label, outcome or not.
     """
     state_parent = features[0][0]
     terms = _observable_roles(outcome)
-    means, occupancies = [], []
+    means, occupancies, supports = [], [], {}
+    labels = measured = None
     for replica, (labels, measured) in _matched_columns(features, manifests, sources, window, read_budget):
         receipts = _receipts(manifests, replica)
         if labels is None:
+            supports[replica] = ConditionalSupport(0, 0, 0, 0, "state_population_absent")
             means.append(_absent(replica, window, 2, receipts))
             occupancies.append(_absent(replica, window, 0, receipts))
             continue
@@ -558,20 +606,32 @@ def _conditional(request, outcome, group, state_spec, features, manifests, sourc
         occupancies.append((replica, times, np.where(labelled == OBSERVED, inside.astype(float), np.nan), labelled,
                             *receipts))
         if measured is None:
-            means.append(_absent(replica, window, 2, receipts))
-            continue
-        value, valid = _observable(measured, terms)
-        joint = _joint(labelled, valid)
-        rows = np.where((joint == OBSERVED)[:, None],
+            value, valid = np.zeros(len(times)), np.full(len(times), ABSENT, np.uint8)
+        else:
+            value, valid = _observable(measured, terms)
+        supports[replica] = _conditional_support(inside, labelled, valid)
+        state = np.where(labelled != OBSERVED, labelled, np.where(inside, valid, OBSERVED)).astype(np.uint8)
+        rows = np.where((state == OBSERVED)[:, None],
                         np.column_stack([np.where(inside, value, 0.), inside.astype(float)]), np.nan)
-        means.append((replica, times, rows, joint, *receipts))
+        means.append((replica, times, rows, state, *receipts))
+    del labels, measured
     units = estimator_definition(outcome.key.estimator_id).units
-    # A state that no jointly valid sample occupies has no conditional mean: an absent population, not zero.
-    yield from infer_scalar(request.key, group, units, window, iter(means), policy, identity, contrast,
-                            nonlinear=ratio_of_sums, diagnostics=ratio_linearization,
-                            undefined=lambda rows: ABSENT if rows[:, 1].sum() == 0 else INVALID)
-    yield from infer_scalar(request.key, group, "Fraction", window, iter(occupancies), policy, identity, contrast,
-                            coordinate=("state_occupancy",))
+
+    def diagnostics(rows):
+        return (*ratio_linearization(rows), rows[:, 1])
+
+    def attach(records):
+        for record in records:
+            support = (supports[record.replica] if record.record_kind == "replica"
+                       else _system_support(record, supports))
+            yield replace(record, conditional_support=support)
+
+    yield from attach(infer_scalar(
+        request.key, group, units, window, iter(means), policy, identity, contrast, nonlinear=ratio_of_sums,
+        diagnostics=diagnostics, observations=lambda rows: rows[:, 1].sum(),
+        undefined=lambda replica, rows: _UNAVAILABLE[supports[replica].status]))
+    yield from attach(infer_scalar(request.key, group, "Fraction", window, iter(occupancies), policy, identity,
+                                   contrast, coordinate=("state_occupancy",)))
 
 
 def _correlation(request, method, group, features, manifests, sources, window, read_budget, policy, identity,

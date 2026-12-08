@@ -128,4 +128,8 @@ def _decode_record(row, recipe, source):
 
         row["episode_support"] = EpisodeSupport(**{**support, "steps": tuple(
             SurvivalStep(**step) for step in support.get("steps", ()))})
+    if support := row.get("conditional_support"):
+        from ..contracts.statistics import ConditionalSupport
+
+        row["conditional_support"] = ConditionalSupport(**support)
     return StatisticalRecord(**row)

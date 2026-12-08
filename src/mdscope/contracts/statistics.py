@@ -421,6 +421,30 @@ class EpisodeSupport:
 
 
 @dataclass(frozen=True)
+class ConditionalSupport:
+    """Sample support of one state-conditioned mean or occupancy record.
+
+    ``valid_labels`` samples have a valid state label; ``state_assigned`` of
+    them are in the state (the occupancy numerator); ``jointly_valid``
+    samples have a valid label and a valid outcome; ``in_state_outcomes`` are
+    jointly valid samples in the state (the conditional mean's observations).
+    ``status`` says why a mean is unavailable: ``supported``,
+    ``state_absent`` (valid labels never in the state),
+    ``outcome_missing`` / ``outcome_invalid`` (the state occurs but no
+    in-state outcome is valid), ``outcome_absent`` (no such outcome
+    population), ``label_missing`` (no valid state label) or
+    ``state_population_absent``; a system record sums its contributing
+    replicas and is ``supported`` only when every expected replica is.
+    """
+
+    valid_labels: int
+    state_assigned: int
+    jointly_valid: int
+    in_state_outcomes: int
+    status: str
+
+
+@dataclass(frozen=True)
 class StatisticalRecord:
     """Exact saved numerical record exchanged with reporting, independent of layout."""
 
@@ -461,6 +485,7 @@ class StatisticalRecord:
     resampling_algorithm: str | None = None
     diffusion_fit: DiffusionFit | None = None
     episode_support: EpisodeSupport | None = None
+    conditional_support: ConditionalSupport | None = None
 
 
 @dataclass(frozen=True)

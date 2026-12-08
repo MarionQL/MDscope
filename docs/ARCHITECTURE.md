@@ -1429,10 +1429,19 @@ lease at a time, into arrays sized by the manifest.
   frame range and window, and the projected ordinals, source indices and
   times must be equal. Per-sample states keep absent population, missing
   observation and invalid denominator apart. A conditional mean is the
-  ratio of in-state outcome sums over jointly valid samples, passed to
-  `infer_scalar` as `(outcome · in-state, in-state)` rows so every paired
-  moving-block draw recomputes it; a state with no jointly valid sample is
-  an absent population. Occupancy is a separate record
+  ratio of in-state outcome sums, passed to `infer_scalar` as rows
+  `(outcome, 1)` in the state and `(0, 0)` outside it (any sample with a
+  valid label), so every paired moving-block draw recomputes it; an
+  in-state sample needs a valid outcome. Its dependence diagnostics are the
+  ratio linearization and the in-state indicator, and `infer_scalar`'s
+  `observations` hook makes its effective support the in-state outcome
+  count over their largest statistical inefficiency, so it never exceeds the
+  in-state observations (a constant in-state outcome no longer counts every
+  frame). `ConditionalSupport` keeps the valid-label, state-assigned,
+  jointly valid and in-state outcome counts and why a mean is unavailable:
+  a state never visited is an absent population, a visited state without a
+  valid in-state outcome is missing (or invalid), and no label coverage is
+  missing. Occupancy is a separate record
   (`metric_coordinate ("state_occupancy",)`) over every valid label.
   Correlations pass matched `(x, y)` rows, so each draw resamples x and y
   together and recomputes (re-ranks) the coefficient.
