@@ -250,3 +250,19 @@ def test_pearson_and_average_rank_spearman_coefficients():
         paired_correlation(x, y, valid, method="kendall")
     with pytest.raises(ValueError, match="finite"):
         paired_correlation(np.array([1., np.nan]), np.array([1., 2.]), np.ones(2, bool), method="pearson")
+
+
+def test_restricting_a_curve_to_its_horizon_keeps_every_evaluation_through_the_horizon():
+    rng = np.random.default_rng(6)
+    for trial in range(40):
+        codes = np.where(rng.random(120) < .1, -1, (rng.random(120) < .7).astype(int))
+        curve = survival_curve(_table(codes, gap=0., step=.37), np.zeros(1))
+        for horizon in (.37, 1.1, 3.7, float(curve.knots[-1]), float(curve.knots[-1]) + 1):
+            kept = curve.restricted(horizon)
+            assert len(kept.knots) <= int(np.sum(curve.knots <= horizon)) + 1
+            assert kept.supports(horizon) == curve.supports(horizon)
+            assert restricted_mean(kept, horizon) == restricted_mean(curve, horizon)
+            grid = np.unique(np.r_[0., curve.knots[curve.knots <= horizon], horizon])
+            before, after = curve.evaluate(grid), kept.evaluate(grid)
+            for name in ("values", "risk_at", "events_through", "censored_through"):
+                np.testing.assert_array_equal(getattr(after, name), getattr(before, name), err_msg=name)

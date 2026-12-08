@@ -1454,14 +1454,40 @@ lease at a time, into arrays sized by the manifest.
   Correlations pass matched `(x, y)` rows, so each draw resamples x and y
   together and recomputes (re-ranks) the coefficient.
 
-Each adapter charges half its budget to the decoder lease and checks, before
-any column is decoded, that the other half covers one replica's projected
-columns and scratch, the retained matched rows or replica curves, every draw
-distribution and one coordinate's records.
+Each adapter charges half its budget to the decoder lease. Before any column
+is decoded, it checks that the other half covers the loaded parent manifests,
+one replica's projected columns and scratch, the retained matched rows or
+replica curves, the draw tables and distributions, and one coordinate's
+records. The check uses dimensions only:
+
+- An episode replica's knots are bounded by its onset-observed episodes and
+  by the horizon over its sampling interval.
+- The optional duration grid is counted from `horizon_ps / duration_step_ps`
+  and never built, so an oversized grid is refused before any allocation.
+- Survival coordinates and their evaluated values, counts and draws are
+  charged per knot. RMST charges its exact steps.
+
+Each curve is restricted to the horizon once extracted. Floating-point
+physical spans can split a nominal duration into more knots than the
+sampling bound. When an identity's kept knots exceed it, that identity is
+re-admitted on the actual counts before any of its records. A later refusal
+publishes nothing, because `write_statistics` commits in one rename.
+
+Paired inference decodes one replica's feature columns at a time. A column
+never outlives its replica's iteration or the generator yield that hands
+over its matched rows.
+
 `tests/statistics/test_derived.py` measures the run-owned `tracemalloc`
-peak at the least budget each adapter accepts, after a warm-up run so
+peak at the least budget each adapter accepts, after a warm-up run, so
 interpreter-global growth (interned paths, imports) is not charged to the
-run.
+run. Memory-mapped `.npy` stripes are file-backed pages, which `tracemalloc`
+does not trace; they are not counted as run-owned allocations. The tests
+cover:
+
+- dense histories;
+- many replica curves with hundreds of floating-point-split durations;
+- weak-reference checks that no earlier replica's column survives the next
+  decode.
 
 ## Adding a measurement producer
 

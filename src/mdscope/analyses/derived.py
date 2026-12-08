@@ -159,9 +159,15 @@ class SurvivalCurve:
                        risk_at=risk_at.astype(np.int64), events_through=events_through.astype(np.int64),
                        censored_through=censored_through.astype(np.int64))
 
-    def steps_through(self, horizon_ps: float) -> NDArray[np.bool_]:
-        """The knots that are steps of the curve restricted to [0, horizon]."""
-        return self.knots <= horizon_ps
+    def restricted(self, horizon_ps: float) -> "SurvivalCurve":
+        """The same curve kept for [0, horizon]: every step through the horizon and the first step beyond it.
+
+        Evaluations up to the horizon, its support and the restricted mean are
+        unchanged; later knots are released.
+        """
+        keep = int(np.searchsorted(self.knots, horizon_ps, side="right")) + 1
+        return replace(self, **{name: getattr(self, name)[:keep].copy()
+                                for name in ("knots", "at_risk", "events", "censored", "survival")})
 
 
 def survival_curve(episodes: EpisodeTable, duration_ps: NDArray[np.float64]) -> SurvivalCurve:

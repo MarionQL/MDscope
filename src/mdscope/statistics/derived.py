@@ -46,6 +46,42 @@ PAIRED_ESTIMATORS = ("state_conditioned_mean", "correlations")
 # source indices, times and validity, state and values (34), and the episode
 # or matched-row scratch derived from it.
 COLUMN_FRAME_BYTES = 96
+# A loaded parent manifest: a fixed part and each stream or part entry (measured
+# at about 7 KB and 1.1–1.5 KB, respectively).
+MANIFEST_BYTES, MANIFEST_ENTRY_BYTES = 8192, 2048
+# A retained Kaplan–Meier knot (knot, risk, event, censor and survival arrays,
+# and the union scratch), and one saved `SurvivalStep` (measured at 200 bytes).
+KNOT_BYTES, STEP_BYTES = 48, 256
+
+
+def _manifest_bytes(manifests):
+    return sum(MANIFEST_BYTES + MANIFEST_ENTRY_BYTES * (len(m.streams) + len(m.parts)) for m in manifests)
+
+
+def _knot_bound(manifest, horizon):
+    """Most knots a replica's curve keeps for [0, horizon]: distinct onset-observed spans through the
+    horizon on its regular sampling interval, the first beyond it, and never more than its episodes."""
+    frames = manifest.frames.stop - manifest.frames.start
+    bound = (frames + 1) // 2
+    spacing = (manifest.window.stop_ps - manifest.window.start_ps) / (frames - 1) if frames > 1 else 0.
+    if spacing > 0:
+        bound = min(bound, int(horizon / spacing * (1 + 1e-6)) + 2)
+    return bound
+
+
+def _episode_charge(manifests, systems, policy, horizon, grid_points, survival, knots):
+    """Bytes beyond the decoder lease, from dimensions alone: no grid or array is built first.
+
+    ``knots`` are the retained knots per replica (their bound before decoding).
+    """
+    replicas, total = len(manifests), sum(knots.values())
+    coordinates = 2 + grid_points + total if survival else 1
+    return (COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests.values())
+            + KNOT_BYTES * total                                   # retained horizon-restricted curves
+            + 8 * coordinates * (4 * replicas + 3)                 # coordinates, evaluated values and counts
+            + (0 if survival else (2 * STEP_BYTES + 32 * replicas) * total)  # one coordinate's RMST steps
+            + 8 * policy.draws * (replicas + 6)                    # cluster index tables, one coordinate's draws
+            + RECORD_BYTES * (replicas + len(systems) + 1) + _manifest_bytes(manifests.values()))
 
 
 def _criterion(request):
@@ -248,16 +284,20 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     read_budget = budget_bytes // 2
     manifests, systems = admit_replicas(parent, sources, budget_bytes=read_budget)
     _contrast(contrast, systems)
-    largest = max(m.frames.stop - m.frames.start for m in manifests.values())
-    points = (round(horizon / step) + 1 if step else 2) if survival else 1
-    rows = len(manifests) + len(systems) + 1
-    # The other half holds one replica's projected column and episode scratch, every
-    # replica's curve on the grid, each system's and the contrast's draws, and one
-    # coordinate's records.
-    if (COLUMN_FRAME_BYTES * largest + 64 * points * len(manifests) + 8 * points * policy.draws * (len(systems) + 1)
-            + RECORD_BYTES * rows > budget_bytes - read_budget):
-        raise ValueError("Episode inference exceeds its byte budget; raise budget_bytes, lower the draw count "
-                         "or coarsen duration_step_ps")
+    # The other half holds the parent manifests, one replica's projected column and episode scratch,
+    # every replica's curve restricted to the horizon and evaluated at every coordinate, the
+    # cluster index tables, one coordinate's draws, records and steps. The optional grid is counted
+    # (not built), so an oversized grid is refused before any allocation.
+    grid_points = int(horizon / step) + 2 if step else 0
+    knots = {r: _knot_bound(m, horizon) for r, m in manifests.items()}
+
+    def admit(knots):
+        if (_episode_charge(manifests, systems, policy, horizon, grid_points, survival, knots)
+                > budget_bytes - read_budget):
+            raise ValueError("Episode inference exceeds its byte budget; raise budget_bytes, lower the draw "
+                             "count, shorten horizon_ps or coarsen duration_step_ps")
+
+    admit(knots)
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
@@ -282,6 +322,12 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
             curves[replica], supports[replica], counts[replica] = _replica_curve(manifest.binding, column, role,
                                                                                  gap, horizon, interval)
             del column
+            if curves[replica] is not None:
+                curves[replica] = curves[replica].restricted(horizon)
+        # Floating-point spans may split a nominal duration; charge the knots actually kept.
+        kept = {r: len(c.knots) if c is not None else 0 for r, c in curves.items()}
+        if any(kept[r] > knots[r] for r in kept):
+            admit({r: max(kept[r], knots[r]) for r in kept})
         screen = screen_occupancies(manifests, occupancy, threshold) if screened else None
         draws_allowed = screen is None or screen.status == "qualified"
         screening = "not_applicable" if screen is None else screen.status
@@ -525,7 +571,9 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     # draws, two projected columns and their scratch, draw distributions and records.
     if (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
             + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2
-            + KEY_BYTES * largest * largest > budget_bytes - read_budget):
+            + KEY_BYTES * largest * largest
+            + _manifest_bytes(m for parent in parents for m in admitted[parent.key][0].values())
+            > budget_bytes - read_budget):
         raise ValueError("Paired inference exceeds its byte budget; raise budget_bytes, lower the draw count "
                          "or narrow the inference window")
     window = common_window({(i, r): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},
@@ -609,28 +657,32 @@ def _conditional(request, outcome, group, state_spec, features, manifests, sourc
     state_parent = features[0][0]
     terms = _observable_roles(outcome)
     means, occupancies, supports = [], [], {}
-    labels = measured = None
-    for replica, (labels, measured) in _matched_columns(features, manifests, sources, window, read_budget):
+    for replica, columns in _matched_columns(features, manifests, sources, window, read_budget):
+        labels, measured = columns
+        # Only the derived rows and times are retained: no column outlives its replica's iteration.
+        del columns
         receipts = _receipts(manifests, replica)
         if labels is None:
             supports[replica] = ConditionalSupport(0, 0, 0, 0, "state_population_absent")
             means.append(_absent(replica, window, 2, receipts))
             occupancies.append(_absent(replica, window, 0, receipts))
+            del labels, measured
             continue
         inside, labelled = _state_indicator(labels, state_parent, state_spec)
-        times = labels[0].time_ps
+        times = labels[0].time_ps.copy()
         occupancies.append((replica, times, np.where(labelled == OBSERVED, inside.astype(float), np.nan), labelled,
                             *receipts))
         if measured is None:
             value, valid = np.zeros(len(times)), np.full(len(times), ABSENT, np.uint8)
         else:
             value, valid = _observable(measured, terms)
+        del labels, measured
         supports[replica] = _conditional_support(inside, labelled, valid)
         state = np.where(labelled != OBSERVED, labelled, np.where(inside, valid, OBSERVED)).astype(np.uint8)
         rows = np.where((state == OBSERVED)[:, None],
                         np.column_stack([np.where(inside, value, 0.), inside.astype(float)]), np.nan)
         means.append((replica, times, rows, state, *receipts))
-    del labels, measured
+        del inside, labelled, value, valid
     units = estimator_definition(outcome.key.estimator_id).units
 
     def diagnostics(rows):
@@ -659,12 +711,17 @@ def _correlation(request, method, group, features, manifests, sources, window, r
         for replica, columns in _matched_columns(features, manifests, sources, window, read_budget):
             receipts = _receipts(manifests, replica)
             if any(column is None for column in columns):
+                del columns
                 yield _absent(replica, window, 2, receipts)
                 continue
             (x, x_state), (y, y_state) = (_observable(column, term) for column, term in zip(columns, terms))
+            times = columns[0][0].time_ps.copy()
+            # Release the decoded columns before the next replica is decoded; only matched rows remain.
+            del columns
             joint = _joint(x_state, y_state)
             rows = np.where((joint == OBSERVED)[:, None], np.column_stack([x, y]), np.nan)
-            yield (replica, columns[0][0].time_ps, rows, joint, *receipts)
+            del x, x_state, y, y_state
+            yield (replica, times, rows, joint, *receipts)
 
     def coefficient(rows):
         value = paired_correlation(rows[:, 0], rows[:, 1], np.ones(len(rows), bool), method=method)

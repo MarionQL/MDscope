@@ -692,13 +692,17 @@ def test_interrupted_parent_publication_is_refused_then_resumed_records_match(tm
     assert _episodes(REQUESTS["rmst"], built, contrast=(X, Y)) == reference
 
 
-def _smallest_budget(run):
-    """The least budget (to 64 KiB) whose admission and preflight accept the run."""
+def _smallest_budget(run, whole=False):
+    """The least budget (to 64 KiB) whose admission and preflight accept the run.
+
+    ``whole`` runs each candidate to the end, for runs whose later identities are re-admitted.
+    """
     low, high = 1 << 18, 64 << 20
     while high - low > 1 << 16:
         middle = (low + high) // 2
         try:
-            next(run(middle))
+            for _ in run(middle) if whole else (next(run(middle)),):
+                pass
             high = middle
         except ValueError as error:
             assert "byte budget" in str(error), error
@@ -706,11 +710,22 @@ def _smallest_budget(run):
     return high
 
 
-def _peak(run, budget):
+def _pinned(root):
+    """Every evidence path part under ``root``, held so it stays interned between runs.
+
+    Interned strings are mortal on Python 3.13: path parts freed after the warm-up run and interned
+    again by the measured run take fresh slots of the interpreter-wide table, whose rebuild is
+    interpreter-global memory, not memory the run owns.
+    """
+    return [path.parts for path in root.rglob("*")]
+
+
+def _peak(run, budget, root):
     """Run-owned traced peak after a warm-up run (imports, caches and interned evidence paths)."""
     import gc
     import tracemalloc
 
+    pinned = _pinned(root)
     reference = list(run(budget))
     gc.collect()
     tracemalloc.start()
@@ -720,7 +735,7 @@ def _peak(run, budget):
         peak = tracemalloc.get_traced_memory()[1] - base
     finally:
         tracemalloc.stop()
-    assert records == reference
+    assert pinned and records == reference
     return peak, records
 
 
@@ -924,8 +939,147 @@ def test_bounded_episode_and_paired_inference_peaks_at_the_least_accepted_budget
 
     for run, count in ((episodes, 2 * 21 * 7), (paired, 7)):
         budget = _smallest_budget(run)
-        peak, records = _peak(run, budget)
+        peak, records = _peak(run, budget, tmp_path)
         assert len(records) == count and peak <= budget, (run.__name__, peak, budget)
+
+
+def _streamed_peak(run, budget, root):
+    """Run-owned traced peak while records are consumed one at a time (the caller keeps none).
+
+    Returns the peak, the record count and a digest of every record's value and interval, which
+    must match an unmeasured warm-up run.
+    """
+    import gc
+    import tracemalloc
+
+    def consume():
+        digest, count = hashlib.sha256(), 0
+        for record in run(budget):
+            digest.update(repr((record.record_kind, record.replica, record.metric_coordinate, record.value,
+                                record.confidence_interval)).encode())
+            count += 1
+            del record
+        return count, digest.hexdigest()
+
+    pinned = _pinned(root)
+    reference = consume()
+    gc.collect()
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        measured = consume()
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+    assert pinned and measured == reference
+    return peak, measured[0]
+
+
+def _released_columns(monkeypatch, tag):
+    """Watch every decoded column: when a column is decoded, count the arrays of earlier decodes
+    (another ``tag``) that are still alive. Only one replica's columns may be live at a time."""
+    import weakref
+
+    decoded, overlaps = [], []
+    column = derived._column
+
+    def watched(manifest, root, window, group, roles, budget):
+        current = tag(manifest.replica, group)
+        overlaps.append(sum(ref() is not None for owner, ref in decoded if owner != current))
+        loaded = column(manifest, root, window, group, roles, budget)
+        if loaded is not None:
+            grid, state, values = loaded
+            decoded.extend((current, weakref.ref(array)) for array in (
+                grid.ordinals, grid.source_indices, grid.time_ps, grid.valid, state, *values.values()))
+        return loaded
+
+    monkeypatch.setattr(derived, "_column", watched)
+    return overlaps
+
+
+@pytest.mark.parametrize("kind", ["conditional", "correlation", "episodes"])
+def test_decoded_columns_are_released_before_the_next_replica_is_decoded(tmp_path, monkeypatch, kind):
+    # Paired features of one replica are decoded together; nothing of an earlier replica (or, for
+    # episodes, of an earlier identity) may still be referenced across the generator's yields when
+    # the next column is decoded, so one replica's columns bound the run-owned decode memory.
+    if kind == "conditional":
+        rng = np.random.default_rng(8)
+        labels = {replica: "".join(rng.choice(list("HE"), 50)) for replica in [(*X, "1"), (*X, "2"), (*Y, "1"),
+                                                                               (*Y, "2")]}
+        request, parents, sources = _dssp_sasa(tmp_path, labels, {r: rng.random(50) for r in labels})
+        overlaps = _released_columns(monkeypatch, lambda replica, group: replica)
+        records = list(infer_paired(request, parents, sources, POLICY, contrast=(X, Y)))
+    else:
+        rng = np.random.default_rng(9)
+        sources = _contact_sources(tmp_path, {replica: (rng.random((60, 2)) < .5).astype(int)
+                                              for replica in [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]})
+        if kind == "correlation":
+            overlaps = _released_columns(monkeypatch, lambda replica, group: replica)
+            records = list(infer_paired(CONTACT_CORRELATION, (CONTACTS,), {CONTACTS.key: sources}, POLICY,
+                                        contrast=(X, Y)))
+        else:
+            overlaps = _released_columns(monkeypatch, lambda replica, group: (replica, group))
+            records = list(infer_episodes(CONTACT_SURVIVAL, CONTACTS, sources, POLICY, contrast=(X, Y)))
+    assert records and len(overlaps) >= 8 and not any(overlaps), overlaps
+
+
+def test_oversized_survival_grid_is_refused_before_any_grid_or_column_is_built(tmp_path, monkeypatch):
+    # 2**30 grid durations (an exact binary step dividing a 2**20-ps horizon) are counted from the
+    # configuration's dimensions and refused before the grid or any parent column exists.
+    requests = _episode_requests(
+        oversized={"estimator": "event_survival_function", "horizon_ps": 2 ** 20, "duration_step_ps": 2 ** -10},
+        coarse={"estimator": "event_survival_function", "horizon_ps": 2 ** 20, "duration_step_ps": 2 ** 18})
+    sources = _contact_sources(tmp_path, {replica: [0, 1, 1, 0, 1, 0] for replica in [(*X, "1"), (*X, "2")]})
+
+    def never(*args, **kwargs):
+        raise AssertionError("built before admission")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(derived, "_column", never)
+        patch.setattr(derived, "_durations", never)
+        patch.setattr(np, "arange", never)
+        with pytest.raises(ValueError, match="byte budget.*coarsen duration_step_ps"):
+            next(infer_episodes(requests["oversized"], CONTACTS, sources, POLICY, budget_bytes=1 << 30))
+    # The same horizon on a five-point grid is admitted at the default budget.
+    assert list(infer_episodes(requests["coarse"], CONTACTS, sources, POLICY))
+
+
+def test_many_irregular_durations_and_replica_curves_stay_within_the_least_accepted_budget(tmp_path, monkeypatch):
+    # Six replicas per system of 6000 frames sampled every 0.37 ps; residences last 1–80 frames
+    # separated by 1–3 vacant frames, so each replica keeps over a hundred episodes. Physical
+    # spans on that grid are floating-point differences, so nominally tied durations split into
+    # distinct knots: the survival records sit on the union of hundreds of exact steps,
+    # and a replica can keep more knots than its sampling bound, which must then be re-admitted.
+    rng = np.random.default_rng(21)
+
+    def history(n=6000):
+        column = []
+        while len(column) < n:
+            column += [1] * int(rng.integers(1, 81)) + [0] * int(rng.integers(1, 4))
+        return column[:n]
+
+    replicas = [(*system, str(j)) for system in (X, Y) for j in range(1, 7)]
+    sources = _contact_sources(tmp_path, {replica: np.column_stack([history(), history()]) for replica in replicas},
+                               times={replica: np.arange(6000) * .37 for replica in replicas})
+    requests = _episode_requests(survival={"estimator": "event_survival_function", "horizon_ps": 30},
+                                 rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 30})
+    policy = replace(POLICY, draws=50)
+    charged = []
+    charge = derived._episode_charge
+    monkeypatch.setattr(derived, "_episode_charge", lambda *args: charged.append(dict(args[-1])) or charge(*args))
+    for name in ("survival", "rmst"):
+        def run(budget, request=requests[name]):
+            return infer_episodes(request, CONTACTS, sources, policy, contrast=(X, Y), budget_bytes=budget)
+
+        budget = _smallest_budget(run, whole=True)
+        charged.clear()
+        peak, count = _streamed_peak(run, budget, tmp_path)
+        assert peak <= budget, (name, peak, budget)
+        # Some replica kept more fp-split knots than its sampling bound, and was charged for them.
+        assert any(any(after[r] > charged[0][r] for r in after) for after in charged[1:]), name
+        # Survival records sit on several times the 83 nominal durations of the sampling grid.
+        coordinates = count // (2 * (len(replicas) + 3))
+        assert coordinates > 3 * (int(30 / .37) + 2) if name == "survival" else coordinates == 1, (name, count)
 
 
 @pytest.mark.parametrize(("run", "message"), [
