@@ -58,9 +58,11 @@ KNOT_BYTES, STEP_BYTES = 48, 256
 
 
 # A loaded frame-evidence manifest (receipts and part inventory) peaks at 4.6–6.7 times its JSON
-# file size while it is decoded and retains 1.8–4.3 times (measured from 2.6 KB to 1.6 MB), so
+# file size while it is decoded and retains 1.7–4.3 times (measured from 2.6 KB to 1.6 MB), so
 # five bytes per file byte and the fixed part cover each load on top of those already retained.
-# Profile manifests keep their 24 (their axes are decoded too).
+# iter_evidence's reload of a manifest, once per column before its first stripe, runs in the idle
+# decoder lease, which is never smaller than this half. Profile manifests keep their 24 (their axes
+# are decoded too).
 MANIFEST_BYTES_PER_FILE_BYTE = 5
 
 

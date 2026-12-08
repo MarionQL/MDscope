@@ -1225,6 +1225,117 @@ def test_parent_manifests_are_charged_from_file_sizes_before_they_are_loaded(tmp
         assert run(64 << 20)
 
 
+def _identity_sources(tmp_path, labels, frames, stripe):
+    """Saved contact presence of many residue-pair identities (A, label), two replicas per system.
+
+    Each identity alternates geometric contact and no-contact dwells. Short stripes give one part
+    per role, identity and stripe, so the manifests outweigh the decoded columns.
+    """
+    groups, sources = tuple(("A", label) for label in labels), {}
+    for k, system in enumerate((X, Y)):
+        for j in (1, 2):
+            replica, rng = (*system, str(j)), np.random.default_rng(10 * k + j)
+            presence = np.zeros((frames, len(groups)), np.int64)
+            for g in range(len(groups)):
+                t, state = 0, rng.random() < .5
+                while t < frames:
+                    dwell = int(rng.geometric(.15 if state else .25))
+                    presence[t:t + dwell, g], t, state = state, t + dwell, not state
+            binding = EvidenceBinding(CONTACTS.key, "a" * 64, "a" * 64, "b" * 64, False, CONTACTS.grouping)
+
+            def batches(presence=presence, replica=replica, binding=binding):
+                for lo in range(0, frames, stripe):
+                    f = np.arange(lo, min(frames, lo + stripe))
+                    grid = FrameGrid(replica, f, f, f.astype(float), np.ones(len(f), bool), "c" * 64, "source",
+                                     "trajectory")
+                    state = np.full((len(f), len(groups)), OBSERVED, np.uint8)
+                    support = np.ones(state.shape, bool)
+                    yield EvidenceBatch(binding, grid, "pair_presence", "indicator", groups, presence[f], state, support)
+                    yield EvidenceBatch(binding, grid, "pair_eligibility", "eligibility", groups, support, state, support)
+
+            root = tmp_path / "-".join(replica)
+            write_evidence(root, batches(), CONTACTS, encoding="npy", max_part_bytes=1 << 16)
+            sources[replica] = ReplicaSource(root, binding, SystemDefinition((("protein", 1),), "fixture", replica[1]))
+    return sources
+
+
+@pytest.mark.parametrize("kind", ["episodes", "paired"])
+def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lease(tmp_path, monkeypatch, kind):
+    import gc
+    from pathlib import Path
+    import tracemalloc
+    import weakref
+
+    from mdscope.core import evidence_io
+    from mdscope.core.evidence_io import manifest_read_bytes
+    from mdscope.statistics import common
+
+    # Six pair identities in 4-frame stripes: 300 parts per replica manifest, whose file-size charge
+    # (not the decoded columns) decides the least accepted budget.
+    sources = _identity_sources(tmp_path, ["B", "C", "R00", "R01", "R02", "R03"], 100, 4)
+    charges = {source.root.resolve(): manifest_read_bytes(source.root, bytes_per_file_byte=derived.MANIFEST_BYTES_PER_FILE_BYTE)
+               for source in sources.values()}
+    metadata = sum(charges.values())
+
+    def run(budget):
+        if kind == "episodes":
+            return infer_episodes(CONTACT_SURVIVAL, CONTACTS, sources, POLICY, budget_bytes=budget)
+        return infer_paired(CONTACT_CORRELATION, (CONTACTS,), {CONTACTS.key: sources}, POLICY, budget_bytes=budget)
+
+    def accepted(budget):
+        try:
+            for _ in run(budget):
+                pass
+        except ValueError as error:
+            assert "byte budget" in str(error), error
+            return False
+        return True
+
+    # Refused before any manifest is loaded when the charge alone exceeds its half; the least
+    # accepted budget lies within 1 MiB above twice the charge.
+    with monkeypatch.context() as patch:
+        patch.setattr(common, "load_evidence_manifest", lambda *args, **kwargs: pytest.fail("loaded"))
+        with pytest.raises(ValueError, match="before its parent manifests are loaded .* raise budget_bytes"):
+            next(run(2 * metadata - 2))
+    pinned = _pinned(tmp_path)
+    low, budget = 2 * metadata - 2, 2 * metadata + (1 << 20)
+    assert accepted(budget)
+    while budget - low > 1 << 16:
+        middle = (low + budget) // 2
+        low, budget = (low, middle) if accepted(middle) else (middle, budget)
+    lease, available = budget // 2, budget - budget // 2
+
+    # iter_evidence reloads its manifest once per decoded column, while every admitted manifest is
+    # retained and before any stripe of that column is read: the lease is idle. Each reload stays
+    # within its own manifest's charge, which the lease always covers (lease >= available - 1 >=
+    # the metadata charge), and is released before the next.
+    load, reloads, previous, peaks = evidence_io.load_evidence_manifest, [], [], [0]
+
+    def reload(root, **kwargs):
+        assert all(ref() is None for ref in previous)
+        before, peaks[0] = tracemalloc.get_traced_memory()[0], max(peaks[0], tracemalloc.get_traced_memory()[1])
+        tracemalloc.reset_peak()
+        manifest = load(root, **kwargs)
+        reloads.append((charges[Path(root).resolve()], before - base, tracemalloc.get_traced_memory()[1] - before))
+        previous[:] = [weakref.ref(manifest)]
+        return manifest
+
+    monkeypatch.setattr(evidence_io, "load_evidence_manifest", reload)
+    gc.collect()
+    tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        count = sum(1 for _ in run(budget))
+        peak = max(peaks[0], tracemalloc.get_traced_memory()[1]) - base
+    finally:
+        tracemalloc.stop()
+    assert pinned and count and len(reloads) == len(sources) * (6 if kind == "episodes" else 2)
+    # Run-owned peak, after the search runs warmed imports, caches and interned evidence paths.
+    assert peak <= budget
+    for charge, live, transient in reloads:
+        assert transient <= charge <= lease and live <= available
+
+
 def test_identity_curves_and_evaluations_are_released_before_the_next_identity_is_decoded(tmp_path, monkeypatch):
     import weakref
 

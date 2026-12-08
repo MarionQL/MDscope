@@ -1491,7 +1491,24 @@ other half must cover the manifests' decoded JSON and receipts. This charge
 uses the evidence preflight from file sizes (`evidence_io.manifest_read_bytes`,
 shared with the profile preflight). It charges 16 KiB plus 5 bytes per
 manifest file byte; loading measured 4.6–6.7× the file size at peak and
-1.8–4.3× retained.
+1.7–4.3× retained.
+
+The two halves cover the manifest allocations as follows:
+
+- **Retained manifests.** These stay in the metadata half. Each manifest is
+  loaded while the earlier ones are retained, and its peak (including its
+  inventory scratch) stays inside its own charge.
+- **Verification.** `verify_evidence` scratch (inventory, digests, one
+  stripe) runs under the lease.
+- **Reload in `iter_evidence`.** Each `iter_evidence` call reloads its
+  manifest, once per decoded column, to refuse stale evidence. This happens
+  after its inventory is built and before any stripe of the column is read.
+  One column's generator is exhausted before the next opens, so the lease
+  is idle then. The reload is released before the column's first stripe.
+  Its transient (measured at up to 92% of its manifest's charge) needs
+  nothing beyond the lease, because the lease is never less than the
+  metadata half minus one byte, and so never less than any single
+  manifest's charge.
 
 **Before decoding.** Before any column is decoded, the other half must also
 cover:
@@ -1538,6 +1555,10 @@ The tests cover:
   the least budget before any decode);
 - the cadence correction (refused before the curve it guards);
 - manifest preflight (refused before any manifest is loaded);
+- metadata-heavy parents, where manifests with many identities and parts
+  decide the least budget. The tests check that every `iter_evidence`
+  reload stays within its manifest's charge while the retained state fits
+  the metadata half, and that each reload is released before the next.
 - weak-reference checks that no earlier replica's column, and no earlier
   identity's curve or evaluation, survives the next decode.
 
