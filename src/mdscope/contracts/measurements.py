@@ -1,12 +1,11 @@
 """Declarative scientific measurement identities, independent of execution."""
 from dataclasses import dataclass
+from math import isfinite
 from typing import Literal
 
 
 def diffusion_fit_window(window):
     """Validate the configured physical interval shared by authoring and the fitter."""
-    from math import isfinite
-
     if (not isinstance(window, (list, tuple)) or len(window) != 2
             or any(type(x) not in (int, float) or not isfinite(x) for x in window)
             or not 0 <= window[0] < window[1]):
@@ -542,3 +541,86 @@ def profile_criteria_bytes(criteria):
     """Conservative charge for decoded physical edges, labels and coordinate arrays."""
     edges = dict(criteria)["edges_A"]
     return 4096 + 256 * (edges.count(",") + 3) + 4 * sum(len(value) for _, value in criteria)
+
+
+# Derived reducers (#355, #368): the episode joining rule shared by authoring and
+# `analyses.derived`, and the saved parents they accept.
+DURATION_CONVENTION = "observed_span"
+
+
+@dataclass(frozen=True)
+class GapPolicy:
+    """Validated episode joining rule.
+
+    ``gap_ps`` is the largest physical time between the last detected sample
+    before an interruption and the first detected sample after it for the two
+    to stay one episode. The default zero keeps only uninterrupted sampled
+    contact: consecutive detected samples always join, and any confirmed
+    absence ends the episode. Only confirmed (observed, eligible) absences can
+    be bridged; unknown coverage is never bridged. Distance hysteresis needs
+    distance evidence that binary presence does not carry and is unsupported.
+    """
+
+    gap_ps: float = 0.
+    convention: Literal["observed_span"] = DURATION_CONVENTION
+
+    def __post_init__(self):
+        if type(self.gap_ps) not in (int, float) or not isfinite(self.gap_ps) or self.gap_ps < 0:
+            raise ValueError("An episode gap tolerance is a finite nonnegative physical time in ps")
+        if self.convention != DURATION_CONVENTION:
+            raise ValueError("Only the observed-span episode duration convention is supported")
+        object.__setattr__(self, "gap_ps", float(self.gap_ps))
+
+
+
+# Saved parent evidence the derived reducers accept; anything else is refused at
+# authoring and again at saved admission. Additional producer pairings are
+# audited at #373, not discovered.
+#
+# Episodes (MEASUREMENTS.md §4) need a persistent physical target–partner
+# identity: the role whose observed value is that one pair's binary presence.
+# Only a residue × residue contact or H-bond pair is one physical pair; every
+# label of a residue axis is one chain-aware topology residue.
+EVENT_ROLES = {"contact_occupancy": "pair_presence", "hydrogen_bond_occupancy": "pair_presence"}
+RESIDENCE_AXES = ("residue", "residue")
+# Grouped presence persists while any of several exchangeable partner entities
+# is present, so its run length is not one partner's residence. Grouped contact
+# or connectivity persistence is a distinct estimand awaiting an owner decision.
+GROUPED_PERSISTENCE = {
+    "coordination_occupancy": "coordination occupancy is the presence of any partner entity of a species",
+    "shared_entity_bridge_occupancy": "the shared bridge partner entity may change between frames",
+}
+
+
+def residence_refusal(estimator: str, axis_kinds) -> str | None:
+    """Why a saved event parent cannot identify one persistent physical target–partner pair, or None."""
+    if estimator in GROUPED_PERSISTENCE:
+        reason = GROUPED_PERSISTENCE[estimator]
+    elif estimator not in EVENT_ROLES:
+        return f"{estimator} does not publish a binary event identity"
+    elif tuple(axis_kinds or ()) != RESIDENCE_AXES:
+        reason = ("a molecular-type or union axis groups exchangeable partner entities; use residue × residue "
+                  "axes")
+    else:
+        return None
+    return (f"{estimator} cannot define physical episodes: {reason}. Grouped contact or connectivity "
+            "persistence is a distinct estimand that is not approved")
+
+
+# Explicit states: a configured bin of conformational categories, a set of
+# DSSP codes at one residue, or presence/absence of an interaction identity. A
+# grouped presence is a legitimate configured state, though not a residence.
+STATE_ROLES = {"conformational_categories": "eligible_state", "dssp": "residue_state", **EVENT_ROLES,
+               "shared_entity_bridge_occupancy": "shared_presence"}
+# Linear framewise observables: contact-family frame quotients (their roles are
+# the pair inference terms) and single-role geometric or structural values.
+# Wrapped angles (dihedral, signed crossing) and ratio-of-sums estimators are refused.
+CONTACT_OBSERVABLES = frozenset({
+    "contact_occupancy", "hydrogen_bond_occupancy", "contact_count", "atom_pair_contact_count",
+    "hydrogen_bond_count", "contact_neighbors_per_entity", "hbonded_neighbors_per_entity",
+    "hbonds_per_reference_entity", "coordination_count", "normalized_coordination_count",
+    "coordination_occupancy", "connected_partner_fraction", "residue_occlusion", "unique_hbonded_partner_count",
+    "shared_entity_bridge_occupancy",
+})
+SINGLE_ROLE_OBSERVABLES = {"sasa": "residue_or_lipid_area", "minimum_distance_proximity": "complete_minimum",
+                           "rmsd": "aligned_rmsd", "endpoint_distance": "vector_reduce"}

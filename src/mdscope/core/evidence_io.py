@@ -624,12 +624,21 @@ def _require_budget(grid, parts, budget_bytes, scope):
                          "Raise the budget or rewrite with smaller stripes (write_evidence max_part_bytes)")
 
 
+def manifest_read_bytes(root, *, bytes_per_file_byte, kind=""):
+    """Preflight a committed manifest's decoded JSON, receipts and scratch from its file size.
+
+    Nothing is decoded: the charge is a fixed part plus ``bytes_per_file_byte``
+    for every byte of ``manifest.json``.
+    """
+    try:
+        return 16_384 + bytes_per_file_byte * (Path(root) / "manifest.json").stat().st_size
+    except OSError as exc:
+        raise ValueError(f"Missing committed {kind}evidence manifest") from exc
+
+
 def profile_manifest_read_bytes(root):
     """Preflight the decoded JSON, immutable receipts and digest scratch from file size."""
-    try:
-        return 16_384 + 24 * (Path(root) / "manifest.json").stat().st_size
-    except OSError as exc:
-        raise ValueError("Missing committed profile evidence manifest") from exc
+    return manifest_read_bytes(root, bytes_per_file_byte=24, kind="profile ")
 
 
 def profile_metadata_bytes(manifest, *, validation=False):

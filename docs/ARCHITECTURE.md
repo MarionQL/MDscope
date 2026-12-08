@@ -1330,6 +1330,276 @@ requires distinct hydrogens; a bifurcated single hydrogen or a one-sided
 acceptor, and bridge types without an entity holding two declared hydrogens,
 are absent populations. Other bridge orientations are not covered.
 
+## Derived episodes, survival and matched-state statistics
+
+Estimators 46–49 are saved-only reductions of their exact configured
+parents' committed framewise evidence. Nothing is decoded from a trajectory
+and no derived evidence is persisted: the parents already retain the event
+identity, sampled coverage and matched observations that MEASUREMENTS.md §6
+requires ("shared episode records for KM and RMST"; "reuse existing exactly
+matched framewise states/observables; no duplicate input series"). Requests
+come from `analyses.derived.runs` (`config/runs.py::_derived_requests`) with
+the `saved` coordinate role, no selections, and the parents' keys as
+dependencies. The frame stream never plans them. The accepted parents and
+the episode joining rule (`GapPolicy`) are contract data in
+`contracts/measurements.py`, shared by authoring and the kernels.
+
+| Run | Parents | Group | Criterion |
+|---|---|---|---|
+| `restricted_mean_episode_duration`, `event_survival_function` | `events`: residue × residue contact or H-bond occupancy (one persistent physical target–partner pair per group) | the parent's identity | `horizon_ps` (required), `gap_ps` (default 0), optional survival `duration_step_ps` dividing the horizon |
+| `state_conditioned_mean` | `state`: DSSP `codes` + `label` at one residue, a conformational-category bin, or an event identity `present: true/false`; `outcome`: a linear framewise observable | (`outcome feature`, label) | exact state and outcome groups |
+| `correlations` | `x`, `y`: two different linear framewise observables | (`x feature~y feature`,) | `method` pearson (default) or spearman |
+
+Episodes measure physical residence, so their parent must identify one
+persistent target–partner pair (MEASUREMENTS.md §4). Every label of a
+residue axis is one chain-aware topology residue, so only residue × residue
+contact and H-bond occupancy qualify. Grouped presence — a molecular-type or
+union axis, coordination occupancy (any partner of a species) or a
+shared-entity bridge (whose shared partner may change between frames) —
+stays present while exchangeable partners replace each other, so its run
+length is the persistence of a grouped contact or connectivity state, a
+distinct estimand that is not approved. `residence_refusal` refuses such
+parents at authoring and again against the admitted parent's fingerprinted
+criterion. Grouped presence remains a valid configured *state* for
+conditional means.
+
+Linear framewise observables are the contact-family frame quotients that
+pair inference already defines and SASA, minimum distance, RMSD and
+endpoint distance. Wrapped angles and other pairings are refused until the
+#373 audit.
+
+**Kernels** (`analyses/derived.py`, canonical numerical owner):
+
+- `extract_episodes` codes each sample as detected, confirmed absent
+  (observed, eligible, valid frame) or unknown. Detections join when no
+  unknown sample lies between them and they are adjacent or at most
+  `gap_ps` apart. An episode's duration is its observed span
+  `t[last] − t[first]`, so a one-frame episode lasts 0 ps. Its onset is
+  observed only after a confirmed absence. It ends as an event when a
+  confirmed absence outlasts the tolerance; unknown coverage or the window
+  end before that censors it. Unknown coverage is never bridged or imputed.
+- On a validated regular grid (`regular_cadence`: every step within
+  `REGULAR_RTOL` = 1e-6 of the mean step), `extract_episodes(...,
+  cadence_ps=Δ)` measures every elapsed time by its whole interval count.
+  This covers spans, the gaps that tolerance bridges, and the absences that
+  outlast it. Each count k becomes the canonical duration
+  `canonical_durations(k, Δ)`: k·Δ written to 12 significant digits.
+  - Physically equal sampled spans and interruptions therefore tie and
+    compare identically, whatever the time origin or the last bits of the
+    observed timestamps. On t = 0.37·i, two-frame spans would otherwise read
+    0.7399999999999999, 0.74 or 0.7400000000000002.
+  - A failure and a censor of one count share one pre-time risk set.
+  - A three-interval span supports a 1.11-ps horizon.
+  - `onset_ps` keeps the observed timestamps as provenance.
+  - Without a cadence, observed differences are used as they are, so
+    genuinely irregular histories keep exact spans.
+- `survival_curve` is onset-defined Kaplan–Meier: tied failures act against
+  the risk set before their time, censored episodes stay at risk at their
+  own time and leave afterwards. It returns the exact step knots with risk,
+  event and censor counts; `SurvivalCurve.evaluate` evaluates any durations
+  without extrapolation (NaN beyond the largest observed duration unless
+  survival reached zero).
+- `restricted_mean` is the exact finite step integral to the horizon, or
+  `None` when the curve does not support it.
+- `state_conditioned_mean` and `paired_correlation` (Pearson, or Spearman
+  with average ranks) are the matched-sample reductions; a constant variable
+  or fewer than two pairs has no coefficient.
+
+**Inference** (`statistics/derived.py`): `_column` projects one parent
+group's role columns on the common window with `iter_evidence`, one stripe
+lease at a time, into arrays sized by the manifest.
+
+- `infer_episodes` extracts episodes per replica and identity. Every
+  compared history must be sampled at one common regular physical interval.
+  The first validated history's canonical cadence becomes the reference.
+  The others must match it and use it, and it is recorded as
+  `EpisodeSupport.sampling_interval_ps`. All durations are canonical
+  interval counts of that cadence. An irregular history or a missing
+  trajectory interval is refused, never bridged, and different resolutions
+  are never compared. Replicas whose curve supports the horizon form one
+  fixed membership for every duration; systems average their curves (or
+  RMSTs) equally.
+- Saved survival records sit at the exact steps: duration 0, every
+  replica's knots inside (0, τ), τ and the optional regular grid. Each
+  replica, system and contrast record is then its right-continuous step
+  function (a value holds until the next coordinate), so a renderer draws
+  the exact curve and its step sum is the RMST. RMST records keep their
+  exact `SurvivalStep`s through τ (knot, risk set, completed and censored
+  episodes, survival); a system's steps are the equal-replica mean curve
+  with summed counts.
+- **Persistence refinement (owner-approved).** Per-episode bound tables are
+  not saved twice; they are reconstructed exactly from the immutable parent
+  evidence. A replica record's provenance is complete for that:
+  - the coverage receipt (grid digest) and evidence receipt (parent
+    scientific id) select the parent generation;
+  - the window, group, gap policy, convention and canonical cadence fix the
+    extraction.
+
+  Re-extracting from that provenance reproduces the episode table, the
+  episode counts and the saved steps exactly
+  (`test_regular_grid_steps_and_rmst_match_interval_count_oracles_and_reconstruct_from_provenance`).
+  The exact survival steps stay saved.
+- A system interval needs every expected replica to support the horizon
+  (MEASUREMENTS.md §5: no complete-population interval while a required
+  replica is unsupported). It resamples those replica curves with
+  replacement (`draw_key(seed, identity, group, system, "replica_clusters")`;
+  one draws × replicas index table per system serves every coordinate);
+  episodes are never resampled. Contrasts subtract the systems' draws on the
+  same ordinal and need both systems complete. A supporting subset keeps a
+  descriptive mean (`EpisodeSupport.status` `incomplete_support`, explicit
+  expected and contributing replicas); the small-replica warning counts
+  contributing replicas. A replica without support keeps its own record with
+  status `horizon_unsupported`. Replicas of one system must publish one
+  identity inventory, so only a whole system can lack an identity (an
+  absent population); one that is never detected has an empty risk set
+  (an invalid denominator, never zero). Pair-shaped parents apply the exact
+  20% occupancy screen to the draws only.
+- `infer_paired` admits every parent and requires the same replicas and
+  systems. Before any column is decoded, every replica's parent manifests
+  must share topology, source, frame range, window and grid digest, whether
+  or not the selected group exists there; the projected ordinals, source
+  indices and times are compared again once decoded. Each parent reuses the
+  pair inventory check (`pairwise.group_inventory`): replicas of one system
+  publish the same canonical identities, so only a whole system can lack a
+  group (an absent population). A SASA parent reuses the surface check of
+  bound site chemistry (`surface.surface_group_chemistry`). Linear
+  observables use the pair frame quotients (`pairwise.FRAME_TERMS`,
+  `frame_terms`), not a copy. Per-sample states keep absent population, missing
+  observation and invalid denominator apart. A conditional mean is the
+  ratio of in-state outcome sums, passed to `infer_scalar` as rows
+  `(outcome, 1)` in the state and `(0, 0)` outside it (any sample with a
+  valid label), so every paired moving-block draw recomputes it; an
+  in-state sample needs a valid outcome. Its dependence diagnostics are the
+  ratio linearization and the in-state indicator, and `infer_scalar`'s
+  `observations` hook makes its effective support the in-state outcome
+  count over their largest statistical inefficiency, so it never exceeds the
+  in-state observations (a constant in-state outcome no longer counts every
+  frame). `ConditionalSupport` keeps the valid-label, state-assigned,
+  jointly valid and in-state outcome counts and why a mean is unavailable:
+  a state never visited is an absent population, a visited state without a
+  valid in-state outcome is missing (or invalid), and no label coverage is
+  missing. A label group that is not published, or is published with every
+  sample an absent population, is `state_population_absent`. Occupancy is a separate record
+  (`metric_coordinate ("state_occupancy",)`) over every valid label.
+  Correlations pass matched `(x, y)` rows, so each draw resamples x and y
+  together and recomputes (re-ranks) the coefficient.
+
+Each adapter splits its budget between a decoder lease and the rest
+(`derived._admit_metadata`). Before `admit_replicas` loads any parent manifest,
+the split uses only manifest file sizes (`evidence_io.manifest_read_bytes`,
+shared with the profile preflight). It distinguishes three kinds of
+allocation:
+
+1. **Persistent (the rest).** Each retained manifest is charged 16 KiB plus 5
+   bytes per file byte. That covers the decoded receipts and part inventory,
+   and the inventory projection `iter_evidence` holds while that manifest's
+   column decodes. The rest must hold every persistent charge before the
+   numerical working set is charged (see "Before decoding"); otherwise the
+   run is refused before loading.
+2. **Transient (the lease).** One whole decode of a manifest is allowed 16 KiB
+   plus 10 bytes per file byte, and the largest parent's allowance is used.
+   A decode includes its JSON, its recomputed receipts and digests, and its
+   inventory build. It happens when `admit_replicas` loads a manifest, and
+   when `iter_evidence` reloads it once per decoded column to refuse stale
+   evidence. The lease is half the budget, or this allowance if that is
+   larger. Ordinary multi-replica configurations already satisfy the
+   allowance and keep half the budget; a single large replica, or one
+   manifest much larger than the others, raises the lease. If the remaining
+   budget cannot hold the persistent charges beside that lease, the run is
+   refused before any manifest is loaded.
+3. **Stripes (the lease).** `verify_evidence` and each `iter_evidence` stripe
+   are admitted against the lease (`_require_budget`). A decode never
+   overlaps a decoded stripe:
+   - a load in `admit_replicas` precedes its verification;
+   - a reload precedes the first stripe of its column, after the previous
+     column's generator is exhausted, and is released before that first
+     stripe.
+
+   The only state that overlaps a stripe is the column's inventory, which
+   is part of the persistent charge.
+
+So at any moment the run holds the persistent charges and the numerical
+working set (the rest), plus either one decode or one admitted stripe (the
+lease).
+
+Measured on one manifest (from 2.6 KB to 1.6 MB):
+
+| Python | Decode peak (× file size) | Decode / transient allowance | Retained + inventory / persistent charge |
+|---|---:|---:|---:|
+| 3.12, 3.13 | 4.5–6.8 | up to 0.47 | up to 0.70 |
+| 3.11 | 5.8–9.1 | up to 0.81 | up to 0.75 |
+
+On 3.11 a decode can reach 1.6 times the manifest's persistent charge. Most
+of that is digest and decode scratch. The transient allowance covers it
+without relying on capacity the retained manifests leave unused. Under the
+previous half-budget lease, a single metadata-bound replica peaked at 99.3%
+of its least budget on 3.11. Under the corrected split it peaks at 66.9%
+(42–43% on 3.12 and 3.13). The repeated whole-manifest reload per column
+costs time; it is left for deferred performance work, and the staleness
+check is unchanged.
+
+**Before decoding.** Before any column is decoded, the rest must also
+cover:
+
+- one replica's history and its scratch (`EPISODE_FRAME_BYTES`, measured at
+  75–105 bytes per frame);
+- one identity's retained curves or matched rows;
+- the evaluation of those curves at every coordinate;
+- the draw tables and distributions;
+- one coordinate's records.
+
+The check uses dimensions only:
+
+- **Knots.** Canonical durations give a curve restricted to τ at most
+  ⌊τ/Δ⌋ + 2 knots (0 to ⌊τ/Δ⌋ intervals and the first step beyond), and
+  never more than its onset-observed episodes. Δ is first estimated from
+  each manifest's sample count and mean spacing.
+- **Correction.** Once a history's times are validated, its own cadence
+  corrects the bound. A larger bound (for example, a missing interval
+  outside the window inflating the manifest spacing) is charged before that
+  replica's curve is built. A kept curve can never exceed its admitted
+  bound.
+- **Grid.** The optional duration grid is counted from
+  `horizon_ps / duration_step_ps` and never built, so an oversized grid is
+  refused before any allocation.
+- **Coordinates.** Survival coordinates and their evaluated values, counts
+  and draws are charged per knot. RMST charges its exact steps.
+
+**Lifetimes.** Each identity's curves, evaluations, cluster tables and draws
+belong to one function call (`identity_records`). They are released before
+the next identity is decoded. Paired inference decodes one replica's feature
+columns at a time; a column never outlives its replica's iteration or the
+generator yield that hands over its matched rows.
+
+**Measurement.** `tests/statistics/test_derived.py` measures the run-owned
+`tracemalloc` peak at the least budget each adapter accepts, after a warm-up
+run. Interpreter-global growth (interned paths, imports) is not charged to
+the run. Memory-mapped `.npy` stripes are file-backed pages, which
+`tracemalloc` does not trace; they are not counted as run-owned allocations.
+The tests cover:
+
+- dense histories;
+- twelve replica curves with hundreds of observed durations (refused below
+  the least budget before any decode);
+- the cadence correction (refused before the curve it guards);
+- manifest preflight (refused before any manifest is loaded);
+- metadata-heavy parents, where manifests with many identities and parts
+  decide the least budget, in three layouts:
+  - four equal replicas, whose least budget keeps half-budget leases;
+  - one replica, at its exact least budget, where the reload allowance sets
+    the lease;
+  - unequal manifests, where the largest reload sets the lease.
+
+  In each, the tests check refusal before any manifest is loaded below the
+  persistent charge plus the reload allowance. They check that each
+  `iter_evidence` reload comes before its column's first stripe, after the
+  previous column is exhausted, and is released before the next. They also
+  check that each reload fits the lease, that the retained state fits the
+  rest, and that the run peak fits the budget. On 3.11 they also confirm
+  that the single-replica reload exceeds the whole persistent charge.
+- weak-reference checks that no earlier replica's column, and no earlier
+  identity's curve or evaluation, survives the next decode.
+
 ## Adding a measurement producer
 
 A frame producer needs its approved `EstimatorDefinition` (already declared),
@@ -1380,6 +1650,8 @@ and `tests/core/test_evidence_io.py`.
 | Leaflet membership in the observer | Fixed cohort as `plan_replica(leaflet_cohort=...)`, folded into bound identity | Observers keep no state across a flush and are rebuilt on resume |
 | One value role per estimator (`separation`, `angle_and_support`, `signed_order_counts`, `signed_surface_distance`) | Explicit support roles beside each value (thickness 3, normal 3, order 3, distance 2) | The accepted precedent replaced compound roles with explicit, unit-checked roles |
 | Normal shear refused | Missing observation per frame | A sheared frame is unsupported geometry, not a configuration error; the replica keeps its other frames |
+| `survival_curve(...) -> EvidenceBatch`, `restricted_mean(curve: EvidenceBatch, ...)` | `SurvivalCurve`, a typed step curve with knots, risk, event and censor counts and grid values | Approved in review. The exact steps are saved on the statistical records (`SurvivalStep`, survival coordinates at every knot), not as a separate evidence batch |
+| Derived evidence (`replica_risk_curve`, `paired_state_outcome`, `paired_observables`) | Saved-only reductions of the parents' committed framewise evidence, with typed `EpisodeSupport` on the records | MEASUREMENTS.md §6 asks for shared episode records and no duplicate input series; the parents' evidence already holds them |
 | Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 
 ## Validation

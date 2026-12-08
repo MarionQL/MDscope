@@ -28,13 +28,19 @@ def ordered_contrast(canonical, *, reference, target):
 
 
 def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False,
-                 nonlinear=None, diagnostics=None, coordinate=(), screen=None):
+                 nonlinear=None, diagnostics=None, coordinate=(), screen=None, undefined=None, observations=None):
     """Infer records from ordered replica tuples of times, values, states and receipts.
 
     Adapters own evidence validation and the inclusive window projection.
     Missing values or irregular retained timestamps disable temporal draws.
     A ``screen`` (``selection.ScreenState``) that is not ``qualified`` keeps
     every point and skips all draws; its status labels every record.
+    ``undefined(replica, observed_values)`` names the state of a replica whose
+    observed frames define no estimate (default ``INVALID_DENOMINATOR``).
+    ``observations(values)`` counts the retained frames that observe the
+    estimand itself (a conditional mean's in-state outcomes): effective
+    support is then that count over the largest statistical inefficiency of
+    the diagnostics, so it never exceeds the observations available.
     """
     screening = "not_applicable" if screen is None else screen.status
     draws_allowed = screen is None or screen.status == "qualified"
@@ -57,6 +63,9 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
             block = max(item[0] for item in support)
             effective = (min(item[1] for item in support)
                          if all(item[1] is not None for item in support) else None)
+            if effective is not None and observations is not None:
+                # min(N/g) · n/N = n / max(g): the estimand's own observations over their inefficiency.
+                effective = effective * observations(values) / len(values)
         else:
             block, effective = temporal_support(times, values, policy)
         if (draws_allowed and effective is not None and effective >= policy.min_effective
@@ -72,7 +81,9 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
         state = (ObservationState.OBSERVED if np.isfinite(point)
                  else ObservationState(states[0]) if states.size and np.all(states == states[0])
                  and states[0] != ObservationState.OBSERVED
-                 else ObservationState.INVALID_DENOMINATOR if n else ObservationState.MISSING_OBSERVATION)
+                 else (undefined(replica, values[valid]) if undefined is not None
+                       else ObservationState.INVALID_DENOMINATOR)
+                 if n else ObservationState.MISSING_OBSERVATION)
         record = StatisticalRecord(
             measurement, group, coordinate, units, window, "replica", replica[:2], replica, None,
             point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
