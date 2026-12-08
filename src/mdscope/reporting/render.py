@@ -114,7 +114,8 @@ def _label(row):
     return f"{label}{run} · {group}" if group else f"{label}{run}"
 
 
-POINTWISE_KEY = "○ no interval   · pointwise CI excludes zero   × missing   + absent   ▪ screened   ◇ unresolved"
+POINTWISE_KEY = ("○ no interval   · pointwise CI excludes zero   × missing   + absent   ▪ screened   "
+                 "◇ unresolved")
 _SCREENED = {"screened", "unresolved", "unavailable"}
 
 
@@ -126,11 +127,9 @@ def pages(items, size):
 
 def panels(rows, systems):
     """Use system order and keep explicitly saved contrast directions."""
-    return tuple(dict.fromkeys(
-        sorted(((row.system, row.reference_system) for row in rows),
-               key=lambda pair: (pair[1] is not None, tuple(systems).index(pair[0]),
-                                 tuple(systems).index(pair[1]) if pair[1] else -1))
-    ))
+    rank = {system: index for index, system in enumerate(systems)}
+    present = {(row.system, row.reference_system) for row in rows}
+    return tuple(sorted(present, key=lambda pair: (pair[1] is not None, rank[pair[0]], rank.get(pair[1], -1))))
 
 
 def panel_label(panel, systems):

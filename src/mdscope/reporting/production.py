@@ -79,6 +79,11 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20,
                 entry["support"] = dict(Counter(
                     f"{row.observation_status.name.lower()}/{row.screening_status}/{row.uncertainty_status}"
                     for row in data.rows))
+                for attribute in ("conditional_support", "episode_support"):
+                    counts = Counter(getattr(row, attribute).status for row in data.rows
+                                     if getattr(row, attribute) is not None)
+                    if counts:
+                        entry[attribute] = dict(counts)
                 if not paths:
                     entry["unavailable_reason"] = "No matching saved display records"
                 del data

@@ -101,6 +101,8 @@ def _categorical_pages(data, systems):
                 ax.axvline(1, color=".55", lw=.8, ls="--")
             _category_panel(ax, selected, systems, labels, bool(j), group_label=" / ".join, visibility=visible)
             ax.set(xlabel=rows[0].units, title="Direct contrast" if j else "System estimates")
+        if data.plan.axes != ("category",):
+            fig.suptitle(" / ".join(axis.replace("_", " ") for axis in data.plan.axes))
         yield fig
 
 
@@ -139,6 +141,9 @@ def _map_pages(data, systems):
             ax.set(xlim=(extent[0] - dx, extent[1] + dx), ylim=(extent[2] - dy, extent[3] + dy))
         for ax in axes:
             ax.set_visible(False)
+        if plan.slice_at is not None:
+            index, at = plan.slice_at
+            fig.suptitle(f"Fixed {'xyz'[index]} = {at} Å")
         fig.supxlabel(POINTWISE_KEY, fontsize=8)
         yield fig
 

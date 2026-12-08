@@ -5,10 +5,11 @@ from pathlib import Path
 import json
 
 import pytest
+from matplotlib.collections import PolyCollection
 
 from mdscope.contracts.measurements import MeasurementKey
 from mdscope.contracts.outputs import ObservationState, PhysicalWindow
-from mdscope.contracts.statistics import StatisticalRecord
+from mdscope.contracts.statistics import ConditionalSupport, RESAMPLING_ALGORITHM, StatisticalRecord
 from mdscope.reporting.production import publish_project
 from mdscope.statistics.manifest import write_statistics
 
@@ -111,7 +112,8 @@ def test_category_and_dssp_preserve_absence_sequence_and_annotations(tmp_path, m
                     for system in (A, B))
     for coord, units in [((), "Å"), (("state_occupancy",), "Fraction")]:
         row = record(means, ("outcome", "bound"), coord, 0., units=units)
-        rows.extend((row, replace(row, system=B, value=None, observation_status=ObservationState.ABSENT_POPULATION)))
+        rows.extend((row, replace(row, system=B, value=None, observation_status=ObservationState.ABSENT_POPULATION,
+                                  conditional_support=ConditionalSupport(8, 0, 8, 0, "state_absent"))))
     stats = tmp_path / "stats"
     write_statistics(stats, rows)
     lines, texts, patches = [], [], []
@@ -131,7 +133,9 @@ def test_category_and_dssp_preserve_absence_sequence_and_annotations(tmp_path, m
     assert [1, 2, 3, 4] in lines and [7] in lines and [1, 2, 3, 4, 7] not in lines
     assert len(patches) == 1
     assert any("absent population" in text for text in texts)
-    assert len(manifest(out)["figures"]) == 3
+    entries = manifest(out)["figures"]
+    assert len(entries) == 3
+    assert sum(item.get("conditional_support", {}).get("state_absent", 0) for item in entries) == 2
     assert (stats / "records.jsonl").read_bytes() == (out / "records.jsonl").read_bytes()
     assert Path(out / "manifest.json").is_file()
 
@@ -159,3 +163,38 @@ def test_profile_budget_refuses_before_generation(tmp_path):
     with pytest.raises(ValueError, match="budget"):
         publish_project(config(figure(key, "profile")), stats, output, budget_bytes=1024)
     assert not output.exists()
+
+
+def test_saved_step_intervals_are_split_at_unobserved_knots(tmp_path, monkeypatch):
+    from mdscope.reporting import spatial
+
+    key = MeasurementKey("event_survival_function", "steps", "survival-id")
+    rows = []
+    for time, value in [(0., .8), (1., .6), (2., None), (3., .4), (4., .3)]:
+        for system in (A, B):
+            row = record(key, ("target", "partner"), (time,), value, system=system,
+                         state=ObservationState.MISSING_OBSERVATION if value is None else ObservationState.OBSERVED)
+            if value is not None:
+                row = replace(row, confidence_interval=(value - .1, value + .1), confidence_level=.95,
+                              interval_method="replica_clusters", bootstrap_draws=9, uncertainty_status="supported",
+                              resampling_algorithm=RESAMPLING_ALGORITHM)
+            rows.append(row)
+    stats = tmp_path / "stats"
+    write_statistics(stats, rows)
+    extents = []
+    save = spatial.save_figure
+
+    def capture(figure, *args):
+        for axis in figure.axes:
+            for collection in axis.collections:
+                if isinstance(collection, PolyCollection):
+                    for path in collection.get_paths():
+                        xs = path.vertices[:, 0]
+                        extents.append((min(xs), max(xs)))
+        return save(figure, *args)
+
+    monkeypatch.setattr(spatial, "save_figure", capture)
+    out = tmp_path / "out"
+    publish_project(config(figure(key, "profile")), stats, out)
+    assert sorted(extents) == [(0., 1.), (0., 1.), (3., 4.), (3., 4.)]
+    assert (stats / "records.jsonl").read_bytes() == (out / "records.jsonl").read_bytes()
