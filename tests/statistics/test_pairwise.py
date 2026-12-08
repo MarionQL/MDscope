@@ -676,6 +676,10 @@ def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monke
     # earlier tests interned decide, not memory the measured run owns.
     reference = [r.value for r in infer_pairwise(PER_REFERENCE, sources, policy, contrast=(X, Y),
                                                  budget_bytes=budget, tile_groups=1)]
+    # Interned path parts are mortal on Python 3.13: freed after the reference run and interned again
+    # by the next, each insertion takes a fresh slot of the interpreter-wide table, so its rebuild
+    # could land inside the measured run. Holding every evidence path part keeps them interned.
+    pinned = [path.parts for path in tmp_path.rglob("*")]
     tiles, completed, retained = [], [], []
     read = pairwise._read_tile
 
@@ -702,6 +706,6 @@ def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monke
         tracemalloc.stop()
     assert len(tiles) // len(sources) >= 3 and max(map(len, tiles)) < len(groups)
     assert len(retained) >= 3 and not any(retained), retained
-    assert peak <= budget, peak
+    assert pinned and peak <= budget, peak
     # Tiling never changes a record.
     assert records == reference
