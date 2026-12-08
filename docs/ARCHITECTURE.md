@@ -1490,14 +1490,23 @@ Each adapter charges half its budget to the decoder lease.
 other half must cover the manifests' decoded JSON and receipts. This charge
 uses the evidence preflight from file sizes (`evidence_io.manifest_read_bytes`,
 shared with the profile preflight). It charges 16 KiB plus 5 bytes per
-manifest file byte; loading measured 4.6–6.7× the file size at peak and
-1.7–4.3× retained.
+manifest file byte.
+
+Measured decoding of one manifest (from 2.6 KB to 1.6 MB):
+
+| Python | Peak (× file size) | Retained (× file size) | Peak / charge |
+|---|---:|---:|---:|
+| 3.12, 3.13 | 4.5–6.8 | 1.7–4.3 | up to 0.93 |
+| 3.11 | 5.8–9.1 | 1.9–4.6 | up to 1.6 |
+
+Most of the 3.11 excess is digest and decode scratch: the manifest is
+decoded from JSON and its receipts are recomputed from it.
 
 The two halves cover the manifest allocations as follows:
 
-- **Retained manifests.** These stay in the metadata half. Each manifest is
-  loaded while the earlier ones are retained, and its peak (including its
-  inventory scratch) stays inside its own charge.
+- **Retained manifests.** These stay in the metadata half, and each uses
+  under half its charge once it is larger than about 160 KB. Each manifest
+  is loaded while the earlier ones are retained and the lease is idle.
 - **Verification.** `verify_evidence` scratch (inventory, digests, one
   stripe) runs under the lease.
 - **Reload in `iter_evidence`.** Each `iter_evidence` call reloads its
@@ -1505,10 +1514,15 @@ The two halves cover the manifest allocations as follows:
   after its inventory is built and before any stripe of the column is read.
   One column's generator is exhausted before the next opens, so the lease
   is idle then. The reload is released before the column's first stripe.
-  Its transient (measured at up to 92% of its manifest's charge) needs
-  nothing beyond the lease, because the lease is never less than the
-  metadata half minus one byte, and so never less than any single
-  manifest's charge.
+
+A load or reload therefore needs only the idle lease beyond the retained
+state. The lease is never less than the metadata half minus one byte. With
+two or more replicas, that is at least two charges, which covers a decode on
+any of these interpreters. With a single metadata-bound replica on 3.11, a
+decode can reach 1.6 charges. The part beyond the lease is covered by the
+unused share of the retained manifest's charge. Measured at the exact least
+accepted budget, such runs peak at 97–99% of the budget (62–64% on 3.12 and
+3.13). The margin is small, but no run has exceeded the budget.
 
 **Before decoding.** Before any column is decoded, the other half must also
 cover:
@@ -1556,9 +1570,11 @@ The tests cover:
 - the cadence correction (refused before the curve it guards);
 - manifest preflight (refused before any manifest is loaded);
 - metadata-heavy parents, where manifests with many identities and parts
-  decide the least budget. The tests check that every `iter_evidence`
-  reload stays within its manifest's charge while the retained state fits
-  the metadata half, and that each reload is released before the next.
+  decide the least budget. The tests check that each `iter_evidence`
+  reload comes before its column's first stripe, after the previous column
+  is exhausted, and is released before the next. They also check that the
+  retained state fits the metadata half, that each reload fits the idle
+  lease, and that the run peak fits the budget.
 - weak-reference checks that no earlier replica's column, and no earlier
   identity's curve or evaluation, survives the next decode.
 

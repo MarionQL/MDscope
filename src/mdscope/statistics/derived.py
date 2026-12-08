@@ -57,12 +57,12 @@ EPISODE_FRAME_BYTES = 160
 KNOT_BYTES, STEP_BYTES = 48, 256
 
 
-# A loaded frame-evidence manifest (receipts and part inventory) peaks at 4.6–6.7 times its JSON
-# file size while it is decoded and retains 1.7–4.3 times (measured from 2.6 KB to 1.6 MB), so
-# five bytes per file byte and the fixed part cover each load on top of those already retained.
-# iter_evidence's reload of a manifest, once per column before its first stripe, runs in the idle
-# decoder lease, which is never smaller than this half. Profile manifests keep their 24 (their axes
-# are decoded too).
+# A loaded frame-evidence manifest (receipts and part inventory) retains 1.7-4.6 times its JSON
+# file size and peaks at 4.5-6.8 times while decoded on Python 3.12/3.13 (up to 9.1 times, 1.6
+# charges, on 3.11; measured from 2.6 KB to 1.6 MB). Loads in admit_replicas and iter_evidence's
+# reload before each column's first stripe run while the decoder lease is idle, and that lease is
+# never smaller than this half; ARCHITECTURE.md gives the margins. Profile manifests keep their 24
+# (their axes are decoded too).
 MANIFEST_BYTES_PER_FILE_BYTE = 5
 
 

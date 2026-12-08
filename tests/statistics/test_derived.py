@@ -1262,7 +1262,6 @@ def _identity_sources(tmp_path, labels, frames, stripe):
 @pytest.mark.parametrize("kind", ["episodes", "paired"])
 def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lease(tmp_path, monkeypatch, kind):
     import gc
-    from pathlib import Path
     import tracemalloc
     import weakref
 
@@ -1273,9 +1272,8 @@ def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lea
     # Six pair identities in 4-frame stripes: 300 parts per replica manifest, whose file-size charge
     # (not the decoded columns) decides the least accepted budget.
     sources = _identity_sources(tmp_path, ["B", "C", "R00", "R01", "R02", "R03"], 100, 4)
-    charges = {source.root.resolve(): manifest_read_bytes(source.root, bytes_per_file_byte=derived.MANIFEST_BYTES_PER_FILE_BYTE)
-               for source in sources.values()}
-    metadata = sum(charges.values())
+    metadata = sum(manifest_read_bytes(source.root, bytes_per_file_byte=derived.MANIFEST_BYTES_PER_FILE_BYTE)
+                   for source in sources.values())
 
     def run(budget):
         if kind == "episodes":
@@ -1305,22 +1303,34 @@ def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lea
         low, budget = (low, middle) if accepted(middle) else (middle, budget)
     lease, available = budget // 2, budget - budget // 2
 
-    # iter_evidence reloads its manifest once per decoded column, while every admitted manifest is
-    # retained and before any stripe of that column is read: the lease is idle. Each reload stays
-    # within its own manifest's charge, which the lease always covers (lease >= available - 1 >=
-    # the metadata charge), and is released before the next.
-    load, reloads, previous, peaks = evidence_io.load_evidence_manifest, [], [], [0]
+    # iter_evidence reloads its manifest once per decoded column (to refuse stale evidence) while
+    # every admitted manifest is retained. The reload comes before any stripe of its column is read,
+    # and the previous column's generator is exhausted first, so the lease is idle; each reload is
+    # released before the next. A decode peaks at 4.5-6.8 times the file size on 3.12 and 3.13 but
+    # up to 9.1 times (1.6 charges) on 3.11, which the idle lease (at least the metadata half minus
+    # one byte, so here at least four charges) covers.
+    load, events, previous, peaks = evidence_io.load_evidence_manifest, [], [], [0]
+    read, iterate = evidence_io._read_rows, derived.iter_evidence
 
     def reload(root, **kwargs):
         assert all(ref() is None for ref in previous)
         before, peaks[0] = tracemalloc.get_traced_memory()[0], max(peaks[0], tracemalloc.get_traced_memory()[1])
         tracemalloc.reset_peak()
         manifest = load(root, **kwargs)
-        reloads.append((charges[Path(root).resolve()], before - base, tracemalloc.get_traced_memory()[1] - before))
+        events.append(("reload", before - base, tracemalloc.get_traced_memory()[1] - before))
         previous[:] = [weakref.ref(manifest)]
         return manifest
 
+    def column(*args, **kwargs):
+        events.append(("open",))
+        try:
+            yield from iterate(*args, **kwargs)
+        finally:
+            events.append(("close",))
+
     monkeypatch.setattr(evidence_io, "load_evidence_manifest", reload)
+    monkeypatch.setattr(evidence_io, "_read_rows", lambda *args: events.append(("read",)) or read(*args))
+    monkeypatch.setattr(derived, "iter_evidence", column)
     gc.collect()
     tracemalloc.start()
     try:
@@ -1329,11 +1339,15 @@ def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lea
         peak = max(peaks[0], tracemalloc.get_traced_memory()[1]) - base
     finally:
         tracemalloc.stop()
-    assert pinned and count and len(reloads) == len(sources) * (6 if kind == "episodes" else 2)
+    columns = [events[i:i + 2] for i, event in enumerate(events) if event == ("open",)]
+    reloads = [event[1:] for event in events if event[0] == "reload"]
+    assert pinned and count and len(columns) == len(reloads) == len(sources) * (6 if kind == "episodes" else 2)
+    assert all(after[0] == "reload" for _, after in columns)
+    assert [event for event in events if event[0] in ("open", "close")] == [("open",), ("close",)] * len(columns)
     # Run-owned peak, after the search runs warmed imports, caches and interned evidence paths.
     assert peak <= budget
-    for charge, live, transient in reloads:
-        assert transient <= charge <= lease and live <= available
+    for live, transient in reloads:
+        assert live <= available and transient <= lease
 
 
 def test_identity_curves_and_evaluations_are_released_before_the_next_identity_is_decoded(tmp_path, monkeypatch):
