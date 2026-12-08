@@ -14,7 +14,6 @@ import numpy as np
 
 from ..contracts.measurements import estimator_definition
 from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR, SavedFigurePlan
-from ..contracts.statistics import StatisticalRecord
 from .prepare import admit_page, page_charge, saved_row_charge, summarize_display
 from .profiles import sequence_overlays
 from .render import (
@@ -30,7 +29,8 @@ class Connection:
     source: str
     target: str
     magnitude: float
-    contrast: StatisticalRecord
+    difference: float
+    has_interval: bool
 
 
 @dataclass(frozen=True)
@@ -106,7 +106,7 @@ def prepare_atlas(plan, inventory, load, systems, annotations):
                     left, right, effect = matched
                     magnitude = max(left.value, right.value)
                     if magnitude > 0 and len(edges) <= 48:
-                        edges.append(Connection(*pair, magnitude, effect))
+                        edges.append(Connection(*pair, magnitude, effect.value, effect.confidence_interval is not None))
                 del indexed, matched
             for row in rows:
                 if row.reference_system is None and row.value is not None:
@@ -284,21 +284,20 @@ def _connections(atlas, systems):
         ax.annotate(label, (positions[0], y), xytext=(-12, 0), textcoords="offset points",
                     ha="right", va="center", fontsize=9)
     scale = max(edge.magnitude for edge in atlas.connections)
+    reference, target = tuple(systems)
     for edge in atlas.connections:
         first, second = nodes[edge.source], nodes[edge.target]
         bend = 0.
         if first[1] == second[1]:
             distance = abs(first[0] - second[0])
             bend = (.28 if distance <= selection.local_separation else -.28) * (1 if first[0] > second[0] else -1)
-        row = edge.contrast
-        neutral = abs(row.value) <= atlas.neutral_difference or isclose(abs(row.value), atlas.neutral_difference,
-                                                                         rel_tol=1e-12)
-        color = (NEUTRAL_INTERVAL_COLOR if neutral else systems[row.system if row.value > 0 else row.reference_system][1])
+        difference = abs(edge.difference)
+        neutral = difference <= atlas.neutral_difference or isclose(difference, atlas.neutral_difference, rel_tol=1e-12)
+        color = NEUTRAL_INTERVAL_COLOR if neutral else systems[target if edge.difference > 0 else reference][1]
         ax.add_patch(FancyArrowPatch(first, second, connectionstyle=f"arc3,rad={bend}", arrowstyle="-|>",
                                     mutation_scale=8, color=color, lw=.6 + 3 * edge.magnitude / scale,
-                                    linestyle="-" if row.confidence_interval is not None else "--"))
-    ax.set_title(panel_label((atlas.connections[0].contrast.system, atlas.connections[0].contrast.reference_system),
-                            systems) + " · ordered connections")
+                                    linestyle="-" if edge.has_interval else "--"))
+    ax.set_title(panel_label((target, reference), systems) + " · ordered connections")
     ax.set_xlabel("Width: larger system estimate · dashed: interval unavailable")
     ax.autoscale_view()
     ax.margins(.16, .4)
