@@ -350,7 +350,7 @@ def test_categorical_alignment_distinguishes_absence_missing_and_zero(tmp_path_f
             *[row(i, 1.) for i in range(2, 25) if i != 23],
             replace(row(23, .6), record_kind="replica", replica=(*A, "r1")),
             row(24, .5, system=B, reference=A)]
-    write_statistics(stats, rows)
+    write_statistics(stats, sorted(rows, key=lambda item: item.group))
     setup = config(figure(key, "categorical"))
     setup["saved_publication"]["systems"].append({"project": "project", "system": "C", "color": "#444444"})
     seen = []
