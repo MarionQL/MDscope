@@ -1671,3 +1671,40 @@ independent PDB files and atom counts, non-unit sampling stride, exclusive
 writer behavior, and preservation of streams with corrupt or missing
 checkpoints. The fixtures exercise neither production trajectory decoding
 nor locks on distributed filesystems.
+
+## Saved categorical and spatial publication
+
+`publish_project` also accepts a `saved_publication` section with the
+same ordered `systems` and `formats` as scalar publication. Provide
+`figures` as a list of `{measurement, family}` entries. The measurement
+is the complete saved key `{estimator_id, run_id, scientific_id}`.
+Eligibility follows the estimator contract and exact saved axes. An
+unavailable selection receives a reason in the publication manifest.
+
+- Categorical figures show system points and supported intervals with
+  separate direct contrasts. Optional `category_order` lists exact group
+  tuples. Conditional means and state occupancy stay in separate numerical
+  panels. The original support diagnostics stay in the exact export.
+- Sequence profiles facet chains and saved states. Lines and intervals
+  break at unsupported positions or skipped residues. Sequence regions
+  reuse the shared annotation logic on runs of at least four supported
+  residues. DSSP occupancy must already exist as comparable state rows.
+- Intrinsic profiles use saved positions, radii, lags or durations.
+  Kaplan–Meier curves use post-steps at the exact numerical knots.
+  Explicit `history: true` can display saved single-origin MSD diagnostics.
+- Two-dimensional maps show saved bin centers, shared physical extents
+  and separate absolute and contrast scales. Three-dimensional records
+  use `slices: [{axis: x, at: 1.0}, ...]` with an exact saved center on
+  each requested orthogonal axis. The renderer does not infer bin edges,
+  integrate slices or estimate uncertainty. Pointwise support marks
+  accompany the quantitative color scale.
+
+The metadata plan admits exact records through the existing projected
+reader. The publisher writes an immutable generation with the full
+unfiltered `records.jsonl` and digests, including records outside a
+requested slice. `tests/reporting/test_saved_profiles.py` publishes
+alternative slices from a single fixed saved generation. The extension
+involves selection authoring in `config/reporting.py`, the plan and
+prepared rows in `contracts/reporting.py` and `reporting/prepare.py`, and
+drawing in `reporting/spatial.py`. It requires no trajectory, estimator,
+evidence or inference change.

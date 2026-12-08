@@ -299,3 +299,23 @@ class FigurePlan:
 
 SCALAR_CONDITION_COLORS = {"with_glycolipids": "#006971", "without_glycolipids": "#AA4B26"}
 NEUTRAL_INTERVAL_COLOR = "#9EAFB6"
+
+
+@dataclass(frozen=True)
+class SavedFigureRequest:
+    """Presentation choices for one exact saved measurement."""
+
+    measurement: MeasurementKey
+    family: Literal["categorical", "profile", "pairwise"]
+    slices: tuple[tuple[str, float], ...] = ()
+    history: bool = False
+    category_order: tuple[GroupKey, ...] = ()
+
+
+@dataclass(frozen=True)
+class SavedFigurePlan(FigurePlan):
+    """Metadata-only plan for a saved non-scalar composition."""
+
+    geometry: str = ""
+    slice_at: tuple[int, float] | None = None
+    category_order: tuple[GroupKey, ...] = ()

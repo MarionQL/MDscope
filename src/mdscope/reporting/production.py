@@ -5,14 +5,17 @@ from shutil import copyfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..config.reporting import scalar_publication_plan
+from collections import Counter
+
+from ..config.reporting import saved_figure_requests, scalar_publication_plan
 from ..contracts.sequence_annotations import sequence_annotations
 from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
-from .prepare import plan_figures, prepare_figure
+from .prepare import plan_figures, plan_saved_figures, prepare_figure, prepare_saved_figure
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
 from .saved_products import iter_statistical_records, read_statistics_inventory
+from .spatial import render_spatial
 
 
 def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20, attestation=None):
@@ -26,21 +29,25 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20,
     statistics_root, destination = Path(statistics_root), Path(destination)
     if destination.exists():
         raise FileExistsError(destination)
-    structural = "structural_publication" in cfg
-    if structural and "scalar_publication" in cfg:
+    sections = {"saved_publication", "structural_publication", "scalar_publication"} & cfg.keys()
+    if len(sections) != 1:
         raise ValueError("Choose one publication composition per generation")
-    section = "structural_publication" if structural else "scalar_publication"
+    section, = sections
+    structural, saved = section == "structural_publication", section == "saved_publication"
     systems, compositions, formats, mode = scalar_publication_plan(cfg, section=section)
-    annotations = sequence_annotations(cfg[section]) if structural else ()
-    if structural and compositions:
-        raise ValueError("Structural figures follow exact saved estimator/run profiles")
+    annotations = sequence_annotations(cfg[section]) if structural or saved else ()
+    if (structural or saved) and compositions:
+        raise ValueError("Named scalar compositions are only available for scalar publication")
     if type(budget_bytes) is not int or budget_bytes < 16:
         raise ValueError("Publication needs a positive metadata and record budget")
     read_budget = budget_bytes // 2
     manifest_digest, statistics_digest, inventory = read_statistics_inventory(
         statistics_root, budget_bytes=read_budget, attestation=attestation)
-    planned = tuple(plan_structural_figures(inventory, systems) if structural
-                    else plan_figures(inventory, systems, compositions, mode))
+    if saved:
+        planned = tuple(plan_saved_figures(inventory, systems, saved_figure_requests(cfg[section])))
+    else:
+        planned = tuple(plan_structural_figures(inventory, systems) if structural
+                        else plan_figures(inventory, systems, compositions, mode))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".publication-", dir=destination.parent) as temporary:
         stage = Path(temporary) / "generation"
@@ -52,14 +59,28 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20,
         figures = []
         generated = [exact]
         for plan in planned:
-            rows = prepare_figure(plan, iter_statistical_records(statistics_root, inventory, plan,
-                                                                 budget_bytes=read_budget))
-            if structural:
-                paths = render_structural(plan, rows, systems, annotations, formats=formats, destination=stage)
+            entry = {"plan": asdict(plan), "artifacts": []}
+            figures.append(entry)
+            if not plan.eligible:
+                continue
+            records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget)
+            if saved:
+                data = prepare_saved_figure(plan, records, budget_bytes=read_budget)
+                paths = render_spatial(data, systems, annotations, formats=formats, destination=stage) if data.rows else ()
+                entry["support"] = dict(Counter(
+                    f"{row.observation_status.name.lower()}/{row.screening_status}/{row.uncertainty_status}"
+                    for row in data.rows))
+                if not paths:
+                    entry["unavailable_reason"] = "No matching saved display records"
+                del data
             else:
-                paths = render_figure(plan, rows, systems, formats=formats, destination=stage)
+                rows = prepare_figure(plan, records)
+                if structural:
+                    paths = render_structural(plan, rows, systems, annotations, formats=formats, destination=stage)
+                else:
+                    paths = render_figure(plan, rows, systems, formats=formats, destination=stage)
             generated.extend(paths)
-            figures.append({"plan": asdict(plan), "artifacts": [path.name for path in paths]})
+            entry["artifacts"] = [path.name for path in paths]
         if (file_digest(statistics_root / "manifest.json") != manifest_digest
                 or file_digest(statistics_root / "records.jsonl") != statistics_digest):
             raise ValueError("Saved statistics changed during publication")

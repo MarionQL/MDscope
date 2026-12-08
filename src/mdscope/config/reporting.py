@@ -88,3 +88,39 @@ def scalar_publication_plan(cfg, *, section="scalar_publication"):
                 raise ValueError("Select an exact scalar identity or an unambiguous estimator, run and group")
         groups[name] = tuple(keys)
     return systems, groups, formats, mode
+
+
+def saved_figure_requests(spec):
+    """Resolve exact display selections, including physical coordinates."""
+    from math import isfinite
+
+    from ..contracts.reporting import SavedFigureRequest
+
+    requests = []
+    for item in spec.get("figures", ()):
+        if not isinstance(item, dict) or set(item) - {"measurement", "family", "slices", "history", "category_order"}:
+            raise ValueError("Unknown saved figure option")
+        family = item.get("family")
+        if family not in {"categorical", "profile", "pairwise"}:
+            raise ValueError("Choose a saved categorical, profile or pairwise figure")
+        key = MeasurementKey(**item["measurement"])
+        if any(not isinstance(part, str) or not part for part in (key.estimator_id, key.run_id, key.scientific_id)):
+            raise ValueError("A saved figure needs a complete measurement key")
+        slices = []
+        for position in item.get("slices", ()):
+            if (not isinstance(position, dict) or set(position) != {"axis", "at"}
+                    or position["axis"] not in ("x", "y", "z")
+                    or type(position["at"]) not in (int, float) or not isfinite(position["at"])):
+                raise ValueError("A physical slice needs an axis and finite coordinate")
+            slices.append((position["axis"], float(position["at"])))
+        categories = tuple(tuple(group) for group in item.get("category_order", ()))
+        if any(not group or any(not isinstance(member, str) or not member for member in group) for group in categories):
+            raise ValueError("Category order requires exact group identities")
+        history = item.get("history", False)
+        if (type(history) is not bool or len(set(slices)) != len(slices) or len(set(categories)) != len(categories)
+                or ((slices or history) and family != "profile") or (categories and family != "categorical")):
+            raise ValueError("Incompatible or duplicated saved figure selection")
+        requests.append(SavedFigureRequest(key, family, tuple(slices), history, categories))
+    if not requests or len(set(requests)) != len(requests):
+        raise ValueError("Select unique saved figure compositions")
+    return tuple(requests)

@@ -105,7 +105,7 @@ def _profile_panel(ax, rows, systems, annotations, chain, contrast):
         ax.legend(frameon=False, fontsize=8)
 
 
-def _category_panel(ax, rows, systems, categories, contrast):
+def _category_panel(ax, rows, systems, categories, contrast, *, group_label=None):
     if contrast:
         ax.axvline(0, color=".55", lw=.8, ls="--")
     series = _series(rows)
@@ -114,7 +114,7 @@ def _category_panel(ax, rows, systems, categories, contrast):
         offset = .6 * ((index + .5) / len(series) - .5)
         label = systems[target][0] + (f" − {systems[reference][0]}" if reference else "")
         for i, row in enumerate(records):
-            y = categories.index(row.group[0]) + offset
+            y = categories.index(row.group[0] if group_label is None else group_label(row.group)) + offset
             bounds = row.confidence_interval
             if row.value is None:
                 absent = row.observation_status == ObservationState.ABSENT_POPULATION
