@@ -13,7 +13,7 @@ mean of ``mechanisms/state_outcomes.py::SDC4StateOutcomes.add`` and
 correlations (49) ``statistics/residue_correlations.py::correlate_replica``.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 from typing import Literal
 
@@ -114,11 +114,12 @@ class SurvivalCurve:
 
     ``knots`` are the distinct onset-observed durations, with the number at
     risk immediately before each, completed episodes and censored episodes
-    there. ``survival`` is right-continuous on the knots. The curve is
-    supported through ``supported_through_ps``: the largest observed duration,
-    or every duration once survival reaches zero. ``duration_ps`` is the
-    requested grid with ``values`` (NaN beyond support), and the risk,
-    cumulative event and cumulative censor counts at each grid duration.
+    there. ``survival`` is right-continuous on the knots: these are the exact
+    steps. The curve is supported through ``supported_through_ps``: the
+    largest observed duration, or every duration once survival reaches zero.
+    ``duration_ps`` is an evaluation grid with ``values`` (NaN beyond
+    support), and the risk, cumulative event and cumulative censor counts at
+    each grid duration; ``evaluate`` evaluates other durations exactly.
     """
 
     knots: NDArray[np.float64]
@@ -140,6 +141,28 @@ class SurvivalCurve:
     def supports(self, horizon_ps: float) -> bool:
         return bool(self.knots.size) and horizon_ps <= self.supported_through_ps
 
+    def evaluate(self, duration_ps: NDArray[np.float64]) -> "SurvivalCurve":
+        """The same steps evaluated on another increasing grid of nonnegative durations."""
+        grid = np.asarray(duration_ps, dtype=float)
+        if grid.ndim != 1 or not np.isfinite(grid).all() or np.any(grid < 0) or np.any(np.diff(grid) <= 0):
+            raise ValueError("Survival durations are an increasing grid of finite nonnegative ps")
+        knots = self.knots
+        # Index of the last knot at or below each grid duration (-1 before the first knot).
+        position = np.searchsorted(knots, grid, side="right") - 1
+        values = np.where(position >= 0, self.survival[np.maximum(position, 0)] if knots.size else 1., 1.)
+        supported = grid <= self.supported_through_ps
+        events_through = np.r_[0, np.cumsum(self.events)][position + 1]
+        censored_through = np.r_[0, np.cumsum(self.censored)][position + 1]
+        # Episodes at risk at d: those lasting at least d, the risk set of the first knot at or above d.
+        risk_at = np.r_[self.at_risk, 0][np.searchsorted(knots, grid, side="left")]
+        return replace(self, duration_ps=grid, values=np.where(supported, values, np.nan),
+                       risk_at=risk_at.astype(np.int64), events_through=events_through.astype(np.int64),
+                       censored_through=censored_through.astype(np.int64))
+
+    def steps_through(self, horizon_ps: float) -> NDArray[np.bool_]:
+        """The knots that are steps of the curve restricted to [0, horizon]."""
+        return self.knots <= horizon_ps
+
 
 def survival_curve(episodes: EpisodeTable, duration_ps: NDArray[np.float64]) -> SurvivalCurve:
     """Onset-defined Kaplan–Meier survival with tied failures against the pre-time risk set.
@@ -149,9 +172,6 @@ def survival_curve(episodes: EpisodeTable, duration_ps: NDArray[np.float64]) -> 
     failures at u and leave afterwards. Completed zero-span (one-frame)
     episodes are failures at 0. No episode, interpolation or tail is invented.
     """
-    grid = np.asarray(duration_ps, dtype=float)
-    if grid.ndim != 1 or not np.isfinite(grid).all() or np.any(grid < 0) or np.any(np.diff(grid) <= 0):
-        raise ValueError("Survival durations are an increasing grid of finite nonnegative ps")
     durations, censored = episodes.at_risk
     knots, inverse = np.unique(durations, return_inverse=True)
     total = np.bincount(inverse, minlength=len(knots)).astype(np.int64)
@@ -160,16 +180,10 @@ def survival_curve(episodes: EpisodeTable, duration_ps: NDArray[np.float64]) -> 
     at_risk = np.cumsum(total[::-1])[::-1]
     survival = np.cumprod(1. - events / at_risk) if knots.size else np.empty(0)
     reaches_zero = bool(survival.size and survival[-1] == 0)
-    # Index of the last knot at or below each grid duration (-1 before the first knot).
-    position = np.searchsorted(knots, grid, side="right") - 1
-    values = np.where(position >= 0, survival[np.maximum(position, 0)] if knots.size else 1., 1.)
-    supported = (grid <= knots[-1]) | reaches_zero if knots.size else np.zeros(len(grid), bool)
-    events_through = np.r_[0, np.cumsum(events)][position + 1]
-    censored_through = np.r_[0, np.cumsum(lost)][position + 1]
-    risk_at = len(durations) - np.r_[0, np.cumsum(total)][np.searchsorted(knots, grid, side="left")]
-    return SurvivalCurve(knots, at_risk, events, lost, survival, reaches_zero, grid,
-                         np.where(supported, values, np.nan), risk_at.astype(np.int64),
-                         events_through.astype(np.int64), censored_through.astype(np.int64))
+    empty = np.empty(0)
+    curve = SurvivalCurve(knots, at_risk, events, lost, survival, reaches_zero, empty, empty,
+                          empty.astype(np.int64), empty.astype(np.int64), empty.astype(np.int64))
+    return curve.evaluate(duration_ps)
 
 
 def restricted_mean(curve: SurvivalCurve, horizon_ps: float) -> float | None:

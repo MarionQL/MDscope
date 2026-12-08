@@ -1346,7 +1346,7 @@ the episode joining rule (`GapPolicy`) are contract data in
 
 | Run | Parents | Group | Criterion |
 |---|---|---|---|
-| `restricted_mean_episode_duration`, `event_survival_function` | `events`: residue × residue contact or H-bond occupancy (one persistent physical target–partner pair per group) | the parent's identity | `horizon_ps` (required), `gap_ps` (default 0), survival `duration_step_ps` dividing the horizon |
+| `restricted_mean_episode_duration`, `event_survival_function` | `events`: residue × residue contact or H-bond occupancy (one persistent physical target–partner pair per group) | the parent's identity | `horizon_ps` (required), `gap_ps` (default 0), optional survival `duration_step_ps` dividing the horizon |
 | `state_conditioned_mean` | `state`: DSSP `codes` + `label` at one residue, a conformational-category bin, or an event identity `present: true/false`; `outcome`: a linear framewise observable | (`outcome feature`, label) | exact state and outcome groups |
 | `correlations` | `x`, `y`: two different linear framewise observables | (`x feature~y feature`,) | `method` pearson (default) or spearman |
 
@@ -1380,9 +1380,10 @@ endpoint distance. Wrapped angles and other pairings are refused until the
   end before that censors it. Unknown coverage is never bridged or imputed.
 - `survival_curve` is onset-defined Kaplan–Meier: tied failures act against
   the risk set before their time, censored episodes stay at risk at their
-  own time and leave afterwards. It returns the step knots with risk, event
-  and censor counts and evaluates the grid without extrapolation (NaN beyond
-  the largest observed duration unless survival reached zero).
+  own time and leave afterwards. It returns the exact step knots with risk,
+  event and censor counts; `SurvivalCurve.evaluate` evaluates any durations
+  without extrapolation (NaN beyond the largest observed duration unless
+  survival reached zero).
 - `restricted_mean` is the exact finite step integral to the horizon, or
   `None` when the curve does not support it.
 - `state_conditioned_mean` and `paired_correlation` (Pearson, or Spearman
@@ -1393,17 +1394,36 @@ endpoint distance. Wrapped angles and other pairings are refused until the
 group's role columns on the common window with `iter_evidence`, one stripe
 lease at a time, into arrays sized by the manifest.
 
-- `infer_episodes` extracts episodes per replica and identity. Replicas
-  whose curve supports the horizon form one fixed membership for every
-  duration; systems average their curves (or RMSTs) equally. System
-  intervals resample those replica curves with replacement
-  (`draw_key(seed, identity, group, system, "replica_clusters")`); episodes
-  are never resampled. Contrasts subtract the systems' draws on the same
-  ordinal. A replica without support keeps its own record with
-  `EpisodeSupport.status` `horizon_unsupported`; an identity a replica does
-  not publish is an absent population, and one that is never detected has
-  an empty risk set (an invalid denominator, never zero). Pair-shaped
-  parents apply the exact 20% occupancy screen to the draws only.
+- `infer_episodes` extracts episodes per replica and identity. Every
+  compared history must be sampled at one common regular physical interval
+  (`EpisodeSupport.sampling_interval_ps`); an irregular history or a missing
+  trajectory interval is refused, never bridged, and different resolutions
+  are never compared. Replicas whose curve supports the horizon form one
+  fixed membership for every duration; systems average their curves (or
+  RMSTs) equally.
+- Saved survival records sit at the exact steps: duration 0, every
+  replica's knots inside (0, τ), τ and the optional regular grid. Each
+  replica, system and contrast record is then its right-continuous step
+  function (a value holds until the next coordinate), so a renderer draws
+  the exact curve and its step sum is the RMST. RMST records keep their
+  exact `SurvivalStep`s through τ (knot, risk set, completed and censored
+  episodes, survival); a system's steps are the equal-replica mean curve
+  with summed counts. Per-episode bounds stay reconstructible from the
+  admitted parent evidence, so they are not saved twice.
+- A system interval needs every expected replica to support the horizon
+  (MEASUREMENTS.md §5: no complete-population interval while a required
+  replica is unsupported). It resamples those replica curves with
+  replacement (`draw_key(seed, identity, group, system, "replica_clusters")`;
+  one draws × replicas index table per system serves every coordinate);
+  episodes are never resampled. Contrasts subtract the systems' draws on the
+  same ordinal and need both systems complete. A supporting subset keeps a
+  descriptive mean (`EpisodeSupport.status` `incomplete_support`, explicit
+  expected and contributing replicas); the small-replica warning counts
+  contributing replicas. A replica without support keeps its own record with
+  status `horizon_unsupported`; an identity a replica does not publish is an
+  absent population, and one that is never detected has an empty risk set
+  (an invalid denominator, never zero). Pair-shaped parents apply the exact
+  20% occupancy screen to the draws only.
 - `infer_paired` admits every parent and requires the same replicas and
   systems. For each replica both features must share topology, source,
   frame range and window, and the projected ordinals, source indices and
@@ -1476,7 +1496,7 @@ and `tests/core/test_evidence_io.py`.
 | Leaflet membership in the observer | Fixed cohort as `plan_replica(leaflet_cohort=...)`, folded into bound identity | Observers keep no state across a flush and are rebuilt on resume |
 | One value role per estimator (`separation`, `angle_and_support`, `signed_order_counts`, `signed_surface_distance`) | Explicit support roles beside each value (thickness 3, normal 3, order 3, distance 2) | The accepted precedent replaced compound roles with explicit, unit-checked roles |
 | Normal shear refused | Missing observation per frame | A sheared frame is unsupported geometry, not a configuration error; the replica keeps its other frames |
-| `survival_curve(...) -> EvidenceBatch`, `restricted_mean(curve: EvidenceBatch, ...)` | `SurvivalCurve`, a typed step curve with knots, risk, event and censor counts and grid values | Survival curves are not persisted evidence; a typed curve keeps the knots and counts the step integral and `EpisodeSupport` need |
+| `survival_curve(...) -> EvidenceBatch`, `restricted_mean(curve: EvidenceBatch, ...)` | `SurvivalCurve`, a typed step curve with knots, risk, event and censor counts and grid values | Approved in review. The exact steps are saved on the statistical records (`SurvivalStep`, survival coordinates at every knot), not as a separate evidence batch |
 | Derived evidence (`replica_risk_curve`, `paired_state_outcome`, `paired_observables`) | Saved-only reductions of the parents' committed framewise evidence, with typed `EpisodeSupport` on the records | MEASUREMENTS.md §6 asks for shared episode records and no duplicate input series; the parents' evidence already holds them |
 | Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 

@@ -124,7 +124,8 @@ def _decode_record(row, recipe, source):
 
         row["diffusion_fit"] = DiffusionFit(**{**fit, "interval_ps": tuple(fit["interval_ps"])})
     if support := row.get("episode_support"):
-        from ..contracts.statistics import EpisodeSupport
+        from ..contracts.statistics import EpisodeSupport, SurvivalStep
 
-        row["episode_support"] = EpisodeSupport(**support)
+        row["episode_support"] = EpisodeSupport(**{**support, "steps": tuple(
+            SurvivalStep(**step) for step in support.get("steps", ()))})
     return StatisticalRecord(**row)

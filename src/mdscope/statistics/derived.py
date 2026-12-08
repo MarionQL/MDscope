@@ -25,7 +25,8 @@ from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_RO
                                       STATE_ROLES, GapPolicy, estimator_definition,
                                       residence_refusal)
 from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
-from ..contracts.statistics import RESAMPLING_ALGORITHM, EpisodeSupport, InferencePolicy, StatisticalRecord
+from ..contracts.statistics import (RESAMPLING_ALGORITHM, EpisodeSupport, InferencePolicy, StatisticalRecord,
+                                    SurvivalStep)
 from ..core.evidence_io import iter_evidence
 from .common import (admit_replicas, common_window, draw_key, draw_rng, interval, ratio_linearization,
                      ratio_of_sums, validate_policy)
@@ -122,9 +123,25 @@ def _with_interval(record, draws, policy, method):
 
 # ---------------------------------------------------------------- episodes (#355)
 
-def _replica_curve(binding, column, role, gap, grid, horizon):
-    """Episode table, Kaplan–Meier curve and per-coordinate support of one replica."""
-    base = {"gap_ps": gap.gap_ps, "convention": gap.convention, "horizon_ps": horizon}
+def _sampling_interval(replica, times):
+    """The one regular physical sampling interval of a replica's episode history (None for one sample).
+
+    A missing trajectory interval would join the detections around it, so an
+    irregular history is refused rather than bridged.
+    """
+    if len(times) < 2:
+        return None
+    steps = np.diff(times)
+    if not np.allclose(steps, steps[0], rtol=1e-6, atol=1e-9):
+        raise ValueError(f"The episode history of {replica} is not sampled at one regular physical interval; "
+                         "missing or irregular sampling intervals are neither bridged nor compared")
+    return float(steps[0])
+
+
+def _replica_curve(binding, column, role, gap, horizon, interval):
+    """Episode counts, Kaplan–Meier curve and support of one replica."""
+    base = {"gap_ps": gap.gap_ps, "convention": gap.convention, "horizon_ps": horizon,
+            "sampling_interval_ps": interval}
     if column is None:
         return None, EpisodeSupport(**base, status="absent_population"), None
     samples, state, values = column
@@ -135,7 +152,7 @@ def _replica_curve(binding, column, role, gap, grid, horizon):
     events = EvidenceBatch(binding, samples, role, "indicator", ("event",), values[role][:, None], state[:, None],
                            (state == OBSERVED)[:, None])
     table = extract_episodes(events, samples, gap_policy=gap)
-    curve = survival_curve(table, grid)
+    curve = survival_curve(table, np.zeros(1))
     onset = table.onset_observed
     counts = dict(episodes=int(onset.sum()), completed=int((onset & ~table.censored).sum()),
                   censored=int((onset & table.censored).sum()), unobserved_onset=int((~onset).sum()))
@@ -157,19 +174,62 @@ def _replica_status(support):
     return {"absent_population": ABSENT, "empty_risk_set": INVALID}.get(support.status, MISSING)
 
 
+def _durations(curves, horizon, step):
+    """Survival coordinates: 0, every replica step inside (0, horizon), the horizon and an optional grid.
+
+    These are the exact steps of every replica, system and contrast curve, so
+    the records are the right-continuous step functions themselves. A grid
+    point within rounding of a step takes the step's exact duration.
+    """
+    knots = np.unique(np.concatenate([np.zeros(1), *(c.knots[(c.knots > 0) & (c.knots < horizon)]
+                                                     for c in curves if c is not None), [horizon]]))
+    if step is None:
+        return knots
+    grid = np.arange(round(horizon / step) + 1) * step
+    grid[-1] = horizon
+    position = np.searchsorted(knots, grid)
+    above, below = knots[np.minimum(position, len(knots) - 1)], knots[np.maximum(position - 1, 0)]
+    tolerance = 1e-9 * max(horizon, 1.)
+    snapped = np.where(np.abs(above - grid) <= tolerance, above,
+                       np.where(np.abs(below - grid) <= tolerance, below, grid))
+    return np.unique(np.r_[knots, snapped])
+
+
+def _steps(curve, horizon):
+    """A replica curve's exact steps through the horizon."""
+    keep = curve.knots <= horizon
+    return tuple(SurvivalStep(float(k), int(n), int(d), int(c), float(v)) for k, n, d, c, v in zip(
+        curve.knots[keep], curve.at_risk[keep], curve.events[keep], curve.censored[keep], curve.survival[keep]))
+
+
+def _mean_steps(curves, horizon):
+    """Exact steps of the equal-replica mean of supported curves, with summed risk and counts."""
+    knots = np.unique(np.concatenate([c.knots[c.knots <= horizon] for c in curves]))
+    evaluated = [c.evaluate(knots) for c in curves]
+    at_risk = np.sum([e.risk_at for e in evaluated], axis=0)
+    completed = np.sum([np.diff(np.r_[0, e.events_through]) for e in evaluated], axis=0)
+    censored = np.sum([np.diff(np.r_[0, e.censored_through]) for e in evaluated], axis=0)
+    survival = np.mean([e.values for e in evaluated], axis=0)
+    return tuple(SurvivalStep(float(k), int(n), int(d), int(c), float(v))
+                 for k, n, d, c, v in zip(knots, at_risk, completed, censored, survival))
+
+
 def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contrast=None,
                    threshold=SCREEN_THRESHOLD, budget_bytes=64 << 20):
     """Yield replica, equal-replica system and direct contrast RMST or survival records per event identity.
 
     ``parent`` is the exact configured event producer the request depends
     on and ``sources`` maps each replica to its ``ReplicaSource``. Episodes
-    are extracted per replica and identity on the common window. Replicas
+    are extracted per replica and identity on the common window; every
+    compared history must share one regular sampling interval. Replicas
     whose Kaplan–Meier support reaches the configured horizon form one fixed
     membership for every duration; their curves (and RMSTs) are averaged
-    equally. System intervals resample those replica curves with
-    replacement; contrasts subtract the two systems' draws on the same
-    ordinal. A pair-shaped parent applies the exact 20% occupancy screen to
-    the draws only; every point is kept.
+    equally. Survival records sit at the exact steps of every curve (with an
+    optional regular grid); RMST records keep their exact steps. A system
+    interval needs every expected replica to support the horizon: it
+    resamples those replica curves with replacement, and a contrast subtracts
+    the two systems' draws on the same ordinal. A pair-shaped parent applies
+    the exact 20% occupancy screen to the draws only; every point is kept.
     """
     _exact(request, (parent,), EPISODE_ESTIMATORS)
     # The admitted parent's fingerprinted criterion must define one physical pair per group.
@@ -181,18 +241,14 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     gap = GapPolicy(criterion["gap_ps"], criterion["convention"])
     horizon = float(criterion["horizon_ps"])
     survival = request.key.estimator_id == "event_survival_function"
-    if survival:
-        steps = round(horizon / criterion["duration_step_ps"])
-        grid = np.arange(steps + 1) * criterion["duration_step_ps"]
-        grid[-1] = horizon
-    else:
-        grid = np.array([horizon])
+    step = criterion.get("duration_step_ps") if survival else None
     role = EVENT_ROLES[parent.key.estimator_id]
     read_budget = budget_bytes // 2
     manifests, systems = admit_replicas(parent, sources, budget_bytes=read_budget)
     _contrast(contrast, systems)
     largest = max(m.frames.stop - m.frames.start for m in manifests.values())
-    points, rows = len(grid), len(manifests) + len(systems) + 1
+    points = (round(horizon / step) + 1 if step else 2) if survival else 1
+    rows = len(manifests) + len(systems) + 1
     # The other half holds one replica's projected column and episode scratch, every
     # replica's curve on the grid, each system's and the contrast's draws, and one
     # coordinate's records.
@@ -206,6 +262,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     screened = pair_shaped(parent)
     units = estimator_definition(request.key.estimator_id).units
     groups = sorted({stream.group for m in manifests.values() for stream in m.streams})
+    reference = None
     for group in groups:
         curves, supports, counts, occupancy, spans = {}, {}, {}, {}, {}
         for replica, manifest in manifests.items():
@@ -213,44 +270,60 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
             occupancy[replica] = presence_occupancy(
                 (None, ABSENT, None) if column is None else (None, column[1], column[2]), role)
             spans[replica] = _window(column[0].time_ps) if column is not None else None
+            interval = _sampling_interval(replica, column[0].time_ps) if column is not None else None
+            if interval is not None:
+                reference = interval if reference is None else reference
+                if not np.isclose(interval, reference, rtol=1e-6, atol=0):
+                    raise ValueError(f"Compared episode histories have different sampling intervals ({reference} "
+                                     f"and {interval} ps for {replica}); durations are not comparable")
             curves[replica], supports[replica], counts[replica] = _replica_curve(manifest.binding, column, role,
-                                                                                 gap, grid, horizon)
+                                                                                 gap, horizon, interval)
             del column
         screen = screen_occupancies(manifests, occupancy, threshold) if screened else None
         draws_allowed = screen is None or screen.status == "qualified"
         screening = "not_applicable" if screen is None else screen.status
-        yield from _episode_records(request, group, grid, units, window, manifests, systems, curves, supports,
-                                    counts, spans, screening, draws_allowed, policy, identity, contrast,
-                                    survival, horizon)
+        durations = _durations(curves.values(), horizon, step) if survival else np.array([horizon])
+        evaluated = {r: c.evaluate(durations) if c is not None else None for r, c in curves.items()}
+        yield from _episode_records(request, group, durations, units, window, manifests, systems, evaluated,
+                                    supports, counts, spans, screening, draws_allowed, policy, identity, contrast,
+                                    survival, horizon, reference)
 
 
-def _episode_records(request, group, grid, units, window, manifests, systems, curves, supports, counts, spans,
-                     screening, draws_allowed, policy, identity, contrast, survival, horizon):
+def _episode_records(request, group, durations, units, window, manifests, systems, curves, supports, counts, spans,
+                     screening, draws_allowed, policy, identity, contrast, survival, horizon, interval):
     by_system = {system: [r for r in manifests if r[:2] == system] for system in systems}
     included = {system: [r for r in replicas if supports[r].status == "supported"]
                 for system, replicas in by_system.items()}
-    # Each replica's value on the grid: its survival or, for RMST, the restricted mean.
+    # A population interval needs every expected replica to support the horizon (MEASUREMENTS.md §5);
+    # a supporting subset stays a descriptive mean.
+    complete = {system: len(included[system]) == len(members) >= 2 for system, members in by_system.items()}
+    # Each replica's value per coordinate: its survival or, for RMST, the restricted mean.
     values = {r: (curves[r].values if survival else np.array([restricted_mean(curves[r], horizon)
                                                                if curves[r].supports(horizon) else np.nan]))
               for r in manifests if curves[r] is not None}
-    distributions = {}
+    # Replica-cluster resamples per system and ordinal (never episodes); each coordinate reuses them.
+    resamples = {}
     for system, members in included.items():
-        if draws_allowed and len(members) >= 2:
-            matrix = np.stack([values[r] for r in members])
+        if draws_allowed and complete[system]:
             key = draw_key(policy.seed, identity, group, system, "replica_clusters")
-            distributions[system] = np.stack([
-                matrix[draw_rng(key, ordinal).integers(len(members), size=len(members))].mean(axis=0)
-                for ordinal in range(policy.draws)])
-    for index, duration in enumerate(grid):
+            resamples[system] = np.stack([draw_rng(key, ordinal).integers(len(members), size=len(members))
+                                          for ordinal in range(policy.draws)])
+
+    def draws(system, index):
+        return np.array([values[r][index] for r in included[system]])[resamples[system]].mean(axis=1)
+
+    for index, duration in enumerate(durations):
         coordinate = (float(duration),) if survival else ()
         records = {}
         for replica, manifest in manifests.items():
-            support = supports[replica]
+            support, curve = supports[replica], curves[replica]
             value = values[replica][index] if replica in values else np.nan
-            if survival and curves[replica] is not None:
-                support = replace(support, at_risk=int(curves[replica].risk_at[index]),
-                                  events_through=int(curves[replica].events_through[index]),
-                                  censored_through=int(curves[replica].censored_through[index]))
+            if survival and curve is not None:
+                support = replace(support, at_risk=int(curve.risk_at[index]),
+                                  events_through=int(curve.events_through[index]),
+                                  censored_through=int(curve.censored_through[index]))
+            elif curve is not None:
+                support = replace(support, steps=_steps(curve, horizon))
             status = OBSERVED if np.isfinite(value) else _replica_status(support)
             record = _record(request, group, coordinate, units, window, "replica", replica[:2], replica,
                              float(value) if np.isfinite(value) else None, status, (replica,),
@@ -272,18 +345,22 @@ def _episode_records(request, group, grid, units, window, manifests, systems, cu
                 totals.update({name: sum(int(getattr(curves[r], array)[index]) for r in contributing)
                                for name, array in (("at_risk", "risk_at"), ("events_through", "events_through"),
                                                    ("censored_through", "censored_through"))})
-            support = EpisodeSupport(supports[members[0]].gap_ps, supports[members[0]].convention, horizon,
-                                     "supported" if contributing else "horizon_unsupported", **totals)
+            elif contributing:
+                totals["steps"] = _mean_steps([curves[r] for r in contributing], horizon)
+            member_status = {supports[r].status for r in members}
+            label = ("supported" if complete[system] else "incomplete_support" if contributing
+                     else member_status.pop() if len(member_status) == 1 else "horizon_unsupported")
+            support = EpisodeSupport(supports[members[0]].gap_ps, supports[members[0]].convention, horizon, label,
+                                     sampling_interval_ps=interval, **totals)
             record = _record(request, group, coordinate, units, window, "system", system, None, value, status,
                              tuple(members), tuple(contributing), sum(counts[r] or 0 for r in contributing),
                              tuple(manifests[r].grid_sha256 for r in members),
                              tuple(manifests[r].scientific_id for r in members), screening, policy,
                              replica_sd=float(np.std(points, ddof=1)) if len(points) > 1 else None,
-                             small_replica_warning=len(members) < 5,
+                             small_replica_warning=len(contributing) < 5,
                              sample_windows_ps=tuple(spans[r] for r in members), episode_support=support)
-            if system in distributions:
-                record = _with_interval(record, distributions[system][:, index], policy,
-                                        "replica_cluster_percentile")
+            if system in resamples:
+                record = _with_interval(record, draws(system, index), policy, "replica_cluster_percentile")
             system_records[system] = record
             yield record
         if contrast is not None:
@@ -304,9 +381,9 @@ def _episode_records(request, group, grid, units, window, manifests, systems, cu
                 confidence_interval=None, confidence_level=None, interval_method=None,
                 uncertainty_status="unsupported", bootstrap_draws=0, resampling_algorithm=None,
                 design="independent", episode_support=None)
-            if low in distributions and high in distributions:
-                record = _with_interval(record, distributions[high][:, index] - distributions[low][:, index],
-                                        policy, "direct_replica_cluster_percentile")
+            if low in resamples and high in resamples:
+                record = _with_interval(record, draws(high, index) - draws(low, index), policy,
+                                        "direct_replica_cluster_percentile")
             yield ordered_contrast(record, reference=contrast[0], target=contrast[1])
 
 

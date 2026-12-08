@@ -369,17 +369,38 @@ class DiffusionFit:
 
 
 @dataclass(frozen=True)
+class SurvivalStep:
+    """One exact Kaplan–Meier step: at ``duration_ps`` the number at risk just
+    before it, the episodes completed and censored exactly there, and the
+    right-continuous survival that holds from it until the next step."""
+
+    duration_ps: float
+    at_risk: int
+    completed: int
+    censored: int
+    survival: float
+
+
+@dataclass(frozen=True)
 class EpisodeSupport:
     """Episode extraction, risk-set and horizon support of one survival or RMST record.
 
-    ``status`` is ``supported``, ``horizon_unsupported`` (the curve's support
-    ends before the common horizon), ``empty_risk_set`` (no onset-observed
-    episode), ``absent_population`` or ``no_observed_samples``. Counts are
-    onset-observed episodes (completed or right-censored) and episodes
-    excluded for an unobserved onset. ``supported_through_ps`` is the largest
-    observed duration unless survival reaches zero. A survival record adds the
-    number at risk at its duration and the completed and censored episodes up
-    to it; a system record sums its contributing replicas.
+    A replica's ``status`` is ``supported``, ``horizon_unsupported`` (the
+    curve's support ends before the common horizon), ``empty_risk_set`` (no
+    onset-observed episode), ``absent_population`` or
+    ``no_observed_samples``. A system is ``supported`` only when every
+    expected replica supports the horizon; ``incomplete_support`` keeps a
+    descriptive mean of the supporting subset without a population interval.
+    Counts are onset-observed episodes (completed or right-censored) and
+    episodes excluded for an unobserved onset. ``supported_through_ps`` is
+    the largest observed duration unless survival reaches zero, and
+    ``sampling_interval_ps`` the common regular sampling interval of the
+    compared episode histories. A survival record adds the number at risk at
+    its duration and the completed and censored episodes up to it; a system
+    record sums its contributing replicas. An RMST record keeps the exact
+    ``steps`` of its curve through the horizon (the equal-replica mean curve
+    for a system), whose finite step sum is the RMST: survival is 1 before
+    the first step and each step's value holds until the next or the horizon.
     """
 
     gap_ps: float
@@ -395,6 +416,8 @@ class EpisodeSupport:
     at_risk: int | None = None
     events_through: int | None = None
     censored_through: int | None = None
+    sampling_interval_ps: float | None = None
+    steps: tuple[SurvivalStep, ...] = ()
 
 
 @dataclass(frozen=True)

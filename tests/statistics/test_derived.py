@@ -386,13 +386,16 @@ def test_paired_spearman_correlation_resamples_matched_rows_and_reverses_exactly
 def test_saved_records_round_trip_with_episode_support(tmp_path):
     built = _build(tmp_path / "evidence")
     records = _episodes(REQUESTS["survival"], built, contrast=(X, Y))
+    records += _episodes(REQUESTS["rmst"], built, contrast=(X, Y))
     records += _paired(REQUESTS["conditional"], built, contrast=(X, Y))
+    assert any(r.episode_support.steps for r in records if r.measurement == REQUESTS["rmst"].key
+               and r.record_kind != "contrast")
     write_statistics(tmp_path / "statistics", records)
     _, _, inventory = read_statistics_inventory(tmp_path / "statistics", budget_bytes=1 << 22)
     plan = type("Plan", (), {"record_keys": tuple(inventory)})()
     assert list(iter_statistical_records(tmp_path / "statistics", inventory, plan, budget_bytes=1 << 22)) == records
     # Replica and system survival records carry their episode support; contrasts and paired records do not.
-    assert all((r.episode_support is not None) == (r.measurement == REQUESTS["survival"].key
+    assert all((r.episode_support is not None) == (r.measurement in (REQUESTS["survival"].key, REQUESTS["rmst"].key)
                                                    and r.record_kind != "contrast") for r in records)
 
 
@@ -597,19 +600,22 @@ CONTACT_CONFIG = {"contacts": {"runs": {"pairs": {"estimator": "contact_occupanc
 CONTACTS, CONTACT_RMST, CONTACT_SURVIVAL, CONTACT_CORRELATION = measurement_requests({"analyses": CONTACT_CONFIG})
 
 
-def _contact_sources(tmp_path, presence, stripe=1000):
-    """Dense saved contact presence of groups (A, B) and (A, C) per replica, written in fixed stripes."""
+def _contact_sources(tmp_path, presence, stripe=1000, times=None):
+    """Dense saved contact presence of groups (A, B) and (A, C) per replica, written in fixed stripes.
+
+    ``times`` optionally maps a replica to its sample times in ps (one per frame by default).
+    """
     groups, sources = (("A", "B"), ("A", "C")), {}
     for replica, column in presence.items():
         column = np.asarray(column, np.int64).reshape(len(column), -1)[:, [0, -1]]
         n, root = len(column), tmp_path / "-".join(replica)
+        time = np.arange(n, dtype=float) if times is None or replica not in times else np.asarray(times[replica])
         binding = EvidenceBinding(CONTACTS.key, "a" * 64, "a" * 64, "b" * 64, False, CONTACTS.grouping)
 
         def batches():
             for lo in range(0, n, stripe):
                 f = np.arange(lo, min(n, lo + stripe))
-                grid = FrameGrid(replica, f, f, f.astype(float), np.ones(len(f), bool), "c" * 64, "source",
-                                 "trajectory")
+                grid = FrameGrid(replica, f, f, time[f], np.ones(len(f), bool), "c" * 64, "source", "trajectory")
                 state, support = np.full((len(f), 2), OBSERVED, np.uint8), np.ones((len(f), 2), bool)
                 yield EvidenceBatch(binding, grid, "pair_presence", "indicator", groups, column[f], state, support)
                 yield EvidenceBatch(binding, grid, "pair_eligibility", "eligibility", groups, support, state, support)
@@ -645,6 +651,118 @@ def test_system_intervals_resample_replica_clusters_on_canonical_streams(tmp_pat
         assert (low, high) == pytest.approx(tuple(np.quantile(draws[system], [.025, .975])))
     assert rows["contrast", Y, ()].confidence_interval == pytest.approx(
         tuple(np.quantile(draws[Y] - draws[X], [.025, .975])))
+
+
+def _episode_requests(**runs):
+    """Derived episode requests on the synthetic residue × residue contact parent."""
+    events = {"estimator": "contact_occupancy", "run": "pairs"}
+    requests = measurement_requests({"analyses": {"contacts": CONTACT_CONFIG["contacts"], "derived": {"runs": {
+        name: {**run, "events": events} for name, run in runs.items()}}}})
+    assert requests[0] == CONTACTS
+    return {request.key.run_id: request for request in requests[1:]}
+
+
+def _step_integral(coordinates, values, horizon):
+    """The finite step sum of a saved right-continuous curve: each value holds until the next coordinate."""
+    edges = np.r_[coordinates, horizon]
+    return float(np.dot(values, np.diff(edges)))
+
+
+def _steps_integral(steps, horizon):
+    knots = [s.duration_ps for s in steps if s.duration_ps < horizon]
+    values = [s.survival for s in steps if s.duration_ps < horizon]
+    return float(np.dot([1., *values], np.diff([0., *knots, horizon])))
+
+
+def test_saved_survival_steps_integrate_exactly_off_grid_and_on_irregular_durations(tmp_path):
+    requests = _episode_requests(
+        rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 4},
+        gridded={"estimator": "event_survival_function", "horizon_ps": 4, "duration_step_ps": 2},
+        exact={"estimator": "event_survival_function", "horizon_ps": 4})
+    # Two completed episodes lasting 1 and 3 ps: exact RMST(4) = 1 + 0.5·2 = 2 ps, whereas the
+    # regular 2-ps grid alone ([1, 0.5, 0] at [0, 2, 4]) would integrate to 3 ps.
+    codes = [0, 1, 1, 0, 1, 1, 1, 1, 0, 0]
+    sources = _contact_sources(tmp_path / "offgrid", {(*X, "1"): codes, (*X, "2"): codes})
+    rmst = _rows(infer_episodes(requests["rmst"], CONTACTS, sources, POLICY), ("A", "B"))
+    assert rmst["replica", (*X, "1"), ()].value == pytest.approx(2.)
+    steps = rmst["replica", (*X, "1"), ()].episode_support.steps
+    assert [(s.duration_ps, s.at_risk, s.completed, s.censored, s.survival) for s in steps] == [
+        (1., 2, 1, 0, .5), (3., 1, 1, 0, 0.)]
+    for name in ("gridded", "exact"):
+        rows = _rows(infer_episodes(requests[name], CONTACTS, sources, POLICY), ("A", "B"))
+        coordinates = sorted(key[2][0] for key in rows if key[:2] == ("replica", (*X, "1")))
+        assert coordinates == ([0., 1., 2., 3., 4.] if name == "gridded" else [0., 1., 3., 4.])
+        values = [rows["replica", (*X, "1"), (t,)].value for t in coordinates]
+        assert _step_integral(coordinates[:-1], values[:-1], 4.) == pytest.approx(2.)
+    # Irregular physical durations (0.4-ps sampling) on many replicas: every saved survival curve, replica
+    # or system, integrates to its saved RMST, which equals the exact kernel integral and its saved steps.
+    rng = np.random.default_rng(12)
+    codes = {(*system, str(j)): (rng.random(90) < .55).astype(int) for system in (X, Y) for j in range(1, 4)}
+    times = {replica: np.arange(90) * .4 for replica in codes}
+    sources = _contact_sources(tmp_path / "irregular", codes, times=times)
+    requests = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 1.4},
+                                 survival={"estimator": "event_survival_function", "horizon_ps": 1.4,
+                                           "duration_step_ps": .7})
+    rmst = _rows(infer_episodes(requests["rmst"], CONTACTS, sources, POLICY, contrast=(X, Y)), ("A", "B"))
+    survival = _rows(infer_episodes(requests["survival"], CONTACTS, sources, POLICY, contrast=(X, Y)), ("A", "B"))
+    for kind, who in [*(("replica", r) for r in codes), ("system", X), ("system", Y), ("contrast", Y)]:
+        coordinates = sorted(key[2][0] for key in survival if key[:2] == (kind, who))
+        values = [survival[kind, who, (t,)].value for t in coordinates]
+        assert coordinates[-1] == 1.4 and None not in values
+        assert _step_integral(coordinates[:-1], values[:-1], 1.4) == pytest.approx(rmst[kind, who, ()].value)
+        if kind != "contrast":
+            assert _steps_integral(rmst[kind, who, ()].episode_support.steps, 1.4) == pytest.approx(
+                rmst[kind, who, ()].value)
+    for replica, column in codes.items():
+        oracle = [(d * .4, c) for d, o, c in _oracle_episodes(list(column)) if o]
+        knots = sorted({round(d, 9) for d, _ in oracle if d < 1.4})
+        assert set(knots) <= {round(t, 9) for t in coordinates}
+        assert rmst["replica", replica, ()].episode_support.sampling_interval_ps == pytest.approx(.4)
+
+
+def test_incomplete_horizon_support_keeps_descriptive_means_without_population_intervals(tmp_path):
+    request = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 3})["rmst"]
+    rng = np.random.default_rng(4)
+
+    def supported():
+        return np.r_[0, (rng.random(80) < .6).astype(int), 0]
+
+    unsupported = np.r_[[0] * 80, 1, 1]  # One episode censored at 1 ps: support ends before the horizon.
+    codes = {**{(*X, str(j)): supported() if j <= 3 else unsupported for j in range(1, 6)},
+             **{(*Y, str(j)): supported() if j <= 2 else unsupported for j in range(1, 6)}}
+    sources = _contact_sources(tmp_path, codes)
+    rows = _rows(infer_episodes(request, CONTACTS, sources, POLICY, contrast=(X, Y)), ("A", "B"))
+    for system, count in ((X, 3), (Y, 2)):
+        members = [(*system, str(j)) for j in range(1, 6)]
+        record = rows["system", system, ()]
+        assert record.expected_replicas == tuple(members) and record.contributing_replicas == tuple(members[:count])
+        assert record.value == pytest.approx(np.mean([rows["replica", r, ()].value for r in members[:count]]))
+        assert record.confidence_interval is None and record.uncertainty_status == "unsupported"
+        assert record.episode_support.status == "incomplete_support" and record.small_replica_warning
+        assert {rows["replica", r, ()].episode_support.status for r in members[count:]} == {"horizon_unsupported"}
+    contrast = rows["contrast", Y, ()]
+    assert contrast.value == pytest.approx(rows["system", Y, ()].value - rows["system", X, ()].value)
+    assert contrast.confidence_interval is None and contrast.small_replica_warning
+    # With every expected replica supporting the horizon, the same five replicas get an interval.
+    complete = {replica: supported() for replica in codes}
+    rows = _rows(infer_episodes(request, CONTACTS, _contact_sources(tmp_path / "complete", complete), POLICY,
+                                contrast=(X, Y)), ("A", "B"))
+    assert rows["system", X, ()].episode_support.status == "supported"
+    assert rows["system", X, ()].confidence_interval is not None and not rows["system", X, ()].small_replica_warning
+    assert rows["contrast", Y, ()].confidence_interval is not None
+
+
+def test_episode_histories_need_one_common_regular_sampling_interval(tmp_path):
+    request = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 3})["rmst"]
+    codes = {replica: np.tile([0, 1, 1, 1, 0], 6) for replica in [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]}
+    coarse = _contact_sources(tmp_path / "coarse", codes, times={(*Y, "2"): np.arange(30) * 2.})
+    with pytest.raises(ValueError, match="different sampling intervals"):
+        list(infer_episodes(request, CONTACTS, coarse, POLICY, contrast=(X, Y)))
+    # A missing trajectory interval (frames 10–14 absent) is not bridged.
+    gap = np.r_[np.arange(10), np.arange(15, 35)].astype(float)
+    missing = _contact_sources(tmp_path / "missing", codes, times={(*X, "1"): gap})
+    with pytest.raises(ValueError, match="not sampled at one regular physical interval"):
+        list(infer_episodes(request, CONTACTS, missing, POLICY))
 
 
 def test_bounded_episode_and_paired_inference_peaks_at_the_least_accepted_budget(tmp_path):

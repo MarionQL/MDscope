@@ -650,8 +650,9 @@ def _derived_requests(runs, prior):
     Episodes take ``events`` (a residue × residue contact or H-bond
     occupancy run: one persistent physical target–partner pair per group), a
     physical restriction ``horizon_ps`` common to every compared system and
-    an optional ``gap_ps`` (default 0); survival adds ``duration_step_ps``,
-    which divides the horizon. A state-conditioned mean pairs an explicit
+    an optional ``gap_ps`` (default 0). Survival is saved at its exact
+    Kaplan–Meier steps; an optional ``duration_step_ps``, which divides the
+    horizon, adds a regular evaluation grid. A state-conditioned mean pairs an explicit
     ``state`` (a conformational bin group, DSSP ``codes`` with a ``label`` at
     one residue, or ``present`` true/false of an event identity) with an
     ``outcome`` observable group; a correlation pairs observables ``x`` and
@@ -684,8 +685,8 @@ def _derived_requests(runs, prior):
                 raise ValueError(f"{name}: episodes need an explicit positive finite common horizon_ps")
             criterion = {"gap_ps": GapPolicy(run.get("gap_ps", 0.)).gap_ps, "convention": "observed_span",
                          "horizon_ps": float(horizon)}
-            if survival:
-                step = run.get("duration_step_ps")
+            if survival and "duration_step_ps" in run:
+                step = run["duration_step_ps"]
                 if (type(step) not in (int, float) or not 0 < step <= horizon
                         or abs(horizon / step - round(horizon / step)) > 1e-9):
                     raise ValueError(f"{name}: duration_step_ps must be positive and divide horizon_ps")
