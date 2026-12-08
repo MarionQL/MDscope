@@ -1483,40 +1483,59 @@ lease at a time, into arrays sized by the manifest.
   Correlations pass matched `(x, y)` rows, so each draw resamples x and y
   together and recomputes (re-ranks) the coefficient.
 
-Each adapter charges half its budget to the decoder lease. Before any column
-is decoded, it checks that the other half covers the loaded parent manifests,
-one replica's projected columns and scratch, the retained matched rows or
-replica curves, the draw tables and distributions, and one coordinate's
-records. The check uses dimensions only:
+Each adapter charges half its budget to the decoder lease.
 
-- An episode replica's knots are bounded by its onset-observed episodes and
-  by the horizon over its sampling interval.
-- The optional duration grid is counted from `horizon_ps / duration_step_ps`
-  and never built, so an oversized grid is refused before any allocation.
-- Survival coordinates and their evaluated values, counts and draws are
-  charged per knot. RMST charges its exact steps.
+**Before loading.** Before `admit_replicas` loads any parent manifest, the
+other half must cover the manifests' decoded JSON and receipts. This charge
+uses the evidence preflight from file sizes, `profile_manifest_read_bytes`.
 
-Each curve is restricted to the horizon once extracted. Canonical durations
-keep at most ⌊τ/Δ⌋ + 2 knots per curve. When an identity's kept knots exceed
-the manifest bound, that identity is re-admitted on the actual counts before
-any of its records. A later refusal
-publishes nothing, because `write_statistics` commits in one rename.
-
-Paired inference decodes one replica's feature columns at a time. A column
-never outlives its replica's iteration or the generator yield that hands
-over its matched rows.
-
-`tests/statistics/test_derived.py` measures the run-owned `tracemalloc`
-peak at the least budget each adapter accepts, after a warm-up run, so
-interpreter-global growth (interned paths, imports) is not charged to the
-run. Memory-mapped `.npy` stripes are file-backed pages, which `tracemalloc`
-does not trace; they are not counted as run-owned allocations. The tests
+**Before decoding.** Before any column is decoded, the other half must also
 cover:
 
+- one replica's history and its scratch (`EPISODE_FRAME_BYTES`, measured at
+  75–105 bytes per frame);
+- one identity's retained curves or matched rows;
+- the evaluation of those curves at every coordinate;
+- the draw tables and distributions;
+- one coordinate's records.
+
+The check uses dimensions only:
+
+- **Knots.** Canonical durations give a curve restricted to τ at most
+  ⌊τ/Δ⌋ + 2 knots (0 to ⌊τ/Δ⌋ intervals and the first step beyond), and
+  never more than its onset-observed episodes. Δ is first estimated from
+  each manifest's sample count and mean spacing.
+- **Correction.** Once a history's times are validated, its own cadence
+  corrects the bound. A larger bound (for example, a missing interval
+  outside the window inflating the manifest spacing) is charged before that
+  replica's curve is built. A kept curve can never exceed its admitted
+  bound.
+- **Grid.** The optional duration grid is counted from
+  `horizon_ps / duration_step_ps` and never built, so an oversized grid is
+  refused before any allocation.
+- **Coordinates.** Survival coordinates and their evaluated values, counts
+  and draws are charged per knot. RMST charges its exact steps.
+
+**Lifetimes.** Each identity's curves, evaluations, cluster tables and draws
+belong to one function call (`identity_records`). They are released before
+the next identity is decoded. Paired inference decodes one replica's feature
+columns at a time; a column never outlives its replica's iteration or the
+generator yield that hands over its matched rows.
+
+**Measurement.** `tests/statistics/test_derived.py` measures the run-owned
+`tracemalloc` peak at the least budget each adapter accepts, after a warm-up
+run. Interpreter-global growth (interned paths, imports) is not charged to
+the run. Memory-mapped `.npy` stripes are file-backed pages, which
+`tracemalloc` does not trace; they are not counted as run-owned allocations.
+The tests cover:
+
 - dense histories;
-- many replica curves with many observed durations;
-- weak-reference checks that no earlier replica's column survives the next
-  decode.
+- twelve replica curves with hundreds of observed durations (refused below
+  the least budget before any decode);
+- the cadence correction (refused before the curve it guards);
+- manifest preflight (refused before any manifest is loaded);
+- weak-reference checks that no earlier replica's column, and no earlier
+  identity's curve or evaluation, survives the next decode.
 
 ## Adding a measurement producer
 

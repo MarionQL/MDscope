@@ -1108,22 +1108,27 @@ def test_oversized_survival_grid_is_refused_before_any_grid_or_column_is_built(t
     assert list(infer_episodes(requests["coarse"], CONTACTS, sources, POLICY))
 
 
-def test_many_irregular_durations_and_replica_curves_stay_within_the_least_accepted_budget(tmp_path, monkeypatch):
-    # Six replicas per system of 6000 frames sampled every 0.37 ps; residences last 1–80 frames
-    # separated by 1–3 vacant frames, so each replica keeps over a hundred episodes. Their observed
-    # spans split nominal ties in the last bits; canonical durations tie them, so a curve keeps at
-    # most ⌊30/0.37⌋ + 2 = 83 knots, its sampling bound.
+def _many_durations(tmp_path, replicas, n=6000, origin=0.):
+    """Residences of 1–80 frames separated by 1–3 vacant frames at 0.37-ps sampling: over a hundred
+    episodes per replica and identity, whose observed spans split nominal ties in their last bits."""
     rng = np.random.default_rng(21)
 
-    def history(n=6000):
+    def history():
         column = []
         while len(column) < n:
             column += [1] * int(rng.integers(1, 81)) + [0] * int(rng.integers(1, 4))
         return column[:n]
 
+    return _contact_sources(tmp_path, {replica: np.column_stack([history(), history()]) for replica in replicas},
+                            times={replica: origin + np.arange(n) * .37 for replica in replicas})
+
+
+def test_many_canonical_durations_and_replica_curves_are_admitted_before_any_decode(tmp_path, monkeypatch):
+    # Six replicas per system of 6000 frames. Canonical regular-grid durations tie every nominal
+    # span, so a 30-ps horizon keeps at most ⌊30/0.37⌋ + 2 = 83 knots per curve: the bound admitted
+    # from the manifests before decoding is exact, and nothing is re-admitted afterwards.
     replicas = [(*system, str(j)) for system in (X, Y) for j in range(1, 7)]
-    sources = _contact_sources(tmp_path, {replica: np.column_stack([history(), history()]) for replica in replicas},
-                               times={replica: np.arange(6000) * .37 for replica in replicas})
+    sources = _many_durations(tmp_path, replicas)
     requests = _episode_requests(survival={"estimator": "event_survival_function", "horizon_ps": 30},
                                  rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 30})
     policy = replace(POLICY, draws=50)
@@ -1134,14 +1139,107 @@ def test_many_irregular_durations_and_replica_curves_stay_within_the_least_accep
         def run(budget, request=requests[name]):
             return infer_episodes(request, CONTACTS, sources, policy, contrast=(X, Y), budget_bytes=budget)
 
-        budget = _smallest_budget(run, whole=True)
+        budget = _smallest_budget(run)
         charged.clear()
         peak, count = _streamed_peak(run, budget, tmp_path)
         assert peak <= budget, (name, peak, budget)
-        # No replica keeps more knots than its sampling bound.
-        assert all(after == charged[0] for after in charged[1:]), name
+        # One admission per run (warm-up and measured), on the manifest bound of 83 knots per replica.
+        assert len(charged) == 2 and charged[0] == {replica: 83 for replica in replicas}, charged
         coordinates = count // (2 * (len(replicas) + 3))
         assert 40 < coordinates <= 2 + 81 if name == "survival" else coordinates == 1, (name, count)
+        # Just below the least budget, the refusal precedes every column decode.
+        with monkeypatch.context() as patch:
+            patch.setattr(derived, "_column", lambda *args: pytest.fail("decoded before admission"))
+            with pytest.raises(ValueError, match="byte budget"):
+                next(run(budget - (1 << 16)))
+
+
+def test_knot_bound_is_corrected_from_the_validated_cadence_before_a_curve_is_built(tmp_path, monkeypatch):
+    # A missing interval outside the inference window: the manifest's mean spacing (2.69 ps) bounds
+    # the curve at 13 knots, but the projected history is regular at 0.37 ps and keeps up to 83. The
+    # validated cadence corrects the bound and is charged before that replica's curve exists.
+    replicas = [(*X, "1"), (*X, "2")]
+    split = {replica: np.r_[np.arange(200) * .37, 1000 + np.arange(200) * .37] for replica in replicas}
+    sources = _contact_sources(tmp_path / "split", {
+        replica: np.column_stack([np.tile([0, 1, 1, 1, 1, 1, 0, 1], 50)] * 2) for replica in replicas},
+        times=split)
+    request = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 30})["rmst"]
+    policy = replace(POLICY, window_ps=(0., 199 * .37))
+    curves, charged = [], []
+    build, charge = derived._replica_curve, derived._episode_charge
+    monkeypatch.setattr(derived, "_replica_curve", lambda *args: curves.append(1) or build(*args))
+    monkeypatch.setattr(derived, "_episode_charge", lambda *args: charged.append(dict(args[-1])) or charge(*args))
+    records = list(infer_episodes(request, CONTACTS, sources, policy))
+    assert records and charged[0] == {replica: 13 for replica in replicas}
+    assert charged[-1] == {replica: 83 for replica in replicas}
+    # Knots dominate the charge here, so a budget that admits the manifest bound but not the
+    # corrected one exists: each correction is charged after decoding times and before its curve.
+    monkeypatch.setattr(derived, "KNOT_BYTES", 100_000)
+    budget = _smallest_budget(lambda b: infer_episodes(request, CONTACTS, sources, policy, budget_bytes=b))
+    curves.clear()
+    charged.clear()
+    with pytest.raises(ValueError, match="byte budget"):
+        list(infer_episodes(request, CONTACTS, sources, policy, budget_bytes=budget - (1 << 16)))
+    # The first replica's corrected bound was admitted before its curve; the second replica's
+    # correction is refused before its curve is built.
+    assert len(curves) == 1 and charged == [{replica: 13 for replica in replicas}, {(*X, "1"): 83, (*X, "2"): 13},
+                                            {replica: 83 for replica in replicas}], charged
+
+
+def test_parent_manifests_are_charged_from_file_sizes_before_they_are_loaded(tmp_path, monkeypatch):
+    from mdscope.core.evidence_io import profile_manifest_read_bytes
+    from mdscope.statistics import common
+
+    replicas = [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]
+    sources = _contact_sources(tmp_path, {replica: np.tile([0, 1, 1, 0], 10) for replica in replicas})
+    charge = sum(profile_manifest_read_bytes(source.root) for source in sources.values())
+    request = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 2})["rmst"]
+
+    def episodes(budget):
+        return list(infer_episodes(request, CONTACTS, sources, POLICY, budget_bytes=budget))
+
+    def paired(budget):
+        return list(infer_paired(CONTACT_CORRELATION, (CONTACTS,), {CONTACTS.key: sources}, POLICY,
+                                 budget_bytes=budget))
+
+    for run in (episodes, paired):
+        with monkeypatch.context() as patch:
+            patch.setattr(common, "load_evidence_manifest", lambda *args, **kwargs: pytest.fail("loaded"))
+            # Half the budget is the decoder lease; the other half must cover the manifests first.
+            with pytest.raises(ValueError, match="before its parent manifests are loaded"):
+                run(2 * charge - 2)
+        assert run(64 << 20)
+
+
+def test_identity_curves_and_evaluations_are_released_before_the_next_identity_is_decoded(tmp_path, monkeypatch):
+    import weakref
+
+    rng = np.random.default_rng(9)
+    sources = _contact_sources(tmp_path, {replica: (rng.random((80, 2)) < .6).astype(int)
+                                          for replica in [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]})
+    owned, overlaps = [], []
+    records, column = derived._episode_records, derived._column
+
+    def watched_records(request, group, durations, units, window, manifests, systems, curves, *rest):
+        owned.extend((group, weakref.ref(array)) for curve in curves.values() if curve is not None
+                     for array in (curve.knots, curve.survival, curve.values, curve.risk_at, curve.events_through))
+        owned.append((group, weakref.ref(durations)))
+        yield from records(request, group, durations, units, window, manifests, systems, curves, *rest)
+
+    def watched_column(manifest, root, window, group, roles, budget):
+        overlaps.append(sum(ref() is not None for owner, ref in owned if owner != group))
+        return column(manifest, root, window, group, roles, budget)
+
+    monkeypatch.setattr(derived, "_episode_records", watched_records)
+    monkeypatch.setattr(derived, "_column", watched_column)
+    for name, run in _episode_requests(
+            survival={"estimator": "event_survival_function", "horizon_ps": 6},
+            rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 6}).items():
+        owned.clear()
+        overlaps.clear()
+        assert list(infer_episodes(run, CONTACTS, sources, POLICY, contrast=(X, Y)))
+        # Four replicas per identity; the second identity's decodes see nothing of the first.
+        assert len(overlaps) == 8 and owned and not any(overlaps), (name, overlaps)
 
 
 @pytest.mark.parametrize(("run", "message"), [
