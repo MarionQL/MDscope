@@ -1,88 +1,18 @@
 """Render admitted saved categorical, ordered and spatial compositions."""
 
 from collections import defaultdict
-from itertools import islice
 
 from matplotlib import rc_context
 from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.colors import LinearSegmentedColormap, Normalize, TwoSlopeNorm
 from matplotlib.figure import Figure
 import numpy as np
 
-from ..contracts.outputs import ObservationState
 from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR
 from .profiles import _category_panel, _profile_panel
-from .render import interval_color, save_figure
-
-POINTWISE_KEY = "○ no interval   · pointwise CI excludes zero   × missing   + absent   ▪ screened"
-_SCREENED = {"screened", "unresolved", "unavailable"}
-
-
-def pages(items, size):
-    iterator = iter(items)
-    while batch := tuple(islice(iterator, size)):
-        yield batch
-
-
-def panels(rows, systems):
-    """Use system order and keep explicitly saved contrast directions."""
-    return tuple(dict.fromkeys(
-        sorted(((row.system, row.reference_system) for row in rows),
-               key=lambda pair: (pair[1] is not None, tuple(systems).index(pair[0]),
-                                 tuple(systems).index(pair[1]) if pair[1] else -1))
-    ))
-
-
-def panel_label(panel, systems):
-    target, reference = panel
-    return systems[target][0] if reference is None else f"{systems[target][0]} − {systems[reference][0]}"
-
-
-def visible(row):
-    return row.value is not None and row.screening_status not in _SCREENED
-
-
-def shared_scales(rows, *, absolute=None):
-    """One absolute normalization and one symmetric contrast normalization."""
-    points = [r.value for r in rows if visible(r) and r.reference_system is None]
-    low, high = absolute or (min(0., min(points, default=0.)), max(0., max(points, default=0.)))
-    if low == high:
-        high = low + 1.
-    extent = max((abs(r.value) for r in rows if visible(r) and r.reference_system is not None), default=0.) or 1.
-    return Normalize(low, high), TwoSlopeNorm(vcenter=0., vmin=-extent, vmax=extent)
-
-
-def cell_palette(panel, systems):
-    target, reference = panel
-    if reference is None:
-        return "viridis"
-    return LinearSegmentedColormap.from_list("ordered_contrast",
-                                             [systems[reference][1], "#FAF9F7", systems[target][1]])
-
-
-def mark_cells(ax, cells):
-    """Keep pointwise support independent of quantitative color."""
-    marks = defaultdict(list)
-    for x, y, row in cells:
-        if row is None:
-            mark = "x"
-        elif row.screening_status in _SCREENED:
-            mark = "s"
-        elif row.observation_status == ObservationState.ABSENT_POPULATION:
-            mark = "+"
-        elif row.value is None:
-            mark = "x"
-        elif row.confidence_interval is None:
-            mark = "o"
-        elif row.reference_system and (row.confidence_interval[0] > 0 or row.confidence_interval[1] < 0):
-            mark = "."
-        else:
-            continue
-        marks[mark].append((x, y))
-    for shape, coordinates in marks.items():
-        style = {"edgecolors": "#222222", "facecolors": "none"} if shape == "o" else {"color": "#222222"}
-        ax.scatter(*zip(*coordinates), marker=shape, s=16, zorder=4, **style)
-
+from .prepare import sequence_facet
+from .render import (
+    POINTWISE_KEY, cell_palette, interval_color, mark_cells, pages, panel_label, panels, save_figure, shared_scales, visible,
+)
 
 def _runs(flags):
     good = np.flatnonzero(flags)
@@ -127,17 +57,11 @@ def _ordered_panel(ax, rows, systems, *, step, contrast):
         ax.legend(frameon=False, fontsize=8)
 
 
-def _sequence_key(row):
-    if len(row.group) > 1 and ":" in row.group[1]:
-        return (row.group[0], *row.group[2:])
-    return (row.group[0].split(":", 1)[0], *row.group[1:])
-
-
 def _line_pages(data, systems, annotations):
     plan, rows = data.plan, data.rows
     facets = defaultdict(list)
     for row in rows:
-        key = _sequence_key(row) if plan.geometry == "sequence" else row.group
+        key = sequence_facet(row.measurement, row.group) if plan.geometry == "sequence" else row.group
         facets[key].append(row)
     contrast = any(r.reference_system for r in rows)
     for group_page in pages(facets.items(), 5):
@@ -175,7 +99,7 @@ def _categorical_pages(data, systems):
             selected = [row for row in rows if row.group in subset and bool(row.reference_system) == bool(j)]
             if not j and rows[0].units.casefold() == "fold":
                 ax.axvline(1, color=".55", lw=.8, ls="--")
-            _category_panel(ax, selected, systems, labels, bool(j), group_label=" / ".join)
+            _category_panel(ax, selected, systems, labels, bool(j), group_label=" / ".join, visibility=visible)
             ax.set(xlabel=rows[0].units, title="Direct contrast" if j else "System estimates")
         yield fig
 
@@ -228,4 +152,5 @@ def render_spatial(data, systems, annotations, *, formats, destination):
     with rc_context({"svg.hashsalt": "mdscope", "font.family": "sans-serif"}):
         for index, fig in enumerate(figures, 1):
             paths.extend(save_figure(fig, f"{plan.id}_p{index:02}", destination, formats))
+            fig.clear()
     return tuple(paths)

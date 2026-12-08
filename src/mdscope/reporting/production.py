@@ -11,6 +11,7 @@ from ..config.reporting import saved_figure_requests, scalar_publication_plan
 from ..contracts.sequence_annotations import sequence_annotations
 from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
+from .pairwise import prepare_atlas, render_atlas
 from .prepare import plan_figures, plan_saved_figures, prepare_figure, prepare_saved_figure
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
@@ -66,7 +67,15 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=16 << 20,
             records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget)
             if saved:
                 data = prepare_saved_figure(plan, records, budget_bytes=read_budget)
-                paths = render_spatial(data, systems, annotations, formats=formats, destination=stage) if data.rows else ()
+                paths = ()
+                if data.rows and plan.geometry == "atlas":
+                    atlas = prepare_atlas(data, systems, budget_bytes=read_budget)
+                    paths = render_atlas(atlas, systems, formats=formats, destination=stage)
+                    if atlas.diagnostic_reason:
+                        entry["diagnostic_unavailable_reason"] = atlas.diagnostic_reason
+                    del atlas
+                elif data.rows:
+                    paths = render_spatial(data, systems, annotations, formats=formats, destination=stage)
                 entry["support"] = dict(Counter(
                     f"{row.observation_status.name.lower()}/{row.screening_status}/{row.uncertainty_status}"
                     for row in data.rows))

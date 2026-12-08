@@ -1708,3 +1708,40 @@ involves selection authoring in `config/reporting.py`, the plan and
 prepared rows in `contracts/reporting.py` and `reporting/prepare.py`, and
 drawing in `reporting/spatial.py`. It requires no trajectory, estimator,
 evidence or inference change.
+
+## Saved pairwise atlas and ordered connectivity
+
+Select `family: pairwise` for an exact saved measurement with two
+scientific identity axes. Remaining group labels and intrinsic coordinates
+form separate facets. Within and across atlas pages, systems and saved
+ordered contrasts show the same rectangular axes. Missing cells are
+unmeasured, and an existing directional record is never mirrored. Migrating
+the shared matrix pagination and scales from historical
+`prototype_draw.py::lipid_pages` preserves every directed cell.
+Occupancy displays fractions as percentages and contrast effects as
+percentage points. Correlations use −1 to +1 in absolute panels. Contrast
+normalizations are symmetric about zero and reuse the ordered system colors.
+Pointwise support markers distinguish excluded zero, unavailable uncertainty,
+population absence, missing observations and screening. Screening is read
+from the saved records and never recalculated during publication.
+
+Optional `connectivity` supplies two labeled `tracks` of ordered
+`{id, position}` nodes and a positive `local_separation` in sequence
+positions. Exactly two configured systems and the saved contrast in that
+order are required. Only supported nonnegative pair estimates are eligible.
+Short intratrack connections are shown above the track and long ones below.
+Intertrack connections join the two ordered tracks. Width encodes the
+larger system estimate. The occupancy neutral difference defaults to 0.10
+in fraction units. Other nonnegative estimators need an explicit
+`neutral_difference` in their native units. Connection color is
+descriptive and the dashed line identifies unavailable uncertainty.
+Dense sets, incompatible signed measures and unsupported diagnostic
+requests retain the atlas and a reason in the generation receipt.
+
+Prepare one admitted figure at a time. The receipt reader bounds decoded
+record ranges and the renderer creates at most three 24 × 24 panels at
+once, with identical scales across pages. A too-large saved plan or tile
+refuses atomically. Complete unfiltered numerical exports stay in the same
+generation regardless of screen or visual pagination. The original
+`publish_project` staging transaction, adapted from the receipt-checked
+catalog publication responsibility, owns all outputs.

@@ -114,11 +114,13 @@ def test_category_and_dssp_preserve_absence_sequence_and_annotations(tmp_path, m
         rows.extend((row, replace(row, system=B, value=None, observation_status=ObservationState.ABSENT_POPULATION)))
     stats = tmp_path / "stats"
     write_statistics(stats, rows)
-    seen = []
+    lines, texts, patches = [], [], []
     save = spatial.save_figure
 
     def capture(fig, *args):
-        seen.extend(fig.axes)
+        lines.extend(list(line.get_xdata()) for axis in fig.axes for line in axis.lines)
+        texts.extend(text.get_text() for axis in fig.axes for text in axis.texts)
+        patches.extend(patch for axis in fig.axes for patch in axis.patches)
         return save(fig, *args)
 
     monkeypatch.setattr(spatial, "save_figure", capture)
@@ -126,10 +128,9 @@ def test_category_and_dssp_preserve_absence_sequence_and_annotations(tmp_path, m
     publish_project(config(figure(dssp, "profile"), figure(means, "categorical"),
                            annotations={"sequence": [{"kind": "region", "chain": "A", "label": "domain",
                                                        "start": 1, "end": 7}]}), stats, out)
-    lines = [list(line.get_xdata()) for axis in seen for line in axis.lines]
     assert [1, 2, 3, 4] in lines and [7] in lines and [1, 2, 3, 4, 7] not in lines
-    assert sum(len(axis.patches) for axis in seen) == 1
-    assert any("absent population" in text.get_text() for axis in seen for text in axis.texts)
+    assert len(patches) == 1
+    assert any("absent population" in text for text in texts)
     assert len(manifest(out)["figures"]) == 3
     assert (stats / "records.jsonl").read_bytes() == (out / "records.jsonl").read_bytes()
     assert Path(out / "manifest.json").is_file()

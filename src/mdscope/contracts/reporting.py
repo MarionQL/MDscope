@@ -302,6 +302,15 @@ NEUTRAL_INTERVAL_COLOR = "#9EAFB6"
 
 
 @dataclass(frozen=True)
+class ConnectivitySelection:
+    """Exact ordered sequence tracks and descriptive connection settings."""
+
+    tracks: tuple[tuple[str, tuple[tuple[str, int], ...]], ...]
+    local_separation: int
+    neutral_difference: float | None = None
+
+
+@dataclass(frozen=True)
 class SavedFigureRequest:
     """Presentation choices for one exact saved measurement."""
 
@@ -310,6 +319,7 @@ class SavedFigureRequest:
     slices: tuple[tuple[str, float], ...] = ()
     history: bool = False
     category_order: tuple[GroupKey, ...] = ()
+    connectivity: ConnectivitySelection | None = None
 
 
 @dataclass(frozen=True)
@@ -319,3 +329,4 @@ class SavedFigurePlan(FigurePlan):
     geometry: str = ""
     slice_at: tuple[int, float] | None = None
     category_order: tuple[GroupKey, ...] = ()
+    connectivity: ConnectivitySelection | None = None

@@ -75,7 +75,9 @@ def prepare_figure(plan, records):
         definition = estimator_definition(row.measurement.estimator_id)
         if (row.system not in rank or plan.family not in definition.allowed_figure_families
                 or row.record_kind not in ({"replica"} if history else {"system", "contrast"})
-                or (not extended and row.screening_status not in {"not_applicable", "unscreened"})):
+                or row.screening_status not in (
+                    {"not_applicable", "unscreened", "qualified", "screened", "unresolved", "unavailable"}
+                    if extended else {"not_applicable", "unscreened"})):
             raise ValueError("Unsupported or unconfigured saved scalar row")
         if row.record_kind == "contrast" and (row.reference_system not in rank
                                                or row.reference_system == row.system):
@@ -95,6 +97,13 @@ def prepare_figure(plan, records):
         rows.extend(sorted(selected, key=lambda r: (r.record_kind != "system", rank[r.system],
                                                    rank.get(r.reference_system, -1), r.replica or ())))
     return tuple(rows)
+
+
+def sequence_facet(measurement, group):
+    """Retain each canonical chain and any saved state or partner facet."""
+    if estimator_definition(measurement.estimator_id).group_axes[0] == "chain" and len(group) > 1:
+        return (group[0], *group[2:])
+    return (group[0].split(":", 1)[0], *group[1:])
 
 
 def plan_saved_figures(inventory, systems, requests):
@@ -118,7 +127,8 @@ def _saved_plans(request, keys, inventory, systems):
         identifier = "saved_" + sha256(repr((request, geometry, axes, slice_at)).encode()).hexdigest()[:16]
         return SavedFigurePlan(identifier, request.family, tuple(members), systems, axes,
                                reason is None, reason, optional_diagnostic="history" if request.history else None,
-                               geometry=geometry, slice_at=slice_at, category_order=request.category_order)
+                               geometry=geometry, slice_at=slice_at, category_order=request.category_order,
+                               connectivity=request.connectivity)
 
     if request.family not in definition.allowed_figure_families:
         yield make("unavailable", reason="Figure family is incompatible with the estimator contract")
@@ -135,6 +145,17 @@ def _saved_plans(request, keys, inventory, systems):
                 yield make("unavailable", reason="A categorical figure needs discrete saved identities")
                 return
             yield make("categories", members, axes=coordinate or ("category",))
+        return
+    if request.family == "pairwise":
+        # A conditional state or a union alone is not a physical pair axis.
+        if (definition.group_axes == ("selection", "state")
+                or any(len(key[1]) < 2 for key in keys)):
+            yield make("unavailable", reason="An atlas requires two exact saved pair identities")
+        else:
+            axes = definition.group_axes[:2]
+            if len(axes) != 2:
+                axes = ("First feature", "Second feature")
+            yield make("atlas", sorted(keys, key=repr), axes=axes)
         return
     rank = len(definition.intrinsic_axes)
     if request.history != (definition.id == "single_origin_msd"):
@@ -168,6 +189,8 @@ def _saved_plans(request, keys, inventory, systems):
     if "residue" in definition.group_axes:
         if any(type(k[2][0]) is not int or k[2][0] < 1 for k in ordered):
             raise ValueError("Sequence profiles need explicit positive residue positions")
+        if len({(sequence_facet(key[0], key[1]), key[2]) for key in ordered}) != len(ordered):
+            raise ValueError("A sequence position has competing saved identities")
         yield make("sequence", ordered, axes=("Sequence position",))
     elif rank == 1:
         axis, = definition.intrinsic_axes

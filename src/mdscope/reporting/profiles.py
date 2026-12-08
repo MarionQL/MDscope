@@ -105,7 +105,7 @@ def _profile_panel(ax, rows, systems, annotations, chain, contrast):
         ax.legend(frameon=False, fontsize=8)
 
 
-def _category_panel(ax, rows, systems, categories, contrast, *, group_label=None):
+def _category_panel(ax, rows, systems, categories, contrast, *, group_label=None, visibility=None):
     if contrast:
         ax.axvline(0, color=".55", lw=.8, ls="--")
     series = _series(rows)
@@ -116,9 +116,16 @@ def _category_panel(ax, rows, systems, categories, contrast, *, group_label=None
         for i, row in enumerate(records):
             y = categories.index(row.group[0] if group_label is None else group_label(row.group)) + offset
             bounds = row.confidence_interval
-            if row.value is None:
-                absent = row.observation_status == ObservationState.ABSENT_POPULATION
-                ax.text(.97, y, f"{label}: {'absent population' if absent else 'missing'}", color=color,
+            if row.value is None or (visibility is not None and not visibility(row)):
+                if row.value is not None:
+                    reason = row.screening_status
+                elif row.observation_status == ObservationState.ABSENT_POPULATION:
+                    reason = "absent population"
+                elif visibility is not None and row.observation_status == ObservationState.INVALID_DENOMINATOR:
+                    reason = "invalid support"
+                else:
+                    reason = "missing"
+                ax.text(.97, y, f"{label}: {reason}", color=color,
                         transform=ax.get_yaxis_transform(), fontsize=8, ha="right", va="center")
                 continue
             edge, fill = (interval_color(bounds, color, systems[reference][1]) if contrast else

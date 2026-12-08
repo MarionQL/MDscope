@@ -1,12 +1,15 @@
 """Scalar point estimates and direct contrast forest panels."""
 
 from collections import defaultdict
+from itertools import islice
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.colors import LinearSegmentedColormap, Normalize, TwoSlopeNorm
 from matplotlib import rc_context
 from matplotlib.ticker import MaxNLocator
 
+from ..contracts.outputs import ObservationState
 from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR
 
 
@@ -109,3 +112,75 @@ def _label(row):
     group = " / ".join(row.group)
     run = "" if row.measurement.run_id == "default" else f" ({row.measurement.run_id})"
     return f"{label}{run} · {group}" if group else f"{label}{run}"
+
+
+POINTWISE_KEY = "○ no interval   · pointwise CI excludes zero   × missing   + absent   ▪ screened   ◇ unresolved"
+_SCREENED = {"screened", "unresolved", "unavailable"}
+
+
+def pages(items, size):
+    iterator = iter(items)
+    while batch := tuple(islice(iterator, size)):
+        yield batch
+
+
+def panels(rows, systems):
+    """Use system order and keep explicitly saved contrast directions."""
+    return tuple(dict.fromkeys(
+        sorted(((row.system, row.reference_system) for row in rows),
+               key=lambda pair: (pair[1] is not None, tuple(systems).index(pair[0]),
+                                 tuple(systems).index(pair[1]) if pair[1] else -1))
+    ))
+
+
+def panel_label(panel, systems):
+    target, reference = panel
+    return systems[target][0] if reference is None else f"{systems[target][0]} − {systems[reference][0]}"
+
+
+def visible(row):
+    return row.value is not None and row.screening_status not in _SCREENED
+
+
+def shared_scales(rows, *, absolute=None):
+    """One absolute normalization and one symmetric contrast normalization."""
+    points = [r.value for r in rows if visible(r) and r.reference_system is None]
+    low, high = absolute or (min(0., min(points, default=0.)), max(0., max(points, default=0.)))
+    if low == high:
+        high = low + 1.
+    extent = max((abs(r.value) for r in rows if visible(r) and r.reference_system is not None), default=0.) or 1.
+    return Normalize(low, high), TwoSlopeNorm(vcenter=0., vmin=-extent, vmax=extent)
+
+
+def cell_palette(panel, systems):
+    target, reference = panel
+    if reference is None:
+        return "viridis"
+    return LinearSegmentedColormap.from_list("ordered_contrast",
+                                             [systems[reference][1], "#FAF9F7", systems[target][1]])
+
+
+def mark_cells(ax, cells):
+    """Keep pointwise support independent of quantitative color."""
+    marks = defaultdict(list)
+    for x, y, row in cells:
+        if row is None:
+            mark = "x"
+        elif row.observation_status == ObservationState.ABSENT_POPULATION:
+            mark = "+"
+        elif row.value is None:
+            mark = "x"
+        elif row.screening_status == "screened":
+            mark = "s"
+        elif row.screening_status in _SCREENED:
+            mark = "D"
+        elif row.confidence_interval is None:
+            mark = "o"
+        elif row.reference_system and (row.confidence_interval[0] > 0 or row.confidence_interval[1] < 0):
+            mark = "."
+        else:
+            continue
+        marks[mark].append((x, y))
+    for shape, coordinates in marks.items():
+        style = {"edgecolors": "#222222", "facecolors": "none"} if shape == "o" else {"color": "#222222"}
+        ax.scatter(*zip(*coordinates), marker=shape, s=16, zorder=4, **style)

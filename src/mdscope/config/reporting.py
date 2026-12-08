@@ -98,7 +98,7 @@ def saved_figure_requests(spec):
 
     requests = []
     for item in spec.get("figures", ()):
-        if not isinstance(item, dict) or set(item) - {"measurement", "family", "slices", "history", "category_order"}:
+        if not isinstance(item, dict) or set(item) - {"measurement", "family", "slices", "history", "category_order", "connectivity"}:
             raise ValueError("Unknown saved figure option")
         family = item.get("family")
         if family not in {"categorical", "profile", "pairwise"}:
@@ -113,14 +113,54 @@ def saved_figure_requests(spec):
                     or type(position["at"]) not in (int, float) or not isfinite(position["at"])):
                 raise ValueError("A physical slice needs an axis and finite coordinate")
             slices.append((position["axis"], float(position["at"])))
-        categories = tuple(tuple(group) for group in item.get("category_order", ()))
+        category_order = item.get("category_order", ())
+        if any(not isinstance(group, (list, tuple)) for group in category_order):
+            raise ValueError("Category order requires exact group identities")
+        categories = tuple(tuple(group) for group in category_order)
         if any(not group or any(not isinstance(member, str) or not member for member in group) for group in categories):
             raise ValueError("Category order requires exact group identities")
         history = item.get("history", False)
         if (type(history) is not bool or len(set(slices)) != len(slices) or len(set(categories)) != len(categories)
                 or ((slices or history) and family != "profile") or (categories and family != "categorical")):
             raise ValueError("Incompatible or duplicated saved figure selection")
-        requests.append(SavedFigureRequest(key, family, tuple(slices), history, categories))
+        connection = item.get("connectivity")
+        if connection is not None and family != "pairwise":
+            raise ValueError("Connectivity is an optional pairwise composition")
+        requests.append(SavedFigureRequest(key, family, tuple(slices), history, categories,
+                                           _connectivity_selection(connection) if connection is not None else None))
     if not requests or len(set(requests)) != len(requests):
         raise ValueError("Select unique saved figure compositions")
     return tuple(requests)
+
+
+def _connectivity_selection(spec):
+    from math import isfinite
+
+    from ..contracts.reporting import ConnectivitySelection
+
+    if (not isinstance(spec, dict) or set(spec) - {"tracks", "local_separation", "neutral_difference"}
+            or type(spec.get("local_separation")) is not int or spec["local_separation"] < 1):
+        raise ValueError("Connectivity needs ordered tracks and a positive sequence separation")
+    threshold = spec.get("neutral_difference")
+    if threshold is not None and (type(threshold) not in (int, float) or not isfinite(threshold) or threshold < 0):
+        raise ValueError("Connectivity needs a finite nonnegative neutral difference")
+    if not isinstance(spec.get("tracks"), list) or len(spec["tracks"]) != 2:
+        raise ValueError("Connectivity requires exactly two ordered tracks")
+    tracks = []
+    names = set()
+    for track in spec["tracks"]:
+        if (not isinstance(track, dict) or set(track) != {"label", "nodes"} or not isinstance(track["label"], str)
+                or not track["label"] or not isinstance(track["nodes"], list) or not track["nodes"]):
+            raise ValueError("Connectivity tracks require a label and ordered exact nodes")
+        nodes = []
+        for node in track["nodes"]:
+            if (not isinstance(node, dict) or set(node) != {"id", "position"} or not isinstance(node["id"], str)
+                    or not node["id"] or node["id"] in names or type(node["position"]) is not int
+                    or node["position"] < 1 or nodes and node["position"] <= nodes[-1][1]):
+                raise ValueError("Connectivity needs unique node identities and increasing sequence positions")
+            names.add(node["id"])
+            nodes.append((node["id"], node["position"]))
+        tracks.append((track["label"], tuple(nodes)))
+    if tracks[0][0] == tracks[1][0]:
+        raise ValueError("Connectivity track labels must be distinct")
+    return ConnectivitySelection(tuple(tracks), spec["local_separation"], threshold)
