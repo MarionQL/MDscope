@@ -116,7 +116,18 @@ def _profile_panel(ax, rows, systems, annotations, chain, contrast):
         ax.legend(frameon=False, fontsize=8)
 
 
-def _category_panel(ax, rows, systems, categories, contrast, *, group_label=None, visibility=None):
+def category_estimate(ax, row, y, systems, contrast, *, label=None):
+    """Draw the saved categorical point and its supported interval."""
+    color = systems[row.system][1]
+    bounds = row.confidence_interval
+    edge, fill = (interval_color(bounds, color, systems[row.reference_system][1]) if contrast else
+                  (color, color) if bounds else (NEUTRAL_INTERVAL_COLOR, "white"))
+    if bounds:
+        ax.hlines(y, *bounds, color=edge)
+    ax.scatter(row.value, y, edgecolors=edge, facecolors=fill, label=label)
+
+
+def _category_panel(ax, rows, systems, categories, contrast):
     if contrast:
         ax.axvline(0, color=".55", lw=.8, ls="--")
     series = _series(rows)
@@ -125,25 +136,13 @@ def _category_panel(ax, rows, systems, categories, contrast, *, group_label=None
         offset = .6 * ((index + .5) / len(series) - .5)
         label = systems[target][0] + (f" − {systems[reference][0]}" if reference else "")
         for i, row in enumerate(records):
-            y = categories.index(row.group[0] if group_label is None else group_label(row.group)) + offset
-            bounds = row.confidence_interval
-            if row.value is None or (visibility is not None and not visibility(row)):
-                if row.value is not None:
-                    reason = row.screening_status
-                elif row.observation_status == ObservationState.ABSENT_POPULATION:
-                    reason = "absent population"
-                elif visibility is not None and row.observation_status == ObservationState.INVALID_DENOMINATOR:
-                    reason = "invalid support"
-                else:
-                    reason = "missing"
+            y = categories.index(row.group[0]) + offset
+            if row.value is None:
+                reason = "absent population" if row.observation_status == ObservationState.ABSENT_POPULATION else "missing"
                 ax.text(.97, y, f"{label}: {reason}", color=color,
                         transform=ax.get_yaxis_transform(), fontsize=8, ha="right", va="center")
                 continue
-            edge, fill = (interval_color(bounds, color, systems[reference][1]) if contrast else
-                          (color, color) if bounds else (NEUTRAL_INTERVAL_COLOR, "white"))
-            if bounds:
-                ax.hlines(y, *bounds, color=edge)
-            ax.scatter(row.value, y, edgecolors=edge, facecolors=fill, label=label if i == 0 else None)
+            category_estimate(ax, row, y, systems, contrast, label=label if i == 0 else None)
     ax.set_yticks(range(len(categories)), categories)
     ax.set_ylim(len(categories) - .5, -.5)
     if ax.get_legend_handles_labels()[0]:

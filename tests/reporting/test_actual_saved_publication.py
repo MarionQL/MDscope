@@ -78,6 +78,11 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
     dssp = next(entry for entry in entries if entry["plan"]["measurement"]["estimator_id"] == "dssp")
     assert not dssp["plan"]["eligible"] and not dssp["artifacts"]
     assert all(entry["artifacts"] for entry in entries if entry is not dssp)
+    categories = [entry for entry in entries if entry["plan"]["geometry"] == "categories"]
+    quantity_titles = {tuple(entry["plan"]["axes"]): (output / entry["artifacts"][0]).read_text()
+                       for entry in categories}
+    assert f"State conditioned mean · {conditional.key.run_id} · Conditional outcome" in quantity_titles[("category",)]
+    assert f"State conditioned mean · {conditional.key.run_id} · State occupancy" in quantity_titles[("state_occupancy",)]
     corr = next(entry for entry in entries if entry["plan"]["measurement"]["estimator_id"] == "correlations")
     svg = (output / corr["artifacts"][0]).read_text()
     assert "X − Y" in svg and "coordination_count/coordination" in svg

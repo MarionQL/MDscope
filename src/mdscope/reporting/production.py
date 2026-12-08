@@ -1,11 +1,13 @@
 """Publish scalar figures from a completed immutable statistics generation."""
 
 from dataclasses import asdict, replace
+from math import ceil
 from shutil import copyfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..config.reporting import saved_figure_requests, scalar_publication_plan
+from ..config.reporting import (saved_figure_requests, saved_presentation_charge, saved_sequence_annotations,
+                                scalar_publication_plan)
 from ..contracts.sequence_annotations import sequence_annotations
 from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
@@ -34,27 +36,30 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
         raise ValueError("Choose one publication composition per generation")
     section, = sections
     structural, saved = section == "structural_publication", section == "saved_publication"
-    systems, compositions, formats, mode = scalar_publication_plan(cfg, section=section)
-    annotations = sequence_annotations(cfg[section]) if structural or saved else ()
-    if (structural or saved) and compositions:
-        raise ValueError("Named scalar compositions are only available for scalar publication")
     if budget_bytes is None:
         budget_bytes = (128 if saved else 16) << 20
     if type(budget_bytes) is not int or budget_bytes < 16:
         raise ValueError("Publication needs a positive metadata and record budget")
     read_budget = budget_bytes // 2
+    metadata = saved_presentation_charge(cfg[section], read_budget) if saved else 0
+    systems, compositions, formats, mode = scalar_publication_plan(cfg, section=section)
+    annotations = (saved_sequence_annotations(cfg[section]) if saved else
+                   sequence_annotations(cfg[section]) if structural else ())
+    if (structural or saved) and compositions:
+        raise ValueError("Named scalar compositions are only available for scalar publication")
     manifest_digest, statistics_digest, inventory = read_statistics_inventory(
         statistics_root, budget_bytes=read_budget, attestation=attestation)
     if saved:
         requests = saved_figure_requests(cfg[section])
         # Inventory decoding and the concurrently retained plan/annotation indexes
         # have their own half. The other half admits one projection and page.
-        metadata = 8 * (statistics_root / "manifest.json").stat().st_size
+        metadata += 8 * (statistics_root / "manifest.json").stat().st_size
         counts = {}
         for measurement, _, _ in inventory:
             counts[measurement] = counts.get(measurement, 0) + 1
         references = sum(counts.get(req.measurement, 0) * max(1, len(req.slices)) for req in requests)
-        metadata += 384 * len(inventory) + 512 * references + 4096 * len(requests)
+        category_plans = sum(counts.get(req.measurement, 0) for req in requests if req.family == "categorical")
+        metadata += 384 * len(inventory) + 512 * references + 1536 * category_plans + 4096 * len(requests)
         if metadata > read_budget:
             raise ValueError("Saved publication plans exceed the metadata budget; narrow figure selection or raise budget_bytes")
         planned = tuple(plan_saved_figures(inventory, systems, requests))
@@ -86,13 +91,15 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
 
                 paths = ()
                 if plan.geometry == "atlas":
-                    atlas = prepare_atlas(plan, inventory, load, systems, annotations)
+                    atlas = prepare_atlas(plan, inventory, load, systems, annotations,
+                                          metadata_bytes=read_budget - metadata, budget_bytes=read_budget)
                     if atlas.panels:
                         # In the smallest possible tile one cell can need a page.
                         # Bound retained file receipts even for a sparse Cartesian union.
-                        metadata += (256 * len(formats) * len(atlas.facets) * len(atlas.axes[0])
-                                     * len(atlas.axes[1]) * ((len(atlas.panels) + 2) // 3))
-                        if metadata > read_budget:
+                        metadata += 256 * len(formats) * (
+                            len(atlas.facets) * len(atlas.axes[0]) * len(atlas.axes[1]) * ceil(len(atlas.panels) / 3)
+                            + bool(atlas.connections))
+                        if metadata + 256 * len(atlas.overlays) > read_budget:
                             raise ValueError("Atlas page receipts exceed the metadata budget; narrow the axes or raise budget_bytes")
                         paths = render_atlas(atlas, iter_atlas_pages(atlas, inventory, load, read_budget), systems,
                                              formats=formats, destination=stage, budget_bytes=read_budget)
@@ -101,7 +108,17 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
                     entry.update(atlas.support)
                     del atlas
                 else:
-                    available = profile_read_budget(plan, inventory, systems, read_budget)
+                    count = len(plan.record_keys)
+                    if plan.geometry == "categories":
+                        page_bound = ceil((count + len(plan.category_order)) / 24)
+                    elif plan.geometry == "map":
+                        page_bound = ceil(count * len(systems)**2 / 6)
+                    else:
+                        page_bound = ceil(count / 5)
+                    metadata += 256 * len(formats) * page_bound
+                    if metadata > read_budget:
+                        raise ValueError("Saved profile page receipts exceed the metadata budget; narrow the figure selection")
+                    available = profile_read_budget(plan, inventory, systems, read_budget, annotations)
                     common = None
                     if plan.geometry == "map":
                         if plan.measurement not in map_scales:

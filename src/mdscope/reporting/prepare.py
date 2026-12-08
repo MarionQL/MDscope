@@ -296,15 +296,38 @@ class PreparedSavedFigure:
     limits: tuple = ()
     extent: tuple = ()
     categories: tuple = ()
+    category_series: tuple = ()
     map_panels: tuple = ()
 
 
-def profile_read_budget(plan, inventory, systems, budget_bytes):
+def sequence_annotation_charge(annotations, chain, positions):
+    """Bound fragments and drawing objects for one saved sequence panel."""
+    count = artists = 0
+    for annotation in annotations:
+        if annotation["chain"] != chain:
+            continue
+        fragments = (int(annotation["position"] in positions) if annotation["kind"] == "line"
+                     else len(positions) // 4)
+        count += fragments
+        # A patch or line, text or legend handle, and associated layout objects.
+        artists += fragments * (3 + len(annotation["label"]) // 32)
+    return count, artists
+
+
+def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=()):
     """Admit one entire profile panel and its concurrent rendering allocations."""
     count = sum(inventory[key]["rows"] for key in plan.record_keys)
     panel_bound = len(systems)**2
-    if plan.geometry in {"map", "ordered", "step"}:
+    if plan.geometry in {"map", "ordered", "step", "categories"}:
         count = max(count, panel_bound * len(plan.record_keys))
+    if plan.geometry == "categories":
+        count += panel_bound * (len(plan.category_order) + 2)
+    elif plan.geometry == "sequence" and annotations:
+        contexts = defaultdict(set)
+        for key, group, coordinate in plan.record_keys:
+            contexts[sequence_facet(key, group)].add(coordinate[0])
+        count += 2 * sum(sequence_annotation_charge(annotations, facet[0], positions)[1]
+                         for facet, positions in contexts.items())
     if count * 16_384 > budget_bytes:
         raise ValueError("Saved rendering panel exceeds the presentation budget; narrow the selection or raise budget_bytes")
     n_groups = len({key[1] for key in plan.record_keys})
@@ -321,6 +344,26 @@ def profile_read_budget(plan, inventory, systems, budget_bytes):
     if saved_row_charge(plan.record_keys, inventory) > available:
         raise ValueError("Saved panel exceeds the numerical budget; narrow the selection or raise budget_bytes")
     return available
+
+
+@dataclass(frozen=True)
+class CategoryPoint:
+    row: StatisticalRecord | None
+    reason: str | None
+
+
+def _category_point(row):
+    from .render import visible
+
+    if row is None:
+        return CategoryPoint(None, "row omitted")
+    if row.observation_status == ObservationState.ABSENT_POPULATION:
+        return CategoryPoint(row, "absent population")
+    if row.observation_status == ObservationState.INVALID_DENOMINATOR:
+        return CategoryPoint(row, "invalid support")
+    if row.value is None:
+        return CategoryPoint(row, "missing observation")
+    return CategoryPoint(row, None if visible(row) else row.screening_status)
 
 
 def prepare_saved_figure(plan, rows, systems, *, common=None):
@@ -357,6 +400,7 @@ def prepare_saved_figure(plan, rows, systems, *, common=None):
     scales = ()
     extent = ()
     categories = ()
+    category_series = ()
     map_panels = ()
     if plan.geometry == "map":
         from .render import cell_mark
@@ -382,11 +426,16 @@ def prepare_saved_figure(plan, rows, systems, *, common=None):
         map_panels = tuple(panels)
         scales = display_scales(common.absolute, common.contrast)
     elif plan.geometry == "categories":
-        groups = tuple(dict.fromkeys(row.group for row in rows))
+        groups = tuple(dict.fromkeys(key[1] for key in plan.record_keys))
         categories = (*plan.category_order, *(group for group in groups if group not in plan.category_order))
         labels = [" / ".join(group) for group in categories]
         if len(set(labels)) != len(labels):
             raise ValueError("Ambiguous display label for saved categories")
+        indexed = {(row.group, row.system, row.reference_system): row for row in rows}
+        category_series = tuple(
+            (panel, tuple(_category_point(indexed.get((group, *panel))) for group in categories))
+            for panel in summary.panels
+        )
     if plan.geometry != "map":
         for contrast in (False, True):
             points = [value for r in rows if bool(r.reference_system) == contrast and visible(r)
@@ -399,4 +448,4 @@ def prepare_saved_figure(plan, rows, systems, *, common=None):
             padding = max((hi - lo) * .06, .03 * max(abs(lo), abs(hi), 1e-9))
             axes += ((lo - padding, hi + padding),)
     return PreparedSavedFigure(plan, rows, summary, tuple(facets.items()), ordered,
-                               scales, axes, extent, categories, map_panels)
+                               scales, axes, extent, categories, category_series, map_panels)

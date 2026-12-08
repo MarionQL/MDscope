@@ -93,6 +93,7 @@ jobs:
           name: mdscope-saved-publication-review
           path: |
             /tmp/mdscope-ci-tests/publication-review-derived/publication/
+            /tmp/mdscope-ci-tests/publication-review-categorical/publication/
             /tmp/mdscope-ci-tests/publication-review-physical/publication/
             /tmp/mdscope-ci-tests/test_structural_publication_wo0/publication-saved/
             /tmp/mdscope-ci-tests/test_large_complete_atlas_read0/out/

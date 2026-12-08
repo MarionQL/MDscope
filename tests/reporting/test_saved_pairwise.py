@@ -234,3 +234,52 @@ def test_forbidden_metadata_and_interrupted_page_leave_no_generation(tmp_path, m
     monkeypatch.setattr(pairwise, "save_figure", save)
     publish_project(cfg, stats, output)
     assert len(manifest(output)["figures"][0]["artifacts"]) == 2
+
+
+def test_fixed_atlas_annotation_admission_and_equivalent_deduplication(tmp_path, monkeypatch):
+    from mdscope.reporting import pairwise
+
+    key = MeasurementKey("contact_occupancy", "annotations", "review")
+    stats = tmp_path / "statistics"
+    write_statistics(stats, pair_records(key, ("row", "column"), .4, .5))
+    selection = figure(key, "pairwise", pair_order=[[{"id": "row", "chain": "A", "position": 1}], ["column"]])
+    annotations = [{"kind": "line", "chain": "A", "position": 1, "label": f"Landmark {n}"} for n in range(250)]
+    with monkeypatch.context() as guard:
+        guard.setattr(pairwise, "sequence_overlays", lambda *args: pytest.fail("constructed excessive overlays"))
+        guard.setattr(pairwise, "Figure", lambda *args, **kwargs: pytest.fail("constructed excessive artists"))
+        with pytest.raises(ValueError, match="Atlas annotation artists exceed"):
+            publish_project(config(selection, annotations={"sequence": annotations}), stats, tmp_path / "refused",
+                            budget_bytes=36 << 20)
+    assert not (tmp_path / "refused").exists() and not list(tmp_path.glob(".publication-*"))
+
+    duplicated = [*annotations[:16], *({**item, "run": "dssp", "color": "#82949C"}
+                                       for item in annotations[:16] * 31)]
+    output = tmp_path / "accepted"
+    line_counts = []
+    save = pairwise.save_figure
+
+    def capture(fig, *args):
+        line_counts.append(sum(len(axis.lines) for axis in fig.axes))
+        return save(fig, *args)
+
+    monkeypatch.setattr(pairwise, "save_figure", capture)
+    publish_project(config(selection, annotations={"sequence": duplicated}), stats, output, budget_bytes=36 << 20)
+    assert line_counts == [48]
+    assert len(manifest(output)["sequence_annotations"]) == 16
+    assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+
+
+def test_unbounded_ordering_input_refused_before_plan_and_connectivity_normalization(tmp_path, monkeypatch):
+    from mdscope.reporting import production
+
+    key = MeasurementKey("contact_occupancy", "annotations", "review")
+    stats, output = tmp_path / "stats", tmp_path / "out"
+    write_statistics(stats, pair_records(key, ("row", "column"), .4, .5))
+    nodes = [{"id": f"node{i}", "position": i + 1} for i in range(500)]
+    presentation = figure(key, "pairwise", pair_order=[[item["id"] for item in nodes], ["column"]],
+                          connectivity={"local_separation": 2, "tracks": [{"label": "L", "nodes": nodes},
+                                       {"label": "R", "nodes": [{"id": "column", "position": 1}]}]})
+    monkeypatch.setattr(production, "saved_figure_requests", lambda *_: pytest.fail("normalized unadmitted metadata"))
+    with pytest.raises(ValueError, match="presentation metadata exceeds"):
+        publish_project(config(presentation), stats, output, budget_bytes=256 << 10)
+    assert not output.exists()

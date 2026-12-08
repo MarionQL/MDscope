@@ -90,6 +90,43 @@ def scalar_publication_plan(cfg, *, section="scalar_publication"):
     return systems, groups, formats, mode
 
 
+def saved_presentation_charge(spec, budget_bytes):
+    """Admit saved presentation inputs before normalizing plans or annotations."""
+    charge = 0
+
+    def visit(value, depth=0):
+        nonlocal charge
+        if depth > 12:
+            raise ValueError("Invalid saved presentation metadata nesting")
+        # Owned validation/index objects, receipt copies and text layout input.
+        charge += 384 + (32 * len(value) if isinstance(value, str) else 0)
+        if charge > budget_bytes:
+            raise ValueError("Saved presentation metadata exceeds the budget; reduce annotations or ordering metadata")
+        if isinstance(value, dict):
+            for key, item in value.items():
+                visit(key, depth + 1)
+                visit(item, depth + 1)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                visit(item, depth + 1)
+
+    for field in ("systems", "formats", "mode", "figures", "annotations", "compositions"):
+        visit(spec.get(field))
+    return charge
+
+
+def saved_sequence_annotations(spec):
+    """Keep one overlay for equivalent validated annotations, in input order."""
+    from ..contracts.sequence_annotations import sequence_annotations
+
+    unique = {}
+    for annotation in sequence_annotations(spec):
+        normalized = {"run": "dssp", "color": "#82949c", **annotation}
+        normalized["color"] = normalized["color"].lower()
+        unique.setdefault(tuple(sorted(normalized.items())), annotation)
+    return tuple(unique.values())
+
+
 def saved_figure_requests(spec):
     """Resolve exact display selections, including physical coordinates."""
     from math import isfinite

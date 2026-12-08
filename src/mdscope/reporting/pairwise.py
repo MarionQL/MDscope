@@ -14,7 +14,7 @@ import numpy as np
 
 from ..contracts.measurements import estimator_definition
 from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR, SavedFigurePlan
-from .prepare import admit_page, page_charge, saved_row_charge, summarize_display
+from .prepare import admit_page, page_charge, saved_row_charge, sequence_annotation_charge, summarize_display
 from .profiles import sequence_overlays
 from .render import (
     POINTWISE_KEY, cell_mark, cell_palette, display_scales, draw_cell_marks, measurement_label,
@@ -47,6 +47,7 @@ class PreparedAtlas:
     neutral_difference: float
     diagnostic_reason: str | None
     overlays: tuple
+    annotation_artists: int
 
 
 def _feature_label(endpoint):
@@ -54,7 +55,7 @@ def _feature_label(endpoint):
     return f"{measurement.estimator_id}/{measurement.run_id}\n" + " / ".join(group)
 
 
-def prepare_atlas(plan, inventory, load, systems, annotations):
+def prepare_atlas(plan, inventory, load, systems, annotations, *, metadata_bytes, budget_bytes):
     """Join exact axis metadata and stream a shared scale and diagnostics pass."""
     facets = {}
     axis_values = (set(), set())
@@ -144,18 +145,29 @@ def prepare_atlas(plan, inventory, load, systems, annotations):
             reason = "No supported positive pair has both estimates and the exact ordered contrast"
         elif len({frozenset((edge.source, edge.target)) for edge in edges}) != len(edges):
             reason = "Reciprocal directed pairs require a layout with distinct paths"
-    overlays = []
+    contexts = {}
+    boundaries = 0
     for axis, sequence in enumerate(plan.pair_sequence):
-        chains = {}
+        boundaries += sum(first[1] != second[1] for first, second in zip(sequence, sequence[1:]))
         for identity, chain, position in sequence:
             if identity in shared_nodes[axis]:
-                chains.setdefault(chain, {})[position] = identity
-        for chain, positions in chains.items():
-            for annotation, start, end in sequence_overlays(annotations, chain, np.array(tuple(positions))):
-                overlays.append((axis, positions[start], positions[end], annotation))
+                contexts.setdefault((axis, chain), {})[position] = identity
+    charges = [sequence_annotation_charge(annotations, chain, positions)
+               for (_, chain), positions in contexts.items()]
+    if 256 * sum(count for count, _ in charges) > metadata_bytes:
+        raise ValueError("Atlas annotation overlays exceed the metadata budget; reduce sequence annotations")
+    artists = boundaries + sum(charge for _, charge in charges)
+    panel_count = min(3, len(summary.panels))
+    if artists and panel_count and page_charge(4. * panel_count, 3.8, artists * panel_count) > budget_bytes:
+        raise ValueError("Atlas annotation artists exceed the presentation budget; reduce sequence annotations")
+    overlays = tuple(
+        (axis, positions[start], positions[end], annotation)
+        for (axis, chain), positions in contexts.items()
+        for annotation, start, end in sequence_overlays(annotations, chain, np.array(tuple(positions)))
+    )
     return PreparedAtlas(plan, summary.units, kind, display_scales(absolute, summary.contrast), axes,
                          facets, summary.panels, summary.support, tuple(edges) if reason is None else (),
-                         .10 if neutral is None else neutral, reason, tuple(overlays))
+                         .10 if neutral is None else neutral, reason, overlays, artists)
 
 
 @dataclass(frozen=True)
@@ -174,7 +186,7 @@ def iter_atlas_pages(atlas, inventory, load, budget_bytes):
     yaxis, xaxis = atlas.axes
     def tile(prefix, lookup, ys, xs, subset):
         dimensions = (max(4., .25 * len(xs) + 2.) * len(subset), max(3.8, .22 * len(ys) + 2.4))
-        charge = page_charge(*dimensions, len(xs) * len(ys) * len(subset))
+        charge = page_charge(*dimensions, (len(xs) * len(ys) + atlas.annotation_artists) * len(subset))
         pair_by_key = {lookup[pair]: pair for pair in product(ys, xs) if pair in lookup}
         if charge + saved_row_charge(pair_by_key, inventory) > budget_bytes:
             if len(ys) >= len(xs) and len(ys) > 1:
@@ -319,7 +331,8 @@ def render_atlas(atlas, tiles, systems, *, formats, destination, budget_bytes):
             del tile, fig
             collect()
         if atlas.connections:
-            admit_page(10., 4.5, len(atlas.connections) * 3, budget_bytes)
+            nodes = sum(len(track) for _, track in atlas.plan.connectivity.tracks)
+            admit_page(10., 4.5, len(atlas.connections) * 3 + 2 * nodes + 4, budget_bytes)
             fig = _connections(atlas, systems)
             fig.suptitle(measurement_label(atlas.plan.measurement))
             out.extend(save_figure(fig, f"{identifier}_connections", destination, formats))

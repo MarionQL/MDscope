@@ -1683,13 +1683,17 @@ unavailable selection receives a reason in the publication manifest.
 
 - Categorical figures show system points and supported intervals with
   separate direct contrasts. Optional `category_order` lists exact group
-  tuples. Conditional means and state occupancy stay in separate numerical
-  panels. The original support diagnostics stay in the exact export.
+  tuples. Each page uses the same configured system and saved direct
+  contrast offsets and legends. Omitted rows, saved missing observations,
+  absent populations and screened results have distinct labels, and
+  observed zero is plotted at zero. Conditional outcomes and state
+  occupancy stay in separate figures with distinct quantity titles.
+  The original support diagnostics stay in the exact export.
 - Sequence profiles facet chains and saved states. Lines and intervals
   break at unsupported positions or skipped residues. Sequence regions
   reuse the shared annotation logic on runs of at least four supported
   residues. Comparable DSSP state occupancy remains unavailable for saved
-  full-state evidence alone. The #373 follow-up needs validated recoding
+  full-state evidence alone. The proposed #373 follow-up needs validated recoding
   and residue correspondence plus a saved inference adapter that passes
   the observed-frame indicator through the existing scalar system and
   direct contrast machinery. The publication fixture uses genuine
@@ -1767,7 +1771,12 @@ covers the statistics inventory, retained plans and file receipts. The
 other half covers a panel projection and drawing, including decoded rows,
 index and artist estimates and three 160 dpi RGBA surfaces. This is a
 Python-visible admission model. Native renderer and allocator memory are
-characterized separately.
+characterized separately. Saved presentation inputs, including axis order,
+connection tracks and sequence annotations, are charged before normalization.
+Equivalent validated annotations share one overlay. Before generating atlas
+overlays or a saved sequence page, the publisher bounds applicable fragments,
+extra drawing objects and associated text. Output receipts are reserved for
+each planned page, including optional connectivity.
 
 Atlas preparation streams one exact range per cell for shared scales and
 support, and retains metadata and a sparse optional connection list.

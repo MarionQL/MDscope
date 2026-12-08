@@ -8,7 +8,7 @@ from matplotlib.figure import Figure
 import numpy as np
 
 from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR
-from .profiles import _category_panel, _profile_panel
+from .profiles import _profile_panel, category_estimate
 from .render import (
     POINTWISE_KEY, cell_palette, draw_cell_marks, interval_color, measurement_label, pages, panel_label, save_figure, visible,
 )
@@ -82,21 +82,47 @@ def _line_pages(data, systems, annotations):
 
 
 def _categorical_pages(data, systems):
-    rows = data.rows
-    contrast = any(reference for _, reference in data.summary.panels)
-    for subset in pages(data.categories, 24):
-        fig = Figure(figsize=(6 * (1 + contrast), max(3., .45 * len(subset) + 1.7)), layout="constrained")
+    columns = tuple(tuple((panel, points) for panel, points in data.category_series
+                          if bool(panel[1]) == contrast) for contrast in (False, True))
+    columns = tuple(column for column in columns if column)
+    for start in range(0, len(data.categories), 24):
+        stop = min(start + 24, len(data.categories))
+        labels = [" / ".join(group) for group in data.categories[start:stop]]
+        fig = Figure(figsize=(6 * len(columns), max(3., .45 * len(labels) + 1.7)), layout="constrained")
         FigureCanvasAgg(fig)
-        labels = [" / ".join(group) for group in subset]
-        for j, ax in enumerate(fig.subplots(1, 1 + contrast, squeeze=False)[0]):
-            selected = [row for row in rows if row.group in subset and bool(row.reference_system) == bool(j)]
-            if not j and rows[0].units.casefold() == "fold":
-                ax.axvline(1, color=".55", lw=.8, ls="--")
-            _category_panel(ax, selected, systems, labels, bool(j), group_label=" / ".join, visibility=visible)
-            ax.set(xlabel=data.summary.units, xlim=data.limits[j], title="Direct contrast" if j else "System estimates")
-        if data.plan.axes != ("category",):
-            fig.suptitle(" / ".join(axis.replace("_", " ") for axis in data.plan.axes))
+        for j, (ax, column) in enumerate(zip(fig.subplots(1, len(columns), squeeze=False)[0], columns, strict=True)):
+            if j or data.summary.units.casefold() == "fold":
+                ax.axvline(0 if j else 1, color=".55", lw=.8, ls="--")
+            for index, (panel, points) in enumerate(column):
+                offset = .6 * ((index + .5) / len(column) - .5)
+                label = panel_label(panel, systems)
+                color = systems[panel[0]][1]
+                # A series remains identifiable even if this page has no observed point.
+                ax.plot([], [], ls="none", marker="o", markersize=5, color=color, label=label)
+                for k, point in enumerate(points[start:stop]):
+                    y = k + offset
+                    if point.reason is None:
+                        category_estimate(ax, point.row, y, systems, bool(j))
+                    else:
+                        ax.text(.97, y, f"{label}: {point.reason}", color=color,
+                                transform=ax.get_yaxis_transform(), fontsize=8, ha="right", va="center")
+            ax.set_yticks(range(len(labels)), labels)
+            ax.set(xlabel=data.summary.units, xlim=data.limits[j], ylim=(len(labels) - .5, -.5),
+                   title="Direct contrast" if j else "System estimates")
+            ax.legend(frameon=False, fontsize=8)
         yield fig
+
+
+def _figure_title(plan):
+    title = measurement_label(plan.measurement)
+    if plan.geometry != "categories":
+        return title
+    if plan.measurement.estimator_id == "state_conditioned_mean":
+        quantity = "State occupancy" if plan.axes == ("state_occupancy",) else "Conditional outcome"
+        return f"{title} · {quantity}"
+    if plan.axes != ("category",):
+        return f"{title} · " + " / ".join(axis.replace("_", " ") for axis in plan.axes)
+    return title
 
 
 def _map_pages(data, systems):
@@ -137,7 +163,7 @@ def render_spatial(data, systems, annotations, *, formats, destination):
     with rc_context({"svg.hashsalt": "mdscope", "font.family": "sans-serif"}):
         for index, fig in enumerate(figures, 1):
             if plan.slice_at is None:
-                fig.suptitle(measurement_label(plan.measurement))
+                fig.suptitle(_figure_title(plan))
             paths.extend(save_figure(fig, f"{plan.id}_p{index:02}", destination, formats))
             fig.clear()
             fig.set_canvas(None)
