@@ -28,7 +28,7 @@ from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_RO
 from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
-from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
+from ..core.evidence_io import iter_evidence, manifest_read_bytes
 from .common import (admit_replicas, common_window, draw_key, draw_rng, interval, ratio_linearization,
                      ratio_of_sums, validate_policy)
 from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
@@ -57,14 +57,22 @@ EPISODE_FRAME_BYTES = 160
 KNOT_BYTES, STEP_BYTES = 48, 256
 
 
+# A loaded frame-evidence manifest (receipts and part inventory) peaks at 4.6–6.7 times its JSON
+# file size while it is decoded and retains 1.8–4.3 times (measured from 2.6 KB to 1.6 MB), so
+# five bytes per file byte and the fixed part cover each load on top of those already retained.
+# Profile manifests keep their 24 (their axes are decoded too).
+MANIFEST_BYTES_PER_FILE_BYTE = 5
+
+
 def _admit_metadata(kind, sources, available):
     """Charge the parent manifests from their file sizes before any is loaded.
 
-    Reuses the evidence preflight of decoded manifest JSON, immutable receipts
-    and digest scratch, so an oversized manifest set is refused before
-    ``admit_replicas`` decodes and retains it. Returns the charge.
+    Uses the evidence preflight from file size (``manifest_read_bytes``), so
+    an oversized manifest set is refused before ``admit_replicas`` decodes and
+    retains it. Returns the charge.
     """
-    charge = sum(profile_manifest_read_bytes(source.root) for source in sources)
+    charge = sum(manifest_read_bytes(source.root, bytes_per_file_byte=MANIFEST_BYTES_PER_FILE_BYTE)
+                 for source in sources)
     if charge > available:
         raise ValueError(f"{kind} inference exceeds its byte budget before its parent manifests are loaded "
                          f"(needs {charge} bytes of {available}); raise budget_bytes")

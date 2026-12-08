@@ -1488,7 +1488,10 @@ Each adapter charges half its budget to the decoder lease.
 
 **Before loading.** Before `admit_replicas` loads any parent manifest, the
 other half must cover the manifests' decoded JSON and receipts. This charge
-uses the evidence preflight from file sizes, `profile_manifest_read_bytes`.
+uses the evidence preflight from file sizes (`evidence_io.manifest_read_bytes`,
+shared with the profile preflight). It charges 16 KiB plus 5 bytes per
+manifest file byte; loading measured 4.6–6.7× the file size at peak and
+1.8–4.3× retained.
 
 **Before decoding.** Before any column is decoded, the other half must also
 cover:

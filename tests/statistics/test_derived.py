@@ -1200,12 +1200,13 @@ def test_knot_bound_is_corrected_from_the_validated_cadence_before_a_curve_is_bu
 
 
 def test_parent_manifests_are_charged_from_file_sizes_before_they_are_loaded(tmp_path, monkeypatch):
-    from mdscope.core.evidence_io import profile_manifest_read_bytes
+    from mdscope.core.evidence_io import manifest_read_bytes
     from mdscope.statistics import common
 
     replicas = [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]
     sources = _contact_sources(tmp_path, {replica: np.tile([0, 1, 1, 0], 10) for replica in replicas})
-    charge = sum(profile_manifest_read_bytes(source.root) for source in sources.values())
+    charge = sum(manifest_read_bytes(source.root, bytes_per_file_byte=derived.MANIFEST_BYTES_PER_FILE_BYTE)
+                 for source in sources.values())
     request = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 2})["rmst"]
 
     def episodes(budget):
