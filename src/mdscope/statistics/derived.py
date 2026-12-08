@@ -20,7 +20,8 @@ import json
 import numpy as np
 from scipy.stats import rankdata
 
-from ..analyses.derived import extract_episodes, paired_correlation, restricted_mean, survival_curve
+from ..analyses.derived import (extract_episodes, paired_correlation, regular_cadence, restricted_mean,
+                                survival_curve)
 from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, SINGLE_ROLE_OBSERVABLES,
                                       STATE_ROLES, GapPolicy, estimator_definition,
                                       residence_refusal)
@@ -161,19 +162,16 @@ def _with_interval(record, draws, policy, method):
 
 # ---------------------------------------------------------------- episodes (#355)
 
-def _sampling_interval(replica, times):
-    """The one regular physical sampling interval of a replica's episode history (None for one sample).
+def _sampling_interval(replica, times, reference):
+    """The canonical regular sampling interval shared by compared episode histories (``regular_cadence``).
 
     A missing trajectory interval would join the detections around it, so an
     irregular history is refused rather than bridged.
     """
-    if len(times) < 2:
-        return None
-    steps = np.diff(times)
-    if not np.allclose(steps, steps[0], rtol=1e-6, atol=1e-9):
-        raise ValueError(f"The episode history of {replica} is not sampled at one regular physical interval; "
-                         "missing or irregular sampling intervals are neither bridged nor compared")
-    return float(steps[0])
+    try:
+        return regular_cadence(times, reference)
+    except ValueError as error:
+        raise ValueError(f"The episode history of {replica}: {error}") from None
 
 
 def _replica_curve(binding, column, role, gap, horizon, interval):
@@ -189,7 +187,7 @@ def _replica_curve(binding, column, role, gap, horizon, interval):
         return None, EpisodeSupport(**base, status="no_observed_samples"), None
     events = EvidenceBatch(binding, samples, role, "indicator", ("event",), values[role][:, None], state[:, None],
                            (state == OBSERVED)[:, None])
-    table = extract_episodes(events, samples, gap_policy=gap)
+    table = extract_episodes(events, samples, gap_policy=gap, cadence_ps=interval)
     curve = survival_curve(table, np.zeros(1))
     onset = table.onset_observed
     counts = dict(episodes=int(onset.sum()), completed=int((onset & ~table.censored).sum()),
@@ -313,18 +311,15 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
             occupancy[replica] = presence_occupancy(
                 (None, ABSENT, None) if column is None else (None, column[1], column[2]), role)
             spans[replica] = _window(column[0].time_ps) if column is not None else None
-            interval = _sampling_interval(replica, column[0].time_ps) if column is not None else None
-            if interval is not None:
-                reference = interval if reference is None else reference
-                if not np.isclose(interval, reference, rtol=1e-6, atol=0):
-                    raise ValueError(f"Compared episode histories have different sampling intervals ({reference} "
-                                     f"and {interval} ps for {replica}); durations are not comparable")
+            # Every compared history shares the first validated history's canonical cadence.
+            interval = _sampling_interval(replica, column[0].time_ps, reference) if column is not None else None
+            reference = interval if interval is not None else reference
             curves[replica], supports[replica], counts[replica] = _replica_curve(manifest.binding, column, role,
                                                                                  gap, horizon, interval)
             del column
             if curves[replica] is not None:
                 curves[replica] = curves[replica].restricted(horizon)
-        # Floating-point spans may split a nominal duration; charge the knots actually kept.
+        # Charge the knots actually kept where they exceed the manifest bound.
         kept = {r: len(c.knots) if c is not None else 0 for r, c in curves.items()}
         if any(kept[r] > knots[r] for r in kept):
             admit({r: max(kept[r], knots[r]) for r in kept})

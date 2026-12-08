@@ -1378,6 +1378,21 @@ endpoint distance. Wrapped angles and other pairings are refused until the
   observed only after a confirmed absence. It ends as an event when a
   confirmed absence outlasts the tolerance; unknown coverage or the window
   end before that censors it. Unknown coverage is never bridged or imputed.
+- On a validated regular grid (`regular_cadence`: every step within
+  `REGULAR_RTOL` = 1e-6 of the mean step), `extract_episodes(...,
+  cadence_ps=Δ)` measures every elapsed time by its whole interval count.
+  This covers spans, the gaps that tolerance bridges, and the absences that
+  outlast it. Each count k becomes the canonical duration
+  `canonical_durations(k, Δ)`: k·Δ written to 12 significant digits.
+  - Physically equal sampled spans and interruptions therefore tie and
+    compare identically, whatever the time origin or the last bits of the
+    observed timestamps. On t = 0.37·i, two-frame spans would otherwise read
+    0.7399999999999999, 0.74 or 0.7400000000000002.
+  - A failure and a censor of one count share one pre-time risk set.
+  - A three-interval span supports a 1.11-ps horizon.
+  - `onset_ps` keeps the observed timestamps as provenance.
+  - Without a cadence, observed differences are used as they are, so
+    genuinely irregular histories keep exact spans.
 - `survival_curve` is onset-defined Kaplan–Meier: tied failures act against
   the risk set before their time, censored episodes stay at risk at their
   own time and leave afterwards. It returns the exact step knots with risk,
@@ -1395,8 +1410,11 @@ group's role columns on the common window with `iter_evidence`, one stripe
 lease at a time, into arrays sized by the manifest.
 
 - `infer_episodes` extracts episodes per replica and identity. Every
-  compared history must be sampled at one common regular physical interval
-  (`EpisodeSupport.sampling_interval_ps`); an irregular history or a missing
+  compared history must be sampled at one common regular physical interval.
+  The first validated history's canonical cadence becomes the reference.
+  The others must match it and use it, and it is recorded as
+  `EpisodeSupport.sampling_interval_ps`. All durations are canonical
+  interval counts of that cadence. An irregular history or a missing
   trajectory interval is refused, never bridged, and different resolutions
   are never compared. Replicas whose curve supports the horizon form one
   fixed membership for every duration; systems average their curves (or
@@ -1408,8 +1426,19 @@ lease at a time, into arrays sized by the manifest.
   the exact curve and its step sum is the RMST. RMST records keep their
   exact `SurvivalStep`s through τ (knot, risk set, completed and censored
   episodes, survival); a system's steps are the equal-replica mean curve
-  with summed counts. Per-episode bounds stay reconstructible from the
-  admitted parent evidence, so they are not saved twice.
+  with summed counts.
+- **Persistence refinement (owner-approved).** Per-episode bound tables are
+  not saved twice; they are reconstructed exactly from the immutable parent
+  evidence. A replica record's provenance is complete for that:
+  - the coverage receipt (grid digest) and evidence receipt (parent
+    scientific id) select the parent generation;
+  - the window, group, gap policy, convention and canonical cadence fix the
+    extraction.
+
+  Re-extracting from that provenance reproduces the episode table, the
+  episode counts and the saved steps exactly
+  (`test_regular_grid_steps_and_rmst_match_interval_count_oracles_and_reconstruct_from_provenance`).
+  The exact survival steps stay saved.
 - A system interval needs every expected replica to support the horizon
   (MEASUREMENTS.md §5: no complete-population interval while a required
   replica is unsupported). It resamples those replica curves with
@@ -1467,10 +1496,10 @@ records. The check uses dimensions only:
 - Survival coordinates and their evaluated values, counts and draws are
   charged per knot. RMST charges its exact steps.
 
-Each curve is restricted to the horizon once extracted. Floating-point
-physical spans can split a nominal duration into more knots than the
-sampling bound. When an identity's kept knots exceed it, that identity is
-re-admitted on the actual counts before any of its records. A later refusal
+Each curve is restricted to the horizon once extracted. Canonical durations
+keep at most ⌊τ/Δ⌋ + 2 knots per curve. When an identity's kept knots exceed
+the manifest bound, that identity is re-admitted on the actual counts before
+any of its records. A later refusal
 publishes nothing, because `write_statistics` commits in one rename.
 
 Paired inference decodes one replica's feature columns at a time. A column
@@ -1485,7 +1514,7 @@ does not trace; they are not counted as run-owned allocations. The tests
 cover:
 
 - dense histories;
-- many replica curves with hundreds of floating-point-split durations;
+- many replica curves with many observed durations;
 - weak-reference checks that no earlier replica's column survives the next
   decode.
 

@@ -6,7 +6,8 @@ them once per replica and group (and again inside temporal or replica draws).
 
 Episodes (estimators 46–47) follow MEASUREMENTS.md §4 "Sampled episodes and
 survival" with the observed-span convention (a one-frame episode has zero
-span). Kaplan–Meier adapts ``observables/solvation_postprocess.py::kaplan_meier``
+span); on a validated regular grid a span is the canonical duration of its
+whole sampled-interval count. Kaplan–Meier adapts ``observables/solvation_postprocess.py::kaplan_meier``
 and the span adapts ``core/residence.py::sampled_episode_durations`` at
 reference revision 3d98d426. State-conditioned means (48) adapt the in-state
 mean of ``mechanisms/state_outcomes.py::SDC4StateOutcomes.add`` and
@@ -30,7 +31,10 @@ class EpisodeTable:
     """Episodes of one persistent event identity within one replica.
 
     Indices address the supplied sample grid. ``duration_ps`` is the observed
-    span ``t[last] − t[first]``. ``onset_observed`` is true only when the
+    span ``t[last] − t[first]``; on a validated regular grid (``cadence_ps``)
+    it is the canonical sampled duration of ``last − first`` intervals (see
+    ``canonical_durations``), while ``onset_ps`` keeps the observed timestamps
+    as provenance. ``onset_observed`` is true only when the
     sample before the first detection is a confirmed absence in the same
     window; ``censored`` marks onset episodes whose end was not confirmed (the
     end of coverage, or unknown coverage before a confirmed absence longer
@@ -46,12 +50,58 @@ class EpisodeTable:
     censored: NDArray[np.bool_]
     gap_policy: GapPolicy
     evidence_receipt: str
+    cadence_ps: float | None = None
 
     @property
     def at_risk(self):
         """Onset-observed durations and right-censor flags, the Kaplan–Meier input."""
         keep = self.onset_observed
         return self.duration_ps[keep], self.censored[keep]
+
+
+# Relative tolerance of one regular physical sampling interval, per sample step and between
+# compared histories. Canonical durations carry 12 significant digits, far below it.
+REGULAR_RTOL = 1e-6
+
+
+def canonical_durations(counts, cadence_ps: float) -> NDArray[np.float64]:
+    """Canonical physical durations of whole sampled-interval counts on a regular grid.
+
+    ``k`` intervals of the validated cadence last ``k·Δ`` written to 12
+    significant digits: one value per count, whatever the time origin or the
+    floating-point differences of the observed timestamps, so nominally equal
+    spans tie and compare exactly with decimal tolerances and horizons.
+    """
+    counts = np.asarray(counts, dtype=np.int64)
+    distinct, inverse = np.unique(counts, return_inverse=True)
+    values = np.array([float(f"{k * cadence_ps:.12g}") for k in distinct.tolist()], dtype=float)
+    return values[inverse].reshape(counts.shape)
+
+
+def regular_cadence(time_ps, reference_ps: float | None = None) -> float | None:
+    """The canonical regular sampling interval of strictly increasing sample times.
+
+    Every step must match the mean step within ``REGULAR_RTOL``; the mean is
+    written canonically. With ``reference_ps`` (the cadence of the compared
+    histories) the cadence must match it and the reference is returned, so
+    compared histories share one canonical duration identity. Fewer than two
+    samples define no interval and return the reference. A missing interval
+    or irregular sampling is refused, never bridged.
+    """
+    times = np.asarray(time_ps, dtype=float)
+    if len(times) < 2:
+        return reference_ps
+    mean = (times[-1] - times[0]) / (len(times) - 1)
+    if not np.allclose(np.diff(times), mean, rtol=REGULAR_RTOL, atol=1e-9):
+        raise ValueError("Sample times are not sampled at one regular physical interval; missing or irregular "
+                         "sampling intervals are neither bridged nor compared")
+    cadence = float(canonical_durations(1, mean))
+    if reference_ps is None:
+        return cadence
+    if not np.isclose(cadence, reference_ps, rtol=REGULAR_RTOL, atol=0):
+        raise ValueError(f"Compared histories have different sampling intervals ({reference_ps} and {cadence} ps); "
+                         "durations are not comparable")
+    return reference_ps
 
 
 def _event_codes(events: EvidenceBatch, grid: FrameGrid):
@@ -72,7 +122,8 @@ def _event_codes(events: EvidenceBatch, grid: FrameGrid):
     return times, np.where(observed, (values == 1).astype(np.int8), np.int8(-1))
 
 
-def extract_episodes(events: EvidenceBatch, grid: FrameGrid, *, gap_policy: GapPolicy) -> EpisodeTable:
+def extract_episodes(events: EvidenceBatch, grid: FrameGrid, *, gap_policy: GapPolicy,
+                     cadence_ps: float | None = None) -> EpisodeTable:
     """Sampled episodes of one event identity, with explicit onset and censoring.
 
     ``events`` is one dense column (one group) of binary presence with its
@@ -82,14 +133,28 @@ def extract_episodes(events: EvidenceBatch, grid: FrameGrid, *, gap_policy: GapP
     event when a confirmed absence outlasts the tolerance (or the next
     detection lies beyond it); unknown coverage or the end of the window
     before that censors it at the last detection.
+
+    With ``cadence_ps`` the grid must be regular at that cadence
+    (``regular_cadence``) and every elapsed time (gaps, absences and spans)
+    is the canonical duration of its interval count, so physically equal
+    sampled interruptions and spans compare and tie identically. Without it
+    the observed time differences are used as they are.
     """
     times, code = _event_codes(events, grid)
     n = len(code)
+    if cadence_ps is None:
+        def elapsed(start, stop):
+            return times[stop] - times[start]
+    else:
+        cadence_ps = regular_cadence(times, cadence_ps)
+
+        def elapsed(start, stop):
+            return canonical_durations(np.asarray(stop) - np.asarray(start), cadence_ps)
     detected = np.flatnonzero(code == 1)
     unknown_before = np.cumsum(code == -1)
     if detected.size:
         joined = ((unknown_before[detected[1:]] == unknown_before[detected[:-1]])
-                  & ((np.diff(detected) == 1) | (np.diff(times[detected]) <= gap_policy.gap_ps)))
+                  & ((np.diff(detected) == 1) | (elapsed(detected[:-1], detected[1:]) <= gap_policy.gap_ps)))
         starts = np.r_[True, ~joined]
         first, last = detected[starts], detected[np.r_[~joined, True]]
     else:
@@ -101,11 +166,11 @@ def extract_episodes(events: EvidenceBatch, grid: FrameGrid, *, gap_policy: GapP
     following = np.where(following > last, following, n)
     absent = following > last + 1
     detected_next = (following < n) & (code[np.minimum(following, n - 1)] == 1)
-    outlasted = absent & (times[np.maximum(following - 1, 0)] - times[last] > gap_policy.gap_ps)
+    outlasted = absent & (elapsed(last, np.maximum(following - 1, 0)) > gap_policy.gap_ps)
     completed = absent & (detected_next | outlasted)
     return EpisodeTable(events.groups[0], first.astype(np.int64), last.astype(np.int64), times[first],
-                        times[last] - times[first], onset, ~completed, gap_policy,
-                        events.binding.bound_scientific_id)
+                        elapsed(first, last).astype(float), onset, ~completed, gap_policy,
+                        events.binding.bound_scientific_id, cadence_ps)
 
 
 @dataclass(frozen=True, eq=False)

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mdscope.analyses.derived import extract_episodes
+from mdscope.analyses.derived import extract_episodes, survival_curve
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.measurements import DSSP_STATES, GapPolicy
 from mdscope.contracts.outputs import (EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState,
@@ -877,6 +877,70 @@ def test_saved_survival_steps_integrate_exactly_off_grid_and_on_irregular_durati
         assert rmst["replica", replica, ()].episode_support.sampling_interval_ps == pytest.approx(.4)
 
 
+def _canonical(counts):
+    """k · 0.37 ps written to 12 significant digits, independently of the kernel."""
+    return [float(f"{k * .37:.12g}") for k in counts]
+
+
+def test_regular_grid_steps_and_rmst_match_interval_count_oracles_and_reconstruct_from_provenance(tmp_path):
+    # Four replicas at 0.37-ps sampling from a shifted origin; RMST to three intervals (1.11 ps).
+    origin, horizon = 1000.123, 1.11
+    rng = np.random.default_rng(31)
+    codes = {replica: np.r_[0, (rng.random(400) < .7).astype(int), 0]
+             for replica in [(*X, "1"), (*X, "2"), (*Y, "1"), (*Y, "2")]}
+    sources = _contact_sources(tmp_path, codes, times={r: origin + np.arange(402) * .37 for r in codes})
+    requests = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": horizon},
+                                 survival={"estimator": "event_survival_function", "horizon_ps": horizon})
+    rmst = _rows(infer_episodes(requests["rmst"], CONTACTS, sources, POLICY, contrast=(X, Y)), ("A", "B"))
+    survival = _rows(infer_episodes(requests["survival"], CONTACTS, sources, POLICY, contrast=(X, Y)), ("A", "B"))
+    for replica, column in codes.items():
+        record = rmst["replica", replica, ()]
+        # Interval-count oracle: Kaplan–Meier on whole intervals, scaled by the cadence.
+        assert record.value == pytest.approx(.37 * _oracle_rmst(list(column), 3), abs=1e-12)
+        steps = record.episode_support.steps
+        counts = sorted({d for d, onset, _ in _oracle_episodes(list(column)) if onset})
+        kept = [k for k in counts if k <= 3]
+        assert [s.duration_ps for s in steps] == _canonical(kept)
+        assert [s.survival for s in steps] == pytest.approx([_oracle_survival(list(column), k) for k in kept])
+        assert _steps_integral(steps, horizon) == pytest.approx(record.value, abs=1e-12)
+        assert record.episode_support.sampling_interval_ps == .37 and record.episode_support.supported_through_ps \
+            in (None, *(s.duration_ps for s in steps))
+        coordinates = sorted(key[2][0] for key in survival if key[:2] == ("replica", replica))
+        assert set(_canonical(k for k in counts if 0 < k < 3)) <= set(coordinates) and coordinates[-1] == horizon
+        values = [survival["replica", replica, (t,)].value for t in coordinates]
+        assert _step_integral(coordinates[:-1], values[:-1], horizon) == pytest.approx(record.value, abs=1e-12)
+        # Episode bound tables are not duplicated: the record's provenance (receipts, window, gap
+        # policy, cadence and identity) reconstructs them, and their steps, from the immutable parent.
+        source = sources[replica]
+        manifest = load_evidence_manifest(source.root)
+        assert (manifest.grid_sha256,) == record.coverage_receipts
+        assert (manifest.scientific_id,) == record.scientific_evidence_receipts
+        support = record.episode_support
+        samples, state, values = derived._column(manifest, source.root, record.window, record.group,
+                                                 ("pair_presence",), 1 << 22)
+        table = extract_episodes(
+            EvidenceBatch(manifest.binding, samples, "pair_presence", "indicator", ("event",),
+                          values["pair_presence"][:, None], state[:, None], (state == OBSERVED)[:, None]),
+            samples, gap_policy=GapPolicy(support.gap_ps, support.convention), cadence_ps=support.sampling_interval_ps)
+        oracle = _oracle_episodes(list(column))
+        assert table.duration_ps.tolist() == _canonical(d for d, _, _ in oracle)
+        assert table.onset_observed.tolist() == [o for _, o, _ in oracle]
+        assert (~table.censored).tolist() == [c for _, _, c in oracle]
+        np.testing.assert_array_equal(table.onset_ps, samples.time_ps[table.first])
+        onset = table.onset_observed
+        assert (support.episodes, support.completed, support.censored, support.unobserved_onset) == (
+            int(onset.sum()), int((onset & ~table.censored).sum()), int((onset & table.censored).sum()),
+            int((~onset).sum()))
+        assert derived._steps(survival_curve(table, np.zeros(1)).restricted(horizon), horizon) == steps
+    # System means, steps and contrasts keep their exact relations.
+    for system in (X, Y):
+        record = rmst["system", system, ()]
+        members = [r for r in codes if r[:2] == system]
+        assert record.value == pytest.approx(np.mean([rmst["replica", r, ()].value for r in members]))
+        assert _steps_integral(record.episode_support.steps, horizon) == pytest.approx(record.value)
+    assert rmst["contrast", Y, ()].value == pytest.approx(rmst["system", Y, ()].value - rmst["system", X, ()].value)
+
+
 def test_incomplete_horizon_support_keeps_descriptive_means_without_population_intervals(tmp_path):
     request = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 3})["rmst"]
     rng = np.random.default_rng(4)
@@ -1046,10 +1110,9 @@ def test_oversized_survival_grid_is_refused_before_any_grid_or_column_is_built(t
 
 def test_many_irregular_durations_and_replica_curves_stay_within_the_least_accepted_budget(tmp_path, monkeypatch):
     # Six replicas per system of 6000 frames sampled every 0.37 ps; residences last 1–80 frames
-    # separated by 1–3 vacant frames, so each replica keeps over a hundred episodes. Physical
-    # spans on that grid are floating-point differences, so nominally tied durations split into
-    # distinct knots: the survival records sit on the union of hundreds of exact steps,
-    # and a replica can keep more knots than its sampling bound, which must then be re-admitted.
+    # separated by 1–3 vacant frames, so each replica keeps over a hundred episodes. Their observed
+    # spans split nominal ties in the last bits; canonical durations tie them, so a curve keeps at
+    # most ⌊30/0.37⌋ + 2 = 83 knots, its sampling bound.
     rng = np.random.default_rng(21)
 
     def history(n=6000):
@@ -1075,11 +1138,10 @@ def test_many_irregular_durations_and_replica_curves_stay_within_the_least_accep
         charged.clear()
         peak, count = _streamed_peak(run, budget, tmp_path)
         assert peak <= budget, (name, peak, budget)
-        # Some replica kept more fp-split knots than its sampling bound, and was charged for them.
-        assert any(any(after[r] > charged[0][r] for r in after) for after in charged[1:]), name
-        # Survival records sit on several times the 83 nominal durations of the sampling grid.
+        # No replica keeps more knots than its sampling bound.
+        assert all(after == charged[0] for after in charged[1:]), name
         coordinates = count // (2 * (len(replicas) + 3))
-        assert coordinates > 3 * (int(30 / .37) + 2) if name == "survival" else coordinates == 1, (name, count)
+        assert 40 < coordinates <= 2 + 81 if name == "survival" else coordinates == 1, (name, count)
 
 
 @pytest.mark.parametrize(("run", "message"), [

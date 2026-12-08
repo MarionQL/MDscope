@@ -5,8 +5,8 @@ import pandas as pd
 import pytest
 
 from mdscope.analyses.derived import (
-    EpisodeTable, GapPolicy, extract_episodes, paired_correlation, restricted_mean, state_conditioned_mean,
-    survival_curve,
+    EpisodeTable, GapPolicy, canonical_durations, extract_episodes, paired_correlation, regular_cadence,
+    restricted_mean, state_conditioned_mean, survival_curve,
 )
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
@@ -266,3 +266,98 @@ def test_restricting_a_curve_to_its_horizon_keeps_every_evaluation_through_the_h
             before, after = curve.evaluate(grid), kept.evaluate(grid)
             for name in ("values", "risk_at", "events_through", "censored_through"):
                 np.testing.assert_array_equal(getattr(after, name), getattr(before, name), err_msg=name)
+
+
+# t = 0.37·i ps: observed differences of equal interval counts differ in their last bits.
+GRID = np.arange(6000) * .37
+
+
+def _regular(codes, gap, times, canonical=True):
+    events, grid = _events(codes, times=times)
+    return extract_episodes(events, grid, gap_policy=GapPolicy(gap),
+                            cadence_ps=regular_cadence(times) if canonical else None)
+
+
+def _two_interval_spans(n):
+    return {float(GRID[i + 2] - GRID[i]) for i in range(n - 2)}
+
+
+def test_regular_grid_durations_are_canonical_interval_counts():
+    # The reviewer's reproduction: nominal two-frame spans of 0.74 ps take several observed values.
+    assert _two_interval_spans(6000) >= {0.7399999999999999, 0.74, 0.7400000000000002}
+    assert regular_cadence(GRID) == .37 and regular_cadence(GRID[:1]) is None
+    np.testing.assert_array_equal(canonical_durations([0, 1, 2, 3, 4], .37), [0., .37, .74, 1.11, 1.48])
+    # Two-interval residences separated by one absence at every origin of the grid.
+    codes = np.tile([0, 1, 1, 1], 1500)
+    exact = _regular(codes, 0., GRID)
+    assert set(exact.duration_ps[exact.onset_observed]) == {.74} and exact.cadence_ps == .37
+    assert len(set(_regular(codes, 0., GRID, canonical=False).duration_ps)) > 3
+    curve = survival_curve(exact, np.zeros(1))
+    assert curve.knots.tolist() == [.74] and curve.at_risk.tolist() == [len(exact.first)] == [1500]
+    # Observed onset times stay the provenance.
+    np.testing.assert_array_equal(exact.onset_ps, GRID[exact.first])
+
+
+def test_tied_canonical_failure_and_censor_share_one_pre_time_risk_set():
+    # A completed and an end-censored residence of two intervals each. Where the observed censor
+    # span is a bit shorter than the failure span, the censor would leave the risk set first and
+    # survival would drop to 0; the tie keeps both at risk, so survival is 1 − 1/2.
+    spans = GRID[2:] - GRID[:-2]
+    failure = next(i for i in range(1, 5990) if spans[i] > .74)
+    censor = next(j for j in range(5990, failure + 5, -1) if spans[j] < spans[failure])
+    codes = np.zeros(censor + 3, int)
+    codes[failure:failure + 3] = codes[censor:censor + 3] = 1
+    times = GRID[:censor + 3]
+    exact, raw = (survival_curve(_regular(codes, 0., times, canonical), np.zeros(1)) for canonical in (True, False))
+    assert raw.knots.tolist() == [spans[censor], spans[failure]] and raw.survival[-1] == 0.
+    assert (exact.knots.tolist(), exact.at_risk.tolist(), exact.events.tolist(), exact.censored.tolist()) == (
+        [.74], [2], [1], [1])
+    assert exact.survival.tolist() == [_kaplan_meier([2, 2], [False, True], 2)] == [.5]
+    assert restricted_mean(exact, .74) == pytest.approx(.74) and exact.supports(.74)
+
+
+def test_gap_boundaries_compare_canonical_interval_counts_at_every_origin():
+    # Detection, one absence, detection: an elapsed 0.74 ps that a 0.74 ps tolerance bridges.
+    motif = [1, 0, 1, 0, 0, 0]
+    codes = np.r_[0, np.tile(motif, 999)]
+    times = GRID[:len(codes)]
+    exact = _regular(codes, .74, times)
+    assert len(exact.first) == 999 and set(exact.duration_ps) == {.74} and not exact.censored.any()
+    assert len(_regular(codes, .74, times, canonical=False).first) > 999  # Some observed gaps exceed 0.74.
+    # A two-interval confirmed absence before unknown coverage does not outlast a 0.74 ps tolerance,
+    # so the residence is censored at every origin (and completed under a shorter tolerance).
+    codes = np.r_[np.tile([0, 1, 1, 0, 0, -1], 999)]
+    times = GRID[:len(codes)]
+    for gap, censored in ((.74, True), (.37, False)):
+        table = _regular(codes, gap, times)
+        assert set(table.censored) == {censored} and set(table.duration_ps) == {.37}
+    assert len(set(_regular(codes, .74, times, canonical=False).censored)) == 2
+
+
+def test_canonical_episodes_do_not_depend_on_the_time_origin_and_irregular_spans_stay_exact():
+    rng = np.random.default_rng(13)
+    codes = np.where(rng.random(3000) < .05, -1, (rng.random(3000) < .6).astype(int))
+    reference = _regular(codes, .74, GRID[:3000])
+    for origin in (1000.123, -55.5, 12345.678, 2.5e5):
+        shifted = _regular(codes, .74, origin + GRID[:3000])
+        assert shifted.cadence_ps == .37
+        for name in ("first", "last", "duration_ps", "onset_observed", "censored"):
+            np.testing.assert_array_equal(getattr(shifted, name), getattr(reference, name), err_msg=name)
+        np.testing.assert_array_equal(shifted.onset_ps, (origin + GRID[:3000])[shifted.first])
+    # Exact horizon support: a residence censored after three intervals supports a 1.11 ps horizon,
+    # which its observed span (1.1099999999999999 ps) would not.
+    codes, times = [0, 1, 1, 0, 1, 1, 1, 1], GRID[:8]
+    curve = survival_curve(_regular(codes, 0., times), np.zeros(1))
+    raw = survival_curve(_regular(codes, 0., times, canonical=False), np.zeros(1))
+    assert curve.knots.tolist() == [.37, 1.11] and curve.supports(1.11) and not raw.supports(1.11)
+    assert restricted_mean(curve, 1.11) == pytest.approx(.37 + .5 * .74)
+    # Genuinely irregular histories keep exact spans and are refused a cadence.
+    irregular = [0., 3., 7., 12.]
+    assert _episodes(_table([1, 1, 0, 1], 0, times=irregular))[0][2] == 3.
+    with pytest.raises(ValueError, match="not sampled at one regular physical interval"):
+        regular_cadence(irregular)
+    events, grid = _events([1, 1, 0, 1], times=irregular)
+    with pytest.raises(ValueError, match="not sampled at one regular physical interval"):
+        extract_episodes(events, grid, gap_policy=GapPolicy(), cadence_ps=3.)
+    with pytest.raises(ValueError, match="different sampling intervals"):
+        regular_cadence(GRID * 2, .37)

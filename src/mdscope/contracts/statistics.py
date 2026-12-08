@@ -394,8 +394,9 @@ class EpisodeSupport:
     Counts are onset-observed episodes (completed or right-censored) and
     episodes excluded for an unobserved onset. ``supported_through_ps`` is
     the largest observed duration unless survival reaches zero, and
-    ``sampling_interval_ps`` the common regular sampling interval of the
-    compared episode histories. A survival record adds the number at risk at
+    ``sampling_interval_ps`` the canonical regular sampling interval Δ of the
+    compared episode histories: every duration is the canonical k·Δ of its
+    whole interval count k (``analyses.derived.canonical_durations``). A survival record adds the number at risk at
     its duration and the completed and censored episodes up to it; a system
     record sums its contributing replicas. An RMST record keeps the exact
     ``steps`` of its curve through the horizon (the equal-replica mean curve
