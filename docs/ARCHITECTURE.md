@@ -1478,7 +1478,8 @@ lease at a time, into arrays sized by the manifest.
   jointly valid and in-state outcome counts and why a mean is unavailable:
   a state never visited is an absent population, a visited state without a
   valid in-state outcome is missing (or invalid), and no label coverage is
-  missing. Occupancy is a separate record
+  missing. A label group that is not published, or is published with every
+  sample an absent population, is `state_population_absent`. Occupancy is a separate record
   (`metric_coordinate ("state_occupancy",)`) over every valid label.
   Correlations pass matched `(x, y)` rows, so each draw resamples x and y
   together and recomputes (re-ranks) the coefficient.

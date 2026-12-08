@@ -644,7 +644,9 @@ def _conditional_support(inside, labelled, outcome_state):
                   jointly_valid=int((valid_labels & (outcome_state == OBSERVED)).sum()),
                   in_state_outcomes=int(measured.sum()))
     if not counts["valid_labels"]:
-        status = "label_missing"
+        # A published label group whose every sample is an absent population is no label population
+        # at all, as a group that is not published; any unobserved coverage is missing labels.
+        status = "state_population_absent" if labelled.size and np.all(labelled == ABSENT) else "label_missing"
     elif not counts["state_assigned"]:
         status = "state_absent"
     elif counts["in_state_outcomes"]:

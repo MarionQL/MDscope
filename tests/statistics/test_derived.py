@@ -579,6 +579,19 @@ def test_conditional_mean_distinguishes_absent_state_missing_outcomes_and_labels
     assert means["system", Y, ()].value == 0. and means["system", Y, ()].conditional_support.status == (
         "incomplete_support")
     assert means["system", Y, ()].contributing_replicas == ((*Y, "1"),)
+    # A published label group whose samples are all an absent population is no label population (as
+    # an unpublished group), distinct from missing label coverage; mixed absent and missing is missing.
+    label_state[(*Y, "2")][:] = ABSENT
+    request, parents, sources = _dssp_sasa(tmp_path / "absent-labels", labels, areas, label_state, area_state)
+    records = list(infer_paired(request, parents, sources, POLICY, contrast=(X, Y)))
+    unlabelled = _rows(r for r in records if not r.metric_coordinate)["replica", (*Y, "2"), ()]
+    assert (unlabelled.value, unlabelled.observation_status) == (None, ABSENT)
+    assert unlabelled.conditional_support == ConditionalSupport(0, 0, 0, 0, "state_population_absent")
+    occupied = _rows(r for r in records if r.metric_coordinate)["replica", (*Y, "2"), ("state_occupancy",)]
+    assert (occupied.value, occupied.observation_status) == (None, ABSENT)
+    mixed = derived._conditional_support(np.zeros(2, bool), np.array([ABSENT, MISSING], np.uint8),
+                                         np.array([OBSERVED, OBSERVED], np.uint8))
+    assert mixed.status == "label_missing"
     # An observed in-state outcome with no positive denominator is invalid, not missing or absent.
     invalid = derived._conditional_support(np.array([True, False]), np.array([OBSERVED, OBSERVED], np.uint8),
                                            np.array([INVALID, OBSERVED], np.uint8))
