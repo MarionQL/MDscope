@@ -1225,16 +1225,21 @@ def test_parent_manifests_are_charged_from_file_sizes_before_they_are_loaded(tmp
         assert run(64 << 20)
 
 
-def _identity_sources(tmp_path, labels, frames, stripe):
+def _identity_sources(tmp_path, labels, frames, stripe, replicas=None):
     """Saved contact presence of many residue-pair identities (A, label), two replicas per system.
 
     Each identity alternates geometric contact and no-contact dwells. Short stripes give one part
-    per role, identity and stripe, so the manifests outweigh the decoded columns.
+    per role, identity and stripe, so the manifests outweigh the decoded columns. ``stripe`` may map
+    a replica to its own stripe length (an equal scientific identity in another physical layout),
+    and ``replicas`` restricts the replicas written.
     """
     groups, sources = tuple(("A", label) for label in labels), {}
     for k, system in enumerate((X, Y)):
         for j in (1, 2):
             replica, rng = (*system, str(j)), np.random.default_rng(10 * k + j)
+            if replicas is not None and replica not in replicas:
+                continue
+            length = stripe[replica] if isinstance(stripe, dict) else stripe
             presence = np.zeros((frames, len(groups)), np.int64)
             for g in range(len(groups)):
                 t, state = 0, rng.random() < .5
@@ -1243,9 +1248,9 @@ def _identity_sources(tmp_path, labels, frames, stripe):
                     presence[t:t + dwell, g], t, state = state, t + dwell, not state
             binding = EvidenceBinding(CONTACTS.key, "a" * 64, "a" * 64, "b" * 64, False, CONTACTS.grouping)
 
-            def batches(presence=presence, replica=replica, binding=binding):
-                for lo in range(0, frames, stripe):
-                    f = np.arange(lo, min(frames, lo + stripe))
+            def batches(presence=presence, replica=replica, binding=binding, length=length):
+                for lo in range(0, frames, length):
+                    f = np.arange(lo, min(frames, lo + length))
                     grid = FrameGrid(replica, f, f, f.astype(float), np.ones(len(f), bool), "c" * 64, "source",
                                      "trajectory")
                     state = np.full((len(f), len(groups)), OBSERVED, np.uint8)
@@ -1259,27 +1264,28 @@ def _identity_sources(tmp_path, labels, frames, stripe):
     return sources
 
 
-@pytest.mark.parametrize("kind", ["episodes", "paired"])
-def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lease(tmp_path, monkeypatch, kind):
-    import gc
-    import tracemalloc
-    import weakref
+def _manifest_split(sources, budget):
+    """The decoder lease, the rest, the persistent charge and the reload allowance, from file sizes alone.
 
-    from mdscope.core import evidence_io
-    from mdscope.core.evidence_io import manifest_read_bytes
-    from mdscope.statistics import common
+    Each retained manifest is charged 16 KiB + 5 bytes per file byte and one whole decode 16 KiB + 10
+    bytes per file byte; the lease is half the budget or the largest reload allowance.
+    """
+    sizes = [(source.root / "manifest.json").stat().st_size for source in sources.values()]
+    persistent, reload = sum(16384 + 5 * size for size in sizes), max(16384 + 10 * size for size in sizes)
+    lease = max(budget // 2, reload)
+    return lease, budget - lease, persistent, reload
 
-    # Six pair identities in 4-frame stripes: 300 parts per replica manifest, whose file-size charge
-    # (not the decoded columns) decides the least accepted budget.
-    sources = _identity_sources(tmp_path, ["B", "C", "R00", "R01", "R02", "R03"], 100, 4)
-    metadata = sum(manifest_read_bytes(source.root, bytes_per_file_byte=derived.MANIFEST_BYTES_PER_FILE_BYTE)
-                   for source in sources.values())
 
+def _identity_run(kind, sources):
     def run(budget):
         if kind == "episodes":
             return infer_episodes(CONTACT_SURVIVAL, CONTACTS, sources, POLICY, budget_bytes=budget)
         return infer_paired(CONTACT_CORRELATION, (CONTACTS,), {CONTACTS.key: sources}, POLICY, budget_bytes=budget)
+    return run
 
+
+def _least_accepted(run, low, high, resolution):
+    """The least accepted budget in (low, high], to ``resolution`` bytes; low must be refused."""
     def accepted(budget):
         try:
             for _ in run(budget):
@@ -1289,26 +1295,37 @@ def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lea
             return False
         return True
 
-    # Refused before any manifest is loaded when the charge alone exceeds its half; the least
-    # accepted budget lies within 1 MiB above twice the charge.
+    assert accepted(high) and not accepted(low)
+    while high - low > resolution:
+        middle = (low + high) // 2
+        low, high = (low, middle) if accepted(middle) else (middle, high)
+    return high
+
+
+def _refused_before_loading(monkeypatch, run, budget):
+    from mdscope.statistics import common
+
     with monkeypatch.context() as patch:
         patch.setattr(common, "load_evidence_manifest", lambda *args, **kwargs: pytest.fail("loaded"))
         with pytest.raises(ValueError, match="before its parent manifests are loaded .* raise budget_bytes"):
-            next(run(2 * metadata - 2))
-    pinned = _pinned(tmp_path)
-    low, budget = 2 * metadata - 2, 2 * metadata + (1 << 20)
-    assert accepted(budget)
-    while budget - low > 1 << 16:
-        middle = (low + budget) // 2
-        low, budget = (low, middle) if accepted(middle) else (middle, budget)
-    lease, available = budget // 2, budget - budget // 2
+            next(run(budget))
 
-    # iter_evidence reloads its manifest once per decoded column (to refuse stale evidence) while
-    # every admitted manifest is retained. The reload comes before any stripe of its column is read,
-    # and the previous column's generator is exhausted first, so the lease is idle; each reload is
-    # released before the next. A decode peaks at 4.5-6.8 times the file size on 3.12 and 3.13 but
-    # up to 9.1 times (1.6 charges) on 3.11, which the idle lease (at least the metadata half minus
-    # one byte, so here at least four charges) covers.
+
+def _traced_reloads(monkeypatch, run, budget):
+    """Run once under tracemalloc and check every manifest reload of iter_evidence.
+
+    iter_evidence reloads its manifest once per decoded column (to refuse stale evidence) while
+    every admitted manifest is retained. The reload must come before any stripe of its column is
+    read, after the previous column's generator is exhausted (so the lease is idle), and be
+    released before the next. Returns the run-owned peak, the record count and each reload's
+    live bytes at entry and transient peak. Callers warm the run first and pin evidence paths.
+    """
+    import gc
+    import tracemalloc
+    import weakref
+
+    from mdscope.core import evidence_io
+
     load, events, previous, peaks = evidence_io.load_evidence_manifest, [], [], [0]
     read, iterate = evidence_io._read_rows, derived.iter_evidence
 
@@ -1328,23 +1345,92 @@ def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lea
         finally:
             events.append(("close",))
 
-    monkeypatch.setattr(evidence_io, "load_evidence_manifest", reload)
-    monkeypatch.setattr(evidence_io, "_read_rows", lambda *args: events.append(("read",)) or read(*args))
-    monkeypatch.setattr(derived, "iter_evidence", column)
-    gc.collect()
-    tracemalloc.start()
-    try:
-        base = tracemalloc.get_traced_memory()[0]
-        count = sum(1 for _ in run(budget))
-        peak = max(peaks[0], tracemalloc.get_traced_memory()[1]) - base
-    finally:
-        tracemalloc.stop()
-    columns = [events[i:i + 2] for i, event in enumerate(events) if event == ("open",)]
+    with monkeypatch.context() as patch:
+        patch.setattr(evidence_io, "load_evidence_manifest", reload)
+        patch.setattr(evidence_io, "_read_rows", lambda *args: events.append(("read",)) or read(*args))
+        patch.setattr(derived, "iter_evidence", column)
+        gc.collect()
+        tracemalloc.start()
+        try:
+            base = tracemalloc.get_traced_memory()[0]
+            count = sum(1 for _ in run(budget))
+            peak = max(peaks[0], tracemalloc.get_traced_memory()[1]) - base
+        finally:
+            tracemalloc.stop()
+    opened = [i for i, event in enumerate(events) if event == ("open",)]
     reloads = [event[1:] for event in events if event[0] == "reload"]
-    assert pinned and count and len(columns) == len(reloads) == len(sources) * (6 if kind == "episodes" else 2)
-    assert all(after[0] == "reload" for _, after in columns)
-    assert [event for event in events if event[0] in ("open", "close")] == [("open",), ("close",)] * len(columns)
+    assert count and opened and len(opened) == len(reloads)
+    assert all(events[i + 1][0] == "reload" for i in opened)
+    assert [event for event in events if event[0] in ("open", "close")] == [("open",), ("close",)] * len(opened)
+    return peak, count, reloads
+
+
+@pytest.mark.parametrize("kind", ["episodes", "paired"])
+def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lease(tmp_path, monkeypatch, kind):
+    # Four replicas of six pair identities in 4-frame stripes: 300 parts per replica manifest, whose
+    # persistent charge (not the decoded columns) decides the least accepted budget. Their lease
+    # (half the budget) already holds the reload allowance, so the budget is not raised for it.
+    sources = _identity_sources(tmp_path, ["B", "C", "R00", "R01", "R02", "R03"], 100, 4)
+    run = _identity_run(kind, sources)
+    persistent = _manifest_split(sources, 0)[2]
+    _refused_before_loading(monkeypatch, run, 2 * persistent - 2)
+    pinned = _pinned(tmp_path)
+    budget = _least_accepted(run, 2 * persistent - 2, 2 * persistent + (1 << 20), 1 << 16)
+    lease, available, _, reload = _manifest_split(sources, budget)
+    assert lease == budget // 2 > reload
+    peak, _, reloads = _traced_reloads(monkeypatch, run, budget)
+    assert pinned and len(reloads) == len(sources) * (6 if kind == "episodes" else 2)
     # Run-owned peak, after the search runs warmed imports, caches and interned evidence paths.
+    assert peak <= budget
+    for live, transient in reloads:
+        assert live <= available and transient <= reload <= lease
+
+
+@pytest.mark.parametrize("kind", ["episodes", "paired"])
+def test_a_single_metadata_bound_replica_holds_its_reload_at_the_exact_least_budget(tmp_path, monkeypatch, kind):
+    import sys
+
+    # One replica of four pair identities in 1-frame stripes (480 parts): its reload, not half the
+    # budget, sets the lease. On Python 3.11 that decode needs up to 1.6 times the manifest's
+    # persistent charge, which the former half-budget lease covered only through unused retained
+    # capacity.
+    sources = _identity_sources(tmp_path, ["B", "C", "R00", "R01"], 60, 1, replicas=[(*X, "1")])
+    run = _identity_run(kind, sources)
+    _, _, persistent, reload = _manifest_split(sources, 0)
+    _refused_before_loading(monkeypatch, run, persistent + reload - 1)
+    pinned = _pinned(tmp_path)
+    budget = _least_accepted(run, persistent + reload - 1, persistent + reload + (1 << 18), 1)
+    lease, available, _, _ = _manifest_split(sources, budget)
+    assert lease == reload > budget // 2
+    with pytest.raises(ValueError, match="byte budget"):
+        next(run(budget - 1))
+    peak, _, reloads = _traced_reloads(monkeypatch, run, budget)
+    assert pinned and len(reloads) == (4 if kind == "episodes" else 2)
+    assert peak <= budget
+    for live, transient in reloads:
+        assert live <= available and transient <= lease
+    if sys.version_info < (3, 12):
+        assert max(transient for _, transient in reloads) > persistent
+
+
+@pytest.mark.parametrize("kind", ["episodes", "paired"])
+def test_unequal_parent_manifests_size_the_lease_by_the_largest_reload(tmp_path, monkeypatch, kind):
+    # One replica written in 1-frame stripes (480 parts) and three in 30-frame stripes (16 parts
+    # each), all of one scientific identity: the persistent charge of the four replicas no longer
+    # bounds the largest reload, so the lease is raised to it before any manifest loads.
+    big = (*X, "1")
+    sources = _identity_sources(tmp_path, ["B", "C", "R00", "R01"], 60,
+                                {(*system, j): 1 if (*system, j) == big else 30 for system in (X, Y) for j in "12"})
+    run = _identity_run(kind, sources)
+    _, _, persistent, reload = _manifest_split(sources, 0)
+    assert reload > persistent
+    _refused_before_loading(monkeypatch, run, persistent + reload - 1)
+    pinned = _pinned(tmp_path)
+    budget = _least_accepted(run, persistent + reload - 1, persistent + reload + (1 << 20), 1 << 16)
+    lease, available, _, _ = _manifest_split(sources, budget)
+    assert lease == reload > budget // 2
+    peak, _, reloads = _traced_reloads(monkeypatch, run, budget)
+    assert pinned and len(reloads) == len(sources) * (4 if kind == "episodes" else 2)
     assert peak <= budget
     for live, transient in reloads:
         assert live <= available and transient <= lease

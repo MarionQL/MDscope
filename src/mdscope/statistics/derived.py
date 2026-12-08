@@ -57,28 +57,37 @@ EPISODE_FRAME_BYTES = 160
 KNOT_BYTES, STEP_BYTES = 48, 256
 
 
-# A loaded frame-evidence manifest (receipts and part inventory) retains 1.7-4.6 times its JSON
-# file size and peaks at 4.5-6.8 times while decoded on Python 3.12/3.13 (up to 9.1 times, 1.6
-# charges, on 3.11; measured from 2.6 KB to 1.6 MB). Loads in admit_replicas and iter_evidence's
-# reload before each column's first stripe run while the decoder lease is idle, and that lease is
-# never smaller than this half; ARCHITECTURE.md gives the margins. Profile manifests keep their 24
-# (their axes are decoded too).
+# Parent manifests, from their JSON file sizes (ARCHITECTURE.md gives the measurements):
+# - persistent: a retained manifest (receipts and part inventory) and the inventory iter_evidence
+#   holds while its column decodes, measured at most 0.75 of 16 KiB + 5 bytes per file byte;
+# - transient: one whole decode (admit_replicas' load or iter_evidence's per-column staleness
+#   reload, with its own inventory and digest scratch), measured at most 0.81 of 16 KiB + 10
+#   bytes per file byte (Python 3.11; 0.47 on 3.12 and 3.13). It overlaps no decoded stripe.
+# Profile manifests keep their own preflight (24 bytes per file byte; their axes are decoded too).
 MANIFEST_BYTES_PER_FILE_BYTE = 5
+MANIFEST_RELOAD_BYTES_PER_FILE_BYTE = 10
 
 
-def _admit_metadata(kind, sources, available):
-    """Charge the parent manifests from their file sizes before any is loaded.
+def _admit_metadata(kind, sources, budget_bytes):
+    """Split the budget and charge the parent manifests from their file sizes before any is loaded.
 
-    Uses the evidence preflight from file size (``manifest_read_bytes``), so
-    an oversized manifest set is refused before ``admit_replicas`` decodes and
-    retains it. Returns the charge.
+    The decoder lease is half the budget, or the largest manifest's reload allowance if that is
+    larger: every whole decode of a manifest runs in the idle lease, before any stripe of its
+    column. The rest must hold every retained manifest (its persistent charge) before the
+    numerical working set is charged. Uses the evidence preflight from file size
+    (``manifest_read_bytes``), so an inadmissible manifest set is refused before
+    ``admit_replicas`` decodes any of it. Returns the lease, the rest and the persistent charge.
     """
-    charge = sum(manifest_read_bytes(source.root, bytes_per_file_byte=MANIFEST_BYTES_PER_FILE_BYTE)
-                 for source in sources)
-    if charge > available:
+    persistent = sum(manifest_read_bytes(source.root, bytes_per_file_byte=MANIFEST_BYTES_PER_FILE_BYTE)
+                     for source in sources)
+    reload = max((manifest_read_bytes(source.root, bytes_per_file_byte=MANIFEST_RELOAD_BYTES_PER_FILE_BYTE)
+                  for source in sources), default=0)
+    lease = max(budget_bytes // 2, reload)
+    if persistent > budget_bytes - lease:
         raise ValueError(f"{kind} inference exceeds its byte budget before its parent manifests are loaded "
-                         f"(needs {charge} bytes of {available}); raise budget_bytes")
-    return charge
+                         f"(needs {persistent} bytes of retained manifests beside a {lease}-byte decoder lease "
+                         f"that holds a {reload}-byte manifest reload, of {budget_bytes}); raise budget_bytes")
+    return lease, budget_bytes - lease, persistent
 
 
 def _knot_bound(samples, horizon, cadence):
@@ -317,12 +326,10 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     survival = request.key.estimator_id == "event_survival_function"
     step = criterion.get("duration_step_ps") if survival else None
     role = EVENT_ROLES[parent.key.estimator_id]
-    read_budget = budget_bytes // 2
-    available = budget_bytes - read_budget
-    metadata = _admit_metadata("Episode", sources.values(), available)
+    read_budget, available, metadata = _admit_metadata("Episode", sources.values(), budget_bytes)
     manifests, systems = admit_replicas(parent, sources, budget_bytes=read_budget)
     _contrast(contrast, systems)
-    # The other half holds the parent manifests, one replica's history and episode scratch, one
+    # The rest holds the parent manifests, one replica's history and episode scratch, one
     # identity's replica curves restricted to the horizon and evaluated at every coordinate, the
     # cluster index tables, one coordinate's draws, records and steps. The optional grid is counted
     # (not built), so an oversized grid is refused before any allocation.
@@ -589,9 +596,8 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     else:
         features = tuple((parent, tuple(criterion[name]), tuple(dict.fromkeys(sum(_observable_roles(parent), ()))))
                          for parent, name in ((first, "x_group"), (second, "y_group")))
-    read_budget = budget_bytes // 2
-    metadata = _admit_metadata("Paired", [source for parent in parents for source in sources[parent.key].values()],
-                               budget_bytes - read_budget)
+    read_budget, available, metadata = _admit_metadata(
+        "Paired", [source for parent in parents for source in sources[parent.key].values()], budget_bytes)
     admitted = {parent.key: admit_replicas(parent, sources[parent.key], budget_bytes=read_budget)
                 for parent in parents}
     manifests = tuple(admitted[parent.key][0] for parent, _, _ in features)
@@ -613,12 +619,12 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     frames = sum(m.frames.stop - m.frames.start for m in manifests[0].values())
     rows = len(manifests[0]) + len(systems) + 1
     largest = max(sum(1 for r in manifests[0] if r[:2] == system) for system in systems)
-    # The other half retains each replica's matched rows (and occupancy) for the temporal
+    # The rest retains each replica's matched rows (and occupancy) for the temporal
     # draws, two projected columns and their scratch, draw distributions and records.
     if (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
             + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2
             + KEY_BYTES * largest * largest
-            + metadata > budget_bytes - read_budget):
+            + metadata > available):
         raise ValueError("Paired inference exceeds its byte budget; raise budget_bytes, lower the draw count "
                          "or narrow the inference window")
     window = common_window({(i, r): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},
