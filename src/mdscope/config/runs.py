@@ -12,8 +12,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..contracts.measurements import (
-    CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, SINGLE_ROLE_OBSERVABLES, STATE_ROLES, CoordinateRole, GapPolicy,
-    MeasurementKey, estimator_definition,
+    CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, GROUPED_PERSISTENCE, SINGLE_ROLE_OBSERVABLES, STATE_ROLES,
+    CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, residence_refusal,
 )
 
 from ..contracts.outputs import EXTENSION_ANALYSES, MEMBRANE_ANALYSES
@@ -647,9 +647,10 @@ def _group(name, role, spec):
 def _derived_requests(runs, prior):
     """Expand explicit saved-only derived runs on configured parents (#355, #368).
 
-    Episodes take ``events`` (a binary event identity producer), a physical
-    restriction ``horizon_ps`` common to every compared system and an
-    optional ``gap_ps`` (default 0); survival adds ``duration_step_ps``,
+    Episodes take ``events`` (a residue × residue contact or H-bond
+    occupancy run: one persistent physical target–partner pair per group), a
+    physical restriction ``horizon_ps`` common to every compared system and
+    an optional ``gap_ps`` (default 0); survival adds ``duration_step_ps``,
     which divides the horizon. A state-conditioned mean pairs an explicit
     ``state`` (a conformational bin group, DSSP ``codes`` with a ``label`` at
     one residue, or ``present`` true/false of an event identity) with an
@@ -670,10 +671,14 @@ def _derived_requests(runs, prior):
             allowed = {"estimator", "events", "horizon_ps", "gap_ps"} | ({"duration_step_ps"} if survival else set())
             if set(run) - allowed:
                 raise ValueError(f"{name}: unsupported episode options {sorted(set(run) - allowed)}")
-            parent = _parent(name, "events", run.get("events"), prior, EVENT_ROLES)
-            if parent.key.estimator_id == "coordination_occupancy" and json.loads(
-                    dict(parent.criterion_values)["axis_kinds"])[0] == "molecular_type":
-                raise ValueError(f"{name}: a molecular-type population target is a count, not one event identity")
+            events = run.get("events")
+            if isinstance(events, dict) and events.get("estimator") in GROUPED_PERSISTENCE:
+                raise ValueError(f"{name}: {residence_refusal(events['estimator'], ())}")
+            parent = _parent(name, "events", events, prior, EVENT_ROLES)
+            refusal = residence_refusal(parent.key.estimator_id,
+                                        json.loads(dict(parent.criterion_values)["axis_kinds"]))
+            if refusal:
+                raise ValueError(f"{name}: {refusal}")
             horizon = run.get("horizon_ps")
             if type(horizon) not in (int, float) or not 0 < horizon < np.inf:
                 raise ValueError(f"{name}: episodes need an explicit positive finite common horizon_ps")

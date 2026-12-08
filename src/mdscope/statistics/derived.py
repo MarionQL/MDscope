@@ -22,7 +22,8 @@ from scipy.stats import rankdata
 
 from ..analyses.derived import extract_episodes, paired_correlation, restricted_mean, survival_curve
 from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, SINGLE_ROLE_OBSERVABLES,
-                                      STATE_ROLES, GapPolicy, estimator_definition)
+                                      STATE_ROLES, GapPolicy, estimator_definition,
+                                      residence_refusal)
 from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import RESAMPLING_ALGORITHM, EpisodeSupport, InferencePolicy, StatisticalRecord
 from ..core.evidence_io import iter_evidence
@@ -46,6 +47,10 @@ COLUMN_FRAME_BYTES = 96
 
 def _criterion(request):
     return {name: json.loads(value) for name, value in request.criterion_values}
+
+
+def _criterion_text(request, name, default="null"):
+    return dict(request.criterion_values).get(name, default)
 
 
 def _exact(request, parents, estimators):
@@ -167,8 +172,10 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     the draws only; every point is kept.
     """
     _exact(request, (parent,), EPISODE_ESTIMATORS)
-    if parent.key.estimator_id not in EVENT_ROLES:
-        raise ValueError(f"{parent.key.estimator_id} does not publish a binary event identity")
+    # The admitted parent's fingerprinted criterion must define one physical pair per group.
+    refusal = residence_refusal(parent.key.estimator_id, json.loads(_criterion_text(parent, "axis_kinds")))
+    if refusal:
+        raise ValueError(refusal)
     validate_policy(policy)
     criterion = _criterion(request)
     gap = GapPolicy(criterion["gap_ps"], criterion["convention"])

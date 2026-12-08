@@ -1346,9 +1346,22 @@ the episode joining rule (`GapPolicy`) are contract data in
 
 | Run | Parents | Group | Criterion |
 |---|---|---|---|
-| `restricted_mean_episode_duration`, `event_survival_function` | `events`: contact or H-bond pair occupancy, shared-entity bridge occupancy, or residue/union coordination occupancy | the parent's identity | `horizon_ps` (required), `gap_ps` (default 0), survival `duration_step_ps` dividing the horizon |
+| `restricted_mean_episode_duration`, `event_survival_function` | `events`: residue × residue contact or H-bond occupancy (one persistent physical target–partner pair per group) | the parent's identity | `horizon_ps` (required), `gap_ps` (default 0), survival `duration_step_ps` dividing the horizon |
 | `state_conditioned_mean` | `state`: DSSP `codes` + `label` at one residue, a conformational-category bin, or an event identity `present: true/false`; `outcome`: a linear framewise observable | (`outcome feature`, label) | exact state and outcome groups |
 | `correlations` | `x`, `y`: two different linear framewise observables | (`x feature~y feature`,) | `method` pearson (default) or spearman |
+
+Episodes measure physical residence, so their parent must identify one
+persistent target–partner pair (MEASUREMENTS.md §4). Every label of a
+residue axis is one chain-aware topology residue, so only residue × residue
+contact and H-bond occupancy qualify. Grouped presence — a molecular-type or
+union axis, coordination occupancy (any partner of a species) or a
+shared-entity bridge (whose shared partner may change between frames) —
+stays present while exchangeable partners replace each other, so its run
+length is the persistence of a grouped contact or connectivity state, a
+distinct estimand that is not approved. `residence_refusal` refuses such
+parents at authoring and again against the admitted parent's fingerprinted
+criterion. Grouped presence remains a valid configured *state* for
+conditional means.
 
 Linear framewise observables are the contact-family frame quotients that
 pair inference already defines and SASA, minimum distance, RMSD and

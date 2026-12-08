@@ -22,6 +22,13 @@ def solvated_replica(tmp_path, replica, w1, w2, runs, *, derived=None):
     ``derived`` runs are configured alongside; the frame stream must skip
     them, since they read only saved evidence.
     """
+    waters = [[[np.nan] * 3 if a is None else SITES["W1"][1 - a], SITES["W2"][1 - b]] for a, b in zip(w1, w2)]
+    return publish_replica(tmp_path, replica, waters, runs, derived=derived)
+
+
+def publish_replica(tmp_path, replica, waters, runs, *, derived=None):
+    """Publish evidence of three fixed glycines (A:GLY:1 at the origin, A:GLY:2 4 Å away, A:GLY:3 far)
+    and two waters (W:SOL:1, W:SOL:2) at the given per-frame positions, one frame per ps."""
     topo = mda.Universe.empty(5, n_residues=5, atom_resindex=np.arange(5), trajectory=True)
     topo.add_TopologyAttr("bonds", [])
     topo.add_TopologyAttr("names", ["CA"] * 3 + ["OW"] * 2)
@@ -33,9 +40,7 @@ def solvated_replica(tmp_path, replica, w1, w2, runs, *, derived=None):
     root = tmp_path / "-".join(replica)
     plan = plan_replica(requests, topo, root, replica=replica, trajectory_id="-".join(replica),
                         species_anchors={"SOL": np.array([3, 4])})
-    frames = np.array([[[0, 0, 0], [4, 0, 0], [12, 12, 12],
-                        [np.nan] * 3 if a is None else SITES["W1"][1 - a], SITES["W2"][1 - b]]
-                       for a, b in zip(w1, w2)], dtype=float)
+    frames = np.array([[[0, 0, 0], [4, 0, 0], [12, 12, 12], *pair] for pair in waters], dtype=float)
 
     def reader():
         return topo.copy().load_new(frames, format=MemoryReader,

@@ -576,18 +576,42 @@ class GapPolicy:
 # Saved parent evidence the derived reducers accept; anything else is refused at
 # authoring and again at saved admission. Additional producer pairings are
 # audited at #373, not discovered.
-# Event identities: the role whose observed value is the identity's binary presence.
-EVENT_ROLES = {
-    "contact_occupancy": "pair_presence",
-    "hydrogen_bond_occupancy": "pair_presence",
-    "shared_entity_bridge_occupancy": "shared_presence",
-    # A residue or union target only: one eligible target, so the count is binary.
-    "coordination_occupancy": "occupied_target_count",
+#
+# Episodes (MEASUREMENTS.md §4) need a persistent physical target–partner
+# identity: the role whose observed value is that one pair's binary presence.
+# Only a residue × residue contact or H-bond pair is one physical pair; every
+# label of a residue axis is one chain-aware topology residue.
+EVENT_ROLES = {"contact_occupancy": "pair_presence", "hydrogen_bond_occupancy": "pair_presence"}
+RESIDENCE_AXES = ("residue", "residue")
+# Grouped presence persists while any of several exchangeable partner entities
+# is present, so its run length is not one partner's residence. Grouped contact
+# or connectivity persistence is a distinct estimand awaiting an owner decision.
+GROUPED_PERSISTENCE = {
+    "coordination_occupancy": "coordination occupancy is the presence of any partner entity of a species",
+    "shared_entity_bridge_occupancy": "the shared bridge partner entity may change between frames",
 }
+
+
+def residence_refusal(estimator: str, axis_kinds) -> str | None:
+    """Why a saved event parent cannot identify one persistent physical target–partner pair, or None."""
+    if estimator in GROUPED_PERSISTENCE:
+        reason = GROUPED_PERSISTENCE[estimator]
+    elif estimator not in EVENT_ROLES:
+        return f"{estimator} does not publish a binary event identity"
+    elif tuple(axis_kinds or ()) != RESIDENCE_AXES:
+        reason = ("a molecular-type or union axis groups exchangeable partner entities; use residue × residue "
+                  "axes")
+    else:
+        return None
+    return (f"{estimator} cannot define physical episodes: {reason}. Grouped contact or connectivity "
+            "persistence is a distinct estimand that is not approved")
+
+
 # Explicit states: a configured bin of conformational categories, a set of
-# DSSP codes at one residue, or presence/absence of an event identity.
-STATE_ROLES = {"conformational_categories": "eligible_state", "dssp": "residue_state",
-               **{estimator: role for estimator, role in EVENT_ROLES.items() if role != "occupied_target_count"}}
+# DSSP codes at one residue, or presence/absence of an interaction identity. A
+# grouped presence is a legitimate configured state, though not a residence.
+STATE_ROLES = {"conformational_categories": "eligible_state", "dssp": "residue_state", **EVENT_ROLES,
+               "shared_entity_bridge_occupancy": "shared_presence"}
 # Linear framewise observables: contact-family frame quotients (their roles are
 # the pair inference terms) and single-role geometric or structural values.
 # Wrapped angles (dihedral, signed crossing) and ratio-of-sums estimators are refused.

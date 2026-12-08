@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mdscope.analyses.derived import extract_episodes
 from mdscope.config.runs import measurement_requests
-from mdscope.contracts.measurements import DSSP_STATES
+from mdscope.contracts.measurements import DSSP_STATES, GapPolicy
 from mdscope.contracts.outputs import (EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState,
                                        PhysicalWindow)
 from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
@@ -22,20 +23,25 @@ from mdscope.statistics.derived import infer_episodes, infer_paired
 from mdscope.statistics.manifest import write_statistics
 from mdscope.statistics.scalar import ordered_contrast
 
-from coordination_fixture import solvated_replica
+from coordination_fixture import publish_replica, solvated_replica
 
 OBSERVED, ABSENT, MISSING, INVALID = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                                       ObservationState.MISSING_OBSERVATION, ObservationState.INVALID_DENOMINATOR)
 X, Y = ("project", "X"), ("project", "Y")
 POLICY = InferencePolicy(seed=11, draws=200, block_frames=2, min_effective=2, min_blocks=2)
 TYPED = {"left": "chainID A", "right": "resname SOL", "cutoff_A": 3., "axis_kinds": ["residue", "molecular_type"]}
+RESIDUES = {"left": "chainID A", "right": "resname SOL", "cutoff_A": 3.}  # Residue × residue: physical pairs.
 RUNS = {"bridge": {"estimator": "shared_entity_bridge_occupancy", **TYPED},
-        "coordination": {"estimator": "coordination_count", **TYPED}}
+        "coordination": {"estimator": "coordination_count", **TYPED},
+        "pairs": {"estimator": "contact_occupancy", **RESIDUES}}
 BRIDGE = {"estimator": "shared_entity_bridge_occupancy", "run": "bridge"}
-PAIR, NEVER = ("A:GLY:1", "A:GLY:2", "SOL"), ("A:GLY:1", "A:GLY:3", "SOL")
+EVENTS = {"estimator": "contact_occupancy", "run": "pairs"}
+PAIR = ("A:GLY:1", "A:GLY:2", "SOL")
+# Water 1 resides at residue 1 whenever it bridges residues 1 and 2; water 2 never reaches residue 1.
+RESIDENT, VACANT = ("A:GLY:1", "W:SOL:1"), ("A:GLY:1", "W:SOL:2")
 DERIVED = {
-    "rmst": {"estimator": "restricted_mean_episode_duration", "events": BRIDGE, "horizon_ps": 2},
-    "survival": {"estimator": "event_survival_function", "events": BRIDGE, "horizon_ps": 2, "duration_step_ps": 1},
+    "rmst": {"estimator": "restricted_mean_episode_duration", "events": EVENTS, "horizon_ps": 2},
+    "survival": {"estimator": "event_survival_function", "events": EVENTS, "horizon_ps": 2, "duration_step_ps": 1},
     "conditional": {"estimator": "state_conditioned_mean", "state": {**BRIDGE, "group": list(PAIR), "present": True},
                     "outcome": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
     "correlation": {"estimator": "correlations", "method": "spearman",
@@ -73,8 +79,8 @@ def _sources(built, run):
 
 
 def _episodes(request, built, **options):
-    parent = next(iter(built.values()))["bridge"][0]
-    return list(infer_episodes(request, parent, _sources(built, "bridge"), POLICY, **options))
+    parent = next(iter(built.values()))["pairs"][0]
+    return list(infer_episodes(request, parent, _sources(built, "pairs"), POLICY, **options))
 
 
 def _paired(request, built, **options):
@@ -124,10 +130,10 @@ def _identity(request, window, manifests, *more):
              for r, m in manifests.items()])
 
 
-def test_saved_bridge_episodes_reach_rmst_and_survival_with_replica_cluster_intervals(tmp_path):
+def test_saved_residence_episodes_reach_rmst_and_survival_with_replica_cluster_intervals(tmp_path):
     built = _build(tmp_path)
     records = _episodes(REQUESTS["rmst"], built, contrast=(X, Y))
-    rows = _rows(records, PAIR)
+    rows = _rows(records, RESIDENT)
     window = PhysicalWindow(0., 19.)
     rmst = {replica: _oracle_rmst(codes, 2.) for replica, codes in W1.items()}
     for replica, value in rmst.items():
@@ -143,7 +149,7 @@ def test_saved_bridge_episodes_reach_rmst_and_survival_with_replica_cluster_inte
         assert support.unobserved_onset == len(_oracle_episodes(W1[replica])) - len(onsets)
     assert rmst[(*X, "1")] == pytest.approx(5 / 6 + 1 / 2)  # Hand-tallied in the PR record.
     # Equal-replica systems over one fixed membership; intervals resample replica curves, never episodes.
-    sources = {r: s for r, s in _sources(built, "bridge").items()}
+    sources = {r: s for r, s in _sources(built, "pairs").items()}
     manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
     identity = (asdict(REQUESTS["rmst"].key), asdict(window), asdict(POLICY),
                 [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
@@ -155,7 +161,7 @@ def test_saved_bridge_episodes_reach_rmst_and_survival_with_replica_cluster_inte
         assert record.contributing_replicas == tuple(members) and record.small_replica_warning
         assert record.replica_sd == pytest.approx(np.std([rmst[r] for r in members], ddof=1))
         draws[system] = np.array([np.mean([rmst[members[i]] for i in _generator(
-            POLICY.seed, j, identity, list(PAIR), list(system), "replica_clusters").integers(2, size=2)])
+            POLICY.seed, j, identity, list(RESIDENT), list(system), "replica_clusters").integers(2, size=2)])
                                   for j in range(POLICY.draws)])
         assert record.confidence_interval == pytest.approx(tuple(np.quantile(draws[system], [.025, .975])))
         assert (record.interval_method, record.bootstrap_draws) == ("replica_cluster_percentile", POLICY.draws)
@@ -165,23 +171,56 @@ def test_saved_bridge_episodes_reach_rmst_and_survival_with_replica_cluster_inte
     assert contrast.confidence_interval == pytest.approx(tuple(np.quantile(draws[Y] - draws[X], [.025, .975])))
     assert contrast.interval_method == "direct_replica_cluster_percentile" and contrast.design == "independent"
     # An identity that never occurs has no episode and no RMST (not zero), and is screened.
-    never = _rows(records, NEVER)
+    never = _rows(records, VACANT)
     assert {r.screening_status for r in never.values()} == {"screened"}
     assert all(r.value is None and r.confidence_interval is None for r in never.values())
     assert {never["replica", r, ()].episode_support.status for r in W1} == {"empty_risk_set"}
     assert {never["replica", r, ()].observation_status for r in W1} == {INVALID}
     assert never["system", X, ()].observation_status == INVALID
     # Reversal is exact on the same draws; every other record is unchanged.
-    reversed_ = _rows(_episodes(REQUESTS["rmst"], built, contrast=(Y, X)), PAIR)
+    reversed_ = _rows(_episodes(REQUESTS["rmst"], built, contrast=(Y, X)), RESIDENT)
     assert reversed_.pop(("contrast", X, ())) == ordered_contrast(contrast, reference=Y, target=X)
     assert {k: v for k, v in rows.items() if k[0] != "contrast"} == reversed_
     # Deterministic and independent of the read lease size.
     assert _episodes(REQUESTS["rmst"], built, contrast=(X, Y), budget_bytes=8 << 20) == records
 
 
+def test_partner_exchange_separates_physical_residence_from_grouped_contact_persistence(tmp_path):
+    # Water 1 contacts residue 1 at 1–2 ps, then water 2 (the same type) at 3–5 ps.
+    near, away = [-2, 0, 0], ([20, 20, 20], [20, 20, 26])
+    waters = [[near if 1 <= t <= 2 else away[0], near if 3 <= t <= 5 else away[1]] for t in range(7)]
+    runs = {"pairs": RUNS["pairs"], "typed": {"estimator": "contact_occupancy", **TYPED}}
+    derived_runs = {"rmst": DERIVED["rmst"]}
+    built = {replica: publish_replica(tmp_path, replica, waters, runs, derived=derived_runs)
+             for replica in [(*X, "1"), (*X, "2")]}
+    request = REQUESTS["rmst"]
+    records = list(infer_episodes(request, built[(*X, "1")]["pairs"][0], _sources(built, "pairs"), POLICY))
+    # Physical residence: one completed episode per water, of 1 and 2 ps.
+    for partner, span in (("W:SOL:1", 1.), ("W:SOL:2", 2.)):
+        record = _rows(records, ("A:GLY:1", partner))["replica", (*X, "1"), ()]
+        support = record.episode_support
+        assert (support.episodes, support.completed, support.censored, support.supported_through_ps) == (1, 1, 0, None)
+        assert support.reaches_zero and record.value == pytest.approx(min(span, 2.))
+    # The grouped residue × water-type presence runs 1–5 ps: one 4-ps grouped contact state, not a residence.
+    typed, source = built[(*X, "1")]["typed"]
+    manifest = load_evidence_manifest(source.root)
+    samples, state, values = derived._column(manifest, source.root, manifest.window, ("A:GLY:1", "SOL"),
+                                             ("pair_presence",), 1 << 22)
+    assert values["pair_presence"].tolist() == [0, 1, 1, 1, 1, 1, 0]
+    grouped = extract_episodes(EvidenceBatch(manifest.binding, samples, "pair_presence", "indicator", ("event",),
+                                             values["pair_presence"][:, None], state[:, None],
+                                             (state == OBSERVED)[:, None]), samples, gap_policy=GapPolicy())
+    assert grouped.duration_ps.tolist() == [4.] and not grouped.censored.any()
+    # Saved inference refuses the grouped parent even when a request is forged around configuration.
+    forged = replace(request, dependencies=(typed.key,))
+    forged = replace(forged, key=replace(forged.key, scientific_id=forged.scientific_fingerprint()))
+    with pytest.raises(ValueError, match="cannot define physical episodes: a molecular-type or union axis"):
+        list(infer_episodes(forged, typed, _sources(built, "typed"), POLICY))
+
+
 def test_survival_records_share_episodes_on_the_common_duration_grid(tmp_path):
     built = _build(tmp_path)
-    rows = _rows(_episodes(REQUESTS["survival"], built, contrast=(X, Y)), PAIR)
+    rows = _rows(_episodes(REQUESTS["survival"], built, contrast=(X, Y)), RESIDENT)
     assert {key[2] for key in rows} == {(0.,), (1.,), (2.,)}
     for t in (0., 1., 2.):
         for replica, codes in W1.items():
@@ -198,7 +237,7 @@ def test_survival_records_share_episodes_on_the_common_duration_grid(tmp_path):
             assert rows["system", system, (t,)].episode_support.at_risk == sum(
                 rows["replica", r, (t,)].episode_support.at_risk for r in members)
     # The integral of the reported survival grid is the RMST at the shared horizon.
-    rmst = _rows(_episodes(REQUESTS["rmst"], built), PAIR)
+    rmst = _rows(_episodes(REQUESTS["rmst"], built), RESIDENT)
     for replica in W1:
         assert rmst["replica", replica, ()].value == pytest.approx(
             rows["replica", replica, (0.,)].value + rows["replica", replica, (1.,)].value)
@@ -213,7 +252,7 @@ def test_unknown_coverage_horizon_support_and_absent_populations(tmp_path):
           (*Y, "2"): [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1]}
     built = _build(tmp_path, w1, {replica: [0] * 20 for replica in w1})
     records = _episodes(REQUESTS["rmst"], built, contrast=(X, Y))
-    rows = _rows(records, PAIR)
+    rows = _rows(records, RESIDENT)
     x2 = rows["replica", (*X, "2"), ()].episode_support
     codes = [-1 if c is None else c for c in w1[(*X, "2")]]
     episodes = _oracle_episodes(codes)
@@ -231,23 +270,23 @@ def test_unknown_coverage_horizon_support_and_absent_populations(tmp_path):
     assert system.expected_replicas == ((*Y, "1"), (*Y, "2")) and system.contributing_replicas == ((*Y, "1"),)
     assert system.confidence_interval is None  # One supporting replica cannot be cluster-resampled.
     assert rows["contrast", Y, ()].confidence_interval is None
-    # No water ever reaches residues 1 and 3 together: a canonical identity that is never detected
+    # Water 2 never reaches residue 1: a canonical identity that is never detected
     # has an undefined RMST, not zero.
-    assert {r.value for r in _rows(records, NEVER).values()} == {None}
+    assert {r.value for r in _rows(records, VACANT).values()} == {None}
 
 
 def test_absent_identity_is_not_zero_and_missing_parent_groups_are_absent(tmp_path, monkeypatch):
     built = _build(tmp_path)
-    request, parent = REQUESTS["rmst"], built[(*X, "1")]["bridge"][0]
+    request, parent = REQUESTS["rmst"], built[(*X, "1")]["pairs"][0]
     real = derived._column
 
     def drop_pair_in_y(manifest, root, window, group, roles, budget):
         # A system whose replicas publish no such identity: an absent population.
-        return None if manifest.replica[:2] == Y and group == PAIR else real(manifest, root, window, group, roles,
+        return None if manifest.replica[:2] == Y and group == RESIDENT else real(manifest, root, window, group, roles,
                                                                               budget)
 
     monkeypatch.setattr(derived, "_column", drop_pair_in_y)
-    rows = _rows(infer_episodes(request, parent, _sources(built, "bridge"), POLICY, contrast=(X, Y)), PAIR)
+    rows = _rows(infer_episodes(request, parent, _sources(built, "pairs"), POLICY, contrast=(X, Y)), RESIDENT)
     assert {rows["replica", r, ()].observation_status for r in W1 if r[:2] == Y} == {ABSENT}
     assert rows["system", Y, ()].observation_status == ABSENT and rows["system", Y, ()].value is None
     assert rows["contrast", Y, ()].observation_status == ABSENT and rows["contrast", Y, ()].value is None
@@ -455,24 +494,24 @@ def test_paired_evidence_must_share_one_topology_grid_and_replica_set(tmp_path):
 
 def test_exact_parents_identity_and_budget_refusals(tmp_path):
     built = _build(tmp_path)
-    request, parent = REQUESTS["rmst"], built[(*X, "1")]["bridge"][0]
+    request, parent = REQUESTS["rmst"], built[(*X, "1")]["pairs"][0]
     coordination = built[(*X, "1")]["coordination"][0]
     with pytest.raises(ValueError, match="exact configured saved parents"):
         list(infer_episodes(request, coordination, _sources(built, "coordination"), POLICY))
     with pytest.raises(ValueError, match="exact configured saved parents"):
-        list(infer_episodes(REQUESTS["conditional"], parent, _sources(built, "bridge"), POLICY))
+        list(infer_episodes(REQUESTS["conditional"], parent, _sources(built, "pairs"), POLICY))
     stale = replace(request, criterion_values=tuple(
         (name, json.dumps(3.) if name == "horizon_ps" else value) for name, value in request.criterion_values))
     with pytest.raises(ValueError, match="Stale"):
-        list(infer_episodes(stale, parent, _sources(built, "bridge"), POLICY))
+        list(infer_episodes(stale, parent, _sources(built, "pairs"), POLICY))
     with pytest.raises(ValueError, match="independent systems"):
-        list(infer_episodes(request, parent, _sources(built, "bridge"), POLICY, contrast=(X, X)))
+        list(infer_episodes(request, parent, _sources(built, "pairs"), POLICY, contrast=(X, X)))
     # The budget is enforced before any evidence column is decoded.
     monkey = pytest.MonkeyPatch()
     monkey.setattr(derived, "_column", lambda *args: pytest.fail("decoded before the budget check"))
     try:
         with pytest.raises(ValueError, match="exceeds its byte budget"):
-            list(infer_episodes(request, parent, _sources(built, "bridge"), replace(POLICY, draws=10 ** 7),
+            list(infer_episodes(request, parent, _sources(built, "pairs"), replace(POLICY, draws=10 ** 7),
                                 budget_bytes=8 << 20))
         request = REQUESTS["correlation"]
         coordination = built[(*X, "1")]["coordination"][0]
@@ -501,8 +540,8 @@ def test_interrupted_parent_publication_is_refused_then_resumed_records_match(tm
         with pytest.raises(RuntimeError, match="checkpoint failure"):
             solvated_replica(tmp_path / "resumed", replica, W1[replica], W2[replica], RUNS, derived=DERIVED)
     # The interrupted replica has no complete parent manifest: saved inference refuses it.
-    request, source = built[(*X, "1")]["bridge"]
-    stale = {**built, replica: {"bridge": (request, replace(
+    request, source = built[(*X, "1")]["pairs"]
+    stale = {**built, replica: {"pairs": (request, replace(
         source, root=evidence_root(tmp_path / "resumed" / "-".join(replica), request.key),
         system=replace(source.system, condition=replica[1])))}}
     with pytest.raises((ValueError, FileNotFoundError)):
@@ -630,18 +669,26 @@ def test_bounded_episode_and_paired_inference_peaks_at_the_least_accepted_budget
 
 
 @pytest.mark.parametrize(("run", "message"), [
-    ({"estimator": "restricted_mean_episode_duration", "events": BRIDGE}, "explicit positive finite common horizon"),
-    ({"estimator": "restricted_mean_episode_duration", "events": BRIDGE, "horizon_ps": 2, "gap_ps": -1},
+    ({"estimator": "restricted_mean_episode_duration", "events": EVENTS}, "explicit positive finite common horizon"),
+    ({"estimator": "restricted_mean_episode_duration", "events": EVENTS, "horizon_ps": 2, "gap_ps": -1},
      "gap tolerance"),
-    ({"estimator": "restricted_mean_episode_duration", "events": BRIDGE, "horizon_ps": 2, "hysteresis_A": 1},
+    ({"estimator": "restricted_mean_episode_duration", "events": EVENTS, "horizon_ps": 2, "hysteresis_A": 1},
      "unsupported episode options"),
-    ({"estimator": "event_survival_function", "events": BRIDGE, "horizon_ps": 2, "duration_step_ps": .3},
+    ({"estimator": "event_survival_function", "events": EVENTS, "horizon_ps": 2, "duration_step_ps": .3},
      "divide horizon_ps"),
     ({"estimator": "restricted_mean_episode_duration", "events": {"estimator": "coordination_count",
                                                                   "run": "coordination"}, "horizon_ps": 2},
      "cannot use coordination_count"),
     ({"estimator": "restricted_mean_episode_duration", "events": {"estimator": "contact_occupancy", "run": "x"},
       "horizon_ps": 2}, "is not configured"),
+    # Grouped presence persists over exchangeable partners: not one physical residence.
+    ({"estimator": "restricted_mean_episode_duration", "events": BRIDGE, "horizon_ps": 2},
+     "cannot define physical episodes: the shared bridge partner entity may change"),
+    ({"estimator": "event_survival_function", "events": {"estimator": "contact_occupancy", "run": "typed"},
+      "horizon_ps": 2}, "cannot define physical episodes: a molecular-type or union axis"),
+    ({"estimator": "restricted_mean_episode_duration", "events": {"estimator": "coordination_occupancy",
+                                                                  "run": "occupied"}, "horizon_ps": 2},
+     "cannot define physical episodes: coordination occupancy"),
     ({"estimator": "state_conditioned_mean", "state": {**BRIDGE, "group": list(PAIR)},
       "outcome": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
      "present: true or false"),
@@ -660,11 +707,13 @@ def test_bounded_episode_and_paired_inference_peaks_at_the_least_accepted_budget
      "cannot use dihedral"),
 ])
 def test_derived_configuration_refusals(run, message):
+    runs = {**RUNS, "typed": {"estimator": "contact_occupancy", **TYPED},
+            "occupied": {"estimator": "coordination_occupancy", **TYPED, "axis_kinds": ["residue", "molecular_type"]}}
     with pytest.raises(ValueError, match=message):
-        measurement_requests({"analyses": {"contacts": {"runs": RUNS}, "derived": {"runs": {"bad": run}}}})
+        measurement_requests({"analyses": {"contacts": {"runs": runs}, "derived": {"runs": {"bad": run}}}})
 
 
-def test_dssp_states_need_canonical_codes_and_population_targets_are_not_event_identities():
+def test_dssp_states_need_canonical_codes_and_population_targets_are_not_residences():
     for codes in ("HX", "HH", ""):
         with pytest.raises(ValueError, match="distinct codes"):
             _dssp_requests(codes=codes)
@@ -672,13 +721,13 @@ def test_dssp_states_need_canonical_codes_and_population_targets_are_not_event_i
         "codes"] == "HG"  # Canonical DSSP order: the same state set has one identity.
     population = {"occupied": {"estimator": "coordination_occupancy", "left": "resname SOL", "right": "chainID A",
                                "cutoff_A": 3., "axis_kinds": ["molecular_type", "union"]}}
-    with pytest.raises(ValueError, match="molecular-type population target"):
+    with pytest.raises(ValueError, match="cannot define physical episodes: coordination occupancy"):
         measurement_requests({"analyses": {"contacts": {"runs": population}, "derived": {"runs": {"rmst": {
             "estimator": "restricted_mean_episode_duration", "horizon_ps": 2,
             "events": {"estimator": "coordination_occupancy", "run": "occupied"}}}}}})
     # Derived requests depend only on their exact parents and are saved-only.
     for request in (REQUESTS[name] for name in DERIVED):
         assert request.coordinate_role == "saved" and not request.selections
-    assert REQUESTS["rmst"].dependencies == (REQUESTS["bridge"].key,)
+    assert REQUESTS["rmst"].dependencies == (REQUESTS["pairs"].key,)
     assert REQUESTS["correlation"].dependencies == (REQUESTS["coordination"].key,)
     assert REQUESTS["conditional"].dependencies == (REQUESTS["bridge"].key, REQUESTS["coordination"].key)
