@@ -13,7 +13,7 @@ from mdscope import cli
 from mdscope.contracts.measurements import estimator_definitions
 from mdscope.core.provenance import file_digest
 from mdscope.pipeline import runner, streaming
-from mdscope.reporting import production
+from mdscope.reporting import production, render
 from mdscope.statistics.dispatch import inference_availability
 from tests.study_fixture import write_study
 
@@ -256,10 +256,10 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
 
     output = root / "publication"
     publish = ["publish", str(path), "--statistics", str(stats), "--output", str(output)]
-    render = production.render_spatial
+    render_spatial = production.render_spatial
 
     def interrupt_publication(*args, **kwargs):
-        render(*args, **kwargs)
+        render_spatial(*args, **kwargs)
         raise RuntimeError("injected publication interruption")
 
     with monkeypatch.context() as failure:
@@ -278,7 +278,25 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     }}
     scalar.write_text(yaml.safe_dump(cfg, sort_keys=False))
     scalar_output = root / "scalar-publication"
-    assert cli.main(["publish", str(scalar), "--statistics", str(stats), "--output", str(scalar_output)]) == 0
+    save = render.save_figure
+    distance_figures = []
+
+    def check_scalar_distance(figure, identifier, *args, **kwargs):
+        title = figure.axes[0].title
+        if title.get_text().startswith("A  Minimum distance proximity"):
+            figure.canvas.draw()
+            forest = figure.axes[-1]
+            assert forest.bbox.width > .4 * figure.bbox.width
+            for text in (title, forest.xaxis.label, *forest.get_yticklabels()):
+                bounds = text.get_window_extent()
+                assert 0 < bounds.x0 < bounds.x1 < figure.bbox.width
+            distance_figures.append(identifier)
+        return save(figure, identifier, *args, **kwargs)
+
+    with monkeypatch.context() as visual:
+        visual.setattr(render, "save_figure", check_scalar_distance)
+        assert cli.main(["publish", str(scalar), "--statistics", str(stats), "--output", str(scalar_output)]) == 0
+    assert len(distance_figures) == 3
     assert (scalar_output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
     panels = set()
     for bundle in (output, scalar_output):

@@ -1,6 +1,7 @@
 """Scalar point estimates and direct contrast forest panels."""
 
 from collections import defaultdict
+from textwrap import fill as wrap_label
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
@@ -62,6 +63,9 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
             forests[row.units, row.circular_period].append(row)
     columns = len(plan.record_keys)
     size, heights = scalar_page(columns, [len(values) for values in forests.values()], style)
+    # Leave room for ticks beside estimate titles and for the data area beside forest labels.
+    title_width = max(12, int(95 * size[0] / (columns * style.font_size)))
+    forest_width = max(12, int(60 * size[0] / style.font_size))
     admit_page(*size, scalar_artists(len(rows), columns, len(forests))
                + sum(row.circular_period is not None for row in rows), budget_bytes, style)
     # Axes take their tick and label sizes from the style when they are created.
@@ -93,7 +97,8 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
             if records[0].circular_period:
                 ax.set_ylim(-180, 180)
             title = _label(records[0])
-            ax.set_title(f"A  {title}" if index == 0 else title, fontsize=style.font_size)
+            ax.set_title(wrap_label(f"A  {title}" if index == 0 else title, width=title_width),
+                         fontsize=style.font_size)
             ax.margins(x=.25)
             ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
             ax.grid(axis="y", alpha=.2)
@@ -119,7 +124,7 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
                 for segment in segments:
                     ax.hlines(position, *segment, color=color, lw=1.5 * style.line_scale)
                 ax.scatter(row.value, position, s=marker, edgecolors=color, facecolors=fill)
-            ax.set_yticks(range(len(records)), labels)
+            ax.set_yticks(range(len(records)), [wrap_label(label, width=forest_width) for label in labels])
             ax.set_ylim(len(records) - .5, -.5)
             direction = ""
             if len(pairs) == 1:
