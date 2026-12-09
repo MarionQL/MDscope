@@ -94,6 +94,7 @@ jobs:
             publication-review-373/publication publication-review-373/scalar-publication \
             publication-review-373-dssp/figures \
             --index publication-review-373-index
+          cp docs/INTEGRATED_ACCEPTANCE.md /tmp/mdscope-ci-tests/publication-review-373-index/
       - name: Record numeric and memory receipts for the review archive
         if: matrix.python-version == '3.11'
         id: scientific-receipt
