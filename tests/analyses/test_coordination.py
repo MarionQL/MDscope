@@ -279,7 +279,7 @@ def test_matched_local_reference_composition(tmp_path):
     # frame's matched counts; inference judges the pooled fold, never this one frame.
     assert values["matched", "local_count", lip] == (1, OBSERVED)
     assert values["matched", "available_count", lip] == (0, OBSERVED)
-    with pytest.raises(ValueError, match="only composition enrichment"):
+    with pytest.raises(ValueError, match="coordination_count.*does not use 'reference'"):
         measurement_requests({"analyses": {"contacts": {"runs": {"bad": {**spec, "estimator": "coordination_count"}}}}})
 
 

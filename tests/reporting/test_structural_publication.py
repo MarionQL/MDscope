@@ -13,7 +13,7 @@ from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
 from mdscope.reporting.production import publish_project
-from mdscope.reporting.profiles import contiguous_segments
+from mdscope.reporting.prepare import contiguous_segments
 from mdscope.statistics.manifest import write_statistics
 from mdscope.statistics.rmsf import infer_rmsf
 from mdscope.statistics.surface import infer_surface

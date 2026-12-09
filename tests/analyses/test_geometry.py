@@ -249,7 +249,7 @@ def test_geometry_options_follow_the_approved_scope():
                        ({"estimator": "signed_axis_crossing_angle", "sites": ["index 0:3", "index 4:7"],
                          "vector": "principal", "endpoints": ["atom", "cog"]}, "principal axis weighs"),
                        ({"estimator": "projected_endpoint_displacement", "sites": ["index 0", "index 1"],
-                         "planar": 1}, "planar must be boolean")):
+                         "planar": 1}, "planar must be true or false")):
         with pytest.raises(ValueError, match=match):
             measurement_requests({"analyses": {"geometry": {"runs": {"bad": run}}}})
     atom, = measurement_requests({"analyses": {"geometry": {"runs": {"ok": {

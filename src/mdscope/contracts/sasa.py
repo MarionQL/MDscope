@@ -1,6 +1,7 @@
-"""SASA execution defaults that do not alter resolved YAML or persisted identity."""
+"""SASA eligibility policies and the canonical surface algorithm name.
 
-SASA_DEFAULTS = {'algorithm': 'shrake_rupley', 'periodic': False, 'probe_radius_A': 1.4}
+Defaults of SASA options are declared once in ``config.options``.
+"""
 
 # Required target membership of each residue or bonded lipid: every topology
 # atom ("all") or every non-hydrogen atom ("heavy"). Atoms the policy

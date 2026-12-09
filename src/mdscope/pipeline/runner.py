@@ -1,0 +1,510 @@
+"""Run a configured study's replicas: attest inputs, bind, plan, produce missing evidence, publish burial.
+
+Each replica of ``systems`` is planned with ``plan_replica`` on its own
+topology (the replica's ``topology``, else its system's). Ready evidence
+(complete for the exact request, binding, frames and fit) is kept; only
+pending measurements are produced, so running again after an interruption
+or after adding runs replays nothing that exists. Evidence lives under
+``<project.output>/replicas/<system>/<replica>``.
+
+Input identity. A trajectory (and an MSD trajectory) is identified by the
+SHA-256 of its bytes, not by its name or size, so different content can
+never reuse evidence: the sampled-frame identity of every manifest changes
+and planning refuses the existing evidence, leaving it in place. Each replica
+directory keeps ``inputs.json``, the receipt of what its evidence was made
+from: every input's digest with the filesystem receipt it was computed
+under (resolved path, size, modification and status-change times, inode,
+device), the configured frames, the fit and the fixed leaflet cohort. A
+digest is reused while that filesystem receipt is unchanged, so replaying a
+study hashes nothing and opens no trajectory; any write, replacement, copy or
+move of the file changes the receipt and the file is hashed again (one
+sequential read). The receipt is written only after planning has validated
+every existing measurement of the replica against it.
+
+Saved-only work (``saved_sources``: statistics, then publication) reads these
+receipts and the evidence manifests, never the inputs: it admits evidence only
+when its sampled frames, fit, MSD source, topology and dependency receipts are
+those the configuration and the receipt attest.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from pathlib import Path
+
+import numpy as np
+
+from ..config.options import setting
+from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
+from .streaming import run_replica
+
+RECEIPT = "inputs.json"
+RECEIPT_VERSION = 1
+# A receipt holds digests, frame settings and at most two cohort marker lists.
+RECEIPT_BYTES_PER_FILE_BYTE = 24
+
+
+def output_root(cfg, base):
+    """``project.output`` resolved against the configuration's directory."""
+    output = Path(setting(cfg, "project", "output"))
+    return output if output.is_absolute() else Path(base) / output
+
+
+def replica_root(cfg, base, system, replica):
+    """Evidence directory of one configured replica."""
+    return output_root(cfg, base) / "replicas" / system / replica
+
+
+@dataclass(frozen=True)
+class ReplicaInputs:
+    """Configured input files of one replica, resolved against the configuration's directory.
+
+    ``fit_reference`` is the replica's own reference, else ``fit.reference``;
+    ``None`` fits onto the topology's coordinates.
+    """
+
+    key: tuple[str, str, str]
+    topology: Path
+    trajectory: Path
+    msd_trajectory: Path | None
+    fit_reference: Path | None
+    source_declarations: dict[str, str | None]
+
+
+def selected_systems(cfg, systems=None):
+    """Configured system names, refusing unknown names."""
+    configured = list(cfg["systems"])
+    unknown = [name for name in systems or () if name not in configured]
+    if unknown:
+        raise ValueError(f"Unknown system {', '.join(map(repr, unknown))}; configured systems are "
+                         f"{', '.join(configured)}")
+    return [name for name in configured if not systems or name in systems]
+
+
+def replicas(cfg, base, systems=None):
+    """``ReplicaInputs`` of every replica of the selected systems, in configured order."""
+    project = cfg["project"]["name"]
+    reference = (cfg.get("fit") or {}).get("reference")
+
+    def path(value):
+        return None if value is None else Path(base) / value
+
+    for system in selected_systems(cfg, systems):
+        spec = cfg["systems"][system]
+        for replica, item in spec["replicas"].items():
+            declared = {"topology": item.get("topology", spec.get("topology")),
+                        "trajectory": item["trajectory"], "msd_trajectory": item.get("msd_trajectory")}
+            declared = {name: str(Path(value)) if value is not None else None for name, value in declared.items()}
+            yield ReplicaInputs((project, system, replica), **{name: path(value) for name, value in declared.items()},
+                                fit_reference=path(item.get("fit_reference", reference)), source_declarations=declared)
+
+
+def _universe(*paths):
+    import MDAnalysis as mda
+
+    return mda.Universe(*map(str, paths))
+
+
+def configured_frames(cfg):
+    """The configured ``(start, stop, stride)`` sample of every replica."""
+    return tuple(setting(cfg, "frames", key) for key in ("start", "stop", "stride"))
+
+
+def _filesystem_receipt(path):
+    status = path.stat()
+    return [str(path), status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino, status.st_dev]
+
+
+def attest_input(path, previous=None):
+    """``{"identity": "sha256:<hex>", "receipt": filesystem receipt}`` of one input file.
+
+    The full-file digest is reused from ``previous`` while the filesystem
+    receipt it was computed under is unchanged; otherwise the file is read
+    once. A file that changes while it is read is refused.
+    """
+    from ..core.provenance import file_digest
+
+    path = Path(path).resolve()
+    receipt = _filesystem_receipt(path)
+    if previous is not None and previous.get("receipt") == receipt:
+        return previous
+    digest = file_digest(path)
+    if _filesystem_receipt(path) != receipt:
+        raise ValueError(f"{path} changed while its content was attested; run again once it is complete")
+    return {"identity": f"sha256:{digest}", "receipt": receipt}
+
+
+def receipt_read_bytes(root):
+    """Charge the decoded input receipt and its transient JSON from its on-disk extent."""
+    path = Path(root) / RECEIPT
+    return 16_384 + RECEIPT_BYTES_PER_FILE_BYTE * path.stat().st_size if path.is_file() else 0
+
+
+def read_receipt(root, *, budget_bytes=16 << 20):
+    """A replica's input receipt, or ``None`` before its first execution; admitted from its file size."""
+    path = Path(root) / RECEIPT
+    charge = receipt_read_bytes(root)
+    if not charge:
+        return None
+    if charge > budget_bytes:
+        raise ValueError(f"{path} exceeds the metadata budget; raise budget_bytes")
+    receipt = json.loads(path.read_text())
+    if not isinstance(receipt, dict) or receipt.get("version") != RECEIPT_VERSION:
+        raise ValueError(f"{path} is not a version {RECEIPT_VERSION} input receipt")
+    return receipt
+
+
+def species_anchors(cfg, topology):
+    """Bound anchor atoms of each configured population on one topology."""
+    return {species: topology.select_atoms(expression).indices
+            for species, expression in (cfg.get("populations") or {}).items()} or None
+
+
+def check_populations(cfg, system, anchors, where):
+    """Every configured population must bind exactly its declared count of anchors.
+
+    A species missing from the system's composition must bind none (a valid
+    absent population); a declared positive count that binds no anchor, or a
+    different number, is refused before anything is measured.
+    """
+    composition = cfg["systems"][system]["composition"]
+    for species, atoms in (anchors or {}).items():
+        if len(atoms) != composition.get(species, 0):
+            raise ValueError(f"{where}: populations.{species} selects {len(atoms)} anchors, but "
+                             f"systems.{system}.composition declares {composition.get(species, 0)}")
+
+
+def _scientific_system_receipt(cfg, system):
+    """Project declared scientific metadata, including zero for each absent anchor population."""
+    spec = cfg["systems"][system]
+    composition = dict.fromkeys(cfg.get("populations") or {}, 0)
+    composition.update(spec["composition"])
+    return {"composition": composition, "chemistry": spec["chemistry"], "condition": spec["condition"]}
+
+
+def _check_scientific_system(saved, configured, where):
+    """Refuse reuse when a configured scientific system differs from its attested definition."""
+    if not isinstance(saved, dict):
+        raise ValueError(f"{where}: invalid scientific system in the saved input receipt")
+    for field, value in configured.items():
+        if saved.get(field) != value:
+            raise ValueError(f"{where}: configured {field} differs from the saved scientific system; "
+                             "use a separate output generation for changed scientific inputs")
+
+
+def fit_reference(cfg, topology, reference_path):
+    """Fit sites and reference coordinates on one topology.
+
+    Reference files must supply every site in topology order with validated
+    chain, residue and atom correspondence.
+    """
+    from ..core.molecules import validate_atom_correspondence
+
+    if "fit" not in cfg:
+        raise ValueError("Fitted measurements (rmsd, rmsf) need fit.selection")
+    coordinates = topology
+    if reference_path is not None:
+        coordinates = _universe(reference_path)
+        try:
+            validate_atom_correspondence(topology, coordinates)
+        except ValueError as exc:
+            raise ValueError(f"Fit reference {reference_path} {exc}") from exc
+    sites = np.unique(topology.select_atoms(cfg["fit"]["selection"]).indices)
+    positions = np.asarray(coordinates.atoms.positions, dtype=np.float64)
+    return FitReference(sites, positions[sites], positions)
+
+
+def fit_definition(cfg, replica):
+    """The configured fit of one replica, as its receipt records it: selection and reference (null: topology)."""
+    fit = cfg.get("fit")
+    if not fit:
+        return None
+    item = cfg["systems"][replica[1]]["replicas"][replica[2]]
+    return {"selection": fit["selection"], "reference": item.get("fit_reference", fit.get("reference"))}
+
+
+def _fixed(request):
+    return json.loads(dict(request.criterion_values).get("leaflets", '""')) == "fixed"
+
+
+def leaflet_cohort(cfg, open_trajectory, anchors, basis, previous=None):
+    """Fixed leaflet membership of every bound anchor at leaflet_cohort.frame, and its receipt.
+
+    ``basis`` names the attested trajectory and topology. A receipt with the
+    same basis, frame, axis and anchors is reused without opening the
+    trajectory; otherwise the cohort frame is read once.
+    """
+    from MDAnalysis.lib.mdamath import triclinic_vectors
+
+    from ..analyses.membrane import fixed_leaflet_cohort
+
+    if not anchors:
+        raise ValueError("Fixed-leaflet runs need populations: species → anchor selections")
+    markers = np.unique(np.concatenate(list(anchors.values())))
+    frame, axis = setting(cfg, "leaflet_cohort", "frame"), setting(cfg, "leaflet_cohort", "axis")
+    basis = {**basis, "frame": frame, "axis": axis,
+             "markers": sha256(np.ascontiguousarray(markers, dtype="<i8").tobytes()).hexdigest()}
+    if previous is not None and previous.get("basis") == basis:
+        return {"axis": axis, "lower": np.asarray(previous["lower"], dtype=np.int64),
+                "upper": np.asarray(previous["upper"], dtype=np.int64)}, previous
+    universe = open_trajectory()
+    if not 0 <= frame < len(universe.trajectory):
+        raise ValueError(f"leaflet_cohort.frame {frame} is outside the trajectory's {len(universe.trajectory)} "
+                         "frames")
+    box = universe.trajectory[frame].dimensions
+    cohort = fixed_leaflet_cohort(universe.atoms.positions, triclinic_vectors(box), markers, "xyz".index(axis))
+    return cohort, {"basis": basis, "lower": cohort["lower"].tolist(), "upper": cohort["upper"].tolist()}
+
+
+def frame_requests(requests):
+    """Requests the frame stream produces: neither saved-only nor derived from other evidence."""
+    return tuple(request for request in requests if request.coordinate_role != "saved" and not request.dependencies)
+
+
+def burial_requests(requests):
+    """Matched burials, published per replica from their two saved SASA parents."""
+    return tuple(request for request in requests if request.key.estimator_id == "sasa_burial")
+
+
+def plan_study_replica(cfg, base, requests, inputs):
+    """Attest, bind and plan one replica; returns ``(plan, topology, open_trajectory, open_msd, root, receipt)``.
+
+    Nothing is written. Every existing measurement of the replica must be
+    valid for the attested inputs, or planning stops naming it.
+    """
+    topology = _universe(inputs.topology)
+    measured = frame_requests(requests)
+    anchors = species_anchors(cfg, topology)
+    label = "/".join(inputs.key)
+    check_populations(cfg, inputs.key[1], anchors, label)
+    root = replica_root(cfg, base, *inputs.key[1:])
+    previous = read_receipt(root) or {}
+    system = _scientific_system_receipt(cfg, inputs.key[1])
+    if "system" in previous:
+        _check_scientific_system(previous["system"], system, label)
+    sources = previous.get("sources", {})
+    attested = {"topology": attest_input(inputs.topology, sources.get("topology")),
+                "trajectory": attest_input(inputs.trajectory, sources.get("trajectory")),
+                "msd_trajectory": (attest_input(inputs.msd_trajectory, sources.get("msd_trajectory"))
+                                   if inputs.msd_trajectory else None)}
+
+    def open_trajectory():
+        return _universe(inputs.topology, inputs.trajectory)
+
+    open_msd = (lambda: _universe(inputs.topology, inputs.msd_trajectory)) if inputs.msd_trajectory else None
+    fitted = any(request.coordinate_role == "fitted" for request in measured)
+    cohort = cohort_receipt = None
+    if any(map(_fixed, measured)):
+        basis = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
+        cohort, cohort_receipt = leaflet_cohort(cfg, open_trajectory, anchors, basis, previous.get("leaflet_cohort"))
+    frames = configured_frames(cfg)
+    reference_file = inputs.fit_reference.resolve() if fitted and inputs.fit_reference is not None else None
+    reference_receipt = _filesystem_receipt(reference_file) if reference_file is not None else None
+    plan = plan_replica(
+        measured, topology, root, replica=inputs.key, trajectory_id=attested["trajectory"]["identity"],
+        frames=slice(*frames), fit=fit_reference(cfg, topology, inputs.fit_reference) if fitted else None,
+        species_anchors=anchors, leaflet_cohort=cohort,
+        msd_trajectory_id=attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else None)
+    if reference_file is not None and _filesystem_receipt(reference_file) != reference_receipt:
+        raise ValueError(f"{reference_file} changed while the fit was resolved")
+    receipt = {
+        "version": RECEIPT_VERSION, "replica": list(inputs.key), "topology_id": plan.table.topology_id,
+        "sources": attested, "source_declarations": inputs.source_declarations,
+        "populations": cfg.get("populations") or {}, "grouping_id": plan.table.grouping_id, "system": system,
+        "frames": list(plan.frames), "source_id": plan.source_id,
+        "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
+        "fit": ({**fit_definition(cfg, inputs.key), "fit_reference_id": plan.fit_reference_id,
+                 "file_receipt": reference_receipt}
+                if plan.fit_reference_id else None),
+        "leaflet_cohort": cohort_receipt,
+        "fixed_bindings": {f"{request.key.estimator_id}/{request.key.run_id}":
+                           plan.bindings[request.key].bound_scientific_id
+                           for request in measured if _fixed(request)},
+    }
+    return plan, topology, open_trajectory, open_msd, root, receipt
+
+
+def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
+    """Verify the burial and both parents under one retained-manifest and reload allowance."""
+    from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
+    from .persisted_inputs import validate_saved_evidence
+
+    paths = tuple(evidence_root(root, request.key) for request in (burial, *parents))
+    retained = sum(manifest_retained_bytes(path) for path in paths)
+    reload = max(manifest_decode_bytes(path, request.key)
+                 for path, request in zip(paths, (burial, *parents)))
+    remaining = budget_bytes - retained
+    if reload > remaining:
+        raise ValueError(f"Burial metadata exceeds byte budget before manifests are read: "
+                         f"needs {retained + reload} bytes, budget {budget_bytes}; raise the byte budget")
+    destination, *parent_paths = paths
+    manifest = load_evidence_manifest(destination, key=burial.key, budget_bytes=remaining)
+    found = tuple(load_evidence_manifest(path, key=parent.key, budget_bytes=remaining)
+                  for path, parent in zip(parent_paths, parents))
+
+    def correspondence(item):
+        return (item.replica, item.source_id, item.grid_sha256, item.binding.topology_id, item.binding.grouping_id)
+
+    if any(item.binding.key != parent.key or correspondence(manifest) != correspondence(item)
+           for item, parent in zip(found, parents)):
+        raise ValueError("it does not cover its configured parents' exact identities and frames")
+    validate_saved_evidence(manifest, burial, destination, binding=binding, budget_bytes=remaining,
+                            dependency_receipts=tuple((item.binding.key, item.scientific_id) for item in found))
+    return manifest
+
+
+def execute(cfg, base, requests, *, systems=None, log=print):
+    """Produce every missing frame measurement and burial of the selected systems' replicas."""
+    from ..analyses.structure.burial import publish_burial
+    from ..config.runs import bind_measurement_selections
+    from ..contracts.outputs import EvidenceBinding
+    from ..core.persistence import atomic_json
+
+    by_key = {request.key: request for request in requests}
+    burials = burial_requests(requests)
+    chunk, encoding = setting(cfg, "execution", "chunk_frames"), setting(cfg, "execution", "encoding")
+    summary = []
+    for inputs in replicas(cfg, base, systems):
+        plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(cfg, base, requests, inputs)
+        root.mkdir(parents=True, exist_ok=True)
+        atomic_json(root / RECEIPT, receipt)
+        del receipt
+        log(f"{'/'.join(inputs.key)}: {len(plan.ready)} ready, {len(plan.pending)} to produce")
+        produced = run_replica(plan, build_observers(plan), open_trajectory, root, chunk_frames=chunk,
+                               encoding=encoding, open_msd_trajectory=open_msd) if plan.pending else {}
+        published = kept = 0
+        if burials:
+            table, bound = bind_measurement_selections(topology, frame_requests(requests) + burials,
+                                                       species_anchors=species_anchors(cfg, topology))
+            invalid = {}
+            for burial in burials:
+                parents = tuple(by_key[key] for key in burial.dependencies)
+                destination = evidence_root(root, burial.key)
+                if destination.exists():
+                    try:
+                        check_burial(burial, parents, root,
+                                     binding=EvidenceBinding.from_resolved(burial, table, bound))
+                        kept += 1
+                    except (OSError, ValueError) as exc:
+                        invalid[destination] = str(exc)
+                    continue
+                publish_burial(destination, burial, parents, tuple(evidence_root(root, key) for key in
+                                                                   burial.dependencies),
+                               table, bound, encoding=encoding)
+                published += 1
+            if invalid:
+                raise ValueError("Published burial evidence is invalid for its configured parents and was left "
+                                 "unchanged; move it aside to recompute it: "
+                                 + "; ".join(f"{path}: {reason}" for path, reason in invalid.items()))
+        summary.append((inputs.key, len(plan.ready) + kept, len(produced) + published))
+    return summary
+
+
+def _check_available_input(path, receipt, where):
+    """Detect changes to an available input using file metadata alone."""
+    if path is None:
+        return
+    try:
+        current = _filesystem_receipt(path.resolve())
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return  # a saved generation is usable when the original files are inaccessible
+    if receipt is None or current != receipt:
+        raise ValueError(f"{where} has changed filesystem metadata; run mdscope execute to attest the available input")
+
+
+def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
+    """Return saved ReplicaSources and the budget remaining while their bindings are live.
+
+    Relative source declarations travel with a relocated study directory.
+    Changed declarations require execution to attest their content against
+    the existing evidence. No original input is opened for saved inference.
+    """
+    from ..contracts.statistics import ReplicaSource, SystemDefinition
+    from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
+
+    by_key = {request.key: request for request in requests}
+    burials = burial_requests(requests)
+    measured = tuple(request for request in frame_requests(requests) + burials if request.key in keys)
+    frames = configured_frames(cfg)
+    populations = cfg.get("populations") or {}
+    sources, remaining = {}, budget_bytes
+    for inputs in replicas(cfg, base):
+        label = "/".join(inputs.key)
+        root = replica_root(cfg, base, *inputs.key[1:])
+        receipt_charge = receipt_read_bytes(root)
+        receipt = read_receipt(root, budget_bytes=remaining)
+        if receipt is None:
+            raise ValueError(f"{label} has no input receipt ({root / RECEIPT}); run mdscope execute first")
+        if receipt.get("replica") != list(inputs.key):
+            raise ValueError(f"{label} cannot use an input receipt for another replica")
+        declarations = receipt.get("source_declarations")
+        if declarations is None or not {"populations", "grouping_id", "system"} <= receipt.keys():
+            raise ValueError(f"{label} needs a fresh input receipt; run mdscope execute to attest the saved inputs")
+        for name, declared in inputs.source_declarations.items():
+            if declarations.get(name) != declared:
+                raise ValueError(f"{label} configured {name} differs from the saved input declaration; "
+                                 "run mdscope execute to attest the configured inputs")
+        if receipt["populations"] != populations:
+            raise ValueError(f"{label} configured population anchor selections differ from the saved inputs")
+        _check_scientific_system(receipt["system"], _scientific_system_receipt(cfg, inputs.key[1]), label)
+        attested = receipt["sources"]
+        for name in inputs.source_declarations:
+            source = attested[name]
+            _check_available_input(getattr(inputs, name), source["receipt"] if source else None, f"{label}: {name}")
+        del source
+        expected_source = source_identity(attested["trajectory"]["identity"], frames)
+        expected_msd = attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else expected_source
+        if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:
+            raise ValueError(f"{label} was executed with frames {receipt['frames']}, not the configured "
+                             f"{list(frames)}; run mdscope execute to plan the configured sample")
+        spec = cfg["systems"][inputs.key[1]]
+        system = SystemDefinition(tuple(spec["composition"].items()), spec["chemistry"], spec["condition"])
+        for request in measured:
+            run = f"{request.key.estimator_id}/{request.key.run_id}"
+            where = f"{label}: {run}"
+            path = evidence_root(root, request.key)
+            if not path.exists():
+                raise ValueError(f"{where} has no evidence; run mdscope execute first")
+            charge = manifest_retained_bytes(path)
+            available = remaining - receipt_charge
+            if charge + manifest_decode_bytes(path, request.key) > available:
+                raise ValueError("Saved evidence manifests exceed the statistics metadata budget before they are "
+                                 "read; raise statistics.budget_bytes or infer fewer runs")
+            if request in burials:
+                manifest = check_burial(request, tuple(by_key[key] for key in request.dependencies), root,
+                                        budget_bytes=available)
+            else:
+                manifest = load_evidence_manifest(path, key=request.key, budget_bytes=available - charge)
+            if (manifest.binding.key != request.key or manifest.replica != inputs.key
+                    or manifest.binding.topology_id != receipt["topology_id"]
+                    or manifest.binding.grouping_id != receipt["grouping_id"]):
+                raise ValueError(f"{where} has an incompatible saved request, replica, topology or grouping binding")
+            if manifest.source_id != expected_source:
+                raise ValueError(f"{where} was sampled from other frames or another trajectory than the "
+                                 "configured, attested sample; run mdscope execute to report it")
+            if request.coordinate_role == "fitted" and (
+                    receipt["fit"] is None or manifest.fit_reference_id != receipt["fit"]["fit_reference_id"]
+                    or {key: receipt["fit"][key] for key in ("selection", "reference")}
+                    != fit_definition(cfg, inputs.key)):
+                raise ValueError(f"{where} was fitted onto another reference than the configured fit")
+            if request.coordinate_role == "fitted":
+                _check_available_input(inputs.fit_reference, receipt["fit"].get("file_receipt"),
+                                       f"{where} fit reference")
+            if request.coordinate_role == "validated_msd_source" and (
+                    receipt["msd_source_id"] != expected_msd or manifest.binding.displacement_source_id != expected_msd):
+                raise ValueError(f"{where} was measured on another MSD trajectory than the attested one")
+            if _fixed(request):
+                basis = (receipt["leaflet_cohort"] or {}).get("basis", {})
+                expected = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
+                expected.update({name: setting(cfg, "leaflet_cohort", name) for name in ("frame", "axis")})
+                if (any(basis.get(name) != value for name, value in expected.items())
+                        or receipt["fixed_bindings"].get(run) != manifest.binding.bound_scientific_id):
+                    raise ValueError(f"{where} has a different saved fixed leaflet-cohort frame, definition or binding")
+                del basis, expected
+            sources.setdefault(request.key, {})[inputs.key] = ReplicaSource(path, manifest.binding, system)
+            remaining -= charge
+            del manifest
+        # Release the receipt, including references into it, before decoding the next.
+        del receipt, declarations, attested
+    return sources, remaining

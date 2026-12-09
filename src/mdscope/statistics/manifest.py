@@ -11,8 +11,13 @@ from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
 
 
-def write_statistics(destination, records):
-    """Commit one JSON-lines record set and its receipt in a single rename."""
+def write_statistics(destination, records, *, unavailable=()):
+    """Commit one JSON-lines record set and its receipt in a single rename.
+
+    ``unavailable`` lists ``(MeasurementKey, reason)`` of configured runs
+    that have no saved inference; the receipt names them so an omission is
+    never silent. It changes no record and no range receipt.
+    """
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(destination)
@@ -61,5 +66,7 @@ def write_statistics(destination, records):
             "scalars": [{**entry, "sha256": digest.hexdigest(),
                          **({"pair_features": [(asdict(measurement), group) for measurement, group in entry["pair_features"]]}
                             if "pair_features" in entry else {})}
-                        for entry, digest in ranges.values()]})
+                        for entry, digest in ranges.values()],
+            **({"unavailable": [{"measurement": asdict(key), "reason": reason} for key, reason in unavailable]}
+               if unavailable else {})})
         stage.rename(destination)

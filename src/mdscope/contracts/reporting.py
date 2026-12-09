@@ -1,12 +1,30 @@
-"""Canonical scientific composition identities and renderer bindings.
+"""Supported figure compositions and presentation settings of saved results.
 
-This module stays independent of plotting imports so config and YAML authoring can
-describe the accepted catalog without reading numerical or topology files.
+This module is the single authority for what MDscope can draw. It imports no
+plotting code, so configuration validation, ``mdscope catalog``, the
+generated reference and publication dispatch all read the same mappings
+without loading Matplotlib or any numerical file.
+
+Four things are kept apart:
+
+* the measurement and its scientific result shape: an exact
+  ``MeasurementKey`` and the saved geometry its records resolve to
+  (``categories``, ``ordered``, ``map``, ``atlas`` …), decided by the
+  estimator contract and the saved receipts, never by presentation;
+* the compatible visual composition (``COMPOSITIONS``), which draws one
+  geometry of prepared data and is selected by the user;
+* presentation settings (``FigureStyle``): fonts, line widths, markers,
+  page size and resolution;
+* output formats.
+
+None of them enters a measurement request, an inference request or a
+saved statistical record.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields
+from math import isfinite
 from typing import Literal, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -14,271 +32,181 @@ if TYPE_CHECKING:
     from .outputs import GroupKey
 
 
+PUBLICATION_SECTIONS = ("saved_publication", "structural_publication", "scalar_publication")
+OUTPUT_FORMATS = ("pdf", "svg", "png")
 
 
-# Each entry owns renderer, arguments, scientific kind, views and collection.
-COMPOSITION_BINDINGS = {
-    'density_1d.snapshot': (
-        'mdscope.reporting.snapshot_review', 'publish_snapshot_review', {},
-        'spatial', ['replica','absolute'], 'details'),
-    'quality_control.autocorrelation': (
-        'mdscope.reporting.autocorrelation_review', 'publish_autocorrelation_review', {},
-        'profile', ['replica'], 'quality_control'),
-    'residue_membrane_distance.temporal_matrix': (
-        'mdscope.reporting.distance_matrix_review', 'publish_distance_matrix_review', {},
-        'matrix', ['replica','temporal'], 'details'),
-    'motif_environment.ramachandran': (
-        'mdscope.reporting.motif_joint_review', 'publish_ramachandran_review', {},
-        'joint', ['replica'], 'details'),
-    'motif_environment.height_occlusion_joint': (
-        'mdscope.reporting.motif_joint_review', 'publish_height_occlusion_review', {},
-        'joint', ['replica'], 'details'),
-    'salt_bridges.occupancy_heatmap': (
-        'mdscope.reporting.interaction_episode_review', 'publish_episode_review', {'figure_id': 'salt_bridges.occupancy_heatmap'},
-        'matrix', ['absolute','contrast','evidence'], 'details'),
-    'salt_bridges.lifetime_distribution': (
-        'mdscope.reporting.interaction_episode_review', 'publish_episode_review', {'figure_id': 'salt_bridges.lifetime_distribution'},
-        'distribution', ['replica','contrast'], 'details'),
-    'hydrogen_bonds.occupancy_heatmap': (
-        'mdscope.reporting.interaction_episode_review', 'publish_episode_review', {'figure_id': 'hydrogen_bonds.occupancy_heatmap'},
-        'matrix', ['absolute','contrast','evidence'], 'details'),
-    'hydrogen_bonds.lifetime_distribution': (
-        'mdscope.reporting.interaction_episode_review', 'publish_episode_review', {'figure_id': 'hydrogen_bonds.lifetime_distribution'},
-        'distribution', ['replica','contrast'], 'details'),
-    'lipid_hydrogen_bonds.occupancy_heatmap': (
-        'mdscope.reporting.interaction_episode_review', 'publish_episode_review', {'figure_id': 'lipid_hydrogen_bonds.occupancy_heatmap'},
-        'matrix', ['absolute','contrast','evidence'], 'details'),
-    'lipid_hydrogen_bonds.lifetime_distribution': (
-        'mdscope.reporting.interaction_episode_review', 'publish_episode_review', {'figure_id': 'lipid_hydrogen_bonds.lifetime_distribution'},
-        'distribution', ['replica','contrast'], 'details'),
-    'membrane.single_origin_diffusion': (
-        'mdscope.reporting.single_origin_review', 'publish_single_origin_review', {},
-        'distribution', ['replica'], 'details'),
-    'rmsd.temporal': (
-        'mdscope.reporting.temporal_review', 'publish_temporal_review', {'figure_id': 'rmsd.temporal'},
-        'temporal', ['replica','temporal'], 'details'),
-    'radius_of_gyration.temporal': (
-        'mdscope.reporting.temporal_review', 'publish_temporal_review', {'figure_id': 'radius_of_gyration.temporal'},
-        'temporal', ['replica','temporal'], 'details'),
-    'membrane.temporal': (
-        'mdscope.reporting.temporal_review', 'publish_temporal_review', {'figure_id': 'membrane.temporal'},
-        'temporal', ['replica','temporal'], 'details'),
-    'bilayer_normal.temporal': (
-        'mdscope.reporting.temporal_review', 'publish_temporal_review', {'figure_id': 'bilayer_normal.temporal'},
-        'temporal', ['replica','temporal'], 'details'),
-    'dssp.temporal': (
-        'mdscope.reporting.temporal_review', 'publish_temporal_review', {'figure_id': 'dssp.temporal'},
-        'temporal', ['replica','temporal'], 'details'),
-    'lipid_contacts.temporal': (
-        'mdscope.reporting.temporal_review', 'publish_temporal_review', {'figure_id': 'lipid_contacts.temporal'},
-        'temporal', ['replica','temporal'], 'details'),
-    'molecular_distributions.temporal': (
-        'mdscope.reporting.temporal_review', 'publish_temporal_review', {'figure_id': 'molecular_distributions.temporal'},
-        'temporal', ['replica','temporal'], 'details'),
-    'molecular_contacts.region_cohort_atlas': (
-        'mdscope.reporting.contact_review', 'publish_contact_review', {},
-        'matrix', ['absolute','contrast','evidence'], 'overview'),
-    'molecular_contacts.region_summary': (
-        'mdscope.reporting.contact_review', 'publish_contact_summary', {},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'potassium_bridge_audit.coordination_rdf': (
-        'mdscope.reporting.potassium_review', 'publish_potassium_review', {},
-        'profile', ['replica'], 'overview'),
-    'integrative.residue_response': (
-        'mdscope.reporting.integrative_review', 'publish_response_review', {},
-        'matrix', ['absolute','contrast','evidence'], 'overview'),
-    'quality_control.replica_sampling': (
-        'mdscope.reporting.integrative_review', 'publish_qc_review', {},
-        'diagnostic', ['replica'], 'quality_control'),
-    'shared_states.populations': (
-        'mdscope.reporting.state_review', 'publish_state_review', {},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'shared_states.sampling': (
-        'mdscope.reporting.state_review', 'publish_state_review', {'figure_id': 'shared_states.sampling'},
-        'diagnostic', ['replica'], 'quality_control'),
-    'molecular_distributions.spatial_atlas': (
-        'mdscope.reporting.spatial_review', 'publish_spatial_review', {},
-        'spatial', ['replica','absolute'], 'details'),
-    'solvation.residence_survival': (
-        'mdscope.reporting.survival_review', 'publish_survival_review', {},
-        'profile', ['replica'], 'overview'),
-    'solvation.count_traces': (
-        'mdscope.reporting.survival_review', 'publish_solvation_traces', {},
-        'temporal', ['replica','temporal'], 'details'),
-    'hydrogen_bonds.connectivity': (
-        'mdscope.reporting.hbond_review', 'publish_hbond_review', {'figure_id': 'hydrogen_bonds.connectivity'},
-        'interval', ['absolute','contrast'], 'overview'),
-    'hydrogen_bonds.participation': (
-        'mdscope.reporting.hbond_review', 'publish_hbond_review', {'figure_id': 'hydrogen_bonds.participation'},
-        'interval', ['absolute','contrast'], 'overview'),
-    'solvation.rdf_profiles': (
-        'mdscope.reporting.saved_curves', 'publish_rdf_review', {},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'membrane.diffusion': (
-        'mdscope.reporting.independent_review', 'publish_independent_review', {'figure_id': 'membrane.diffusion'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'coupling_screen.associations': (
-        'mdscope.reporting.independent_review', 'publish_independent_review', {'figure_id': 'coupling_screen.associations'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'bilayer_normal.angle_effects': (
-        'mdscope.reporting.prototype_review', 'publish_reference', {'figure_id': 'bilayer_normal.angle_effects'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'density_1d.profiles': (
-        'mdscope.reporting.density_review', 'publish_density_review', {},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'dssp.state_profiles': (
-        'mdscope.reporting.prototype_review', 'publish_reference', {'figure_id': 'dssp.state_profiles'},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'dssp.diversity_regions': (
-        'mdscope.reporting.dssp_diversity_review', 'publish_diversity_review', {},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'dssp.replica_distributions': (
-        'mdscope.reporting.dssp_diversity_review', 'publish_dssp_replicas', {},
-        'distribution', ['replica','contrast'], 'details'),
-    'lipid_contacts.enrichment_atlas': (
-        'mdscope.reporting.prototype_review', 'publish_lipid_review', {'figure_id': 'lipid_contacts.enrichment_atlas'},
-        'matrix', ['absolute','contrast','evidence'], 'overview'),
-    'lipid_contacts.neighbor_count_atlas': (
-        'mdscope.reporting.prototype_review', 'publish_lipid_review', {'figure_id': 'lipid_contacts.neighbor_count_atlas'},
-        'matrix', ['absolute','contrast','evidence'], 'overview'),
-    'lipid_contacts.scalar_effects': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'lipid_contacts.scalar_effects'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'molecular_distributions.scalar_effects': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'molecular_distributions.scalar_effects'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'rmsd.distribution_effects': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'rmsd.distribution_effects'},
-        'interval', ['replica','contrast'], 'overview'),
-    'radius_of_gyration.distribution_effects': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'radius_of_gyration.distribution_effects'},
-        'interval', ['replica','contrast'], 'overview'),
-    'membrane.geometry': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'membrane.geometry'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'bilayer_normal.diagnostics': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'bilayer_normal.diagnostics'},
-        'interval', ['absolute','contrast','replica'], 'quality_control'),
-    'helix_geometry.orientation': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'helix_geometry.orientation'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'protein_interface.geometry_effects': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'protein_interface.geometry_effects'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'glycan_conformation.shape_association': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'glycan_conformation.shape_association'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'motif_environment.fingerprint': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'motif_environment.fingerprint'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'local_membrane.local_bulk': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'local_membrane.local_bulk'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'local_environment.composition_fingerprint': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'local_environment.composition_fingerprint'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'lipid_enrichment.shell_atlas': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'lipid_enrichment.shell_atlas'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'solvation.coordination': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'solvation.coordination'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'solvation.bridges': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'solvation.bridges'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'hydration.compartment_site_profiles': (
-        'mdscope.reporting.scalar_review', 'publish_scalar_review', {'figure_id': 'hydration.compartment_site_profiles'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'rmsf.residue_profile': (
-        'mdscope.reporting.sequence_review', 'publish_sequence_review', {'figure_id': 'rmsf.residue_profile'},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'sasa.residue_accessibility': (
-        'mdscope.reporting.sequence_review', 'publish_sequence_review', {'figure_id': 'sasa.residue_accessibility'},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'sasa.burial': (
-        'mdscope.reporting.sequence_review', 'publish_sequence_review', {'figure_id': 'sasa.burial'},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'membrane_order.tail_profiles': (
-        'mdscope.reporting.sequence_review', 'publish_sequence_review', {'figure_id': 'membrane_order.tail_profiles'},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'residue_membrane_distance.sequence_profile': (
-        'mdscope.reporting.sequence_review', 'publish_sequence_review', {'figure_id': 'residue_membrane_distance.sequence_profile'},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'residue_environment.occlusion_hydration': (
-        'mdscope.reporting.sequence_review', 'publish_sequence_review', {'figure_id': 'residue_environment.occlusion_hydration'},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'protein_interface.contact_atlas': (
-        'mdscope.reporting.sequence_review', 'publish_sequence_review', {'figure_id': 'protein_interface.contact_atlas'},
-        'profile', ['absolute','contrast','replica'], 'overview'),
-    'salt_bridges.interaction_atlas': (
-        'mdscope.reporting.interaction_review', 'publish_interaction_review', {'figure_id': 'salt_bridges.interaction_atlas'},
-        'matrix', ['absolute','contrast','evidence'], 'overview'),
-    'lipid_hydrogen_bonds.interaction_atlas': (
-        'mdscope.reporting.interaction_review', 'publish_interaction_review', {'figure_id': 'lipid_hydrogen_bonds.interaction_atlas'},
-        'matrix', ['absolute','contrast','evidence'], 'overview'),
-    'hydrogen_bonds.atomic_effects': (
-        'mdscope.reporting.interaction_review', 'publish_interaction_review', {'figure_id': 'hydrogen_bonds.atomic_effects'},
-        'interval', ['absolute','contrast','replica'], 'overview'),
-    'ligand_contacts.residue_atlas': (
-        'mdscope.reporting.interaction_review', 'publish_interaction_review', {'figure_id': 'ligand_contacts.residue_atlas'},
-        'matrix', ['absolute','contrast','evidence'], 'overview'),
-    'ligand_contacts.atom_atlas': (
-        'mdscope.reporting.interaction_review', 'publish_interaction_review', {'figure_id': 'ligand_contacts.atom_atlas'},
-        'matrix', ['absolute','contrast','evidence'], 'overview'),
+@dataclass(frozen=True)
+class Composition:
+    """One supported way to draw a saved result shape.
+
+    ``family`` is the estimator figure family it serves
+    (``EstimatorDefinition.allowed_figure_families``); ``geometries`` are the
+    saved result shapes it draws. A ``default`` composition is used when a
+    figure request names none. A non-empty ``estimators`` restricts it to
+    those estimators; otherwise it draws every estimator of its family.
+    """
+
+    id: str
+    section: Literal["saved_publication", "structural_publication", "scalar_publication"]
+    family: Literal["scalar", "categorical", "profile", "pairwise"]
+    geometries: tuple[str, ...]
+    summary: str
+    default: bool = False
+    estimators: tuple[str, ...] = ()
+
+
+COMPOSITIONS = {composition.id: composition for composition in (
+    Composition("scalar_forest", "scalar_publication", "scalar", ("scalar",),
+                "Per-system estimates with intervals above direct-contrast forests; named groups share a page.",
+                True),
+    Composition("structural_profile", "structural_publication", "profile", ("structural",),
+                "Chain-aware RMSF, SASA and burial sequence panels or per-type points, with contrasts.", True,
+                ("rmsf", "sasa", "sasa_burial")),
+    Composition("category_estimates", "saved_publication", "categorical", ("categories",),
+                "System estimates and direct contrasts side by side for each exact saved group.", True),
+    Composition("category_contrasts", "saved_publication", "categorical", ("categories",),
+                "Direct contrasts only, as a compact forest of the same saved groups."),
+    Composition("ordered_profile", "saved_publication", "profile", ("ordered", "step", "history"),
+                "Curves along one physical axis (lag, radius, duration, elapsed time) with interval bands.", True),
+    Composition("sequence_profile", "saved_publication", "profile", ("sequence",),
+                "Per-chain residue profiles with sequence annotations and direct contrasts.", True),
+    Composition("spatial_map", "saved_publication", "profile", ("map",),
+                "Shared-scale maps of 2D grids or exact orthogonal slices of 3D grids.", True),
+    Composition("pair_atlas", "saved_publication", "pairwise", ("atlas",),
+                "Rectangular pair atlas in bounded tiles, with an optional ordered connectivity view.", True),
+)}
+
+# Request options each saved family reads besides measurement, family and composition.
+FAMILY_OPTIONS = {
+    "categorical": ("category_order",),
+    "profile": ("slices", "history"),
+    "pairwise": ("pair_order", "connectivity"),
 }
 
 
-def composition_subject(identifier):
-    """Return the scientific owner encoded by an exact composition identity."""
-    if identifier not in COMPOSITION_BINDINGS:
-        raise ValueError(f"Unknown composition ID: {identifier}")
-    return identifier.split(".", 1)[0]
+def require_composition(identifier, family=None):
+    """Return a supported composition, refusing unknown or incompatible choices."""
+    if identifier not in COMPOSITIONS:
+        raise ValueError(f"Unknown figure composition {identifier!r}; choose one of {sorted(COMPOSITIONS)} "
+                         "(mdscope catalog lists them)")
+    selected = COMPOSITIONS[identifier]
+    if family is not None and selected.family != family:
+        raise ValueError(f"Composition {identifier!r} draws {selected.family} results, not {family}")
+    return selected
 
 
-def validate_composition_ids(identifiers):
-    """Validate exact selection, preserving an explicitly empty list."""
-    if identifiers is None:
-        return
-    if not isinstance(identifiers, list) or any(not isinstance(item, str) for item in identifiers):
-        raise ValueError("plots.include must be null or a list of exact composition IDs")
-    if len(set(identifiers)) != len(identifiers):
-        raise ValueError("plots.include contains duplicate composition IDs")
-    unknown = set(identifiers) - COMPOSITION_BINDINGS.keys()
+def default_composition(section, geometry):
+    """The default composition of one saved result shape."""
+    for candidate in COMPOSITIONS.values():
+        if candidate.section == section and candidate.default and geometry in candidate.geometries:
+            return candidate.id
+    raise ValueError(f"No composition draws {geometry!r} results")
+
+
+def compatible_compositions(families):
+    """Compositions able to draw an estimator's allowed figure families."""
+    return tuple(item for item in COMPOSITIONS.values() if item.family in families)
+
+
+def saved_geometries(estimator_id):
+    """Saved result shapes an estimator's records can resolve to, from its contract alone.
+
+    ``reporting.prepare`` resolves each figure from the saved receipts and
+    refuses a shape outside this set, so ``mdscope catalog`` and validation
+    advertise exactly the compositions publication can draw.
+    """
+    from .measurements import estimator_definition
+
+    definition = estimator_definition(estimator_id)
+    families, axes, rank = definition.allowed_figure_families, definition.group_axes, len(definition.intrinsic_axes)
+    shapes = set()
+    if "scalar" in families:
+        shapes.add("scalar")
+    if any(estimator_id in item.estimators for item in COMPOSITIONS.values() if "structural" in item.geometries):
+        shapes.add("structural")
+    if "categorical" in families:
+        shapes.add("categories")
+    if "pairwise" in families and axes != ("selection", "state") and (axes == ("feature_pair",) or len(axes) >= 2):
+        shapes.add("atlas")
+    if "profile" in families:
+        if estimator_id == "single_origin_msd":
+            shapes.add("history")
+        elif definition.family == "distributions" and rank in (2, 3):
+            shapes.add("map")
+        elif "residue" in axes:
+            shapes.add("sequence")
+        elif rank == 1:
+            shapes.add("step" if definition.intrinsic_axes == ("duration_ps",) else "ordered")
+    return frozenset(shapes)
+
+
+def draws(composition, estimator_id):
+    """Whether a composition can draw saved records of one estimator."""
+    from .measurements import estimator_definition
+
+    item = COMPOSITIONS[composition] if isinstance(composition, str) else composition
+    return (item.family in estimator_definition(estimator_id).allowed_figure_families
+            and (not item.estimators or estimator_id in item.estimators)
+            and bool(saved_geometries(estimator_id) & set(item.geometries)))
+
+
+def section_draws(section, estimator_id):
+    """Compositions of one publication section that can draw an estimator."""
+    return tuple(item.id for item in COMPOSITIONS.values()
+                 if item.section == section and draws(item, estimator_id))
+
+
+@dataclass(frozen=True)
+class FigureStyle:
+    """Validated presentation settings shared by page admission and drawing.
+
+    Defaults reproduce the accepted figures exactly. ``font_size`` is the base
+    text size and ``small_font_size`` the legend, key and annotation size, in
+    points. ``line_scale`` and ``marker_scale`` multiply every drawn line
+    width and marker area. ``size_scale`` multiplies every page dimension and
+    ``dpi`` sets raster resolution; both enter the presentation byte budget.
+    """
+
+    dpi: int = 160
+    font_size: float = 10.
+    small_font_size: float = 8.
+    line_scale: float = 1.
+    marker_scale: float = 1.
+    size_scale: float = 1.
+
+    def rc(self):
+        """Scoped Matplotlib settings; never mutate global defaults."""
+        return {"svg.hashsalt": "mdscope", "font.family": "sans-serif", "font.size": self.font_size,
+                "lines.linewidth": 1.5 * self.line_scale, "lines.markersize": 6. * self.marker_scale ** .5}
+
+
+# Each override's inclusive range; any other key is refused.
+STYLE_LIMITS = {"dpi": (72, 600), "font_size": (5., 24.), "small_font_size": (4., 20.),
+                "line_scale": (.25, 4.), "marker_scale": (.25, 6.), "size_scale": (.5, 3.)}
+
+
+def figure_style(spec=None):
+    """Validate the limited presentation overrides of one publication."""
+    if spec is None:
+        return FigureStyle()
+    if not isinstance(spec, dict):
+        raise ValueError("style must be a mapping of presentation overrides")
+    unknown = set(spec) - set(STYLE_LIMITS)
     if unknown:
-        raise ValueError(f"Unknown or obsolete composition IDs: {sorted(unknown)}; use mdscope plan to inspect current IDs")
-
-
-def composition_descriptor(identifier):
-    """Describe an accepted scientific composition without loading renderers."""
-    subject = composition_subject(identifier)
-    _, _, _, kind, views, collection = COMPOSITION_BINDINGS[identifier]
-    return {"id": identifier, "subject": subject, "kind": kind, "views": list(views),
-            "collection": collection,
-            "label": identifier.replace("_", " ").replace(".", " · ")}
-
-
-def resolve_reporting_selection(plots):
-    """Expand subjects and overview defaults while honoring exact empty choices."""
-    include = plots.get("include")
-    validate_composition_ids(include)
-    subjects = plots.get("subjects")
-    known = {identifier.split(".", 1)[0] for identifier in COMPOSITION_BINDINGS}
-    if subjects is not None and (not isinstance(subjects, list)
-            or any(subject not in known for subject in subjects) or len(set(subjects)) != len(subjects)):
-        raise ValueError("plots.subjects must be null or a unique list of scientific catalog subjects")
-    if not plots.get("enabled", False):
-        return []
-    if include is not None:
-        return list(include)
-    return [identifier for identifier in COMPOSITION_BINDINGS
-            if composition_descriptor(identifier)["collection"] == "overview"
-            and (subjects is None or identifier.split(".", 1)[0] in subjects)]
-
-
-def saved_identity_stem(value):
-    """Preserve the persisted table source-ID normalization used before cutover."""
-    return "".join(ch if ch.isalnum() or ch in "-_." else "_"
-                   for ch in str(value)).strip("_")
+        raise ValueError(f"Unknown style option(s) {sorted(unknown)}; choose from {sorted(STYLE_LIMITS)}")
+    values = {}
+    for item in fields(FigureStyle):
+        if item.name not in spec:
+            continue
+        value, (low, high) = spec[item.name], STYLE_LIMITS[item.name]
+        integer = item.name == "dpi"
+        if (type(value) is bool or type(value) not in ((int,) if integer else (int, float))
+                or not isfinite(value) or not low <= value <= high):
+            kind = "an integer" if integer else "a number"
+            raise ValueError(f"style.{item.name} must be {kind} from {low:g} to {high:g}; got {value!r}")
+        values[item.name] = value if integer else float(value)
+    return FigureStyle(**values)
 
 
 @dataclass(frozen=True)
@@ -293,8 +221,8 @@ class FigurePlan:
     eligible: bool
     eligibility_reason: str | None
     scalar_composition: str | None = None
-    style: str | None = None
     optional_diagnostic: str | None = None
+    composition: str = ""
 
 
 SCALAR_CONDITION_COLORS = {"with_glycolipids": "#006971", "without_glycolipids": "#AA4B26"}
@@ -322,6 +250,9 @@ class SavedFigureRequest:
     connectivity: ConnectivitySelection | None = None
     pair_order: tuple[tuple[str, ...], ...] = ()
     pair_sequence: tuple[tuple[tuple[str, str, int], ...], ...] = ()
+    # Outside the repr hashed into figure IDs: a default composition keeps the
+    # established ID and a selected alternative extends it (reporting/prepare.py).
+    composition: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

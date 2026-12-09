@@ -1,0 +1,482 @@
+"""Input attestation, saved-only workflows, replica inputs and saved-generation admission (#372).
+
+Every test writes the small synthetic study of ``tests/study_fixture.py`` and
+drives it through ``mdscope``; nothing here is a production selection.
+"""
+
+import json
+import os
+from pathlib import Path
+
+import MDAnalysis as mda
+import numpy as np
+import pytest
+import yaml
+
+from mdscope import cli
+from mdscope.core.provenance import file_digest
+from tests.study_fixture import write_study
+
+
+def run(*args):
+    return cli.main([str(arg) for arg in args])
+
+
+def edit(config, change):
+    cfg = yaml.safe_load(config.read_text())
+    change(cfg)
+    config.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    return config
+
+
+def digests(root):
+    """Every evidence and receipt file under the study output, by relative path."""
+    root = Path(root) / "results" / "replicas"
+    return {str(path.relative_to(root)): file_digest(path) for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+@pytest.fixture
+def study(tmp_path):
+    config = write_study(tmp_path)
+    assert run("execute", config) == 0
+    return config
+
+
+def test_same_size_different_content_cannot_reuse_evidence(study, capsys):
+    root = study.parent
+    trajectory = root / "plain_r1.xtc"
+    before, size, stat = digests(root), trajectory.stat().st_size, trajectory.stat()
+    original = file_digest(trajectory)
+    universe = mda.Universe(str(root / "plain.pdb"), str(trajectory))
+    rewritten = root / "rewritten.xtc"
+    with mda.Writer(str(rewritten), universe.atoms.n_atoms) as writer:
+        for ts in universe.trajectory:
+            ts.time += 0.5  # only the frame times change
+            writer.write(universe.atoms)
+    rewritten.replace(trajectory)
+    os.utime(trajectory, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert trajectory.stat().st_size == size and file_digest(trajectory) != original
+    capsys.readouterr()
+    assert run("statistics", study) == 2
+    assert "trajectory has changed filesystem metadata" in capsys.readouterr().err
+    assert not (root / "results/statistics").exists()
+    assert run("execute", study) == 2
+    assert "Published evidence is invalid for the configured measurements and was left unchanged" in (
+        capsys.readouterr().err)
+    assert digests(root) == before  # no evidence or receipt was overwritten
+    receipt = json.loads((root / "results/replicas/plain/r1/inputs.json").read_text())
+    assert receipt["sources"]["trajectory"]["identity"].startswith("sha256:")
+
+
+def test_replay_hashes_nothing_and_reopens_no_trajectory(study, monkeypatch, capsys):
+    from mdscope.core import provenance
+    from mdscope.pipeline import runner
+
+    edit(study, lambda cfg: cfg["analyses"]["membrane"]["runs"].update(
+        fixed={"estimator": "lipid_order", "carbons": "name C1 C2 C3", "leaflets": "fixed"}))
+    opened = []
+    universe = runner._universe
+
+    def track(*paths):
+        opened.append(len(paths))
+        return universe(*paths)
+
+    monkeypatch.setattr(runner, "_universe", track)
+    # Adding a fixed-cohort run binds each replica's cohort once: the necessary initial trajectory read.
+    assert run("execute", study) == 0
+    assert opened.count(2) == 2 * 4  # cohort frame, then the frame stream for the new run
+    opened.clear()
+    monkeypatch.setattr(provenance, "file_digest", lambda *a, **k: pytest.fail("replay must not hash inputs"))
+    capsys.readouterr()
+    assert run("execute", study) == 0
+    assert capsys.readouterr().out.count("produced 0") == 4
+    # Replay binds topologies and reads the single-frame fit reference, but opens no trajectory
+    # and re-derives no cohort: the receipt carries it.
+    assert opened == [1, 1] * 4
+
+
+def test_saved_only_statistics_and_publication_without_inputs(study, tmp_path, monkeypatch, capsys):
+    root = study.parent
+    assert run("statistics", study, "--output", tmp_path / "first") == 0
+    for name in ("plain.pdb", "enriched.pdb", "reference.pdb", *(f"{s}_r{r}.xtc" for s in ("plain", "enriched")
+                                                                  for r in (1, 2))):
+        (root / name).unlink()
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved-only work opened an input"))
+    assert run("plan", study) == 0
+    assert run("statistics", study, "--output", tmp_path / "again") == 0
+    assert (tmp_path / "again/records.jsonl").read_bytes() == (tmp_path / "first/records.jsonl").read_bytes()
+    assert run("publish", study, "--statistics", tmp_path / "again", "--output", tmp_path / "figures") == 0
+    assert list((tmp_path / "figures").glob("*.svg"))
+    # Commands that read inputs say so.
+    capsys.readouterr()
+    assert run("validate", study) == 2 and "plain.pdb" in capsys.readouterr().err
+
+
+def _solvated(root, source, name, extra=10):
+    """``source`` topology plus ``extra`` free solvent atoms, and its trajectory or reference."""
+    solvent = mda.Universe.empty(extra, n_residues=extra, atom_resindex=np.arange(extra), trajectory=True)
+    solvent.add_TopologyAttr("names", ["OW"] * extra)
+    solvent.add_TopologyAttr("resnames", ["SOL"] * extra)
+    solvent.add_TopologyAttr("resids", np.arange(1, extra + 1))
+    solvent.add_TopologyAttr("chainIDs", ["W"] * extra)
+    solvent.add_TopologyAttr("elements", ["O"] * extra)
+    solvent.add_TopologyAttr("bonds", [])  # so the merged topology keeps the lipids' bonds
+    water = np.c_[np.linspace(5, 55, extra), np.full(extra, 5.), np.full(extra, 90.)]
+    base = mda.Universe(str(root / source))
+    merged = mda.Merge(base.atoms, solvent.atoms)
+    merged.atoms.positions = np.r_[base.atoms.positions, water]
+    merged.dimensions = base.dimensions
+    merged.atoms.write(root / f"{name}.pdb", bonds="all")
+    return merged, water
+
+
+def test_replica_topology_override_with_more_solvent_and_ordered_fit_reference(tmp_path, capsys):
+    config = write_study(tmp_path)
+    root = tmp_path
+    merged, water = _solvated(root, "enriched.pdb", "enriched_solvated")
+    trajectory = mda.Universe(str(root / "enriched.pdb"), str(root / "enriched_r2.xtc"))
+    with mda.Writer(str(root / "enriched_solvated_r2.xtc"), merged.atoms.n_atoms) as writer:
+        for ts in trajectory.trajectory:
+            merged.atoms.positions = np.r_[trajectory.atoms.positions, water]
+            merged.dimensions = ts.dimensions
+            merged.trajectory.ts.time = ts.time
+            writer.write(merged.atoms)
+    # The same fit-site coordinates as the shared reference, in the solvated atom order.
+    _solvated(root, "reference.pdb", "reference_solvated")
+    edit(config, lambda cfg: cfg["systems"]["enriched"]["replicas"].update(r2={
+        "topology": "enriched_solvated.pdb", "trajectory": "enriched_solvated_r2.xtc",
+        "fit_reference": "reference_solvated.pdb"}))
+    capsys.readouterr()
+    assert run("validate", config, "--bind") == 0
+    out = capsys.readouterr().out
+    assert "enriched_solvated.pdb): 592 atoms" in out and "fit: 3 sites on reference_solvated.pdb" in out
+    assert run("execute", config) == 0 and run("statistics", config) == 0
+    receipts = {replica: json.loads((root / f"results/replicas/enriched/{replica}/inputs.json").read_text())
+                for replica in ("r1", "r2")}
+    assert receipts["r1"]["topology_id"] != receipts["r2"]["topology_id"]
+    records = [json.loads(line) for line in (root / "results/statistics/records.jsonl").read_text().splitlines()]
+    rmsf = [row for row in records if row["measurement"]["estimator_id"] == "rmsf" and row["record_kind"] == "system"]
+    assert {tuple(row["system"]) for row in rmsf} == {("synthetic-bilayer", "plain"), ("synthetic-bilayer", "enriched")}
+
+
+def test_equal_size_reordered_fit_reference_is_refused(tmp_path, capsys):
+    config = write_study(tmp_path)
+    reference = mda.Universe(str(tmp_path / "reference.pdb"))
+    order = np.arange(reference.atoms.n_atoms)
+    order[[0, 1]] = order[[1, 0]]  # first lipid's P and C1 swap places; the atom count is unchanged
+    reference.atoms[order].write(tmp_path / "reordered.pdb")
+    edit(config, lambda cfg: cfg["fit"].update(reference="reordered.pdb"))
+    capsys.readouterr()
+    assert run("validate", config, "--bind") == 2
+    assert "does not follow the topology's atom order" in capsys.readouterr().err
+    assert run("execute", config) == 2 and not (tmp_path / "results").exists()
+
+
+def test_declared_population_without_anchors_is_refused(tmp_path, capsys):
+    config = write_study(tmp_path)
+
+    def declare(cfg):
+        for system in cfg["systems"].values():
+            system["composition"]["CHOL"] = 5
+        cfg["populations"]["CHOL"] = "resname CHOL and name O3"
+
+    edit(config, declare)
+    capsys.readouterr()
+    assert run("validate", config, "--bind") == 2
+    assert "populations.CHOL selects 0 anchors, but systems.plain.composition declares 5" in capsys.readouterr().err
+
+
+def _burial(root, replica="plain/r1"):
+    base = root / "results" / "replicas" / replica
+    return next(path.parent for path in base.rglob("manifest.json") if "sasa_burial" in str(path))
+
+
+def test_damaged_burial_evidence_is_refused_and_kept(study, tmp_path, capsys):
+    root = study.parent
+    burial = _burial(root)
+    part = next(path for path in sorted(burial.iterdir()) if path.name != "manifest.json" and path.is_file())
+    data = bytearray(part.read_bytes())
+    data[-1] ^= 1
+    part.write_bytes(bytes(data))
+    before = digests(root)
+    capsys.readouterr()
+    assert run("execute", study) == 2
+    assert "Published burial evidence is invalid for its configured parents and was left unchanged" in (
+        capsys.readouterr().err)
+    assert run("statistics", study, "--output", tmp_path / "refused") == 2
+    assert not (tmp_path / "refused").exists() and digests(root) == before
+
+
+def test_stale_parent_receipts_refuse_burial_and_keep_siblings(study, tmp_path, capsys):
+    root = study.parent
+    burial = _burial(root)
+    replica = burial.parent
+    while replica.parent.name != "plain":
+        replica = replica.parent
+    others = {key: value for key, value in digests(root).items() if not key.startswith("plain/r1/")}
+    # Recompute plain/r1's frame evidence from another sample; its burial keeps the old parent receipts.
+    aside = tmp_path / "aside"
+    aside.mkdir()
+    for path in sorted((replica / "evidence").iterdir()):
+        if path.name != "sasa_burial":
+            path.rename(aside / path.name)
+    edit(study, lambda cfg: cfg.update(frames={"stride": 2}))
+    edit(study, lambda cfg: cfg["systems"].update(plain={**cfg["systems"]["plain"],
+                                                         "replicas": {"r1": cfg["systems"]["plain"]["replicas"]["r1"]}}))
+    stale = file_digest(burial / "manifest.json")
+    capsys.readouterr()
+    assert run("execute", study, "--system", "plain") == 2
+    assert "Published burial evidence is invalid" in capsys.readouterr().err
+    assert file_digest(burial / "manifest.json") == stale
+    assert {key: value for key, value in digests(root).items() if not key.startswith("plain/r1/")} == others
+
+
+def test_changed_sampling_refuses_saved_statistics(study, tmp_path, capsys):
+    root = study.parent
+    assert run("statistics", study, "--output", tmp_path / "first") == 0
+    before = digests(root)
+    edit(study, lambda cfg: cfg.update(frames={"stride": 2}))
+    capsys.readouterr()
+    assert run("statistics", study, "--output", tmp_path / "second") == 2
+    assert "was executed with frames [0, None, 1], not the configured [0, None, 2]" in capsys.readouterr().err
+    assert not (tmp_path / "second").exists()
+    # Planning the new sample refuses the existing evidence rather than replacing it.
+    assert run("execute", study) == 2
+    assert digests(root) == before
+
+
+def test_unknown_selected_system_is_refused(study, capsys):
+    capsys.readouterr()
+    assert run("execute", study, "--system", "missing") == 2
+    assert "Unknown system 'missing'" in capsys.readouterr().err
+
+
+def test_oversized_manifest_is_refused_before_it_is_decoded(study, tmp_path, monkeypatch, capsys):
+    import mdscope.core.evidence_io as evidence_io
+
+    manifest = next(path for path in (study.parent / "results/replicas").rglob("manifest.json")
+                    if "thickness" in str(path))
+    manifest.write_bytes(manifest.read_bytes() + b" " * (8 << 20))  # valid JSON, adversarially large
+    edit(study, lambda cfg: cfg["statistics"].update(budget_bytes=16 << 20))
+    load = evidence_io._load_manifest
+
+    def guard(root):
+        assert Path(root) != manifest.parent, "the oversized manifest was decoded"
+        return load(root)
+
+    monkeypatch.setattr(evidence_io, "_load_manifest", guard)
+    capsys.readouterr()
+    assert run("statistics", study, "--output", tmp_path / "refused") == 2
+    assert "exceed the statistics metadata budget before they are read; raise statistics.budget_bytes" in (
+        capsys.readouterr().err)
+    assert not (tmp_path / "refused").exists()
+
+
+def test_saved_generation_checks_source_and_population_declarations_after_relocation(study, tmp_path, monkeypatch,
+                                                                                    capsys):
+    import shutil
+
+    relocated = tmp_path / "relocated"
+    relocated.mkdir()
+    shutil.copytree(study.parent / "results", relocated / "results")
+    config = relocated / "study.yaml"
+    original = study.read_text()
+    config.write_text(original)
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved inference opened an input"))
+    first = relocated / "valid"
+    assert run("statistics", config, "--output", first) == 0
+    before = digests(relocated)
+
+    for key, value in (("topology", "other.pdb"), ("trajectory", "other.xtc"), ("msd_trajectory", "unwrapped.xtc")):
+        config.write_text(original)
+        edit(config, lambda cfg: cfg["systems"]["plain"]["replicas"]["r1"].update({key: value}))
+        capsys.readouterr()
+        assert run("statistics", config, "--output", relocated / "refused") == 2
+        assert f"configured {key} differs from the saved input declaration" in capsys.readouterr().err
+    config.write_text(original)
+    edit(config, lambda cfg: cfg["populations"].update(DPPC="resname DPPC and name C1"))
+    assert run("statistics", config, "--output", relocated / "refused") == 2
+    assert "population anchor selections differ" in capsys.readouterr().err
+    config.write_text(original)
+    edit(config, lambda cfg: cfg["fit"].update(selection="chainID A and backbone"))
+    assert run("statistics", config, "--output", relocated / "refused") == 2
+    assert "another reference than the configured fit" in capsys.readouterr().err
+    assert not (relocated / "refused").exists() and digests(relocated) == before
+
+
+def test_saved_fixed_cohort_requires_original_frame_and_axis(study, tmp_path, monkeypatch, capsys):
+    edit(study, lambda cfg: cfg["analyses"]["membrane"]["runs"].update(
+        fixed={"estimator": "lipid_order", "carbons": "name C1 C2 C3", "leaflets": "fixed"}))
+    assert run("execute", study) == 0
+    original = study.read_text()
+    before = digests(study.parent)
+    for path in (*tmp_path.glob("*.pdb"), *tmp_path.glob("*.xtc")):
+        path.unlink()
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved inference opened an input"))
+    assert run("statistics", study, "--output", tmp_path / "valid") == 0
+    for definition in ({"frame": 1}, {"axis": "x"}):
+        study.write_text(original)
+        edit(study, lambda cfg: cfg.update(leaflet_cohort=definition))
+        capsys.readouterr()
+        assert run("statistics", study, "--output", tmp_path / "refused") == 2
+        assert "different saved fixed leaflet-cohort frame, definition or binding" in capsys.readouterr().err
+    assert not (tmp_path / "refused").exists() and digests(study.parent) == before
+
+
+def test_fit_reference_identifies_chains_with_repeated_residue_numbers(tmp_path):
+    from mdscope.pipeline.runner import fit_reference
+
+    topology = mda.Universe.empty(6, n_residues=6, atom_resindex=np.arange(6), trajectory=True)
+    topology.add_TopologyAttr("names", ["CA"] * 6)
+    topology.add_TopologyAttr("resnames", ["ALA"] * 6)
+    topology.add_TopologyAttr("resids", [1, 2, 3] * 2)
+    topology.add_TopologyAttr("chainIDs", ["A"] * 3 + ["B"] * 3)
+    topology.atoms.positions = [[0, 0, 0], [1, 1, 0], [0, 2, 0], [0, 0, 5], [1, 1, 5], [0, 2, 5]]
+    config = {"fit": {"selection": "all"}}
+
+    def write(name, chains, order):
+        reference = topology.copy()
+        reference.atoms.chainIDs = np.repeat(chains, 3)
+        path = tmp_path / f"{name}.pdb"
+        reference.atoms[order].write(path)
+        return path
+
+    for name, chains in (("ordered", ("A", "B")), ("one_rename", ("X", "B"))):
+        fitted = fit_reference(config, topology, write(name, chains, np.arange(6)))
+        np.testing.assert_array_equal(fitted.positions, topology.atoms.positions)
+    swapped = write("exchanged", ("A", "B"), np.r_[3:6, 0:3])
+    with pytest.raises(ValueError, match="does not follow the topology's atom order"):
+        fit_reference(config, topology, swapped)
+    ambiguous = write("ambiguous", ("X", "Y"), np.arange(6))
+    with pytest.raises(ValueError, match="ambiguous or incompatible chain correspondence"):
+        fit_reference(config, topology, ambiguous)
+    # A unique chemical signature permits both labels to change.
+    topology.residues.resnames = ["ALA"] * 3 + ["GLY"] * 3
+    renamed = write("renamed", ("X", "Y"), np.arange(6))
+    np.testing.assert_array_equal(fit_reference(config, topology, renamed).positions, topology.atoms.positions)
+
+
+def test_burial_metadata_admits_retained_manifests_and_reload_before_decode(study, monkeypatch):
+    from mdscope.core import evidence_io
+    from mdscope.pipeline.runner import check_burial, evidence_root, replica_root
+
+    cfg, base, requests = cli._load(study, "statistics")
+    burial = next(request for request in requests if request.key.estimator_id == "sasa_burial")
+    by_key = {request.key: request for request in requests}
+    parents = tuple(by_key[key] for key in burial.dependencies)
+    root = replica_root(cfg, base, "plain", "r1")
+    paths = [evidence_root(root, request.key) for request in (burial, *parents)]
+    parent = paths[1] / "manifest.json"
+    parent.write_bytes(parent.read_bytes() + b" " * (256 << 10))
+    retained = sum(evidence_io.manifest_retained_bytes(path) for path in paths)
+    reload = max(evidence_io.manifest_decode_bytes(path, request.key)
+                 for path, request in zip(paths, (burial, *parents)))
+    minimum = retained + reload
+    load, reads = evidence_io._load_manifest, []
+
+    def record(path):
+        reads.append(path)
+        return load(path)
+
+    monkeypatch.setattr(evidence_io, "_load_manifest", record)
+    with pytest.raises(ValueError, match=f"before manifests are read: needs {minimum} bytes"):
+        check_burial(burial, parents, root, budget_bytes=minimum - 1)
+    assert not reads
+    check_burial(burial, parents, root, budget_bytes=minimum)
+    assert reads == [*paths, paths[0]]
+
+
+def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch):
+    from mdscope.core import evidence_io
+    from mdscope.pipeline.runner import evidence_root, receipt_read_bytes, replica_root, saved_sources
+
+    cfg, base, requests = cli._load(study, "statistics")
+    plain = cfg["systems"]["plain"]
+    cfg["systems"] = {"plain": {**plain, "replicas": {"r1": plain["replicas"]["r1"]}}}
+    request = next(item for item in requests if item.key.estimator_id == "thickness")
+    replica = replica_root(cfg, base, "plain", "r1")
+    path = evidence_root(replica, request.key)
+    retained = evidence_io.manifest_retained_bytes(path)
+    minimum = receipt_read_bytes(replica) + retained + evidence_io.manifest_decode_bytes(path, request.key)
+    load, decoded = evidence_io._load_manifest, []
+
+    def record(root):
+        decoded.append(root)
+        return load(root)
+
+    monkeypatch.setattr(evidence_io, "_load_manifest", record)
+    with pytest.raises(ValueError, match="metadata budget before they are read"):
+        saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum - 1)
+    assert not decoded
+    sources, remaining = saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum)
+    assert decoded == [path]
+    assert sources[request.key]["synthetic-bilayer", "plain", "r1"].root == path
+    assert remaining == minimum - retained
+
+
+def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path, monkeypatch, capsys):
+    config = write_study(tmp_path)
+    # The study must declare the species in at least one system. Replace
+    # plain's DPPC with a different synthetic lipid while enriched keeps DPPC.
+    topology = tmp_path / "plain.pdb"
+    topology.write_text(topology.read_text().replace("DPPC", "DSPC"))
+
+    def with_absence(cfg):
+        composition = cfg["systems"]["plain"]["composition"]
+        composition["DSPC"] = composition.pop("DPPC")
+        cfg["populations"]["DSPC"] = "resname DSPC and name P"
+        cfg["analyses"] = {"membrane": {"headgroup_selection": "name P"}}
+        cfg.pop("fit")
+        cfg.pop("saved_publication")
+
+    edit(config, with_absence)
+    assert run("execute", config) == 0
+    before = digests(tmp_path)
+    for path in (*tmp_path.glob("*.pdb"), *tmp_path.glob("*.xtc")):
+        path.unlink()
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved inference opened an input"))
+    assert run("statistics", config, "--output", tmp_path / "valid") == 0
+    assert digests(tmp_path) == before
+
+    edit(config, lambda cfg: cfg["systems"]["plain"]["composition"].update(DPPC=5))
+    capsys.readouterr()
+    refused = tmp_path / "refused"
+    assert run("statistics", config, "--output", refused) == 2
+    assert "composition differs from the saved scientific system" in capsys.readouterr().err
+    assert not refused.exists()
+    assert digests(tmp_path) == before
+
+
+def test_saved_generation_requires_scientific_system_ids_but_allows_presentation(study, monkeypatch, capsys):
+    root = study.parent
+    before = digests(root)
+    for path in (*root.glob("*.pdb"), *root.glob("*.xtc")):
+        path.unlink()
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved inference opened an input"))
+    valid = root / "valid"
+    assert run("statistics", study, "--output", valid) == 0
+    original = study.read_text()
+    refused = root / "refused"
+    for field in ("chemistry", "condition"):
+        study.write_text(original)
+        edit(study, lambda cfg: cfg["systems"]["plain"].update({field: "different"}))
+        capsys.readouterr()
+        assert run("statistics", study, "--output", refused) == 2
+        assert f"{field} differs from the saved scientific system" in capsys.readouterr().err
+        assert not refused.exists()
+
+    def restyle(cfg):
+        plain = cfg["systems"]["plain"]
+        plain.pop("role")
+        plain.update(label="Renamed plain", color="#224466")
+
+    study.write_text(original)
+    edit(study, restyle)
+    restyled = root / "restyled"
+    assert run("statistics", study, "--output", restyled) == 0
+    assert (restyled / "records.jsonl").read_bytes() == (valid / "records.jsonl").read_bytes()
+    assert run("publish", study, "--statistics", restyled, "--output", root / "published") == 0
+    published = json.loads((root / "published" / "manifest.json").read_text())
+    assert next(item for item in published["systems"] if item["key"][-1] == "plain") == {
+        "key": ["synthetic-bilayer", "plain"], "label": "Renamed plain", "color": "#224466"}
+    assert digests(root) == before

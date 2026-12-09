@@ -1,0 +1,72 @@
+# Syndecan-4 transmembrane dimer with and without glycolipids.
+# Template: file paths, counts and selections are placeholders written with
+# generic CHARMM names, not production selections. Replace them with your
+# topology's and confirm every selection with `mdscope validate --bind`.
+project: {name: sdc4-glycolipids, output: results}
+systems:
+  with_gm3:
+    topology: inputs/sdc4_gm3.pdb
+    composition: {SDC4: 2, POPC: 280, GM3: 20}
+    chemistry: charmm36m
+    condition: glycolipid-bilayer
+    label: SDC4 + GM3
+    role: with_glycolipids
+    replicas:
+      r1: {trajectory: inputs/sdc4_gm3_r1.xtc}
+      r2: {trajectory: inputs/sdc4_gm3_r2.xtc}
+  without_gm3:
+    topology: inputs/sdc4.pdb
+    composition: {SDC4: 2, POPC: 300}
+    chemistry: charmm36m
+    condition: plain-bilayer
+    label: SDC4
+    role: without_glycolipids
+    replicas:
+      r1: {trajectory: inputs/sdc4_r1.xtc}
+      r2: {trajectory: inputs/sdc4_r2.xtc}
+frames: {start: 0, stride: 10}
+fit: {selection: protein and name CA}
+populations:
+  POPC: resname POPC and name P
+  GM3: resname GM3 and name C1
+selections: {protein: protein}
+analyses:
+  membrane:
+    headgroup_selection: name P
+    runs:
+      thickness: {estimator: thickness, anchors: name P}
+      order: {estimator: lipid_order, carbons: resname POPC and name C2* C3*, leaflets: dynamic}
+      depth: {estimator: signed_surface_distance, anchors: name P, target: protein and name CA,
+              surface: upper, sign: outward}
+  sasa:
+    target_selection: protein
+    runs:
+      isolated: {occluder_selection: protein}
+      membrane: {occluder_selection: all, reference_run: isolated}
+  rmsf:
+    runs: {backbone: {selection: protein and name CA}}
+  dssp:
+    runs: {helix: {selection: protein, backend_version: 4.4.0}}
+  contacts:
+    runs:
+      dimer: {estimator: contact_occupancy, left: segid PROA, right: segid PROB, cutoff_A: 4.5}
+      lipids: {estimator: coordination_occupancy, left: protein, right: resname POPC GM3, cutoff_A: 4.5}
+      enrichment: {estimator: composition_enrichment, left: protein, right: resname POPC GM3 and name P C1,
+                   cutoff_A: 10.0}
+  hydrogen_bonds:
+    runs:
+      glycolipid: {estimator: hydrogen_bond_occupancy, left: protein, right: resname GM3,
+                   hydrogens: protein and name H*, acceptors: resname GM3 and name O*}
+  derived:
+    runs:
+      dimer_lifetime: {estimator: restricted_mean_episode_duration, events: {estimator: contact_occupancy, run: dimer},
+                       horizon_ps: 1000}
+statistics: {contrast: [with_gm3, without_gm3]}
+saved_publication:
+  study_label: Syndecan-4 with and without GM3
+  formats: [pdf, svg]
+  figures:
+    - {measurement: {estimator_id: lipid_order, run_id: order}, composition: category_contrasts}
+    - {measurement: {estimator_id: rmsf, run_id: backbone}, family: profile}
+    - {measurement: {estimator_id: sasa_burial, run_id: membrane}, family: profile}
+    - {measurement: {estimator_id: contact_occupancy, run_id: dimer}, family: pairwise}

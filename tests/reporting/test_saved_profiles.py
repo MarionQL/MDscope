@@ -253,9 +253,9 @@ def test_slices_with_unequal_values_share_norm_and_mark_omitted_cells(tmp_path, 
 
     marks = spatial.draw_cell_marks
 
-    def capture_marks(ax, cells):
+    def capture_marks(ax, cells, *args):
         marked.extend(cells)
-        return marks(ax, cells)
+        return marks(ax, cells, *args)
 
     monkeypatch.setattr(spatial, "save_figure", capture)
     monkeypatch.setattr(spatial, "draw_cell_marks", capture_marks)
@@ -285,24 +285,29 @@ def test_large_spatial_refuses_before_decoding_or_overwrite(tmp_path, monkeypatc
     assert protected.read_bytes() == b"previous generation"
 
 
-def test_disposable_lollipop_renderer_uses_same_prepared_profile(tmp_path, monkeypatch):
+def test_disposable_composition_extends_the_authority_without_touching_science(tmp_path, monkeypatch):
+    """A new composition is one authority entry plus one page generator.
+
+    The disposable lollipop view is registered exactly where a production
+    composition would be (``contracts.reporting.COMPOSITIONS`` and
+    ``reporting.spatial.PAGE_COMPOSITIONS``), selected through the same
+    configuration key, and draws the same prepared ordered series. Nothing
+    in estimators, execution, evidence or inference is involved.
+    """
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
-    from mdscope.reporting import production
-    from mdscope.reporting.render import save_figure
+    from mdscope.contracts import reporting as authority
+    from mdscope.reporting import spatial
 
     key = MeasurementKey("multi_origin_msd", "motion", "prepared")
     rows = [record(key, ("lipid",), (x,), y, system=system, units="Å²")
             for x, y in [(1., 1.), (3., 9.), (5., 25.)] for system in (A, B)]
     stats, reference, alternate = (tmp_path / n for n in ("stats", "reference", "lollipop"))
     write_statistics(stats, rows)
-    cfg = config(figure(key, "profile"), formats=["svg"])
-    publish_project(cfg, stats, reference)
+    publish_project(config(figure(key, "profile"), formats=["svg"]), stats, reference)
     stems = []
 
-    def lollipops(prepared, systems, _annotations, *, formats, destination):
-        # Deliberately independent composition. The only substituted production
-        # interface is the already prepared ordered-series rendering callback.
+    def lollipops(prepared, systems, _annotations, style):
         fig = Figure()
         FigureCanvasAgg(fig)
         ax = fig.subplots()
@@ -312,14 +317,20 @@ def test_disposable_lollipop_renderer_uses_same_prepared_profile(tmp_path, monke
             stems.append((xs, ys))
             ax.stem(xs, ys, label=systems[series.identity[0]][0])
         ax.set(xlabel="Lag (ps)", ylabel=prepared.summary.units, title="Disposable lollipops")
-        return save_figure(fig, "lollipops", destination, formats)
+        yield fig
 
-    monkeypatch.setattr(production, "render_spatial", lollipops)
+    monkeypatch.setitem(authority.COMPOSITIONS, "lollipop", authority.Composition(
+        "lollipop", "saved_publication", "profile", ("ordered",), "Disposable stems of ordered profiles"))
+    monkeypatch.setitem(spatial.PAGE_COMPOSITIONS, "lollipop", lollipops)
+    cfg = config({"measurement": asdict(key), "composition": "lollipop"}, formats=["svg"])
     publish_project(cfg, stats, alternate)
     assert stems == [((1., 3., 5.), (1., 9., 25.))] * 2
     assert (reference / "records.jsonl").read_bytes() == (alternate / "records.jsonl").read_bytes()
     assert manifest(alternate)["statistics_manifest_sha256"] == manifest(reference)["statistics_manifest_sha256"]
-    assert "Disposable lollipops" in (alternate / "lollipops.svg").read_text()
+    entry, = manifest(alternate)["figures"]
+    assert entry["plan"]["composition"] == "lollipop"
+    assert entry["plan"]["id"] != manifest(reference)["figures"][0]["plan"]["id"]
+    assert "Disposable lollipops" in (alternate / entry["artifacts"][0]).read_text()
 
 
 def test_shifted_spatial_grid_between_groups_is_rejected(tmp_path):

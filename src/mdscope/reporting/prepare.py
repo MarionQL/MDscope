@@ -3,14 +3,77 @@
 from collections import Counter, defaultdict
 from hashlib import sha256
 from dataclasses import dataclass, replace
-from itertools import groupby
+from itertools import groupby, islice
 from math import isfinite, prod
+
+import numpy as np
 
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
-from ..contracts.reporting import FigurePlan, SavedFigurePlan
+from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition, saved_geometries
 from ..contracts.statistics import StatisticalRecord
 from .interpretation import Interpretation
+from .layout import (CATEGORIES_PER_PAGE, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
+                     category_page, line_page, map_page)
+
+# Pure display semantics shared by every composition. Renderers import these;
+# nothing here needs a plotting library.
+_SCREENED = {"screened", "unresolved", "unavailable"}
+
+
+def visible(row):
+    """A saved estimate is drawn only when it exists and its pair screen admits it."""
+    return row.value is not None and row.screening_status not in _SCREENED
+
+
+def cell_mark(row):
+    """The support mark of one matrix or map cell, independent of its color."""
+    if row is None:
+        return "|"
+    if row.observation_status == ObservationState.ABSENT_POPULATION:
+        return "+"
+    if row.observation_status == ObservationState.INVALID_DENOMINATOR:
+        return "v"
+    if row.value is None:
+        return "x"
+    if row.screening_status == "screened":
+        return "s"
+    if row.screening_status in _SCREENED:
+        return "D"
+    if row.confidence_interval is None:
+        return "o"
+    return None
+
+
+def pages(items, size):
+    iterator = iter(items)
+    while batch := tuple(islice(iterator, size)):
+        yield batch
+
+
+def contiguous_segments(positions, supported):
+    """Split at unavailable values or at a skipped sequence position."""
+    indices = np.flatnonzero(supported)
+    if not indices.size:
+        return ()
+    breaks = np.flatnonzero(np.diff(np.asarray(positions)[indices]) != 1) + 1
+    return tuple(np.split(indices, breaks))
+
+
+def sequence_overlays(annotations, chain, points):
+    """Use exact supported positions and never shade across a sequence gap."""
+    for annotation in annotations:
+        if annotation["chain"] != chain:
+            continue
+        if annotation["kind"] == "line":
+            position = annotation["position"]
+            if position in points:
+                yield annotation, position, position
+        else:
+            mask = (points >= annotation["start"]) & (points <= annotation["end"])
+            for segment in contiguous_segments(points, mask):
+                if len(segment) >= 4:
+                    yield annotation, points[segment[0]], points[segment[-1]]
 
 
 def plan_figures(inventory, systems, compositions, mode):
@@ -39,7 +102,7 @@ def plan_figures(inventory, systems, compositions, mode):
             figure_id = (f"combined_{name}" if mode == "combined" and name else
                          "scalar_" + sha256(repr(members[0]).encode()).hexdigest()[:16])
             yield FigurePlan(figure_id, "scalar", members, tuple(systems), ("system", "contrast"),
-                             True, None, scalar_composition=name)
+                             True, None, scalar_composition=name, composition="scalar_forest")
 
 
 def prepare_figure(plan, records):
@@ -125,11 +188,28 @@ def _saved_plans(request, keys, inventory, systems):
     definition = estimator_definition(request.measurement.estimator_id)
 
     def make(geometry, members=(), *, axes=(), reason=None, slice_at=None):
-        identifier = "saved_" + sha256(repr((request, geometry, axes, slice_at)).encode()).hexdigest()[:16]
+        # The default composition keeps the established figure identity; a
+        # selected alternative is a distinct figure of the same records.
+        chosen = ""
+        if geometry != "unavailable":
+            if geometry not in saved_geometries(definition.id):
+                raise ValueError(f"{definition.id} records resolve to undeclared {geometry} results")
+            chosen = default_composition("saved_publication", geometry)
+            if request.composition is not None:
+                if geometry not in require_composition(request.composition, request.family).geometries:
+                    raise ValueError(f"{request.measurement.estimator_id}/{request.measurement.run_id} resolves to "
+                                     f"saved {geometry} results, which composition {request.composition} cannot draw; "
+                                     f"use {default_composition('saved_publication', geometry)} or omit composition")
+                chosen = request.composition
+        identity = (request, geometry, axes, slice_at)
+        if chosen and request.composition not in (None, default_composition("saved_publication", geometry)):
+            identity += (chosen,)
+        identifier = "saved_" + sha256(repr(identity).encode()).hexdigest()[:16]
         return SavedFigurePlan(identifier, request.family, tuple(members), systems, axes,
                                reason is None, reason, optional_diagnostic="history" if request.history else None,
-                               geometry=geometry, slice_at=slice_at, category_order=request.category_order,
-                               connectivity=request.connectivity, pair_order=request.pair_order, pair_sequence=request.pair_sequence,
+                               composition=chosen, geometry=geometry, slice_at=slice_at,
+                               category_order=request.category_order, connectivity=request.connectivity,
+                               pair_order=request.pair_order, pair_sequence=request.pair_sequence,
                                measurement=request.measurement)
 
     if request.family not in definition.allowed_figure_families:
@@ -221,8 +301,6 @@ class DisplaySummary:
 
 def summarize_display(rows, systems):
     """Reduce visible extrema and support without retaining numerical rows."""
-    from .render import visible
-
     lo = hi = extent = 0.
     panels = set()
     units = ""
@@ -274,19 +352,6 @@ def saved_rows(plan, keys, inventory, read, *, budget_bytes):
     return prepare_figure(replace(plan, record_keys=tuple(keys)), read(keys, budget_bytes))
 
 
-def page_charge(width, height, artists):
-    # Three 160 dpi RGBA surfaces cover drawing, encoding and transient copies.
-    # Charge Python artists and layout metadata separately from raster storage.
-    return int(3 * 4 * 160**2 * width * height) + 16_384 * artists + (1 << 20)
-
-
-def admit_page(width, height, artists, budget_bytes):
-    charge = page_charge(width, height, artists)
-    if charge > budget_bytes:
-        raise ValueError("Saved rendering page exceeds the presentation budget; raise budget_bytes")
-    return charge
-
-
 @dataclass(frozen=True)
 class OrderedSeries:
     identity: tuple
@@ -303,7 +368,7 @@ class PreparedSavedFigure:
     summary: DisplaySummary
     facets: tuple
     ordered: dict
-    scales: tuple = ()
+    scales: tuple = ()  # (absolute, contrast) color bounds of a shared map scale
     limits: tuple = ()
     extent: tuple = ()
     categories: tuple = ()
@@ -326,8 +391,8 @@ def sequence_annotation_charge(annotations, chain, positions):
     return count, artists
 
 
-def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=()):
-    """Admit one entire profile panel and its concurrent rendering allocations."""
+def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), style=DEFAULT_STYLE):
+    """Admit one entire profile panel and the largest page its composition draws."""
     count = sum(inventory[key]["rows"] for key in plan.record_keys)
     panel_bound = len(systems)**2
     if plan.geometry in {"map", "ordered", "step", "categories"}:
@@ -343,15 +408,13 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=()):
     if count * 16_384 > budget_bytes:
         raise ValueError("Saved rendering panel exceeds the presentation budget; narrow the selection or raise budget_bytes")
     n_groups = len({key[1] for key in plan.record_keys})
-    n_systems = len(systems)
     if plan.geometry == "map":
-        panels_per_page = min(6, n_groups * (n_systems * n_systems))
-        width, height = 5.2 * min(3, panels_per_page), 4.6 * ((panels_per_page + 2) // 3)
+        width, height = map_page(min(MAP_PANELS, n_groups * len(systems) ** 2), style)
     elif plan.geometry == "categories":
-        width, height = 12., max(3., .45 * min(24, n_groups) + 1.7)
+        width, height = category_page(2, min(CATEGORIES_PER_PAGE, n_groups), style)
     else:
-        width, height = 11.2, 3. * min(3, n_groups)
-    charge = admit_page(width, height, count, budget_bytes)
+        width, height = line_page(min(LINE_ROWS, n_groups), True, style)
+    charge = admit_page(width, height, count, budget_bytes, style)
     available = budget_bytes - charge
     if saved_row_charge(plan.record_keys, inventory) > available:
         raise ValueError("Saved panel exceeds the numerical budget; narrow the selection or raise budget_bytes")
@@ -365,8 +428,6 @@ class CategoryPoint:
 
 
 def _category_point(row):
-    from .render import visible
-
     from .interpretation import unavailable_reason
 
     if reason := unavailable_reason(row):
@@ -376,8 +437,6 @@ def _category_point(row):
 
 def prepare_saved_figure(plan, rows, systems, *, common=None):
     """Align a bounded saved projection to its exact physical and biological axes."""
-    from .render import display_scales, visible
-
     summary = summarize_display(rows, systems)
     if not rows:
         return PreparedSavedFigure(plan, (), summary, (), {})
@@ -411,8 +470,6 @@ def prepare_saved_figure(plan, rows, systems, *, common=None):
     category_series = ()
     map_panels = ()
     if plan.geometry == "map":
-        from .render import cell_mark
-
         def project(coordinate):
             return tuple(value for index, value in enumerate(coordinate)
                          if plan.slice_at is None or index != plan.slice_at[0])
@@ -432,7 +489,7 @@ def prepare_saved_figure(plan, rows, systems, *, common=None):
                 marks = tuple((x, y, cell_mark(row)) for x, y, row in cells)
                 panels.append((group, panel, values, marks))
         map_panels = tuple(panels)
-        scales = display_scales(common.absolute, common.contrast)
+        scales = (common.absolute, common.contrast)
     elif plan.geometry == "categories":
         groups = tuple(dict.fromkeys(key[1] for key in plan.record_keys))
         categories = (*plan.category_order, *(group for group in groups if group not in plan.category_order))

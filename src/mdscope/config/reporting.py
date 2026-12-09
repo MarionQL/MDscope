@@ -1,51 +1,15 @@
-"""Resolve production reporting requests using canonical analysis activation."""
-from itertools import combinations
+"""Validate publication sections against the canonical composition authority.
+
+Publication settings select compositions, ordering, annotations, style and
+formats of saved results. They never enter a measurement or inference
+request, so changing them cannot change a scientific identity.
+"""
 import re
 
-from ..contracts.measurements import MeasurementKey
+from ..contracts.measurements import MeasurementKey, estimator_definition
 
-from ..contracts.reporting import SCALAR_CONDITION_COLORS, composition_subject, resolve_reporting_selection
-from .runs import analysis_enabled
-
-
-def publication_plan(cfg):
-    """Resolve the same deterministic publication request for planning and execution."""
-    plots = cfg.get("plots", {})
-    ids = resolve_reporting_selection(plots)
-    if plots.get("include") is None:
-        ids = [identifier for identifier in ids
-               if identifier.split(".", 1)[0] in {"quality_control", "integrative"}
-               or analysis_enabled(cfg, identifier.split(".", 1)[0])]
-    tables = plots.get("tables", [])
-    if not isinstance(tables, list) or any(not isinstance(owner, str) for owner in tables):
-        raise ValueError("plots.tables must be a list of analysis-owned statistical tables")
-    if len(set(tables)) != len(tables):
-        raise ValueError("plots.tables contains duplicate owners")
-    owners = set(cfg.get("analyses", {})) | {"evidence", "integrative", "coupling_screen"}
-    unknown = set(tables) - owners
-    if unknown:
-        raise ValueError(f"Unknown statistical table owners: {sorted(unknown)}")
-    if not plots.get("enabled", False):
-        tables = []
-    return {"figure_ids": ids, "table_analyses": tables,
-            "reports": list(plots.get("reports", ["scientific", "quality_control"])),
-            "comparisons": [list(pair) for pair in combinations(cfg.get("systems", {}), 2)]}
-
-
-def composition_eligibility(cfg, identifier):
-    """Describe known configuration prerequisites without probing saved inputs.
-
-    A conditional result leaves scientific data admission to the saved-product
-    validators; a scheduled analysis alone never proves a figure is available.
-    """
-    owner = composition_subject(identifier)
-    if len(cfg.get("systems", {})) < 2:
-        return {"availability": "unavailable_configuration",
-                "reason": "Requires two configured conditions; add a second condition or select only statistical tables."}
-    scheduled = owner in {"quality_control", "integrative"} or analysis_enabled(cfg, owner)
-    prefix = "" if scheduled else "Analysis is not scheduled; compatible saved products may still be published. "
-    return {"availability": "conditional_on_saved_data",
-            "reason": prefix + "Requires completed saved statistics, a current evidence receipt and compatible saved numerical products; validated during publication."}
+from ..contracts.reporting import (COMPOSITIONS, FAMILY_OPTIONS, OUTPUT_FORMATS, SCALAR_CONDITION_COLORS,
+                                   figure_style, require_composition)
 
 
 def scalar_publication_plan(cfg, *, section="scalar_publication"):
@@ -64,8 +28,9 @@ def scalar_publication_plan(cfg, *, section="scalar_publication"):
     if len(systems) < 2 or len({label for label, _ in systems.values()}) != len(systems):
         raise ValueError("Publication needs at least two systems with distinct display labels")
     formats = tuple(spec.get("formats", ("pdf", "svg")))
-    if not formats or len(set(formats)) != len(formats) or set(formats) - {"pdf", "svg", "png"}:
-        raise ValueError("Choose unique PDF, SVG or PNG formats")
+    if not formats or len(set(formats)) != len(formats) or set(formats) - set(OUTPUT_FORMATS):
+        raise ValueError(f"Choose unique output formats among {', '.join(OUTPUT_FORMATS)}")
+    figure_style(spec.get("style"))
     mode = spec.get("mode", "combined")
     if mode not in {"combined", "separate"}:
         raise ValueError("Scalar publication mode must be combined or separate")
@@ -110,7 +75,7 @@ def saved_presentation_charge(spec, budget_bytes):
             for item in value:
                 visit(item, depth + 1)
 
-    for field in ("systems", "formats", "mode", "figures", "annotations", "compositions", "study_label"):
+    for field in ("systems", "formats", "mode", "figures", "annotations", "compositions", "study_label", "style"):
         visit(spec.get(field))
     return charge
 
@@ -135,11 +100,26 @@ def saved_figure_requests(spec):
 
     requests = []
     for item in spec.get("figures", ()):
-        if not isinstance(item, dict) or set(item) - {"measurement", "family", "slices", "history", "category_order", "connectivity", "pair_order"}:
-            raise ValueError("Unknown saved figure option")
+        if not isinstance(item, dict):
+            raise ValueError("Each saved figure is a mapping with a measurement and a family or composition")
+        selected = item.get("composition")
         family = item.get("family")
-        if family not in {"categorical", "profile", "pairwise"}:
-            raise ValueError("Choose a saved categorical, profile or pairwise figure")
+        if selected is not None:
+            chosen = require_composition(selected, family)
+            if chosen.section != "saved_publication":
+                raise ValueError(f"Composition {selected} belongs to {chosen.section}, not saved_publication")
+            family = chosen.family
+        if family not in FAMILY_OPTIONS:
+            raise ValueError(f"Choose a saved figure family ({', '.join(FAMILY_OPTIONS)}) or a composition "
+                             f"({', '.join(name for name, item in COMPOSITIONS.items() if item.section == 'saved_publication')})")
+        unknown = set(item) - {"measurement", "family", "composition", *FAMILY_OPTIONS[family]}
+        if unknown:
+            raise ValueError(f"Saved {family} figures do not use {sorted(unknown)}; they accept "
+                             f"{', '.join(('composition', *FAMILY_OPTIONS[family]))}")
+        if not isinstance(item.get("measurement"), dict) or set(item["measurement"]) != {
+                "estimator_id", "run_id", "scientific_id"}:
+            raise ValueError("A saved figure needs an exact measurement: estimator_id, run_id and scientific_id "
+                             "(mdscope plan prints them; the CLI resolves estimator_id and run_id from the configuration)")
         key = MeasurementKey(**item["measurement"])
         if any(not isinstance(part, str) or not part for part in (key.estimator_id, key.run_id, key.scientific_id)):
             raise ValueError("A saved figure needs a complete measurement key")
@@ -166,7 +146,7 @@ def saved_figure_requests(spec):
         pair_order, pair_sequence = _pair_order(item.get("pair_order"), family)
         requests.append(SavedFigureRequest(key, family, tuple(slices), history, categories,
                                            _connectivity_selection(connection) if connection is not None else None,
-                                           pair_order, pair_sequence))
+                                           pair_order, pair_sequence, selected))
     if not requests or len(set(requests)) != len(requests):
         raise ValueError("Select unique saved figure compositions")
     return tuple(requests)
@@ -239,3 +219,63 @@ def _connectivity_selection(spec):
     if tracks[0][0] == tracks[1][0]:
         raise ValueError("Connectivity track labels must be distinct")
     return ConnectivitySelection(tuple(tracks), spec["local_separation"], threshold)
+
+
+def publication_config(cfg, requests):
+    """The configured publication section in ``publish_project``'s resolved form.
+
+    Systems are published in the section's order (default: every configured
+    system) with their display label and condition role or color. Each
+    figure names its measurement by estimator and run; the exact key comes
+    from the configured requests, so a stale scientific identity cannot be
+    published. Returns ``(publication cfg, budget_bytes or None)``.
+    """
+    from dataclasses import asdict
+
+    from ..contracts.reporting import PUBLICATION_SECTIONS
+
+    sections = [name for name in PUBLICATION_SECTIONS if name in cfg]
+    if len(sections) != 1:
+        raise ValueError(f"Add one of {', '.join(PUBLICATION_SECTIONS)} to publish")
+    name, = sections
+    spec = dict(cfg[name])
+    systems = []
+    for system in spec.get("systems") or list(cfg["systems"]):
+        definition = cfg["systems"][system]
+        entry = {"project": cfg["project"]["name"], "system": system, "label": definition.get("label", system)}
+        if "role" in definition:
+            entry["role"] = definition["role"]
+        elif "color" in definition:
+            entry["color"] = definition["color"]
+        else:
+            raise ValueError(f"systems.{system} needs a role ({', '.join(SCALAR_CONDITION_COLORS)}) or a color "
+                             "to be published")
+        systems.append(entry)
+    keys = {(request.key.estimator_id, request.key.run_id): request.key for request in requests}
+    figures = []
+    for index, figure in enumerate(spec.get("figures", ())):
+        measurement = figure.get("measurement")
+        if not isinstance(measurement, dict) or not {"estimator_id", "run_id"} <= set(measurement) or set(
+                measurement) - {"estimator_id", "run_id", "scientific_id"}:
+            raise ValueError(f"{name}.figures[{index}].measurement names estimator_id and run_id")
+        key = keys.get((measurement["estimator_id"], measurement["run_id"]))
+        if key is None:
+            raise ValueError(f"{name}.figures[{index}]: {measurement['estimator_id']}/{measurement['run_id']} is "
+                             "not a configured run (mdscope plan lists them)")
+        if measurement.get("scientific_id", key.scientific_id) != key.scientific_id:
+            raise ValueError(f"{name}.figures[{index}]: the scientific_id is stale for the configured run")
+        families = estimator_definition(key.estimator_id).allowed_figure_families
+        chosen = figure.get("family") or (COMPOSITIONS[figure["composition"]].family
+                                          if figure.get("composition") in COMPOSITIONS else None)
+        if chosen is not None and chosen not in families:
+            offered = [item.id for item in COMPOSITIONS.values()
+                       if item.section == name and item.family in families]
+            raise ValueError(f"{name}.figures[{index}]: {key.estimator_id} results draw as "
+                             f"{', '.join(families)} figures, not {chosen}; choose "
+                             f"{', '.join(offered) or 'another publication section'}")
+        figures.append({**figure, "measurement": asdict(key)})
+    budget = spec.pop("budget_bytes", None)
+    spec["systems"] = systems
+    if "figures" in spec:
+        spec["figures"] = figures
+    return {name: spec}, budget

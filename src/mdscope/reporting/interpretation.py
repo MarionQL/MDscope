@@ -197,3 +197,25 @@ def quantity_axis(plan, description, units, *, contrast=False):
     else:
         name = quantity(estimator)
     return f"{'Difference in ' if contrast else ''}{name} ({units})"
+
+
+POINTWISE_KEY = ("○ interval unavailable · × missing · + population absent · | omitted\n"
+                 "□ screened · ◇ screen unresolved · ▽ invalid denominator")
+
+
+def panel_label(panel, systems):
+    """Name one system panel or one ordered direct contrast, target first."""
+    target, reference = panel
+    return systems[target][0] if reference is None else f"{systems[target][0]} − {systems[reference][0]}"
+
+
+def figure_key(interpretation, summary):
+    sample = summary.episode_sample_ps
+    if sample is None:
+        return interpretation.key
+    return " · ".join(filter(None, (interpretation.key, f"Sample interval {sample:g} ps")))
+
+
+def interval_note(summary):
+    levels = ", ".join(confidence_label(level) for level in summary.confidence_levels)
+    return f"{levels} pointwise confidence intervals" if levels else "Confidence intervals unavailable"

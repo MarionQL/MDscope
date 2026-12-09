@@ -56,6 +56,7 @@ jobs:
           python -m venv /tmp/mdscope-wheel
           /tmp/mdscope-wheel/bin/pip install "dist/$(basename "$(ls dist/*.whl)")"
           (cd /tmp && /tmp/mdscope-wheel/bin/python -c "import mdscope.pipeline.streaming, mdscope; print(mdscope.__version__)")
+          (cd /tmp && /tmp/mdscope-wheel/bin/mdscope catalog --json > /dev/null)
           grep -qx "version: $(/tmp/mdscope-wheel/bin/python -c 'import mdscope; print(mdscope.__version__)')" CITATION.cff
       - name: Install the full-state DSSP backend
         run: |

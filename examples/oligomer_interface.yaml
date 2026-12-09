@@ -1,0 +1,61 @@
+# Transmembrane oligomer interface: inter-chain contacts, H-bonds, helix
+# crossing geometry and interface burial.
+# Template: chains, residue names and paths are generic placeholders.
+project: {name: oligomer-interface, output: results}
+systems:
+  dimer:
+    topology: inputs/dimer.pdb
+    composition: {helix: 2, POPC: 256}
+    chemistry: charmm36m
+    condition: dimer
+    label: Dimer
+    color: "#4c6a92"
+    replicas:
+      r1: {trajectory: inputs/dimer_r1.xtc}
+      r2: {trajectory: inputs/dimer_r2.xtc}
+  mutant:
+    topology: inputs/mutant.pdb
+    composition: {helix: 2, POPC: 256}
+    chemistry: charmm36m
+    condition: interface-mutant
+    label: Mutant
+    color: "#a35d3d"
+    replicas:
+      r1: {trajectory: inputs/mutant_r1.xtc}
+      r2: {trajectory: inputs/mutant_r2.xtc}
+fit: {selection: protein and name CA}
+analyses:
+  sasa:
+    target_selection: chainID A and protein
+    runs:
+      monomer: {occluder_selection: chainID A and protein}
+      interface: {occluder_selection: protein, reference_run: monomer}
+  rmsd:
+    runs: {core: {selection: protein and name CA}}
+  rmsf:
+    runs: {backbone: {selection: protein and name CA}}
+  geometry:
+    runs:
+      crossing: {estimator: signed_axis_crossing_angle, vector: principal,
+                 sites: [chainID A and name CA, chainID B and name CA], endpoints: [cog, cog]}
+      separation: {estimator: endpoint_distance, sites: [chainID A and name CA, chainID B and name CA]}
+  contacts:
+    runs:
+      interface: {estimator: contact_occupancy, left: chainID A and protein, right: chainID B and protein,
+                  cutoff_A: 4.5}
+      salt: {estimator: contact_occupancy, left: chainID A and resname ARG LYS and name NZ NH*,
+             right: chainID B and resname ASP GLU and name OD* OE*, cutoff_A: 4.0, chemistry: salt_bridge}
+  hydrogen_bonds:
+    runs:
+      interface: {estimator: hydrogen_bond_occupancy, left: chainID A and protein, right: chainID B and protein,
+                  hydrogens: chainID A and protein and name H*, acceptors: chainID B and protein and name O*}
+  derived:
+    runs:
+      survival: {estimator: event_survival_function, events: {estimator: contact_occupancy, run: interface},
+                 horizon_ps: 2000, duration_step_ps: 100}
+statistics: {contrast: [dimer, mutant]}
+saved_publication:
+  figures:
+    - {measurement: {estimator_id: contact_occupancy, run_id: interface}, family: pairwise}
+    - {measurement: {estimator_id: sasa_burial, run_id: interface}, family: profile}
+    - {measurement: {estimator_id: event_survival_function, run_id: survival}, family: profile}
