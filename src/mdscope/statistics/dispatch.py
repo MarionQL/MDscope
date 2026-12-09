@@ -126,8 +126,9 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
 
     ``sources`` maps each measurement key (the request's own, or for a derived
     run its parents') to ``{replica: ReplicaSource}``. Residue-resolved
-    surface and RMSF records are inferred for every canonical group that all
-    replicas publish. No trajectory is opened.
+    surface and RMSF records are inferred for the complete canonical group
+    inventory, which every replica must publish (see ``group_inventory``).
+    No trajectory is opened.
     """
     adapter, reason = inference_availability(request.key.estimator_id)
     if adapter is None:
@@ -151,7 +152,7 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
         return
     own = sources[request.key]
     if adapter in ("surface", "rmsf"):
-        for group in published_groups(request, own, budget_bytes=budget_bytes // 2):
+        for group in group_inventory(request, own, budget_bytes=budget_bytes // 2):
             if adapter == "surface":
                 yield from infer_surface(request, own, group, policy=policy, **options)
             else:
@@ -163,13 +164,36 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
     yield from infer(request, own, policy, **options)
 
 
-def published_groups(request, sources, *, budget_bytes):
-    """Canonical groups every replica publishes, in the first replica's order."""
-    from ..core.evidence_io import load_evidence_manifest
+def group_inventory(request, sources, *, budget_bytes):
+    """The complete canonical group inventory every replica must publish.
 
-    common = None
-    for source in sources.values():
-        groups = dict.fromkeys(stream.group for stream in load_evidence_manifest(
-            source.root, key=request.key, budget_bytes=budget_bytes).streams)
-        common = groups if common is None else {group: None for group in common if group in groups}
-    return tuple(common or ())
+    Groups are never intersected away. Replicas of one configured request
+    must publish the same residues or molecular populations; a declared
+    species absent from a replica is still published, as a group whose
+    observations are ``ABSENT_POPULATION``, so a valid absence stays in the
+    inventory and a measured zero stays a measurement. A replica missing
+    any group is refused, naming the groups, before inference reads it.
+    Each manifest is charged against ``budget_bytes`` before it is loaded,
+    and only group keys are retained.
+    """
+    from ..core.evidence_io import load_evidence_manifest, manifest_read_bytes
+
+    inventories, charged = {}, 0
+    for replica, source in sorted(sources.items()):
+        charge = manifest_read_bytes(source.root, bytes_per_file_byte=5)
+        if charged + charge > budget_bytes:
+            raise ValueError(f"Group inventory of {request.key.estimator_id}/{request.key.run_id} exceeds the "
+                             "byte budget; raise statistics.budget_bytes or select fewer replicas")
+        manifest = load_evidence_manifest(source.root, key=request.key, budget_bytes=charge)
+        inventories[replica] = tuple(dict.fromkeys(stream.group for stream in manifest.streams))
+        del manifest
+    union = tuple(dict.fromkeys(group for groups in inventories.values() for group in groups))
+    for replica, groups in inventories.items():
+        missing = [group for group in union if group not in set(groups)]
+        if missing:
+            shown = ", ".join("/".join(map(str, group)) for group in missing[:5])
+            more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+            raise ValueError(f"{replica} does not publish canonical groups {shown}{more} of "
+                             f"{request.key.estimator_id}/{request.key.run_id}; configure target selections "
+                             "and populations that bind the same residues or species in every replica")
+    return union
