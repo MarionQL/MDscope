@@ -272,7 +272,7 @@ Source-frame molecular geometry.
 
 #### `conformational_categories`
 
-Fraction; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists yet (mandatory #373 deliverable).
+Fraction; saved inference: `framewise`; compositions: `category_estimates`, `category_contrasts`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -845,7 +845,7 @@ Dimensionless; saved inference: `paired`; compositions: `pair_atlas`.
 | `thickness` | `membrane` | `membrane` |
 | `sasa` | `sasa` | `surface` |
 | `sasa_burial` | `sasa` | `surface` |
-| `conformational_categories` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists yet (mandatory #373 deliverable) |
+| `conformational_categories` | `geometry` | `framewise` |
 | `dihedral_angle` | `geometry` | `framewise` |
 | `endpoint_distance` | `geometry` | `framewise` |
 | `minimum_distance_proximity` | `geometry` | `framewise` |

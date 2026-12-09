@@ -338,8 +338,6 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
     system = SystemDefinition((("RES", 11),), "fixture", "reference")
     for request in requests:
         key = request.key
-        if key.run_id == "state":
-            continue
         source = ReplicaSource(evidence_root(tmp_path, key), manifests[key].binding, system)
         records = list(infer_configured(request, {key: {replica: source}}))
         points = [row.value for row in records if row.record_kind == "system"]

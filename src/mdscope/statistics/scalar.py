@@ -28,7 +28,8 @@ def ordered_contrast(canonical, *, reference, target):
 
 
 def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False,
-                 nonlinear=None, diagnostics=None, coordinate=(), screen=None, undefined=None, observations=None):
+                 nonlinear=None, diagnostics=None, coordinate=(), screen=None, undefined=None, observations=None,
+                 joint_support=None, draw_group=None):
     """Infer records from ordered replica tuples of times, values, states and receipts.
 
     Adapters own evidence validation and the inclusive window projection.
@@ -41,11 +42,14 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
     estimand itself (a conditional mean's in-state outcomes): effective
     support is then that count over the largest statistical inefficiency of
     the diagnostics, so it never exceeds the observations available.
+    Joint projections such as occupancy categories share the admitted support
+    and draw group of their underlying frames.
     """
     screening = "not_applicable" if screen is None else screen.status
     draws_allowed = screen is None or screen.status == "qualified"
     if nonlinear is not None and (circular or diagnostics is None):
         raise ValueError("A nonlinear scalar needs dependence diagnostics and no circular convention")
+    resampling_group = group if draw_group is None else draw_group
     aggregate = circular_mean if circular else np.mean
     estimate = nonlinear if nonlinear is not None else aggregate
     by_system = defaultdict(list)
@@ -66,13 +70,15 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
             if effective is not None and observations is not None:
                 # min(N/g) · n/N = n / max(g): the estimand's own observations over their inefficiency.
                 effective = effective * observations(values) / len(values)
+        elif joint_support is not None:
+            block, effective = joint_support[replica]
         else:
             block, effective = temporal_support(times, values, policy)
         if (draws_allowed and effective is not None and effective >= policy.min_effective
                 and len(values) // block >= policy.min_blocks):
             prefixes[replica] = (values if nonlinear is not None else
                                  np.r_[0., np.cumsum(phasors if circular else values)])
-            key = draw_key(policy.seed, identity, group, replica, "temporal")
+            key = draw_key(policy.seed, identity, resampling_group, replica, "temporal")
             distributions[replica] = [_draw_mean(prefixes[replica], block, draw_rng(key, ordinal), circular, nonlinear)
                                       for ordinal in range(policy.draws)]
         point = float(estimate(values[valid])) if n else np.nan
@@ -104,8 +110,8 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
         if len(records) >= 2 and all(r.replica in prefixes for r in records):
             # Draw coordinate (ordinal, occurrence, system, replica, temporal role): the occurrence
             # choice and each occurrence's blocks are seekable per ordinal, never a shared sequence.
-            choice = draw_key(policy.seed, identity, group, system, "occurrences")
-            temporal = {(occurrence, index): draw_key(policy.seed, identity, group, system, occurrence,
+            choice = draw_key(policy.seed, identity, resampling_group, system, "occurrences")
+            temporal = {(occurrence, index): draw_key(policy.seed, identity, resampling_group, system, occurrence,
                                                       records[index].replica, "temporal")
                         for occurrence in range(len(records)) for index in range(len(records))}
 
