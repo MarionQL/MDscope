@@ -93,18 +93,17 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
 # exists and whose inference adapter is not yet implemented. Comparable DSSP
 # occupancy and the twelve geometry and structural routes are mandatory
 # #373 deliverables (docs/ARCHITECTURE.md, "Saved inference coverage").
-_GEOMETRY = ("endpoint_distance", "projected_endpoint_displacement", "relative_position",
-             "orientation_relative_to_reference", "signed_axis_crossing_angle", "spatial_span", "dihedral_angle",
-             "conformational_categories", "minimum_distance_proximity")
 _REQUIRED = ("required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved "
              "inference adapter exists yet (mandatory #373 deliverable)")
 UNAVAILABLE = {
-    **dict.fromkeys(_GEOMETRY, _REQUIRED),
-    **dict.fromkeys(("rmsd", "radius_of_gyration", "shape_anisotropy"), _REQUIRED),
+    **dict.fromkeys(("signed_axis_crossing_angle", "dihedral_angle", "conformational_categories"), _REQUIRED),
     "dssp": ("full per-frame state assignments are saved and usable as derived states; comparable per-residue "
              "occupancy, intervals and contrasts are a mandatory #373 deliverable"),
 }
 ADAPTERS = {
+    **dict.fromkeys(("endpoint_distance", "projected_endpoint_displacement", "relative_position",
+                     "orientation_relative_to_reference", "spatial_span", "minimum_distance_proximity",
+                     "rmsd", "radius_of_gyration", "shape_anisotropy"), "framewise"),
     "area_per_lipid": "scalar", "single_origin_msd": "displacement", "multi_origin_msd": "displacement",
     "diffusion_coefficient": "displacement",
     **dict.fromkeys(("thickness", "bilayer_normal", "lipid_order", "signed_surface_distance"), "membrane"),
@@ -143,6 +142,7 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
     from .composition import infer_composition
     from .derived import infer_episodes, infer_paired
     from .distributions import infer_distributions
+    from .framewise import infer_framewise
     from .membrane import infer_membrane
     from .pairwise import infer_pairwise
     from .rmsf import infer_rmsf
@@ -169,7 +169,7 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
         return
     infer = {"scalar": infer_measurement, "displacement": infer_measurement, "membrane": infer_membrane,
              "composition": infer_composition, "distributions": infer_distributions,
-             "pairwise": infer_pairwise}[adapter]
+             "pairwise": infer_pairwise, "framewise": infer_framewise}[adapter]
     yield from infer(request, own, policy, **options)
 
 

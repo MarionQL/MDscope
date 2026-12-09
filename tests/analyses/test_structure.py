@@ -208,6 +208,7 @@ def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
     requests = measurement_requests({"analyses": {
         "rmsd": {"runs": {"domain": {"selection": "name M"}}},
         "radius_of_gyration": {"runs": {"whole": {"selection": "all", "weights": "equal"}}},
+        "shape_anisotropy": {"runs": {"shape": {"selection": "all", "weights": "equal"}}},
     }})
     fit = FitReference(np.arange(3), REFERENCE[:3], REFERENCE)
     split = ROTATED + [[0, 0, 0], [-20, 0, 0], [0, 20, 0], [0, 0, -20], [20, 20, 20]]
@@ -222,6 +223,24 @@ def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
     rg, states = _read(tmp_path, result[requests[1].key], ("whole",))
     assert float(rg[1]) == pytest.approx(float(rg[0]))
     assert states[2] == ObservationState.MISSING_OBSERVATION
+
+    from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+    from mdscope.statistics.dispatch import infer_configured
+
+    system = SystemDefinition((("molecule", 1),), "fixture", "reference")
+    distances = np.linalg.norm(ROTATED[:, None] - ROTATED[None, :], axis=2)
+    trace = np.mean(distances ** 2) / 2
+    covariance = np.cov(ROTATED, rowvar=False, bias=True)
+    eigenvalues = np.linalg.eigvalsh(covariance)
+    expected = {"rmsd": np.sqrt(2), "radius_of_gyration": np.sqrt(trace),
+                "shape_anisotropy": 1.5 * np.sum((eigenvalues / trace) ** 2) - .5}
+    for request in requests:
+        key = request.key
+        source = ReplicaSource(evidence_root(tmp_path, key), result[key].binding, system)
+        replica = result[key].replica
+        record, _ = infer_configured(request, {key: {replica: source}})
+        assert record.value == pytest.approx(expected[key.estimator_id], abs=1e-6)
+        assert record.eligible_count == 2 and record.confidence_interval is None
 
 
 def test_fitted_measurement_is_independent_of_unrelated_fitted_measurements(tmp_path):

@@ -28,8 +28,8 @@ from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_RO
 from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
-from ..core.evidence_io import iter_evidence, manifest_decode_bytes, manifest_retained_bytes
-from .common import (admit_replicas, common_window, draw_key, draw_rng, interval, ratio_linearization,
+from ..core.evidence_io import iter_evidence
+from .common import (admit_manifest_metadata, admit_replicas, common_window, draw_key, draw_rng, interval, ratio_linearization,
                      ratio_of_sums, validate_policy)
 from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
                        presence_occupancy, screen_occupancies)
@@ -55,32 +55,6 @@ EPISODE_FRAME_BYTES = 160
 # A retained horizon-restricted Kaplan–Meier knot (knot, risk, event, censor and survival
 # arrays, and the union scratch), and one saved `SurvivalStep` (measured at 200 bytes).
 KNOT_BYTES, STEP_BYTES = 48, 256
-
-
-# Parent manifests, from their JSON file sizes (ARCHITECTURE.md gives the measurements):
-# - persistent: a retained manifest (receipts and part inventory) and the inventory iter_evidence
-#   holds while its column decodes, measured at most 0.75 of 16 KiB + 5 bytes per file byte;
-# - transient: one whole decode (admit_replicas' load or iter_evidence's per-column staleness
-#   reload, with its own inventory and digest scratch), measured at most 0.81 of 16 KiB + 10
-#   bytes per file byte (Python 3.11; 0.47 on 3.12 and 3.13). It overlaps no decoded stripe.
-def _admit_metadata(kind, sources, budget_bytes):
-    """Split the budget and charge the parent manifests from their file sizes before any is loaded.
-
-    The decoder lease is half the budget, or the largest manifest's reload allowance if that is
-    larger: every whole decode of a manifest runs in the idle lease, before any stripe of its
-    column. The rest must hold every retained manifest (its persistent charge) before the
-    numerical working set is charged. Uses the evidence preflight from file size
-    (``manifest_retained_bytes``), so an inadmissible manifest set is refused before
-    ``admit_replicas`` decodes any of it. Returns the lease, the rest and the persistent charge.
-    """
-    persistent = sum(manifest_retained_bytes(source.root) for source in sources)
-    reload = max((manifest_decode_bytes(source.root, source.binding.key) for source in sources), default=0)
-    lease = max(budget_bytes // 2, reload)
-    if persistent > budget_bytes - lease:
-        raise ValueError(f"{kind} inference exceeds its byte budget before its parent manifests are loaded "
-                         f"(needs {persistent} bytes of retained manifests beside a {lease}-byte decoder lease "
-                         f"that holds a {reload}-byte manifest reload, of {budget_bytes}); raise budget_bytes")
-    return lease, budget_bytes - lease, persistent
 
 
 def _knot_bound(samples, horizon, cadence):
@@ -319,7 +293,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     survival = request.key.estimator_id == "event_survival_function"
     step = criterion.get("duration_step_ps") if survival else None
     role = EVENT_ROLES[parent.key.estimator_id]
-    read_budget, available, metadata = _admit_metadata("Episode", sources.values(), budget_bytes)
+    read_budget, available, metadata = admit_manifest_metadata("Episode", sources.values(), budget_bytes)
     manifests, systems = admit_replicas(parent, sources, budget_bytes=read_budget)
     _contrast(contrast, systems)
     # The rest holds the parent manifests, one replica's history and episode scratch, one
@@ -589,7 +563,7 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     else:
         features = tuple((parent, tuple(criterion[name]), tuple(dict.fromkeys(sum(_observable_roles(parent), ()))))
                          for parent, name in ((first, "x_group"), (second, "y_group")))
-    read_budget, available, metadata = _admit_metadata(
+    read_budget, available, metadata = admit_manifest_metadata(
         "Paired", [source for parent in parents for source in sources[parent.key].values()], budget_bytes)
     admitted = {parent.key: admit_replicas(parent, sources[parent.key], budget_bytes=read_budget)
                 for parent in parents}

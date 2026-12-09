@@ -166,22 +166,14 @@ statistics generation.
 
 ### Saved inference coverage
 
-MEASUREMENTS.md section 3 approves an uncertainty for each of the thirteen
-estimators below, so none is a descriptive-only product (the documented
-descriptive or diagnostic reductions, the diffusion coefficient and
-single-origin MSD, already have routes). They have saved evidence but no
-saved inference adapter:
+Framewise geometry and structure use the same saved-role projection and scalar
+inference. Each group keeps its exact unit, physical window and observation
+states. Nearest-distance profiles require complete matching residue groups.
+RMSD compares the same ordered fit and measurement reference. Different local
+topologies for which the existing receipts cannot prove reference equivalence
+are refused for RMSD. Other accepted topology-specific routes keep their
+own correspondence rules.
 
-| Estimators | Status |
-|---|---|
-| `dssp` | Comparable per-residue occupancy, intervals, contrasts and chain profiles are a mandatory #373 deliverable |
-| `endpoint_distance`, `projected_endpoint_displacement`, `relative_position`, `orientation_relative_to_reference`, `signed_axis_crossing_angle`, `spatial_span`, `dihedral_angle`, `conformational_categories`, `minimum_distance_proximity` | Required baseline products; evidence is saved, inference and publication are mandatory #373 deliverables |
-| `rmsd`, `radius_of_gyration`, `shape_anisotropy` | Required baseline products; evidence is saved (#362), inference and publication are mandatory #373 deliverables |
-
-#373 must account for all 49 rows and deliver these thirteen saved-only
-routes for production qualification. `mdscope catalog`, `plan`,
-`statistics` and the generated reference report their current unavailability
-from the same table.
 Presentation (`style`, `formats`, labels, colors, compositions) never enters
 a request, so `plan` identities, statistics and exact exports are unchanged
 by it. Extension steps are in [EXTENDING.md](EXTENDING.md).
