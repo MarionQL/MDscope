@@ -1,12 +1,15 @@
 """Scalar point estimates and direct contrast forest panels."""
 
 from collections import defaultdict
+from itertools import islice
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.colors import LinearSegmentedColormap, Normalize, TwoSlopeNorm
 from matplotlib import rc_context
 from matplotlib.ticker import MaxNLocator
 
+from ..contracts.outputs import ObservationState
 from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR
 
 
@@ -109,3 +112,85 @@ def _label(row):
     group = " / ".join(row.group)
     run = "" if row.measurement.run_id == "default" else f" ({row.measurement.run_id})"
     return f"{label}{run} · {group}" if group else f"{label}{run}"
+
+
+POINTWISE_KEY = ("○ interval unavailable · × missing · + population absent · | omitted\n"
+                 "□ screened · ◇ screen unresolved · ▽ invalid denominator")
+_SCREENED = {"screened", "unresolved", "unavailable"}
+
+
+def pages(items, size):
+    iterator = iter(items)
+    while batch := tuple(islice(iterator, size)):
+        yield batch
+
+
+def panel_label(panel, systems):
+    target, reference = panel
+    return systems[target][0] if reference is None else f"{systems[target][0]} − {systems[reference][0]}"
+
+
+def visible(row):
+    return row.value is not None and row.screening_status not in _SCREENED
+
+
+def cell_palette(panel, systems, *, signed=False):
+    target, reference = panel
+    if reference is None:
+        colors = ["#F7F8F9", systems[target][1]]
+        if signed:
+            colors = ["#79527c", "#FAF9F7", systems[target][1]]
+        return LinearSegmentedColormap.from_list("system", colors)
+    return LinearSegmentedColormap.from_list("ordered_contrast",
+                                             [systems[reference][1], "#FAF9F7", systems[target][1]])
+
+
+def measurement_label(key):
+    return f"{key.estimator_id.replace('_', ' ').capitalize()} · {key.run_id}"
+
+
+def display_scales(absolute, contrast):
+    return Normalize(*absolute), TwoSlopeNorm(vcenter=0., vmin=contrast[0], vmax=contrast[1])
+
+
+def cell_mark(row):
+    if row is None:
+        return "|"
+    if row.observation_status == ObservationState.ABSENT_POPULATION:
+        return "+"
+    if row.observation_status == ObservationState.INVALID_DENOMINATOR:
+        return "v"
+    if row.value is None:
+        return "x"
+    if row.screening_status == "screened":
+        return "s"
+    if row.screening_status in _SCREENED:
+        return "D"
+    if row.confidence_interval is None:
+        return "o"
+    return None
+
+
+def figure_key(interpretation, summary):
+    sample = summary.episode_sample_ps
+    if sample is None:
+        return interpretation.key
+    return " · ".join(filter(None, (interpretation.key, f"Sample interval {sample:g} ps")))
+
+
+def interval_note(summary):
+    from .interpretation import confidence_label
+
+    levels = ", ".join(confidence_label(level) for level in summary.confidence_levels)
+    return f"{levels} pointwise confidence intervals" if levels else "Confidence intervals unavailable"
+
+
+def draw_cell_marks(ax, cells):
+    """Keep pointwise support independent of quantitative color."""
+    marks = defaultdict(list)
+    for x, y, mark in cells:
+        if mark:
+            marks[mark].append((x, y))
+    for shape, coordinates in marks.items():
+        style = {"edgecolors": "#222222", "facecolors": "none"} if shape == "o" else {"color": "#222222"}
+        ax.scatter(*zip(*coordinates), marker=shape, s=16, zorder=4, **style)

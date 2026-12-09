@@ -1,12 +1,16 @@
 """Plan scalar compositions over exact saved record identities."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from hashlib import sha256
-from math import isfinite
+from dataclasses import dataclass, replace
+from itertools import groupby
+from math import isfinite, prod
 
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
-from ..contracts.reporting import FigurePlan
+from ..contracts.reporting import FigurePlan, SavedFigurePlan
+from ..contracts.statistics import StatisticalRecord
+from .interpretation import Interpretation
 
 
 def plan_figures(inventory, systems, compositions, mode):
@@ -41,6 +45,9 @@ def plan_figures(inventory, systems, compositions, mode):
 def prepare_figure(plan, records):
     """Validate numerical support and order the records from one figure plan."""
     metrics = defaultdict(list)
+    extended = isinstance(plan, SavedFigurePlan)
+    history = extended and plan.geometry == "history"
+    selected_keys = set(plan.record_keys)
     rank = {system: index for index, system in enumerate(plan.system_order)}
     seen = set()
     for row in records:
@@ -64,19 +71,21 @@ def prepare_figure(plan, records):
               or row.interval_method is not None or row.bootstrap_draws != 0
               or row.resampling_algorithm is not None):
             raise ValueError("Invalid unavailable uncertainty metadata")
-        if row.record_kind == "replica":
+        if (row.record_kind == "replica") != history:
             continue
         definition = estimator_definition(row.measurement.estimator_id)
         if (row.system not in rank or plan.family not in definition.allowed_figure_families
-                or row.record_kind not in {"system", "contrast"}
-                or row.screening_status not in {"not_applicable", "unscreened"}):
+                or row.record_kind not in ({"replica"} if history else {"system", "contrast"})
+                or row.screening_status not in (
+                    {"not_applicable", "unscreened", "qualified", "screened", "unresolved", "unavailable"}
+                    if extended else {"not_applicable", "unscreened"})):
             raise ValueError("Unsupported or unconfigured saved scalar row")
         if row.record_kind == "contrast" and (row.reference_system not in rank
                                                or row.reference_system == row.system):
             raise ValueError("Unknown ordered contrast system")
         key = (row.measurement, row.group, row.metric_coordinate)
-        exact = (key, row.record_kind, row.system, row.reference_system)
-        if key not in plan.record_keys or exact in seen:
+        exact = (key, row.record_kind, row.system, row.reference_system, row.replica)
+        if key not in selected_keys or exact in seen:
             raise ValueError("Duplicate or unexpected saved scalar identity")
         seen.add(exact)
         metrics[key].append(row)
@@ -84,8 +93,375 @@ def prepare_figure(plan, records):
     for key in plan.record_keys:
         selected = metrics[key]
         estimates = {row.system for row in selected if row.record_kind == "system"}
-        if estimates != set(rank):
+        if not extended and estimates != set(rank):
             raise ValueError(f"Incomplete saved scalar estimates for {key}")
         rows.extend(sorted(selected, key=lambda r: (r.record_kind != "system", rank[r.system],
-                                                   rank.get(r.reference_system, -1))))
+                                                   rank.get(r.reference_system, -1), r.replica or ())))
     return tuple(rows)
+
+
+def sequence_facet(measurement, group):
+    """Retain each canonical chain and any saved state or partner facet."""
+    if estimator_definition(measurement.estimator_id).group_axes[0] == "chain" and len(group) > 1:
+        return (group[0], *group[2:])
+    return (group[0].split(":", 1)[0], *group[1:])
+
+
+def plan_saved_figures(inventory, systems, requests):
+    """Resolve allowed shapes and exact physical slice coordinates from receipts."""
+    indexed = defaultdict(list)
+    for key in inventory:
+        indexed[key[0]].append(key)
+    ids = set()
+    for request in requests:
+        for plan in _saved_plans(request, indexed[request.measurement], inventory, tuple(systems)):
+            if plan.id in ids:
+                raise ValueError("Duplicate saved figure composition")
+            ids.add(plan.id)
+            yield plan
+
+
+def _saved_plans(request, keys, inventory, systems):
+    definition = estimator_definition(request.measurement.estimator_id)
+
+    def make(geometry, members=(), *, axes=(), reason=None, slice_at=None):
+        identifier = "saved_" + sha256(repr((request, geometry, axes, slice_at)).encode()).hexdigest()[:16]
+        return SavedFigurePlan(identifier, request.family, tuple(members), systems, axes,
+                               reason is None, reason, optional_diagnostic="history" if request.history else None,
+                               geometry=geometry, slice_at=slice_at, category_order=request.category_order,
+                               connectivity=request.connectivity, pair_order=request.pair_order, pair_sequence=request.pair_sequence,
+                               measurement=request.measurement)
+
+    if request.family not in definition.allowed_figure_families:
+        yield make("unavailable", reason="Figure family is incompatible with the estimator contract")
+        return
+    if not keys:
+        reason = ("No saved comparable DSSP state occupancy and contrast records"
+                  if definition.id == "dssp" else "Exact measurement has no saved numerical records")
+        yield make("unavailable", reason=reason)
+        return
+    if request.family == "categorical":
+        known_groups = {key[1] for key in keys}
+        if any(group not in known_groups for group in request.category_order):
+            raise ValueError("Category order contains an unknown saved group")
+        for coordinate, members in groupby(sorted(keys, key=lambda k: (repr(k[2]), k[1])), key=lambda k: k[2]):
+            if any(not isinstance(value, str) for value in coordinate):
+                yield make("unavailable", reason="A categorical figure needs discrete saved identities")
+                return
+            yield make("categories", members, axes=coordinate or ("category",))
+        return
+    if request.family == "pairwise":
+        if definition.group_axes == ("selection", "state"):
+            yield make("unavailable", reason="A conditional state is not an independent pair axis")
+        elif definition.group_axes == ("feature_pair",):
+            if any("pair_features" not in inventory[key] for key in keys):
+                yield make("unavailable", reason="Regenerate correlation statistics with exact feature endpoint metadata")
+            else:
+                yield make("atlas", sorted(keys, key=repr), axes=("First feature", "Second feature"))
+        elif len(definition.group_axes) < 2 or any(len(key[1]) < 2 for key in keys):
+            yield make("unavailable", reason="An atlas requires two exact saved pair identities")
+        else:
+            yield make("atlas", sorted(keys, key=repr), axes=definition.group_axes[:2])
+        return
+    rank = len(definition.intrinsic_axes)
+    if request.history != (definition.id == "single_origin_msd"):
+        yield make("unavailable", reason="Only explicit saved single-origin histories use replica-time axes")
+        return
+    if any(not key[2] or any(type(v) not in (int, float) or not isfinite(v) for v in key[2]) for key in keys):
+        reason = ("A comparable DSSP state profile requires saved per-residue state occupancy and contrasts"
+                  if definition.id == "dssp" else "A profile needs validated numerical coordinates")
+        yield make("unavailable", reason=reason)
+        return
+    ordered = sorted(keys, key=lambda k: (k[1], k[2]))
+    if definition.family == "distributions" and rank in (2, 3):
+        coordinates = {k[2] for k in ordered}
+        if (any(len(c) != rank for c in coordinates)
+                or len(coordinates) != prod(len({c[i] for c in coordinates}) for i in range(rank))
+                or len(ordered) != len(coordinates) * len({k[1] for k in ordered})):
+            raise ValueError("Spatial maps need a complete matched Cartesian grid")
+        if rank == 2 and not request.slices:
+            yield make("map", ordered, axes=definition.intrinsic_axes)
+        elif rank == 3 and request.slices:
+            for axis, at in request.slices:
+                index = definition.intrinsic_axes.index(axis)
+                members = [k for k in ordered if k[2][index] == at]
+                axes = tuple(axis for i, axis in enumerate(definition.intrinsic_axes) if i != index)
+                yield make("map", members, axes=axes, slice_at=(index, at),
+                           reason=None if members else "Requested slice is not an exact saved coordinate")
+        else:
+            yield make("unavailable", reason="A 3D map requires explicit orthogonal slices; 2D maps use the full grid")
+        return
+    if request.slices or any(len(key[2]) != 1 for key in ordered):
+        yield make("unavailable", reason="Incompatible ordered profile coordinates")
+        return
+    if "residue" in definition.group_axes:
+        if any(type(k[2][0]) is not int or k[2][0] < 1 for k in ordered):
+            raise ValueError("Sequence profiles need explicit positive residue positions")
+        if len({(sequence_facet(key[0], key[1]), key[2]) for key in ordered}) != len(ordered):
+            raise ValueError("A sequence position has competing saved identities")
+        yield make("sequence", ordered, axes=("Sequence position",))
+    elif rank == 1:
+        axis, = definition.intrinsic_axes
+        geometry = "history" if request.history else "step" if axis == "duration_ps" else "ordered"
+        yield make(geometry, ordered, axes=(axis,))
+    else:
+        yield make("unavailable", reason="No canonical ordered axis is declared")
+
+
+@dataclass(frozen=True)
+class DisplaySummary:
+    units: str
+    panels: tuple
+    absolute: tuple[float, float]
+    contrast: tuple[float, float]
+    support: dict
+    confidence_levels: tuple[float, ...]
+    episode_sample_ps: float | None
+
+
+def summarize_display(rows, systems):
+    """Reduce visible extrema and support without retaining numerical rows."""
+    from .render import visible
+
+    lo = hi = extent = 0.
+    panels = set()
+    units = ""
+    window = None
+    replica_only = True
+    confidence_levels = set()
+    episode_samples = set()
+    support = {"support": Counter(), "conditional_support": Counter(), "episode_support": Counter()}
+    for row in rows:
+        if window is not None and (row.units, row.window) != (units, window):
+            raise ValueError("Saved figure requires compatible units and physical windows")
+        units, window = row.units, row.window
+        panels.add((row.system, row.reference_system))
+        replica_only &= row.record_kind == "replica"
+        support["support"][f"{row.observation_status.name.lower()}/{row.screening_status}/{row.uncertainty_status}"] += 1
+        for name in ("conditional_support", "episode_support"):
+            if item := getattr(row, name):
+                support[name][item.status] += 1
+        if row.episode_support is not None and len(episode_samples) < 2:
+            episode_samples.add(row.episode_support.sampling_interval_ps)
+        if row.confidence_interval is not None and len(confidence_levels) < 32:
+            confidence_levels.add(row.confidence_level)
+        if not visible(row):
+            continue
+        if row.reference_system is None:
+            lo, hi = min(lo, row.value), max(hi, row.value)
+        else:
+            extent = max(extent, abs(row.value))
+    if panels and not replica_only:
+        panels.update((system, None) for system in systems)
+    rank = {system: index for index, system in enumerate(systems)}
+    ordered = tuple(sorted(panels, key=lambda pair: (pair[1] is not None, rank[pair[0]], rank.get(pair[1], -1))))
+    extent = extent or 1.
+    return DisplaySummary(units, ordered, (lo, hi if hi != lo else lo + 1.), (-extent, extent),
+                          {name: dict(counts) for name, counts in support.items() if counts},
+                          tuple(sorted(confidence_levels)),
+                          next(iter(episode_samples)) if len(episode_samples) == 1 else None)
+
+
+def saved_row_charge(keys, inventory):
+    return sum(8 * inventory[key]["bytes"] + 4096 * inventory[key]["rows"] for key in keys)
+
+
+def saved_rows(plan, keys, inventory, read, *, budget_bytes):
+    """Admit receipt ranges plus object and indexing charges before decoding."""
+    charge = saved_row_charge(keys, inventory)
+    if charge > budget_bytes:
+        raise ValueError("Saved panel exceeds the numerical budget; select a smaller panel or raise budget_bytes")
+    return prepare_figure(replace(plan, record_keys=tuple(keys)), read(keys, budget_bytes))
+
+
+def page_charge(width, height, artists):
+    # Three 160 dpi RGBA surfaces cover drawing, encoding and transient copies.
+    # Charge Python artists and layout metadata separately from raster storage.
+    return int(3 * 4 * 160**2 * width * height) + 16_384 * artists + (1 << 20)
+
+
+def admit_page(width, height, artists, budget_bytes):
+    charge = page_charge(width, height, artists)
+    if charge > budget_bytes:
+        raise ValueError("Saved rendering page exceeds the presentation budget; raise budget_bytes")
+    return charge
+
+
+@dataclass(frozen=True)
+class OrderedSeries:
+    identity: tuple
+    coordinates: tuple
+    rows: tuple[StatisticalRecord | None, ...]
+
+
+@dataclass(frozen=True)
+class PreparedSavedFigure:
+    """Validated and aligned views for a bounded saved composition."""
+
+    plan: SavedFigurePlan
+    rows: tuple[StatisticalRecord, ...]
+    summary: DisplaySummary
+    facets: tuple
+    ordered: dict
+    scales: tuple = ()
+    limits: tuple = ()
+    extent: tuple = ()
+    categories: tuple = ()
+    category_series: tuple = ()
+    map_panels: tuple = ()
+    interpretation: Interpretation | None = None
+
+
+def sequence_annotation_charge(annotations, chain, positions):
+    """Bound fragments and drawing objects for one saved sequence panel."""
+    count = artists = 0
+    for annotation in annotations:
+        if annotation["chain"] != chain:
+            continue
+        fragments = (int(annotation["position"] in positions) if annotation["kind"] == "line"
+                     else len(positions) // 4)
+        count += fragments
+        # A patch or line, text or legend handle, and associated layout objects.
+        artists += fragments * (3 + len(annotation["label"]) // 32)
+    return count, artists
+
+
+def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=()):
+    """Admit one entire profile panel and its concurrent rendering allocations."""
+    count = sum(inventory[key]["rows"] for key in plan.record_keys)
+    panel_bound = len(systems)**2
+    if plan.geometry in {"map", "ordered", "step", "categories"}:
+        count = max(count, panel_bound * len(plan.record_keys))
+    if plan.geometry == "categories":
+        count += panel_bound * (len(plan.category_order) + 2)
+    elif plan.geometry == "sequence" and annotations:
+        contexts = defaultdict(set)
+        for key, group, coordinate in plan.record_keys:
+            contexts[sequence_facet(key, group)].add(coordinate[0])
+        count += 2 * sum(sequence_annotation_charge(annotations, facet[0], positions)[1]
+                         for facet, positions in contexts.items())
+    if count * 16_384 > budget_bytes:
+        raise ValueError("Saved rendering panel exceeds the presentation budget; narrow the selection or raise budget_bytes")
+    n_groups = len({key[1] for key in plan.record_keys})
+    n_systems = len(systems)
+    if plan.geometry == "map":
+        panels_per_page = min(6, n_groups * (n_systems * n_systems))
+        width, height = 5.2 * min(3, panels_per_page), 4.6 * ((panels_per_page + 2) // 3)
+    elif plan.geometry == "categories":
+        width, height = 12., max(3., .45 * min(24, n_groups) + 1.7)
+    else:
+        width, height = 11.2, 3. * min(3, n_groups)
+    charge = admit_page(width, height, count, budget_bytes)
+    available = budget_bytes - charge
+    if saved_row_charge(plan.record_keys, inventory) > available:
+        raise ValueError("Saved panel exceeds the numerical budget; narrow the selection or raise budget_bytes")
+    return available
+
+
+@dataclass(frozen=True)
+class CategoryPoint:
+    row: StatisticalRecord | None
+    reason: str | None
+
+
+def _category_point(row):
+    from .render import visible
+
+    from .interpretation import unavailable_reason
+
+    if reason := unavailable_reason(row):
+        return CategoryPoint(row, reason)
+    return CategoryPoint(row, None if visible(row) else row.screening_status)
+
+
+def prepare_saved_figure(plan, rows, systems, *, common=None):
+    """Align a bounded saved projection to its exact physical and biological axes."""
+    from .render import display_scales, visible
+
+    summary = summarize_display(rows, systems)
+    if not rows:
+        return PreparedSavedFigure(plan, (), summary, (), {})
+    facets = defaultdict(list)
+    domains = defaultdict(set)
+    if plan.geometry in {"ordered", "step", "sequence", "history"}:
+        def facet(group):
+            return sequence_facet(plan.measurement, group) if plan.geometry == "sequence" else group
+
+        for _, group, coordinate in plan.record_keys:
+            domains[facet(group)].add(coordinate[0])
+        for row in rows:
+            facets[facet(row.group)].append(row)
+    ordered = {}
+    if plan.geometry in {"ordered", "step", "history"}:
+        for key, group in facets.items():
+            by_series = defaultdict(dict)
+            for row in group:
+                by_series[row.system, row.reference_system, row.replica][row.metric_coordinate[0]] = row
+            for pair in summary.panels:
+                if plan.geometry != "history":
+                    by_series.setdefault((*pair, None), {})
+            for identity, records in by_series.items():
+                # Replica histories retain their own irregular physical sampling.
+                xs = tuple(sorted(records if plan.geometry == "history" else domains[key]))
+                ordered.setdefault(key, []).append(OrderedSeries(identity, xs, tuple(records.get(x) for x in xs)))
+    axes = ()
+    scales = ()
+    extent = ()
+    categories = ()
+    category_series = ()
+    map_panels = ()
+    if plan.geometry == "map":
+        from .render import cell_mark
+
+        def project(coordinate):
+            return tuple(value for index, value in enumerate(coordinate)
+                         if plan.slice_at is None or index != plan.slice_at[0])
+
+        points = defaultdict(list)
+        for _, group, coordinate in plan.record_keys:
+            points[group].append(project(coordinate))
+        coordinates = [xy for cells in points.values() for xy in cells]
+        extent = tuple(bound for axis in zip(*coordinates, strict=True) for bound in (min(axis), max(axis)))
+        indexed = {(row.group, (row.system, row.reference_system), project(row.metric_coordinate)): row
+                   for row in rows}
+        panels = []
+        for group in sorted(points):
+            for panel in common.panels:
+                cells = [(x, y, indexed.get((group, panel, (x, y)))) for x, y in points[group]]
+                values = tuple((x, y, row.value) for x, y, row in cells if row is not None and visible(row))
+                marks = tuple((x, y, cell_mark(row)) for x, y, row in cells)
+                panels.append((group, panel, values, marks))
+        map_panels = tuple(panels)
+        scales = display_scales(common.absolute, common.contrast)
+    elif plan.geometry == "categories":
+        groups = tuple(dict.fromkeys(key[1] for key in plan.record_keys))
+        categories = (*plan.category_order, *(group for group in groups if group not in plan.category_order))
+        labels = [" / ".join(group) for group in categories]
+        if len(set(labels)) != len(labels):
+            raise ValueError("Ambiguous display label for saved categories")
+        indexed = {(row.group, row.system, row.reference_system): row for row in rows}
+        def category(group, panel):
+            point = _category_point(indexed.get((group, *panel)))
+            if point.row and point.row.conditional_support and point.reason and panel[1]:
+                reasons = [(systems[system][0], _category_point(indexed.get((group, system, None))).reason)
+                           for system in panel]
+                detail = "; ".join(f"{label}: {reason}" for label, reason in reasons if reason)
+                if detail:
+                    return CategoryPoint(point.row, detail)
+            return point
+
+        category_series = tuple((panel, tuple(category(group, panel) for group in categories))
+                                for panel in summary.panels)
+    if plan.geometry != "map":
+        for contrast in (False, True):
+            points = [value for r in rows if bool(r.reference_system) == contrast and visible(r)
+                      for value in (r.value, *(r.confidence_interval or ()))]
+            baseline = 1. if not contrast and summary.units.casefold() == "fold" else 0.
+            lo = min(points, default=baseline)
+            hi = max(points, default=baseline)
+            if contrast or plan.geometry == "categories":
+                lo, hi = min(lo, baseline), max(hi, baseline)
+            padding = max((hi - lo) * .06, .03 * max(abs(lo), abs(hi), 1e-9))
+            axes += ((lo - padding, hi + padding),)
+    return PreparedSavedFigure(plan, rows, summary, tuple(facets.items()), ordered,
+                               scales, axes, extent, categories, category_series, map_panels)

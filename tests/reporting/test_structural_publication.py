@@ -114,6 +114,19 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
         svg = path.read_text()
         assert "Chain A" in svg and "Chain B" in svg and "Supported sequence" in svg
 
+    from tests.reporting.test_saved_profiles import figure
+
+    saved = tmp_path / "publication-saved"
+    publish_project({"saved_publication": {**cfg["structural_publication"], "formats": ["svg", "png"],
+                                          "study_label": "Synthetic scientific demonstration",
+                                          "figures": [figure(parents[1].key, "profile"), figure(rmsf.key, "profile")]}},
+                    numerical, saved, measurement_context=requests)
+    assert file_digest(saved / "records.jsonl") == file_digest(numerical / "records.jsonl")
+    assert all("Supported sequence" in svg.read_text() for svg in saved.glob("*.svg"))
+    legends = " ".join(svg.read_text() for svg in saved.glob("*.svg"))
+    assert "Solvent-accessible surface area (SASA)" in legends and "Root-mean-square fluctuation (RMSF)" in legends
+
+
 
 
 def _lipid_system(root, request, replica, *, sterol, names=("C1", "C2")):

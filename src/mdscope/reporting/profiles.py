@@ -58,7 +58,23 @@ def _series(rows):
     return output
 
 
-def _profile_panel(ax, rows, systems, annotations, chain, contrast):
+def sequence_overlays(annotations, chain, points):
+    """Use exact supported positions and never shade across a sequence gap."""
+    for annotation in annotations:
+        if annotation["chain"] != chain:
+            continue
+        if annotation["kind"] == "line":
+            position = annotation["position"]
+            if position in points:
+                yield annotation, position, position
+        else:
+            mask = (points >= annotation["start"]) & (points <= annotation["end"])
+            for segment in contiguous_segments(points, mask):
+                if len(segment) >= 4:
+                    yield annotation, points[segment[0]], points[segment[-1]]
+
+
+def _profile_panel(ax, rows, systems, annotations, chain, contrast, *, saved=False):
     if contrast:
         ax.axhline(0, color=".55", lw=.8, ls="--")
     supported = []
@@ -83,26 +99,36 @@ def _profile_panel(ax, rows, systems, annotations, chain, contrast):
                 ax.vlines(x[segment], lo, hi, color=color, lw=.9)
         for i in np.flatnonzero(np.isfinite(values)):
             edge, fill = (interval_color(records[i].confidence_interval, color, systems[reference][1])
-                          if contrast else (color, color) if has_interval[i] else (NEUTRAL_INTERVAL_COLOR, "white"))
+                          if contrast else (color, color) if has_interval[i] else (color if saved else NEUTRAL_INTERVAL_COLOR, "white"))
+            if saved and contrast and not has_interval[i]:
+                edge = color
             ax.scatter(x[i], values[i], s=23, edgecolors=edge, facecolors=fill, zorder=3)
         supported.append(set(x[np.isfinite(values)]))
     shared = set.intersection(*supported) if supported else set()
     points = np.array(sorted(shared), dtype=int)
-    for annotation in annotations:
-        if annotation["chain"] != chain:
-            continue
+    for annotation, start, end in sequence_overlays(annotations, chain, points):
         color = annotation.get("color", "#82949c")
-        if annotation["kind"] == "line" and annotation["position"] in shared:
-            ax.axvline(annotation["position"], color=color, lw=.7, ls=":")
-        elif annotation["kind"] == "region":
-            mask = (points >= annotation["start"]) & (points <= annotation["end"])
-            for segment in contiguous_segments(points, mask):
-                if len(segment) >= 4:
-                    ax.axvspan(points[segment[0]], points[segment[-1]], color=color, alpha=.12, linewidth=0)
-                    ax.text(points[segment[0]], .98, annotation["label"], color=color, fontsize=8,
-                            va="top", transform=ax.get_xaxis_transform())
+        if annotation["kind"] == "line":
+            ax.axvline(start, color=color, lw=.7, ls=":")
+        else:
+            ax.axvspan(start, end, color=color, alpha=.12, linewidth=0)
+            ax.text(start, .98, annotation["label"], color=color, fontsize=8,
+                    va="top", transform=ax.get_xaxis_transform())
     if ax.get_legend_handles_labels()[0]:
         ax.legend(frameon=False, fontsize=8)
+
+
+def category_estimate(ax, row, y, systems, contrast, *, label=None, saved=False):
+    """Draw the saved categorical point and its supported interval."""
+    color = systems[row.system][1]
+    bounds = row.confidence_interval
+    edge, fill = (interval_color(bounds, color, systems[row.reference_system][1]) if contrast else
+                  (color, color) if bounds else (NEUTRAL_INTERVAL_COLOR, "white"))
+    if saved and bounds is None:
+        edge = color
+    if bounds:
+        ax.hlines(y, *bounds, color=edge)
+    ax.scatter(row.value, y, edgecolors=edge, facecolors=fill, label=label)
 
 
 def _category_panel(ax, rows, systems, categories, contrast):
@@ -115,17 +141,12 @@ def _category_panel(ax, rows, systems, categories, contrast):
         label = systems[target][0] + (f" − {systems[reference][0]}" if reference else "")
         for i, row in enumerate(records):
             y = categories.index(row.group[0]) + offset
-            bounds = row.confidence_interval
             if row.value is None:
-                absent = row.observation_status == ObservationState.ABSENT_POPULATION
-                ax.text(.97, y, f"{label}: {'absent population' if absent else 'missing'}", color=color,
+                reason = "absent population" if row.observation_status == ObservationState.ABSENT_POPULATION else "missing"
+                ax.text(.97, y, f"{label}: {reason}", color=color,
                         transform=ax.get_yaxis_transform(), fontsize=8, ha="right", va="center")
                 continue
-            edge, fill = (interval_color(bounds, color, systems[reference][1]) if contrast else
-                          (color, color) if bounds else (NEUTRAL_INTERVAL_COLOR, "white"))
-            if bounds:
-                ax.hlines(y, *bounds, color=edge)
-            ax.scatter(row.value, y, edgecolors=edge, facecolors=fill, label=label if i == 0 else None)
+            category_estimate(ax, row, y, systems, contrast, label=label if i == 0 else None)
     ax.set_yticks(range(len(categories)), categories)
     ax.set_ylim(len(categories) - .5, -.5)
     if ax.get_legend_handles_labels()[0]:

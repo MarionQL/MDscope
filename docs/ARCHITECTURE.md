@@ -1671,3 +1671,155 @@ independent PDB files and atom counts, non-unit sampling stride, exclusive
 writer behavior, and preservation of streams with corrupt or missing
 checkpoints. The fixtures exercise neither production trajectory decoding
 nor locks on distributed filesystems.
+
+## Saved categorical and spatial publication
+
+`publish_project` also accepts a `saved_publication` section with the
+same ordered `systems` and `formats` as scalar publication. Provide
+`figures` as a list of `{measurement, family}` entries. The measurement
+is the complete saved key `{estimator_id, run_id, scientific_id}`.
+Eligibility follows the estimator contract and exact saved axes. An
+unavailable selection receives a reason in the publication manifest.
+
+- Categorical figures show system points and supported intervals with
+  separate direct contrasts. Optional `category_order` lists exact group
+  tuples. Each page uses the same configured system and saved direct
+  contrast offsets and legends. Omitted rows, saved missing observations,
+  absent populations and screened results have distinct labels, and
+  observed zero is plotted at zero. Conditional outcomes and state
+  occupancy stay in separate figures with distinct quantity titles.
+  The original support diagnostics stay in the exact export.
+- Sequence profiles facet chains and saved states. Lines and intervals
+  break at unsupported positions or skipped residues. Sequence regions
+  reuse the shared annotation logic on runs of at least four supported
+  residues. Comparable DSSP state occupancy remains unavailable for saved
+  full-state evidence alone. The mandatory #373 inference path requires validated recoding
+  and residue correspondence plus a saved inference adapter that passes
+  the observed-frame indicator through the existing scalar system and
+  direct contrast machinery. The publication fixture uses genuine
+  DSSP-derived conditional occupancy, checks against `dssp_fractions`,
+  and records DSSP profile unavailability separately.
+- Intrinsic profiles use saved positions, radii, lags or durations.
+  Kaplan–Meier curves use post-steps at the exact numerical knots. Matched
+  series align to their saved coordinate domain before drawing, with
+  an explicit break when a system or contrast row is omitted. Replica
+  histories keep their own irregular sample times. Compatible ordered
+  and categorical pages share value limits for each panel role.
+  Explicit `history: true` can display saved single-origin MSD diagnostics.
+- Two-dimensional maps show saved bin centers, shared physical extents
+  and absolute and symmetric contrast scales shared across requested slices.
+  Three-dimensional records
+  use `slices: [{axis: x, at: 1.0}, ...]` with an exact saved center on
+  each requested orthogonal axis. The renderer does not infer bin edges,
+  integrate slices or estimate uncertainty. Pointwise support marks
+  accompany the quantitative color scale.
+
+The metadata plan admits exact records through the existing projected
+reader. The publisher writes an immutable generation with the full
+unfiltered `records.jsonl` and digests, including records outside a
+requested slice. The disposable lollipop test substitutes a renderer at
+`reporting/production.py::render_spatial`. The test draws stems from
+`PreparedSavedFigure.ordered` and compares the statistics manifest receipt and
+exact export against the regular line renderer. A permanent renderer would
+use that prepared-data interface and the reporting dispatch. No scientific
+kernel, trajectory execution, persistence or inference edit is required.
+
+### Embedded legends and publication provenance
+
+Saved publication places scientific quantities, biological labels, units,
+contrast direction, pointwise confidence levels and relevant support
+symbols in the figures. Original figures, exact numerical records and
+publication receipts share one staged generation.
+
+Use `publish_project(..., measurement_context=requests)` to supply the
+original canonical `MeasurementRequest` values, including exact parents
+when applicable. Reporting verifies the scientific fingerprints and
+uses the existing request validator before displaying selections and
+criteria. An entry applies only to its exact measurement key. When an
+essential criterion is absent, the display omits that value and the
+receipt indicates whether the request context was verified. The optional
+`study_label` is a short display label and does not affect scientific
+identity or saved records.
+
+`reporting/interpretation.py` owns labels and compact embedded keys.
+Scientific meaning comes from canonical requests, estimator definitions
+and saved support. Complete computational provenance and saved diagnostic
+counts stay in the numerical export. The review index points to figures,
+exact measurement identities, numerical exports and receipts. Its contact
+sheets separate synthetic scientific examples from engineering stress
+fixtures.
+
+Comparable per-residue DSSP inference is a mandatory #373 deliverable
+under the owner-approved transfer from #369. Saved publication explicitly
+reports its unavailability until the required statistical records exist.
+
+## Saved pairwise atlas and ordered connectivity
+
+Select `family: pairwise` for an exact saved measurement with two
+scientific identity axes. RMST, physical residue pairs and explicit
+target-by-species coordination retain the producer's leading group axes.
+A conditional selection-by-state composition uses categorical figures.
+Correlation inference stamps two exact endpoint measurement/group identities
+beside its original composite group key. The reader checks the row metadata
+against the corresponding range receipt. Earlier correlation results without
+those endpoints can be exported and have an explicit atlas refusal.
+Remaining group labels and intrinsic coordinates
+form separate facets. Within and across atlas pages, systems and saved
+ordered contrasts show the same rectangular axes. Missing cells are
+unmeasured, and an existing directional record is never mirrored. Migrating
+the shared matrix pagination and scales from historical
+`prototype_draw.py::lipid_pages` preserves every directed cell.
+Occupancy displays fractions as percentages and contrast effects as
+percentage points. Correlations use −1 to +1 in absolute panels. Contrast
+normalizations are symmetric about zero and reuse the ordered system colors.
+Pointwise support markers distinguish excluded zero, unavailable uncertainty,
+population absence, missing observations and screening. Screening is read
+from the saved records and never recalculated during publication. Supply
+`pair_order` as two complete ordered lists of saved identity strings. An axis
+entry can also be `{id, chain, position}` for topology-validated sequence
+annotations supplied by the caller, with separate chain blocks and rising
+positions. The default is deterministic lexical order with no inferred
+biological relationships.
+
+Optional `connectivity` supplies two labeled `tracks` of ordered
+`{id, position}` nodes and a positive `local_separation` in sequence
+positions. Exactly two configured systems and the saved contrast in that
+order are required. Only supported nonnegative pair estimates are eligible.
+Short intratrack connections are shown above the track and long ones below.
+Intertrack connections join the two ordered tracks. Width encodes the
+larger system estimate. The occupancy neutral difference defaults to 0.10
+in fraction units. Other nonnegative estimators need an explicit
+`neutral_difference` in their native units. Connection color is
+descriptive and the dashed line identifies unavailable uncertainty.
+Reciprocal arrows that would share paths are refused. Dense sets,
+incompatible signed measures and unsupported diagnostic
+requests retain the atlas and a reason in the generation receipt.
+
+Saved non-scalar publication defaults to a 128 MiB admission budget. Half
+covers the statistics inventory, retained plans and file receipts. The
+other half covers a panel projection and drawing, including decoded rows,
+index and artist estimates and three 160 dpi RGBA surfaces. This is a
+Python-visible admission model. Native renderer and allocator memory are
+characterized separately. Saved presentation inputs, including axis order,
+connection tracks and sequence annotations, are charged before normalization.
+Equivalent validated annotations share one overlay. Before generating atlas
+overlays or a saved sequence page, the publisher bounds applicable fragments,
+extra drawing objects and associated text. Output receipts are reserved for
+each planned page, including optional connectivity.
+
+Atlas preparation streams one exact range per cell for shared scales and
+support, and retains metadata and a sparse optional connection list.
+The second pass projects at most a 24 × 24 tile and three panels at a time.
+For the 25 × 26 three-panel review atlas, combining numerical subtiles would
+need only 15,600 B for the dense float64 values. The existing 16 KiB-per-cell
+display allowance alone would exceed 30 MiB before raster and layout charges.
+This exceeds the drawing half of the 56 MiB review budget; the figure remains
+paginated and each page reports its coverage. Larger page assembly would
+require its own admitted rendering layout. Atlas sequence marks use marginal
+tracks that leave data colors unobscured.
+Tiles split further when their read and drawing charges require it.
+Prepared tiles carry arrays and support masks. Numerical records are
+released before drawing and the previous page is released before decoding the
+next tile. A single inadmissible cell or an oversized spatial or ordered
+panel fails with guidance. Full unfiltered exports and figure receipts
+remain in one atomic publication generation.

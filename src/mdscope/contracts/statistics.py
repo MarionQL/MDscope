@@ -487,6 +487,7 @@ class StatisticalRecord:
     diffusion_fit: DiffusionFit | None = None
     episode_support: EpisodeSupport | None = None
     conditional_support: ConditionalSupport | None = None
+    pair_features: tuple[tuple[MeasurementKey, GroupKey], tuple[MeasurementKey, GroupKey]] | None = None
 
 
 @dataclass(frozen=True)

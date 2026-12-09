@@ -62,6 +62,8 @@ def read_statistics_inventory(root, *, budget_bytes, attestation=None):
         if (key in inventory or item["offset"] != offset or type(item["bytes"]) is not int
                 or item["bytes"] < 1 or type(item["rows"]) is not int or item["rows"] < 1):
             raise ValueError("Invalid scalar range inventory")
+        if "pair_features" in item:
+            item["pair_features"] = _pair_features(item["pair_features"])
         inventory[key] = {**item, "resampling_algorithm": recipe, "resampling_source": source}
         offset += item["bytes"]
         rows += item["rows"]
@@ -88,12 +90,31 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes):
             for line in lines:
                 record = _decode_record(json.loads(line), item["resampling_algorithm"], item["resampling_source"])
                 if ((record.measurement, record.group, record.metric_coordinate) != key
+                        or record.pair_features != item.get("pair_features")
                         or record.units != item["units"] or record.window != PhysicalWindow(**item["window"])):
                     raise ValueError("Saved scalar record identity differs from its range receipt")
                 yield record
 
 
+def _pair_features(value):
+    if not isinstance(value, list) or len(value) != 2:
+        raise ValueError("A saved feature pair needs two exact endpoint identities")
+    features = []
+    for item in value:
+        if (not isinstance(item, list) or len(item) != 2 or not isinstance(item[0], dict)
+                or not isinstance(item[1], list) or not item[1]
+                or any(not isinstance(part, str) or not part for part in item[1])):
+            raise ValueError("Invalid saved feature endpoint identity")
+        key = MeasurementKey(**item[0])
+        if any(not isinstance(part, str) or not part for part in (key.estimator_id, key.run_id, key.scientific_id)):
+            raise ValueError("Invalid saved feature measurement identity")
+        features.append((key, tuple(item[1])))
+    return tuple(features)
+
+
 def _decode_record(row, recipe, source):
+    if "pair_features" in row:
+        row["pair_features"] = _pair_features(row["pair_features"])
     # Version 2 rows have no recipe field; a recorded recipe must be its generation's.
     if source == "recorded":
         if "resampling_algorithm" not in row:
