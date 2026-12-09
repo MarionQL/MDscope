@@ -284,7 +284,10 @@ def _draw_atlas_page(atlas, page, systems):
                              if fraction else None)
         label = ("Difference in " if contrast else "") + atlas.units
         if fraction:
-            label = "Percentage points" if contrast else "Eligible frames (%)"
+            time_occupancy = atlas.plan.measurement.estimator_id in {
+                "contact_occupancy", "hydrogen_bond_occupancy", "shared_entity_bridge_occupancy",
+            }
+            label = "Percentage points" if contrast else "Eligible frames (%)" if time_occupancy else "Fraction (%)"
         elif atlas.kind == "correlation":
             label = "Difference in correlation" if contrast else "Correlation coefficient"
         elif atlas.units.casefold() == "entities":

@@ -1,6 +1,7 @@
 """Render admitted saved categorical, ordered and spatial compositions."""
 
 from gc import collect
+from textwrap import fill as wrap_text
 
 from matplotlib import rc_context
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -90,6 +91,7 @@ def _line_pages(data, systems, annotations):
                 if not any(visible(row) for row in selected):
                     reasons = ", ".join(dict.fromkeys(unavailable_reason(row) or row.screening_status for row in selected))
                     ax.text(.5, .52, reasons.capitalize() or "No saved estimates", ha="center", transform=ax.transAxes)
+                    ax.set_xticks([])
                     ax.yaxis.set_visible(False)
         detail = " · Empty event groups remain in the export" if len(facets) < len(data.facets) else ""
         fig.supxlabel(interval_note(data.summary) + " · Hollow: unavailable interval · gap: unavailable estimate" + detail, fontsize=8)
@@ -139,9 +141,12 @@ def _categorical_pages(data, systems):
                         mark = _STATUS.get(point.reason, "◇")
                         keys.setdefault(mark, set()).add(point.reason)
                         text = mark if compact else f"{label}: {point.reason}"
-                        ax.text(1.015 if compact else .97, y, text, color=color,
-                                transform=ax.get_yaxis_transform(), fontsize=8,
-                                ha="left" if compact else "right", va="center")
+                        x, align = (1.015, "left") if compact else (.97, "right")
+                        if not compact and not available:
+                            x, align = .5, "center"
+                            text = wrap_text(point.reason if j and len(column) == 1 else text, 35)
+                        ax.text(x, y, text, color=color, transform=ax.get_yaxis_transform(),
+                                fontsize=8, ha=align, va="center")
             ax.set_yticks(range(len(labels)), labels)
             ax.set(xlabel=quantity_axis(data.plan, data.interpretation, data.summary.units, contrast=bool(j)),
                    xlim=data.limits[j], ylim=(len(labels) - .5, -.5),
