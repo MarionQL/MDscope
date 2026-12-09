@@ -6,7 +6,7 @@ request, so changing them cannot change a scientific identity.
 """
 import re
 
-from ..contracts.measurements import MeasurementKey
+from ..contracts.measurements import MeasurementKey, estimator_definition
 
 from ..contracts.reporting import (COMPOSITIONS, FAMILY_OPTIONS, OUTPUT_FORMATS, SCALAR_CONDITION_COLORS,
                                    figure_style, require_composition)
@@ -219,3 +219,63 @@ def _connectivity_selection(spec):
     if tracks[0][0] == tracks[1][0]:
         raise ValueError("Connectivity track labels must be distinct")
     return ConnectivitySelection(tuple(tracks), spec["local_separation"], threshold)
+
+
+def publication_config(cfg, requests):
+    """The configured publication section in ``publish_project``'s resolved form.
+
+    Systems are published in the section's order (default: every configured
+    system) with their display label and condition role or color. Each
+    figure names its measurement by estimator and run; the exact key comes
+    from the configured requests, so a stale scientific identity cannot be
+    published. Returns ``(publication cfg, budget_bytes or None)``.
+    """
+    from dataclasses import asdict
+
+    from ..contracts.reporting import PUBLICATION_SECTIONS
+
+    sections = [name for name in PUBLICATION_SECTIONS if name in cfg]
+    if len(sections) != 1:
+        raise ValueError(f"Add one of {', '.join(PUBLICATION_SECTIONS)} to publish")
+    name, = sections
+    spec = dict(cfg[name])
+    systems = []
+    for system in spec.get("systems") or list(cfg["systems"]):
+        definition = cfg["systems"][system]
+        entry = {"project": cfg["project"]["name"], "system": system, "label": definition.get("label", system)}
+        if "role" in definition:
+            entry["role"] = definition["role"]
+        elif "color" in definition:
+            entry["color"] = definition["color"]
+        else:
+            raise ValueError(f"systems.{system} needs a role ({', '.join(SCALAR_CONDITION_COLORS)}) or a color "
+                             "to be published")
+        systems.append(entry)
+    keys = {(request.key.estimator_id, request.key.run_id): request.key for request in requests}
+    figures = []
+    for index, figure in enumerate(spec.get("figures", ())):
+        measurement = figure.get("measurement")
+        if not isinstance(measurement, dict) or not {"estimator_id", "run_id"} <= set(measurement) or set(
+                measurement) - {"estimator_id", "run_id", "scientific_id"}:
+            raise ValueError(f"{name}.figures[{index}].measurement names estimator_id and run_id")
+        key = keys.get((measurement["estimator_id"], measurement["run_id"]))
+        if key is None:
+            raise ValueError(f"{name}.figures[{index}]: {measurement['estimator_id']}/{measurement['run_id']} is "
+                             "not a configured run (mdscope plan lists them)")
+        if measurement.get("scientific_id", key.scientific_id) != key.scientific_id:
+            raise ValueError(f"{name}.figures[{index}]: the scientific_id is stale for the configured run")
+        families = estimator_definition(key.estimator_id).allowed_figure_families
+        chosen = figure.get("family") or (COMPOSITIONS[figure["composition"]].family
+                                          if figure.get("composition") in COMPOSITIONS else None)
+        if chosen is not None and chosen not in families:
+            offered = [item.id for item in COMPOSITIONS.values()
+                       if item.section == name and item.family in families]
+            raise ValueError(f"{name}.figures[{index}]: {key.estimator_id} results draw as "
+                             f"{', '.join(families)} figures, not {chosen}; choose "
+                             f"{', '.join(offered) or 'another publication section'}")
+        figures.append({**figure, "measurement": asdict(key)})
+    budget = spec.pop("budget_bytes", None)
+    spec["systems"] = systems
+    if "figures" in spec:
+        spec["figures"] = figures
+    return {name: spec}, budget

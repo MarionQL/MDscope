@@ -1,12 +1,15 @@
-"""Analysis instances, replica identity, labels and sampled trajectory time."""
+"""Expand the ``analyses`` section into exact canonical measurement requests.
+
+Every named run is checked against its estimator's options in
+``config.options`` before its values are interpreted here. A run name is part
+of the measurement key; display and resource settings stay outside the
+scientific fingerprint.
+"""
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
-from pathlib import Path
-from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -15,27 +18,11 @@ from ..contracts.measurements import (
     CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, GROUPED_PERSISTENCE, SINGLE_ROLE_OBSERVABLES, STATE_ROLES,
     CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, residence_refusal,
 )
-
-from ..contracts.outputs import EXTENSION_ANALYSES, MEMBRANE_ANALYSES
 from ..core.periodic import RECONSTRUCTION
-from .defaults import DEFAULT_INSTANCE_ID, MULTI_RUN_ANALYSES, merge
+from .options import ANALYSES, owner, run_options, unknown
 
-@dataclass(frozen=True)
-class AnalysisRun:
-    name: str
-    run_id: str
-    label: str
-    spec: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class Replicate:
-    system: str
-    index: int
-    topology: Path
-    trajectory: Path
-    label: str
-    msd_trajectory: Path | None = None
+# The run name of SASA without named runs and of whole-leaflet APL.
+DEFAULT_RUN = "default"
 
 
 def _validate_path_component(value: str, field: str) -> str:
@@ -48,223 +35,53 @@ def _validate_path_component(value: str, field: str) -> str:
 
 
 def analysis_spec(cfg: dict, name: str) -> dict:
-    """Read mapping and boolean analysis forms without mutating editor documents."""
+    """One owner's mapping, checked against its declared owner-level keys."""
     raw = cfg.get("analyses", {}).get(name, {})
-    raw = {"enabled": raw} if isinstance(raw, bool) else raw
     if not isinstance(raw, dict):
-        raise ValueError(f"analyses.{name} must be a mapping or boolean")
+        raise ValueError(f"analyses.{name} must be a mapping")
+    unknown(raw, {**owner(name).options, "runs": None}, f"analyses.{name}")
     return raw
 
 
-def analysis_runs(cfg: dict, name: str) -> list[AnalysisRun]:
-    raw = analysis_spec(cfg, name)
-    runs = raw.get("runs")
-    base = {k: deepcopy(v) for k, v in raw.items() if k != "runs"}
+def analysis_runs(cfg: dict, name: str) -> dict[str, dict]:
+    """Enabled named runs of one owner, each checked against its estimator's options.
+
+    SASA runs inherit the owner-level SASA options; SASA without ``runs`` is
+    one run named ``default``. ``enabled: false`` keeps an owner or a run
+    configured without computing it.
+    """
+    if name not in cfg.get("analyses", {}):
+        return {}
+    spec = analysis_spec(cfg, name)
+    if spec.get("enabled", True) is False:
+        return {}
+    base = {key: value for key, value in spec.items() if key not in {"runs", "enabled"}}
+    runs = spec.get("runs")
     if runs is None:
-        return [
-            AnalysisRun(
-                name, DEFAULT_INSTANCE_ID, str(
-                    base.get("label", name.replace("_", " ").title())
-                ), base
-            )
-        ] if base.get("enabled", False) else []
-    if name not in MULTI_RUN_ANALYSES:
-        supported = ", ".join(sorted(MULTI_RUN_ANALYSES))
-        raise ValueError(
-            f"analyses.{name}.runs is not supported; named runs are only used "
-            f"for {supported}"
-        )
-    if not isinstance(runs, dict) or not runs:
+        if name != "sasa":
+            return {}
+        runs = {DEFAULT_RUN: {}}
+    elif not isinstance(runs, dict) or not runs:
         raise ValueError(f"analyses.{name}.runs must be a non-empty mapping")
-    enabled = bool(base.get("enabled", True))
-    out = []
-    seen = set()
-    for run_id, run_spec in runs.items():
-        run_id = _validate_path_component(
-            str(run_id),
-            f"analyses.{name}.runs run ID",
-        )
-        if run_id in seen:
-            raise ValueError(f"Duplicate analyses.{name}.runs ID {run_id!r}")
-        seen.add(run_id)
-        if run_id == DEFAULT_INSTANCE_ID:
-            raise ValueError(
-                f"{DEFAULT_INSTANCE_ID!r} is reserved and cannot be used as a "
-                "named run"
-            )
-        run_spec = {"enabled": run_spec} if isinstance(run_spec, bool) else run_spec
-        if not isinstance(run_spec, dict):
-            raise ValueError(f"analyses.{name}.runs.{run_id} must be a mapping or boolean")
-        spec = merge(base, run_spec)
-        spec["enabled"] = enabled and bool(run_spec.get("enabled", True))
-        spec.pop("runs", None)
-        if spec["enabled"]:
-            out.append(AnalysisRun(
-                name,
-                run_id,
-                str(run_spec.get("label", run_id.replace("_", " ").title())),
-                spec
-            ))
-    return out
-
-
-def analysis_enabled(cfg: dict, name: str) -> bool:
-    return bool(analysis_runs(cfg, name))
-
-
-def mechanisms_enabled(cfg: dict) -> bool:
-    """Independent measurement activation without importing the execution pipeline."""
-    from .mechanisms import mechanism_names
-    return bool(mechanism_names(cfg))
-
-
-def membrane_enabled_names(cfg):
-    return tuple(
-        name for name in MEMBRANE_ANALYSES
-        if cfg.get("analyses", {}).get(name, {}).get("enabled", False)
-    )
-
-
-def extensions_enabled_names(cfg):
-    specs = cfg.get("analyses", {})
-    names = []
-    for name in EXTENSION_ANALYSES:
-        if not specs.get(name, {}).get("enabled", False):
-            continue
-        # Parallel DSSP requires the specialized worker implementation.
-        if name in {"dssp", "sasa"} and specs.get("dssp", {}).get("enabled", False) and specs["dssp"].get("backend", "serial") != "serial":
-            continue
-        names.append(name)
-    if specs.get("hydration", {}).get("enabled", False):
-        names.append("hydration")
-    return tuple(names)
-
-
-def distance_enabled_names(cfg):
-    return tuple(run.run_id for run in analysis_runs(cfg, "residue_membrane_distance"))
-
-
-def structural_selection_requirements(cfg):
-    """Global structural roles actually consumed by enabled production paths."""
-    analyses = cfg["analyses"]
-    enabled = lambda name: bool(analyses.get(name, {}).get("enabled", False))
-    features = [name for name in ("alignment", "rmsd", "rmsf") if enabled(name)]
-    protein = [name for name in ("rmsd", "rmsf", "dssp", "salt_bridges", "ligand_contacts") if enabled(name)]
-    if enabled("radius_of_gyration") and not analyses["radius_of_gyration"].get("selection"):
-        protein.append("radius_of_gyration")
-    if enabled("hydrogen_bonds") and analyses["hydrogen_bonds"].get("between") is None:
-        protein.append("hydrogen_bonds")
-    for name in ("local_environment", "hydration"):
-        if enabled(name) and not analyses[name].get("protein_selection") and (name != "hydration" or analyses[name].get("include_protein", True)):
-            protein.append(name)
-    if any(not (run.spec.get("target_selection") or run.spec.get("selection")) for run in analysis_runs(cfg, "sasa")):
-        protein.append("sasa")
-    if any(not run.spec.get("selection") for run in analysis_runs(cfg, "residue_membrane_distance")):
-        protein.append("residue_membrane_distance")
-    return {"protein": protein, "features": features,
-            "alignment": ["alignment"] if enabled("alignment") else []}
-
-
-def project_root(cfg: dict, config_path: str | Path) -> Path:
-    """Resolve project.output relative to the YAML, not the working directory."""
-    path = Path(cfg["project"]["output"])
-    return (path if path.is_absolute() else Path(config_path).resolve().parent / path).resolve()
-
-
-def iter_replicates(cfg: dict, config_path: str | Path):
-    base = Path(config_path).resolve().parent
-    for system, spec in cfg["systems"].items():
-        top = Path(spec["topology"])
-        top = top if top.is_absolute() else (base / top).resolve()
-        for i, rep in enumerate(spec["replicates"], 1):
-            if isinstance(rep, dict):
-                traj = Path(rep["trajectory"])
-                msd_source = rep.get("msd_trajectory")
-                label = str(rep.get("label", f"rep{i}"))
-            else:
-                traj = Path(rep)
-                msd_source = None
-                label = f"rep{i}"
-            traj = traj if traj.is_absolute() else (base / traj).resolve()
-            msd_path = Path(msd_source) if msd_source else None
-            if msd_path is not None and not msd_path.is_absolute():
-                msd_path = (base / msd_path).resolve()
-            yield Replicate(system, i, top, traj, label, msd_path)
-
-
-def analysis_groups(cfg: dict) -> dict[str, dict]:
     out = {}
-    for i, (group_id, raw) in enumerate(
-        (cfg.get("selections", {}).get("groups", {}) or {}).items()
-    ):
-        spec = {"selection": raw} if isinstance(raw, str) else raw
-        if not isinstance(spec, dict):
-            raise ValueError(
-                f"selections.groups.{group_id} must be a selection string "
-                "or mapping"
-            )
-        group_id = _validate_path_component(
-            str(group_id),
-            "selections.groups group ID",
-        )
-        out[group_id] = {
-            "selection": spec.get("selection"),
-            "alignment_selection": spec.get("alignment_selection"),
-            "label": str(spec.get("label", group_id)),
-            "linestyle": spec.get("linestyle", ["-", "--", "-.", ":"][i % 4]),
-        }
-    return out
-
-
-def system_label(cfg: dict, system: str) -> str:
-    return str(cfg.get("systems", {}).get(system, {}).get("label", system))
-
-
-def replicate_specs(cfg: dict, system: str) -> list[dict]:
-    out = []
-    for i, rep in enumerate(cfg.get("systems", {}).get(system, {}).get("replicates", []), 1):
-        if isinstance(rep, dict):
-            out.append({
-                "id": str(rep.get("label", f"rep{i}")),
-                "label": str(
-                    rep.get("plot_label", rep.get("label", f"Replicate {i}"))
-                ),
-            })
-        else:
-            out.append({"id": f"rep{i}", "label": f"Replicate {i}"})
-    return out
-
-
-def replicate_label(cfg: dict, system: str, rep_id: str) -> str:
-    return next(
-        (x["label"] for x in replicate_specs(cfg, system) if x["id"] == str(rep_id)),
-        str(rep_id)
-    )
-
-
-def group_label(cfg: dict, group_id: str) -> str:
-    return analysis_groups(cfg).get(str(group_id), {}).get("label", str(group_id))
-
-
-def profile_dir(repout: Path, analysis: str, run_id: str = DEFAULT_INSTANCE_ID) -> Path:
-    return Path(repout) / "profiles" / analysis / run_id
-
-
-def time_ps(ts, frame_index: int, cfg: dict) -> float:
-    # When dt_ps is supplied it is interpreted as spacing between
-    # analyzed frames, after trajectory.stride.
-    spec = cfg.get("time", {})
-    if spec.get("dt_ps") is not None:
-        return float(spec.get("origin_ps", 0.0)) + frame_index * float(spec["dt_ps"])
-    try:
-        value = float(ts.time)
-        if np.isfinite(value):
-            return value
-    except Exception:
-        pass
-    raise RuntimeError("Trajectory has no usable time. Set time.dt_ps in the YAML config.")
-
-
+    for run_id, run in runs.items():
+        run_id = _validate_path_component(str(run_id), f"analyses.{name}.runs run ID")
+        if run_id in out:
+            raise ValueError(f"Duplicate analyses.{name}.runs ID {run_id!r}")
+        if name == "sasa" and run_id == DEFAULT_RUN and spec.get("runs") is not None:
+            raise ValueError(f"{DEFAULT_RUN!r} is reserved and cannot be used as a named run")
+        if run is False:
+            # ``name: false`` keeps a run name reserved without configuring it.
+            out[run_id] = None
+            continue
+        if name == "sasa" and isinstance(run, dict):
+            run = {**base, **run}
+        run_options(name, run_id, run)
+        if type(run.get("enabled", True)) is not bool:
+            raise ValueError(f"analyses.{name}.runs.{run_id}.enabled must be true or false")
+        out[run_id] = None if run.get("enabled", True) is False else {
+            key: value for key, value in run.items() if key != "enabled"}
+    return {run_id: run for run_id, run in out.items() if run is not None}
 
 
 @dataclass(frozen=True)
@@ -363,26 +180,10 @@ def _scientific_digest(identity) -> str:
     return sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def area_per_lipid_enabled(cfg: dict) -> bool:
-    """Whether the existing membrane request asks for whole-leaflet APL."""
-    membrane = analysis_spec(cfg, "membrane")
-    return bool(membrane.get("enabled") and membrane.get("area_per_lipid", {}).get("enabled", True))
-
-
-# Options each geometry estimator reads. A molecular axis is the minimum-image
-# vector between two ordered endpoint centers; a reference is an explicit
-# source-frame ``axis``; each request measures one declared component.
-_GEOMETRY_OPTIONS = {
-    "endpoint_distance": {"endpoints"},
-    "projected_endpoint_displacement": {"endpoints", "axis", "planar"},
-    "relative_position": {"endpoints", "frame"},
-    "orientation_relative_to_reference": {"endpoints", "axis", "convention", "output", "vector", "reference"},
-    "signed_axis_crossing_angle": {"endpoints", "vector"},
-    "spatial_span": {"axis"},
-    "dihedral_angle": {"endpoints"},
-    "conformational_categories": {"endpoints", "bins"},
-    "minimum_distance_proximity": {"budget_bytes"},
-}
+# A molecular axis is the minimum-image vector between two ordered endpoint
+# centers; a reference is an explicit source-frame ``axis``; each request
+# measures one declared component. Options: config.options.ANALYSES["geometry"].
+_GEOMETRY_OPTIONS = ANALYSES["geometry"].estimators
 
 
 def _geometry_requests(runs):
@@ -390,11 +191,7 @@ def _geometry_requests(runs):
     for name, run in runs.items():
         estimator = run["estimator"]
         definition = estimator_definition(estimator)
-        if estimator not in _GEOMETRY_OPTIONS:
-            raise ValueError(f"{name}: expected a supported geometry estimator")
         options = {key: value for key, value in run.items() if key not in {"estimator", "sites"}}
-        if set(options) - _GEOMETRY_OPTIONS[estimator]:
-            raise ValueError(f"{name}: {estimator} does not use {sorted(set(options) - _GEOMETRY_OPTIONS[estimator])}")
         # A vector is two ordered endpoints (tail, head) or one selection's sequence-oriented principal axis.
         per_vector = 2
         if "vector" in _GEOMETRY_OPTIONS[estimator]:
@@ -470,18 +267,11 @@ def _geometry_requests(runs):
         yield _measurement_request(estimator, name, selections, options, definition.group_axes, resources=resources)
 
 
-# Options each named #353 membrane run reads besides ``estimator``, ``axis`` and ``budget_bytes``.
-_MEMBRANE_OPTIONS = {
-    "thickness": {"anchors"},
-    "bilayer_normal": {"anchors", "radius_A", "min_neighbors"},
-    "lipid_order": {"carbons", "leaflets"},
-    "signed_surface_distance": {"anchors", "target", "surface", "sign", "grouping"},
-}
 # Version of the shared periodic leaflet rule (``analyses.membrane._periodic_bands``).
 LEAFLET_GEOMETRY = "periodic-marker-bands/solvent-gap"
 
 
-def _membrane_requests(spec):
+def _membrane_requests(spec, runs):
     """Expand named membrane geometry and order runs under ``analyses.membrane.runs``.
 
     Every run declares its estimator and comparable selections. ``axis``
@@ -493,14 +283,9 @@ def _membrane_requests(spec):
     residue or whole-selection grouping.
     """
     default_axis = str(spec.get("axis", "z")).lower()
-    for name, run in (spec.get("runs") or {}).items():
-        if not isinstance(run, dict) or run.get("estimator") not in _MEMBRANE_OPTIONS:
-            raise ValueError(f"{name}: expected a membrane estimator among {sorted(_MEMBRANE_OPTIONS)}")
+    for name, run in runs.items():
         estimator = run["estimator"]
         options = {key: value for key, value in run.items() if key not in {"estimator", "budget_bytes"}}
-        unknown = set(options) - _MEMBRANE_OPTIONS[estimator] - {"axis"}
-        if unknown:
-            raise ValueError(f"{name}: {estimator} does not use {sorted(unknown)}")
         options["axis"] = str(options.get("axis", default_axis)).lower()
         if options["axis"] not in {"x", "y", "z"}:
             raise ValueError(f"{name}: axis must be x, y or z")
@@ -558,15 +343,11 @@ def _contact_requests(runs, family="contacts"):
                                    HBOND_PAIR_ESTIMATORS)
                                   if hbonds else (CONTACT_ESTIMATORS, PAIR_ESTIMATORS))
     roles = ("left", "right", "hydrogens", "acceptors") if hbonds else ("left", "right")
-    allowed = {"axis_kinds", "axis_groups", "exclude_neighbors", "cutoff_A", "inclusive", "budget_bytes"}
-    allowed |= {"angle_deg"} if hbonds else {"chemistry"}
     for name, spec in runs.items():
         estimator = spec["estimator"]
         if estimator not in supported:
             raise ValueError(f"{name}: unsupported {family} estimator")
         options = {k: v for k, v in spec.items() if k not in {"estimator", "reference", *roles}}
-        if set(options) - allowed:
-            raise ValueError(f"{name}: unknown {family} criterion option")
         if hbonds:
             options.setdefault("cutoff_A", 3.)
             angle = options.setdefault("angle_deg", 150.)
@@ -618,8 +399,8 @@ def _contact_requests(runs, family="contacts"):
         selections = tuple(SelectionInput(role, spec[role], "source", required=False) for role in roles)
         if "reference" in spec:
             # Matched local reference: the reference region's local composition is the availability.
-            if estimator != "composition_enrichment" or not isinstance(spec["reference"], str):
-                raise ValueError(f"{name}: only composition enrichment takes a matched local reference selection")
+            if not isinstance(spec["reference"], str):
+                raise ValueError(f"{name}: a matched local reference is an atom selection")
             selections += (SelectionInput("reference", spec["reference"], "source"),)
         yield _measurement_request(estimator, name, selections, options, grouping, resources=resources)
 
@@ -661,17 +442,10 @@ def _derived_requests(runs, prior):
     """
     observables = CONTACT_OBSERVABLES | set(SINGLE_ROLE_OBSERVABLES)
     for name, run in runs.items():
-        if not isinstance(run, dict):
-            raise ValueError(f"{name}: expected a derived run mapping")
-        estimator = run.get("estimator")
-        definition = estimator_definition(estimator) if isinstance(estimator, str) else None
-        if definition is None or definition.family != "derived":
-            raise ValueError(f"{name}: expected a derived estimator")
+        estimator = run["estimator"]
+        definition = estimator_definition(estimator)
         if estimator in ("restricted_mean_episode_duration", "event_survival_function"):
             survival = estimator == "event_survival_function"
-            allowed = {"estimator", "events", "horizon_ps", "gap_ps"} | ({"duration_step_ps"} if survival else set())
-            if set(run) - allowed:
-                raise ValueError(f"{name}: unsupported episode options {sorted(set(run) - allowed)}")
             events = run.get("events")
             if isinstance(events, dict) and events.get("estimator") in GROUPED_PERSISTENCE:
                 raise ValueError(f"{name}: {residence_refusal(events['estimator'], ())}")
@@ -693,8 +467,6 @@ def _derived_requests(runs, prior):
                 criterion["duration_step_ps"] = float(step)
             yield _measurement_request(estimator, name, (), criterion, definition.group_axes, (parent.key,))
         elif estimator == "state_conditioned_mean":
-            if set(run) - {"estimator", "state", "outcome"}:
-                raise ValueError(f"{name}: a state-conditioned mean takes only state and outcome")
             state_spec, outcome_spec = run.get("state"), run.get("outcome")
             state = _parent(name, "state", state_spec, prior, STATE_ROLES)
             outcome = _parent(name, "outcome", outcome_spec, prior, observables)
@@ -722,8 +494,6 @@ def _derived_requests(runs, prior):
             yield _measurement_request(estimator, name, (), criterion, definition.group_axes,
                                        tuple(dict.fromkeys((state.key, outcome.key))))
         else:
-            if set(run) - {"estimator", "x", "y", "method"}:
-                raise ValueError(f"{name}: a correlation takes only x, y and method")
             method = run.get("method", "pearson")
             if method not in ("pearson", "spearman"):
                 raise ValueError(f"{name}: correlation method must be pearson or spearman")
@@ -741,17 +511,8 @@ def _derived_requests(runs, prior):
 
 def _displacement_requests(runs):
     for name, run in runs.items():
-        if not isinstance(run, dict):
-            raise ValueError(f"{name}: expected a displacement run mapping")
-        estimator = run.get("estimator")
-        if estimator not in ("single_origin_msd", "multi_origin_msd", "diffusion_coefficient"):
-            raise ValueError(f"{name}: unknown displacement estimator")
+        estimator = run["estimator"]
         diffusion = estimator == "diffusion_coefficient"
-        allowed = {"estimator", "anchors", "axis", "grouping", "budget_bytes"}
-        if diffusion:
-            allowed.add("fit_window_ps")
-        if set(run) - allowed:
-            raise ValueError(f"{name}: unsupported displacement options {sorted(set(run) - allowed)}")
         axis, grouping = run.get("axis", "z"), run.get("grouping", "leaflet")
         if axis not in ("x", "y", "z") or grouping not in ("leaflet", "molecular_type"):
             raise ValueError(f"{name}: expected axis x, y or z and leaflet or molecular_type grouping")
@@ -776,12 +537,8 @@ def _distribution_requests(runs):
     from math import prod
 
     for name, run in runs.items():
-        if not isinstance(run, dict):
-            raise ValueError(f"{name}: expected a distribution run mapping")
-        estimator = run.get("estimator")
+        estimator = run["estimator"]
         ranks = {"density_1d": 1, "density_2d": 2, "density_3d": 3, "rdf": 1}
-        if estimator not in ranks:
-            raise ValueError(f"{name}: expected one of {tuple(ranks)}")
         rdf = estimator == "rdf"
         rank = ranks[estimator]
         budget = run.get("budget_bytes", 64 << 20)
@@ -866,33 +623,41 @@ def _distribution_requests(runs):
                     raise ValueError(f"{name}: direction_xy requires a nonzero finite vector and a 2D grid")
                 options["direction_xy"] = [float(x) for x in direction]
                 allowed.add("direction_xy")
-        unknown = set(run) - allowed - {"estimator", "edges_A", "reference", "budget_bytes"}
-        if unknown:
-            raise ValueError(f"{name}: unsupported distribution options {sorted(unknown)}")
+        unused = set(run) - allowed - {"estimator", "edges_A", "reference", "budget_bytes"}
+        if unused:
+            raise ValueError(f"{name}: {estimator} with reference {mode!r} does not use {sorted(unused)}")
         yield _measurement_request(estimator, name, selections, options, grouping, resources={"budget_bytes": budget})
 
 
 def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
-    """Expand checked APL and exact named SASA requests from the existing YAML."""
+    """Expand every enabled run of ``cfg["analyses"]`` into exact canonical requests.
+
+    Owners expand in a fixed order, so a derived run can name any configured
+    parent. Undeclared owners, owner keys and run keys are refused against
+    ``config.options`` before any value is interpreted.
+    """
     from ..contracts.sasa import ELIGIBLE_ATOMS, SASA_DEFAULTS, sasa_algorithm
     from .validation import validate_measurement_requests
 
+    analyses = cfg.get("analyses", {})
+    if not isinstance(analyses, dict):
+        raise ValueError("analyses must be a mapping")
+    unknown(analyses, ANALYSES, "analyses")
     requests = []
     spec = analysis_spec(cfg, "membrane")
-    # Partial in-memory plans may omit selectors. The YAML validator requires
-    # a headgroup selection before an enabled membrane job is runnable.
-    if area_per_lipid_enabled(cfg) and "headgroup_selection" in spec:
+    if spec.get("enabled", True) is not False and "headgroup_selection" in spec:
         requests.append(_measurement_request(
-            "area_per_lipid", DEFAULT_INSTANCE_ID,
+            "area_per_lipid", DEFAULT_RUN,
             (SelectionInput("headgroups", spec.get("headgroup_selection"), "source"),),
             {"axis": str(spec.get("axis", "z")).lower()}, ("leaflet",),
         ))
 
     sasa_runs = analysis_runs(cfg, "sasa")
     surface = {}
-    for run in sasa_runs:
-        spec = run.spec
-        target = spec.get("target_selection") or spec.get("selection") or cfg.get("selections", {}).get("protein")
+    for run_id, spec in sasa_runs.items():
+        target = spec.get("target_selection") or cfg.get("selections", {}).get("protein")
+        if not isinstance(target, str) or not target.strip():
+            raise ValueError(f"analyses.sasa.runs.{run_id} needs target_selection (or selections.protein)")
         occluder = spec.get("occluder_selection") or target
         selectors = (SelectionInput("target", target, "source"),
                      SelectionInput("occluder", occluder, "source"))
@@ -906,30 +671,30 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             criterion["element_radii_A"] = {str(k).upper(): float(v) for k, v in criterion["element_radii_A"].items()}
         grouping = spec.get("grouping") or "residue"
         if grouping not in {"residue", "molecular_type"}:
-            raise ValueError(f"SASA run {run.run_id}: invalid grouping")
+            raise ValueError(f"SASA run {run_id}: invalid grouping")
         criterion["eligible_atoms"] = spec.get("eligible_atoms") or "all"
         if criterion["eligible_atoms"] not in ELIGIBLE_ATOMS:
-            raise ValueError(f"SASA run {run.run_id}: eligible_atoms must be one of {ELIGIBLE_ATOMS}")
-        surface[run.run_id] = _measurement_request(
-            "sasa", run.run_id, selectors, criterion,
+            raise ValueError(f"SASA run {run_id}: eligible_atoms must be one of {ELIGIBLE_ATOMS}")
+        surface[run_id] = _measurement_request(
+            "sasa", run_id, selectors, criterion,
             ("chain", "residue") if grouping == "residue" else ("molecular_type",),
         )
     requests.extend(surface.values())
-    for run in sasa_runs:
-        reference = run.spec.get("reference_run")
+    for run_id, spec in sasa_runs.items():
+        reference = spec.get("reference_run")
         if reference is None:
             continue
-        if not isinstance(reference, str) or reference not in surface or reference == run.run_id:
-            raise ValueError(f"SASA run {run.run_id}: unknown/self reference_run {reference!r}")
-        observed = surface[run.run_id]
+        if not isinstance(reference, str) or reference not in surface or reference == run_id:
+            raise ValueError(f"SASA run {run_id}: unknown/self reference_run {reference!r}")
+        observed = surface[run_id]
         isolated = surface[reference]
         requests.append(_measurement_request(
-            "sasa_burial", run.run_id, observed.selections, {}, observed.grouping,
+            "sasa_burial", run_id, observed.selections, {}, observed.grouping,
             (isolated.key, observed.key),
         ))
-    requests.extend(_geometry_requests(analysis_spec(cfg, "geometry").get("runs", {})))
+    requests.extend(_geometry_requests(analysis_runs(cfg, "geometry")))
     for estimator in ("rmsd", "radius_of_gyration", "shape_anisotropy", "dssp", "rmsf"):
-        for name, options in analysis_spec(cfg, estimator).get("runs", {}).items():
+        for name, options in analysis_runs(cfg, estimator).items():
             definition = estimator_definition(estimator)
             criteria = {key: value for key, value in options.items() if key != "selection"}
             if estimator in {"radius_of_gyration", "shape_anisotropy"}:
@@ -948,12 +713,12 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             selections = (SelectionInput("measurement", options["selection"], definition.coordinate_role),)
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
             requests.append(_measurement_request(estimator, name, selections, criteria, grouping))
-    requests.extend(_membrane_requests(analysis_spec(cfg, "membrane")))
-    requests.extend(_displacement_requests(analysis_spec(cfg, "displacement").get("runs", {})))
-    requests.extend(_distribution_requests(analysis_spec(cfg, "distributions").get("runs", {})))
-    requests.extend(_contact_requests(analysis_spec(cfg, "contacts").get("runs", {})))
-    requests.extend(_contact_requests(analysis_spec(cfg, "hydrogen_bonds").get("runs", {}), "hydrogen_bonds"))
-    requests.extend(_derived_requests(analysis_spec(cfg, "derived").get("runs", {}), requests))
+    requests.extend(_membrane_requests(analysis_spec(cfg, "membrane"), analysis_runs(cfg, "membrane")))
+    requests.extend(_displacement_requests(analysis_runs(cfg, "displacement")))
+    requests.extend(_distribution_requests(analysis_runs(cfg, "distributions")))
+    requests.extend(_contact_requests(analysis_runs(cfg, "contacts")))
+    requests.extend(_contact_requests(analysis_runs(cfg, "hydrogen_bonds"), "hydrogen_bonds"))
+    requests.extend(_derived_requests(analysis_runs(cfg, "derived"), requests))
     result = tuple(requests)
     validate_measurement_requests(result)
     return result

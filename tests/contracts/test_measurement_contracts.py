@@ -97,8 +97,11 @@ def test_canonical_estimator_definitions_and_requests():
     with pytest.raises(ValueError, match="selection"):
         validate_measurement_requests((replace(apl, selections=()),))
     cfg["plots"]["enabled"] = not cfg["plots"]["enabled"]
-    cfg["analyses"]["sasa"]["runs"]["environment"]["label"] = "renamed for display"
     assert requests == measurement_requests(cfg)
+    cfg["analyses"]["sasa"]["runs"]["environment"]["label"] = "renamed for display"
+    with pytest.raises(ValueError, match="does not use 'label'"):
+        measurement_requests(cfg)
+    del cfg["analyses"]["sasa"]["runs"]["environment"]["label"]
     cfg["analyses"]["membrane"]["axis"] = "x"
     changed = next(r for r in measurement_requests(cfg) if r.key.estimator_id == "area_per_lipid")
     assert changed.key.scientific_id != apl.key.scientific_id
@@ -140,7 +143,8 @@ def test_canonical_request_fingerprints_include_exact_dependencies():
     with pytest.raises(ValueError, match="scientific fingerprint"):
         validate_measurement_requests((replace(first, key=replace(first.key, scientific_id="0" * 64)),))
 
-    environment.update(label="Display label", n_threads=4, algorithm="SR")
+    # An algorithm alias names the same canonical algorithm: the identity is unchanged.
+    environment.update(algorithm="SR")
     cfg["plots"] = {"enabled": True}
     assert original == measurement_requests(cfg)
     isolated["probe_radius_A"] = 1.5
@@ -155,10 +159,18 @@ def test_yaml_loader_rejects_literal_duplicate_runs_and_preserves_merges(tmp_pat
     from mdscope.config import load_config
     from mdscope.config.runs import measurement_requests
 
-    path = tmp_path / "named.yaml"
-    path.write_text("""
+    head = """
+project: {name: sample}
 systems:
-  sample: {topology: topology.pdb, replicates: [replica.dcd]}
+  sample:
+    topology: topology.pdb
+    composition: {protein: 1}
+    chemistry: fixture
+    condition: fixture
+    replicas: {r1: {trajectory: replica.dcd}}
+"""
+    path = tmp_path / "named.yaml"
+    path.write_text(head + """
 analyses:
   sasa:
     runs:
@@ -167,9 +179,7 @@ analyses:
 """)
     with pytest.raises(ValueError, match="duplicate key 'surface'"):
         load_config(path, check_paths=False)
-    path.write_text("""
-systems:
-  sample: {topology: topology.pdb, replicates: [replica.dcd]}
+    path.write_text(head + """
 analyses:
   sasa:
     runs:

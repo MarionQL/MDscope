@@ -461,7 +461,7 @@ def test_interrupted_stream_resumes_and_replays_only_missing_runs(tmp_path, monk
 
 
 def test_unsupported_membrane_configurations_are_refused_before_streaming(tmp_path):
-    with pytest.raises(ValueError, match="explicit leaflets cohort policy"):
+    with pytest.raises(ValueError, match="needs leaflets .*dynamic, fixed"):
         requests("analyses: {membrane: {runs: {o: {estimator: lipid_order, carbons: 'name C1'}}}}")
     with pytest.raises(ValueError, match="no outward side"):
         requests("analyses: {membrane: {runs: {d: {estimator: signed_surface_distance, anchors: 'name P', "

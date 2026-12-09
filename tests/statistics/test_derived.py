@@ -1468,11 +1468,11 @@ def test_identity_curves_and_evaluations_are_released_before_the_next_identity_i
 
 
 @pytest.mark.parametrize(("run", "message"), [
-    ({"estimator": "restricted_mean_episode_duration", "events": EVENTS}, "explicit positive finite common horizon"),
+    ({"estimator": "restricted_mean_episode_duration", "events": EVENTS}, "needs horizon_ps"),
     ({"estimator": "restricted_mean_episode_duration", "events": EVENTS, "horizon_ps": 2, "gap_ps": -1},
      "gap tolerance"),
     ({"estimator": "restricted_mean_episode_duration", "events": EVENTS, "horizon_ps": 2, "hysteresis_A": 1},
-     "unsupported episode options"),
+     "does not use 'hysteresis_A'"),
     ({"estimator": "event_survival_function", "events": EVENTS, "horizon_ps": 2, "duration_step_ps": .3},
      "divide horizon_ps"),
     ({"estimator": "restricted_mean_episode_duration", "events": {"estimator": "coordination_count",

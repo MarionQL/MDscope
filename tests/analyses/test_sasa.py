@@ -190,7 +190,7 @@ def test_empty_targets_and_eligible_atom_policy(tmp_path):
     with pytest.raises(ValueError, match="'heavy' eligible-atom policy"):
         run("heavy", "all")
     with pytest.raises(ValueError, match="eligible_atoms must be one of"):
-        measurement_requests({"analyses": {"sasa": {"enabled": True, "eligible_atoms": "polar"}}})
+        measurement_requests({"analyses": {"sasa": {"target_selection": "all", "eligible_atoms": "polar"}}})
     # An empty target population is refused before any frame is read.
     with pytest.raises(ValueError, match="'target' matched zero atoms"):
         run("all", "name ZZZ")
