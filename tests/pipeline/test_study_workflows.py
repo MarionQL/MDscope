@@ -416,7 +416,20 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
 
 def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path, monkeypatch, capsys):
     config = write_study(tmp_path)
-    edit(config, lambda cfg: cfg["populations"].update(CHOL="resname CHOL and name O3"))
+    # The study must declare the species in at least one system. Replace
+    # plain's DPPC with a different synthetic lipid while enriched keeps DPPC.
+    topology = tmp_path / "plain.pdb"
+    topology.write_text(topology.read_text().replace("DPPC", "DSPC"))
+
+    def with_absence(cfg):
+        composition = cfg["systems"]["plain"]["composition"]
+        composition["DSPC"] = composition.pop("DPPC")
+        cfg["populations"]["DSPC"] = "resname DSPC and name P"
+        cfg["analyses"] = {"membrane": {"headgroup_selection": "name P"}}
+        cfg.pop("fit")
+        cfg.pop("saved_publication")
+
+    edit(config, with_absence)
     assert run("execute", config) == 0
     before = digests(tmp_path)
     for path in (*tmp_path.glob("*.pdb"), *tmp_path.glob("*.xtc")):
@@ -425,7 +438,7 @@ def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path,
     assert run("statistics", config, "--output", tmp_path / "valid") == 0
     assert digests(tmp_path) == before
 
-    edit(config, lambda cfg: cfg["systems"]["plain"]["composition"].update(CHOL=5))
+    edit(config, lambda cfg: cfg["systems"]["plain"]["composition"].update(DPPC=5))
     capsys.readouterr()
     refused = tmp_path / "refused"
     assert run("statistics", config, "--output", refused) == 2
