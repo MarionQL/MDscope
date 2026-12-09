@@ -283,7 +283,7 @@ def test_generated_reference_schema_and_catalog_advertise_only_supported_capabil
         estimator, _, availability = (cell.strip() for cell in line.strip("|").split("|"))
         adapter, _ = inference_availability(estimator.strip("`"))
         assert (adapter is not None) == availability.startswith("`"), line
-    assert "dssp" in table and "mandatory #373 deliverable" in table
+    assert "| `dssp` | `dssp` | `framewise` |" in table
     catalog = cli.catalog()
     configurable = {name for entry in ANALYSES.values() for name in entry.estimators} | {
         "area_per_lipid", "sasa_burial"}

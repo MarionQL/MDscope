@@ -76,6 +76,13 @@ def _profile_panel(ax, rows, systems, annotations, chain, contrast, *, saved=Fal
                 ax.fill_between(x[segment], lo, hi, color=color, alpha=.18, linewidth=0)
             else:
                 ax.vlines(x[segment], lo, hi, color=color, lw=.9 * lw)
+        if contrast and records[0].measurement.estimator_id == "dssp":
+            for band, band_color in ((intervals[:, 0] > 0, color),
+                                     (intervals[:, 1] < 0, systems[reference][1])):
+                for segment in contiguous_segments(x, band):
+                    if len(segment) >= 4:
+                        ax.axvspan(x[segment[0]] - .5, x[segment[-1]] + .5,
+                                   color=band_color, alpha=.12, linewidth=0)
         for i in np.flatnonzero(np.isfinite(values)):
             edge, fill = (interval_color(records[i].confidence_interval, color, systems[reference][1])
                           if contrast else (color, color) if has_interval[i] else (color if saved else NEUTRAL_INTERVAL_COLOR, "white"))

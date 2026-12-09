@@ -379,3 +379,18 @@ def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path)
         unwrapped, image = zip(*rows)
         assert unwrapped == image
         assert unwrapped.count("E") >= 3, f"chain {chain} must pair across chains: {unwrapped}"
+
+    from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+    from mdscope.statistics.dispatch import infer_configured
+
+    system = SystemDefinition((("chain", 2),), "fixture", "sheet")
+    source = ReplicaSource(evidence_root(tmp_path, request.key), manifest.binding, system)
+    with pytest.MonkeyPatch.context() as patch:
+        def forbid_backend(*args, **kwargs):
+            pytest.fail("Saved DSSP inference must not run mkdssp")
+        patch.setattr(subprocess, "run", forbid_backend)
+        rows = list(infer_configured(request, {request.key: {manifest.replica: source}}, InferencePolicy(draws=16)))
+    for chain in ("A", "B"):
+        sheet = [row.value for row in rows if row.record_kind == "system"
+                 and row.group[0] == chain and row.group[2] == "E"]
+        assert sum(value == 1 for value in sheet) >= 3

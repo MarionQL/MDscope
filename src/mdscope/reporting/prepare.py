@@ -402,6 +402,9 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
     panel_bound = len(systems)**2
     if plan.geometry in {"map", "ordered", "step", "categories"}:
         count = max(count, panel_bound * len(plan.record_keys))
+    if plan.geometry == "sequence" and plan.measurement.estimator_id == "dssp":
+        # Each run of four supported same-sign contrasts can add one shaded band.
+        count += count // 4
     if plan.geometry == "categories":
         count += panel_bound * (len(plan.category_order) + 2)
     elif plan.geometry == "sequence" and annotations:

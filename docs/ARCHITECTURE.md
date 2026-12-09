@@ -175,6 +175,18 @@ are refused for RMSD. Other accepted topology-specific routes keep their
 own correspondence rules. Signed crossing and dihedral estimates use circular
 replica means and direct wrapped contrasts. The exact export stores percentile
 offsets around the point. Scalar plots split arcs at the ±180° seam.
+Conformational bins are checked against their joint frame grid and partition
+each eligible frame. DSSP uses its saved full assignments and exact chain
+and residue groups, with one denominator per assigned residue/frame. A
+`dssp` run may declare `state_groups` as names mapped to distinct full
+codes (for example `{helix: HGI, strand: EB}`); omission reports every full
+state. The named state definition is part of the scientific request.
+Occupancies from the same observation share draw indices and use the
+most conservative temporal support of their joint indicators. Missing
+or irregular coverage keeps supported points but disables affected intervals.
+DSSP sequence panels separate chains and shade runs of at least four
+adjacent pointwise contrast intervals excluding zero in the same direction.
+Sequence profiles require unique numeric residue positions within each chain.
 
 Presentation (`style`, `formats`, labels, colors, compositions) never enters
 a request, so `plan` identities, statistics and exact exports are unchanged

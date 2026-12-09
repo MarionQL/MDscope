@@ -5,7 +5,7 @@ import json
 
 import numpy as np
 
-from ..contracts.measurements import estimator_definition
+from ..contracts.measurements import DSSP_STATES, estimator_definition
 from ..contracts.outputs import ObservationState
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
@@ -70,6 +70,31 @@ def _conformational_categories(request, sources, manifests, window, inventory, r
     return matrices, groups
 
 
+def _dssp_occupancies(request, sources, manifests, window, inventory, categories, read_budget, policy, identity, contrast):
+    """Read full residue assignments and reduce named states on their shared assigned-frame denominator."""
+    positions = {}
+    for group, unit in inventory.items():
+        if (len(group) != 2 or unit != "DSSP code" or group[1].rsplit(":", 2)[0] != group[0]):
+            raise ValueError("DSSP inference requires exact canonical chain and residue identities")
+        positions[group] = residue_number(group[1])
+    if len({(group[0], position) for group, position in positions.items()}) != len(positions):
+        raise ValueError("DSSP sequence profiles require unique numeric positions within each chain")
+    codes = tuple(tuple(DSSP_STATES.index(code) for code in states) for states in categories.values())
+    for group, position in sorted(positions.items()):
+        matrices = {}
+        for replica, manifest in manifests.items():
+            times, values, state = _column(replica, manifest, sources[replica].root, window,
+                                           "residue_state", group, read_budget)
+            assigned = state == ObservationState.OBSERVED
+            indicators = np.full((len(values), len(codes)), np.nan)
+            for index, assigned_codes in enumerate(codes):
+                indicators[assigned, index] = np.isin(values[assigned], assigned_codes)
+            matrices[replica] = times, state, indicators
+        state_groups = tuple((*group, name) for name in categories)
+        yield from _infer_occupancies(request, manifests, matrices, state_groups, (position,), group,
+                                      window, policy, identity, contrast)
+
+
 def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
     """Yield scalar inference from one framewise role on exact comparable groups."""
     validate_policy(policy)
@@ -83,7 +108,12 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
     # records, system draws and occurrence-by-replica counter keys.
     scratch = 512 * frames + 128 * policy.draws * (len(systems) + 2) + 512 * n_replicas ** 2
     first = next(iter(manifests.values()))
-    if role == "eligible_state":
+    dssp_states = None
+    if role == "residue_state":
+        dssp_states = json.loads(dict(request.criterion_values).get("state_groups", "null"))
+        dssp_states = dssp_states or {code: code for code in DSSP_STATES}
+        scratch += 64 * frames * len(dssp_states)
+    elif role == "eligible_state":
         scratch += 64 * frames * len(first.streams)
     if scratch > available - retained:
         raise ValueError(f"{definition.id} framewise inference exceeds the byte budget")
@@ -104,6 +134,10 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+    if dssp_states is not None:
+        yield from _dssp_occupancies(request, sources, manifests, window, groups, dssp_states,
+                                     read_budget, policy, identity, contrast)
+        return
     if role == "eligible_state":
         matrices, state_groups = _conformational_categories(request, sources, manifests, window, groups, read_budget)
         yield from _infer_occupancies(request, manifests, matrices, state_groups, (), (request.key.run_id,),

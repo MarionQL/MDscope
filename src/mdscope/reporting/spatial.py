@@ -107,6 +107,8 @@ def _line_pages(data, systems, annotations, style):
                     ax.set_xticks([])
                     ax.yaxis.set_visible(False)
         detail = " · Empty event groups remain in the export" if len(facets) < len(data.facets) else ""
+        if plan.measurement.estimator_id == "dssp" and contrast:
+            detail += " · Shading: ≥4 adjacent same-sign pointwise contrast intervals excluding zero"
         fig.supxlabel("\n".join(filter(None, (figure_key(data.interpretation, data.summary), interval_note(data.summary)
                           + " · Hollow: unavailable interval · gap: unavailable estimate" + detail))),
                       fontsize=style.small_font_size)

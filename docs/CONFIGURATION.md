@@ -344,16 +344,17 @@ Fitted per-residue fluctuation.
 
 ### `analyses.dssp`
 
-Per-residue DSSP states (CHBEGITSP); saved inference awaits #373.
+Per-residue DSSP occupancy from full assignments (CHBEGITSP).
 
 #### `dssp`
 
-Fraction; saved inference unavailable: full per-frame state assignments are saved and usable as derived states; comparable per-residue occupancy, intervals and contrasts are a mandatory #373 deliverable.
+Fraction; saved inference: `framewise`; compositions: `sequence_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `selection` | Atoms measured | required | — |
 | `backend_version` | Exact mkdssp version used for assignment | required | — |
+| `state_groups` | Occupancy labels mapped to distinct DSSP codes, e.g. {helix: HGI}; omission reports every full state | — | — |
 
 ### `analyses.displacement`
 
@@ -858,7 +859,7 @@ Dimensionless; saved inference: `paired`; compositions: `pair_atlas`.
 | `radius_of_gyration` | `radius_of_gyration` | `framewise` |
 | `shape_anisotropy` | `shape_anisotropy` | `framewise` |
 | `rmsf` | `rmsf` | `rmsf` |
-| `dssp` | `dssp` | full per-frame state assignments are saved and usable as derived states; comparable per-residue occupancy, intervals and contrasts are a mandatory #373 deliverable |
+| `dssp` | `dssp` | `framewise` |
 | `diffusion_coefficient` | `displacement` | `displacement` |
 | `multi_origin_msd` | `displacement` | `displacement` |
 | `single_origin_msd` | `displacement` | `displacement` |

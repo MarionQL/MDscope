@@ -75,3 +75,75 @@ def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
     source = saved_states(tmp_path, request, "eligible_state", "indicator", replica, groups, values, True)
     with pytest.raises(ValueError, match="exactly one configured state bin"):
         list(infer_configured(request, {request.key: {replica: source}}, POLICY))
+
+
+def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path, monkeypatch):
+    import json
+
+    from mdscope.contracts.measurements import DSSP_STATES
+    from mdscope.reporting.production import publish_project
+    from mdscope.reporting import spatial
+    from mdscope.statistics.manifest import write_statistics
+
+    def request_for(groups):
+        request, = measurement_requests({"analyses": {"dssp": {"runs": {"joined": {
+            "selection": "protein", "backend_version": "fixture", "state_groups": groups,
+        }}}}})
+        return request
+
+    request = request_for({"helix": "GIH", "strand": "BE"})
+    assert request.key == request_for({"strand": "EB", "helix": "HIG"}).key
+    with pytest.raises(ValueError, match="distinct codes"):
+        request_for({"bad": "HH"})
+    groups = tuple((chain, f"{chain}:ALA:{residue}")
+                   for chain, length in (("A", 5), ("B", 3)) for residue in range(1, length + 1))
+    sources = {}
+    for side, system in enumerate(SYSTEMS):
+        for index in range(2):
+            replica = (*system, str(index))
+            values = np.full((24, len(groups)), DSSP_STATES.index("C"), dtype=np.uint8)
+            values[:, :4] = DSSP_STATES.index("G" if side else "E")
+            values[::2, 4] = DSSP_STATES.index("H")
+            observed = np.ones_like(values, dtype=bool)
+            observed[0, 4] = False
+            sources[replica] = saved_states(tmp_path, request, "residue_state", "DSSP code", replica, groups,
+                                           values, observed)
+
+    rows = list(infer_configured(request, {request.key: sources}, POLICY, contrast=SYSTEMS))
+    reversed_ = list(infer_configured(request, {request.key: sources}, POLICY, contrast=SYSTEMS[::-1]))
+    contrasts = {row.group: row for row in rows if row.record_kind == "contrast"}
+    for group, row in contrasts.items():
+        inverse, = (other for other in reversed_ if other.record_kind == "contrast" and other.group == group)
+        assert inverse.value == -row.value
+        if row.confidence_interval:
+            assert inverse.confidence_interval == tuple(-limit for limit in row.confidence_interval[::-1])
+    changed = contrasts["A", "A:ALA:1", "helix"]
+    assert changed.value == 1 and changed.confidence_interval == (1., 1.)
+    partial = next(row for row in rows if row.record_kind == "replica" and row.group == ("A", "A:ALA:5", "helix"))
+    assert partial.eligible_count == 23 and partial.value == pytest.approx(11 / 23)
+    assert partial.confidence_interval is None
+    zero = contrasts["B", "B:ALA:1", "helix"]
+    assert zero.value == 0 and zero.observation_status == ObservationState.OBSERVED
+
+    stats, output = tmp_path / "statistics", tmp_path / "figures"
+    write_statistics(stats, rows)
+    bands = []
+    save = spatial.save_figure
+
+    def capture(fig, *args):
+        bands.extend((axes.get_title(), len(axes.patches)) for axes in fig.axes)
+        return save(fig, *args)
+
+    monkeypatch.setattr(spatial, "save_figure", capture)
+    from dataclasses import asdict
+
+    publish_project({"saved_publication": {
+        "systems": [{"project": s[0], "system": s[1], "role": role} for s, role in
+                    zip(SYSTEMS, ("without_glycolipids", "with_glycolipids"))],
+        "figures": [{"measurement": asdict(request.key), "family": "profile"}], "formats": ["svg"],
+    }}, stats, output)
+    assert ("Chain A · helix · direct contrast", 1) in bands
+    assert ("Chain B · helix · direct contrast", 0) in bands
+    assert (stats / "records.jsonl").read_bytes() == (output / "records.jsonl").read_bytes()
+    receipts = json.loads((output / "manifest.json").read_text())
+    assert all(figure["artifacts"] for figure in receipts["figures"])

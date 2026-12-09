@@ -84,24 +84,12 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
         yield from infer_scalar(request.key, group, "Å²/lipid", window, series, policy, identity, contrast)
 
 
-# Saved inference of every configurable estimator: the adapter that reads its
-# evidence, or why none exists. One explicit table, so `mdscope catalog`,
-# `mdscope plan`, `mdscope statistics` and `mdscope publish` report the same
-# availability. MEASUREMENTS.md (section 3) approves per-selection, per-pair
-# or per-target uncertainty for every unavailable estimator below, so none is
-# descriptive-only: each is a required baseline product whose saved evidence
-# exists and whose inference adapter is not yet implemented. Comparable DSSP
-# occupancy and the twelve geometry and structural routes are mandatory
-# #373 deliverables (docs/ARCHITECTURE.md, "Saved inference coverage").
-UNAVAILABLE = {
-    "dssp": ("full per-frame state assignments are saved and usable as derived states; comparable per-residue "
-             "occupancy, intervals and contrasts are a mandatory #373 deliverable"),
-}
+# One availability table serves CLI inference, planning and publication.
 ADAPTERS = {
     **dict.fromkeys(("endpoint_distance", "projected_endpoint_displacement", "relative_position",
                      "orientation_relative_to_reference", "spatial_span", "minimum_distance_proximity",
                      "rmsd", "radius_of_gyration", "shape_anisotropy", "signed_axis_crossing_angle",
-                     "dihedral_angle", "conformational_categories"), "framewise"),
+                     "dihedral_angle", "conformational_categories", "dssp"), "framewise"),
     "area_per_lipid": "scalar", "single_origin_msd": "displacement", "multi_origin_msd": "displacement",
     "diffusion_coefficient": "displacement",
     **dict.fromkeys(("thickness", "bilayer_normal", "lipid_order", "signed_surface_distance"), "membrane"),
@@ -121,7 +109,7 @@ def inference_availability(estimator):
         return "pairwise", None
     if estimator in ADAPTERS:
         return ADAPTERS[estimator], None
-    return None, UNAVAILABLE.get(estimator, "no saved inference adapter exists")
+    return None, "no saved inference adapter exists"
 
 
 def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), contrast=None,
