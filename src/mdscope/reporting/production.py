@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from ..config.reporting import (saved_figure_requests, saved_presentation_charge, saved_sequence_annotations,
                                 scalar_publication_plan)
-from ..contracts.reporting import PUBLICATION_SECTIONS, figure_style
+from ..contracts.reporting import COMPOSITIONS, PUBLICATION_SECTIONS, draws, figure_style, section_draws
 from ..contracts.sequence_annotations import sequence_annotations
 from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
@@ -21,6 +21,32 @@ from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
 from .saved_products import iter_statistical_records, read_statistics_inventory
 from .spatial import render_atlas, render_spatial
+
+
+def drawable_inventory(section, inventory):
+    """Split a statistics inventory into what one fixed section draws and what it does not.
+
+    A statistics generation may hold every configured family. The scalar and
+    structural sections draw only the estimators their composition accepts
+    (``contracts.reporting.draws``); every other measurement is listed with
+    the sections that can draw it. The exact export always keeps all records.
+    """
+    drawn, skipped = {}, {}
+    for key, item in inventory.items():
+        estimator = key[0].estimator_id
+        # A scalar forest draws one value per exact group, never a coordinate axis or a pair range.
+        shaped = section != "scalar_publication" or (not key[2] and "pair_features" not in item)
+        if shaped and section_draws(section, estimator):
+            drawn[key] = item
+        else:
+            skipped.setdefault(key[0], sorted({candidate.section for candidate in COMPOSITIONS.values()
+                                               if draws(candidate, estimator)}))
+    if not drawn:
+        raise ValueError(f"No saved measurement in this statistics generation can be drawn by {section}; "
+                         "mdscope catalog lists each estimator's compositions")
+    return drawn, [{"measurement": asdict(measurement),
+                    "reason": f"{section} does not draw {measurement.estimator_id}",
+                    "drawn_by": sections} for measurement, sections in skipped.items()]
 
 
 def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, attestation=None, measurement_context=()):
@@ -77,7 +103,9 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
         if metadata > read_budget:
             raise ValueError("Saved publication plans exceed the metadata budget; narrow figure selection or raise budget_bytes")
         planned = tuple(plan_saved_figures(inventory, systems, requests))
+        not_drawn = []
     else:
+        inventory, not_drawn = drawable_inventory(section, inventory)
         planned = tuple(plan_structural_figures(inventory, systems) if structural
                         else plan_figures(inventory, systems, compositions, mode))
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -173,7 +201,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
             "version": 1, "complete": True, "statistics_manifest_sha256": manifest_digest,
             "statistics_records_sha256": statistics_digest,
             "statistics_resampling_attestation": None if attestation is None else list(attestation),
-            "mode": mode, "style": asdict(style), "figures": figures,
+            "mode": mode, "style": asdict(style), "figures": figures, "not_drawn": not_drawn,
             "sequence_annotations": annotations,
             "systems": [{"key": key, "label": label, "color": color} for key, (label, color) in systems.items()],
             "artifacts": {path.name: file_digest(path) for path in generated},

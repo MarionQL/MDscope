@@ -10,7 +10,7 @@ import numpy as np
 
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
-from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition
+from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition, saved_geometries
 from ..contracts.statistics import StatisticalRecord
 from .interpretation import Interpretation
 from .layout import (CATEGORIES_PER_PAGE, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
@@ -192,6 +192,8 @@ def _saved_plans(request, keys, inventory, systems):
         # selected alternative is a distinct figure of the same records.
         chosen = ""
         if geometry != "unavailable":
+            if geometry not in saved_geometries(definition.id):
+                raise ValueError(f"{definition.id} records resolve to undeclared {geometry} results")
             chosen = default_composition("saved_publication", geometry)
             if request.composition is not None:
                 if geometry not in require_composition(request.composition, request.family).geometries:

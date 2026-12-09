@@ -43,7 +43,8 @@ class Composition:
     ``family`` is the estimator figure family it serves
     (``EstimatorDefinition.allowed_figure_families``); ``geometries`` are the
     saved result shapes it draws. A ``default`` composition is used when a
-    figure request names none.
+    figure request names none. A non-empty ``estimators`` restricts it to
+    those estimators; otherwise it draws every estimator of its family.
     """
 
     id: str
@@ -52,6 +53,7 @@ class Composition:
     geometries: tuple[str, ...]
     summary: str
     default: bool = False
+    estimators: tuple[str, ...] = ()
 
 
 COMPOSITIONS = {composition.id: composition for composition in (
@@ -59,7 +61,8 @@ COMPOSITIONS = {composition.id: composition for composition in (
                 "Per-system estimates with intervals above direct-contrast forests; named groups share a page.",
                 True),
     Composition("structural_profile", "structural_publication", "profile", ("structural",),
-                "Chain-aware RMSF, SASA and burial sequence panels or per-type points, with contrasts.", True),
+                "Chain-aware RMSF, SASA and burial sequence panels or per-type points, with contrasts.", True,
+                ("rmsf", "sasa", "sasa_burial")),
     Composition("category_estimates", "saved_publication", "categorical", ("categories",),
                 "System estimates and direct contrasts side by side for each exact saved group.", True),
     Composition("category_contrasts", "saved_publication", "categorical", ("categories",),
@@ -104,6 +107,54 @@ def default_composition(section, geometry):
 def compatible_compositions(families):
     """Compositions able to draw an estimator's allowed figure families."""
     return tuple(item for item in COMPOSITIONS.values() if item.family in families)
+
+
+def saved_geometries(estimator_id):
+    """Saved result shapes an estimator's records can resolve to, from its contract alone.
+
+    ``reporting.prepare`` resolves each figure from the saved receipts and
+    refuses a shape outside this set, so ``mdscope catalog`` and validation
+    advertise exactly the compositions publication can draw.
+    """
+    from .measurements import estimator_definition
+
+    definition = estimator_definition(estimator_id)
+    families, axes, rank = definition.allowed_figure_families, definition.group_axes, len(definition.intrinsic_axes)
+    shapes = set()
+    if "scalar" in families:
+        shapes.add("scalar")
+    if any(estimator_id in item.estimators for item in COMPOSITIONS.values() if "structural" in item.geometries):
+        shapes.add("structural")
+    if "categorical" in families:
+        shapes.add("categories")
+    if "pairwise" in families and axes != ("selection", "state") and (axes == ("feature_pair",) or len(axes) >= 2):
+        shapes.add("atlas")
+    if "profile" in families:
+        if estimator_id == "single_origin_msd":
+            shapes.add("history")
+        elif definition.family == "distributions" and rank in (2, 3):
+            shapes.add("map")
+        elif "residue" in axes:
+            shapes.add("sequence")
+        elif rank == 1:
+            shapes.add("step" if definition.intrinsic_axes == ("duration_ps",) else "ordered")
+    return frozenset(shapes)
+
+
+def draws(composition, estimator_id):
+    """Whether a composition can draw saved records of one estimator."""
+    from .measurements import estimator_definition
+
+    item = COMPOSITIONS[composition] if isinstance(composition, str) else composition
+    return (item.family in estimator_definition(estimator_id).allowed_figure_families
+            and (not item.estimators or estimator_id in item.estimators)
+            and bool(saved_geometries(estimator_id) & set(item.geometries)))
+
+
+def section_draws(section, estimator_id):
+    """Compositions of one publication section that can draw an estimator."""
+    return tuple(item.id for item in COMPOSITIONS.values()
+                 if item.section == section and draws(item, estimator_id))
 
 
 @dataclass(frozen=True)

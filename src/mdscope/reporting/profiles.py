@@ -10,8 +10,8 @@ from matplotlib.ticker import MaxNLocator
 import numpy as np
 
 from ..contracts.outputs import ObservationState
-from ..contracts.reporting import FigurePlan, NEUTRAL_INTERVAL_COLOR
-from .layout import DEFAULT_STYLE, structural_page
+from ..contracts.reporting import COMPOSITIONS, FigurePlan, NEUTRAL_INTERVAL_COLOR
+from .layout import DEFAULT_STYLE, admit_page, structural_page
 from .prepare import contiguous_segments, sequence_overlays
 from .render import interval_color, save_figure
 
@@ -21,7 +21,7 @@ def plan_structural_figures(inventory, systems):
     profiles = defaultdict(list)
     for key in inventory:
         measurement, group, coordinate = key
-        if measurement.estimator_id not in {"rmsf", "sasa", "sasa_burial"}:
+        if measurement.estimator_id not in COMPOSITIONS["structural_profile"].estimators:
             raise ValueError("Structural publication supports RMSF, SASA and matched burial")
         if len(group) == 2:
             if len(coordinate) != 1 or type(coordinate[0]) is not int or coordinate[0] < 1:

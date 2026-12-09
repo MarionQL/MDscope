@@ -85,17 +85,25 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
 
 
 # Saved inference of every configurable estimator: the adapter that reads its
-# evidence, or why none exists yet. One explicit table, so `mdscope catalog`,
-# `mdscope plan` and `mdscope statistics` report the same availability.
+# evidence, or why none exists. One explicit table, so `mdscope catalog`,
+# `mdscope plan`, `mdscope statistics` and `mdscope publish` report the same
+# availability. MEASUREMENTS.md (section 3) approves per-selection, per-pair
+# or per-target uncertainty for every unavailable estimator below, so none is
+# descriptive-only: each is a required baseline product whose saved evidence
+# exists and whose inference adapter is not yet implemented. Comparable DSSP
+# occupancy is a mandatory #373 deliverable; the scalar geometry and
+# structural routes have no assigned owner (docs/ARCHITECTURE.md, "Saved
+# inference coverage").
 _GEOMETRY = ("endpoint_distance", "projected_endpoint_displacement", "relative_position",
              "orientation_relative_to_reference", "signed_axis_crossing_angle", "spatial_span", "dihedral_angle",
              "conformational_categories", "minimum_distance_proximity")
+_REQUIRED = ("required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved "
+             "inference adapter exists and none is assigned yet")
 UNAVAILABLE = {
-    **{name: "evidence is saved; no saved inference adapter exists for source geometry yet" for name in _GEOMETRY},
-    **{name: "evidence is saved; no saved inference adapter exists for this structural scalar yet"
-       for name in ("rmsd", "radius_of_gyration", "shape_anisotropy")},
+    **dict.fromkeys(_GEOMETRY, _REQUIRED),
+    **dict.fromkeys(("rmsd", "radius_of_gyration", "shape_anisotropy"), _REQUIRED),
     "dssp": ("full per-frame state assignments are saved and usable as derived states; comparable per-residue "
-             "occupancy and contrasts are unavailable until #373"),
+             "occupancy, intervals and contrasts are a mandatory #373 deliverable"),
 }
 ADAPTERS = {
     "area_per_lipid": "scalar", "single_origin_msd": "displacement", "multi_origin_msd": "displacement",
