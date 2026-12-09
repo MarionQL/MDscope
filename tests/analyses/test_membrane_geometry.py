@@ -466,7 +466,7 @@ def test_unsupported_membrane_configurations_are_refused_before_streaming(tmp_pa
     with pytest.raises(ValueError, match="no outward side"):
         requests("analyses: {membrane: {runs: {d: {estimator: signed_surface_distance, anchors: 'name P', "
                  "target: 'name CA', surface: midplane, sign: outward}}}}")
-    with pytest.raises(ValueError, match="min_neighbors of at least 3"):
+    with pytest.raises(ValueError, match="min_neighbors must be an integer ≥ 3"):
         requests("analyses: {membrane: {runs: {t: {estimator: bilayer_normal, anchors: 'name P', min_neighbors: 2}}}}")
     with pytest.raises(ValueError, match="does not use"):
         requests("analyses: {membrane: {runs: {t: {estimator: thickness, anchors: 'name P', radius_A: 3}}}}")

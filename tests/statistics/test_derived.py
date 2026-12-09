@@ -1470,7 +1470,7 @@ def test_identity_curves_and_evaluations_are_released_before_the_next_identity_i
 @pytest.mark.parametrize(("run", "message"), [
     ({"estimator": "restricted_mean_episode_duration", "events": EVENTS}, "needs horizon_ps"),
     ({"estimator": "restricted_mean_episode_duration", "events": EVENTS, "horizon_ps": 2, "gap_ps": -1},
-     "gap tolerance"),
+     "gap_ps must be a finite number ≥ 0"),
     ({"estimator": "restricted_mean_episode_duration", "events": EVENTS, "horizon_ps": 2, "hysteresis_A": 1},
      "does not use 'hysteresis_A'"),
     ({"estimator": "event_survival_function", "events": EVENTS, "horizon_ps": 2, "duration_step_ps": .3},
@@ -1500,7 +1500,7 @@ def test_identity_curves_and_evaluations_are_released_before_the_next_identity_i
     ({"estimator": "correlations", "method": "kendall",
       "x": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:1", "SOL"]},
       "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
-     "pearson or spearman"),
+     "method must be one of pearson, spearman"),
     ({"estimator": "correlations", "x": {"estimator": "dihedral", "run": "phi", "group": ["a"]},
       "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
      "cannot use dihedral"),
@@ -1513,9 +1513,11 @@ def test_derived_configuration_refusals(run, message):
 
 
 def test_dssp_states_need_canonical_codes_and_population_targets_are_not_residences():
-    for codes in ("HX", "HH", ""):
+    for codes in ("HX", "HH"):
         with pytest.raises(ValueError, match="distinct codes"):
             _dssp_requests(codes=codes)
+    with pytest.raises(ValueError, match="state.codes must be a nonblank string"):
+        _dssp_requests(codes="")
     assert json.loads(dict(_dssp_requests(codes="GH")["state_conditioned_mean"].criterion_values)["state"])[
         "codes"] == "HG"  # Canonical DSSP order: the same state set has one identity.
     population = {"occupied": {"estimator": "coordination_occupancy", "left": "resname SOL", "right": "chainID A",

@@ -19,7 +19,7 @@ from ..contracts.measurements import (
     CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, residence_refusal,
 )
 from ..core.periodic import RECONSTRUCTION
-from .options import ANALYSES, owner, run_options, unknown
+from .options import ANALYSES, Option, check_mapping, declared, owner, run_options, unknown
 
 # The run name of SASA without named runs and of whole-leaflet APL.
 DEFAULT_RUN = "default"
@@ -37,10 +37,7 @@ def _validate_path_component(value: str, field: str) -> str:
 def analysis_spec(cfg: dict, name: str) -> dict:
     """One owner's mapping, checked against its declared owner-level keys."""
     raw = cfg.get("analyses", {}).get(name, {})
-    if not isinstance(raw, dict):
-        raise ValueError(f"analyses.{name} must be a mapping")
-    unknown(raw, {**owner(name).options, "runs": None}, f"analyses.{name}")
-    return raw
+    return check_mapping({**owner(name).options, "runs": Option("Named runs", "mapping")}, raw, f"analyses.{name}")
 
 
 def analysis_runs(cfg: dict, name: str) -> dict[str, dict]:
@@ -61,8 +58,8 @@ def analysis_runs(cfg: dict, name: str) -> dict[str, dict]:
         if name != "sasa":
             return {}
         runs = {DEFAULT_RUN: {}}
-    elif not isinstance(runs, dict) or not runs:
-        raise ValueError(f"analyses.{name}.runs must be a non-empty mapping")
+    elif not runs:
+        raise ValueError(f"analyses.{name}.runs must name at least one run")
     out = {}
     for run_id, run in runs.items():
         run_id = _validate_path_component(str(run_id), f"analyses.{name}.runs run ID")
@@ -76,9 +73,7 @@ def analysis_runs(cfg: dict, name: str) -> dict[str, dict]:
             continue
         if name == "sasa" and isinstance(run, dict):
             run = {**base, **run}
-        run_options(name, run_id, run)
-        if type(run.get("enabled", True)) is not bool:
-            raise ValueError(f"analyses.{name}.runs.{run_id}.enabled must be true or false")
+        run_options(name, run_id, run, inherited=name == "sasa")
         out[run_id] = None if run.get("enabled", True) is False else {
             key: value for key, value in run.items() if key != "enabled"}
     return {run_id: run for run_id, run in out.items() if run is not None}
@@ -195,14 +190,15 @@ def _geometry_requests(runs):
         # A vector is two ordered endpoints (tail, head) or one selection's sequence-oriented principal axis.
         per_vector = 2
         if "vector" in _GEOMETRY_OPTIONS[estimator]:
-            if options.setdefault("vector", "endpoints") not in {"endpoints", "principal"}:
+            if options.setdefault("vector", declared("geometry", estimator, "vector")) not in {"endpoints",
+                                                                                               "principal"}:
                 raise ValueError(f"{name}: vector must be endpoints or principal")
             per_vector = 1 if options["vector"] == "principal" else 2
         expected = (2 * per_vector if estimator == "signed_axis_crossing_angle"
                     else 4 if estimator in {"dihedral_angle", "conformational_categories"}
                     else 1 if estimator == "spatial_span" else 2)
         if estimator == "orientation_relative_to_reference":
-            if options.setdefault("reference", "axis") not in {"axis", "sites"}:
+            if options.setdefault("reference", declared("geometry", estimator, "reference")) not in {"axis", "sites"}:
                 raise ValueError(f"{name}: the reference is a fixed axis or two reference sites")
             if options["reference"] == "sites" and "axis" in options:
                 raise ValueError(f"{name}: a site-defined reference takes no fixed axis")
@@ -220,11 +216,11 @@ def _geometry_requests(runs):
                 raise ValueError(f"{name}: a principal axis weighs its sites as cog or com")
         resources = {}
         if estimator == "minimum_distance_proximity":
-            resources["budget_bytes"] = options.pop("budget_bytes", 1 << 20)
+            resources["budget_bytes"] = options.pop("budget_bytes", declared("geometry", estimator, "budget_bytes"))
             if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 256:
                 raise ValueError(f"{name}: invalid nearest-distance scratch budget")
         if estimator == "relative_position":
-            frame = options.setdefault("frame", [["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]]])
+            frame = options.setdefault("frame", declared("geometry", estimator, "frame"))
             try:
                 names = [str(item[0]) for item in frame]
                 vectors = np.asarray([item[1] for item in frame], dtype=float)
@@ -238,15 +234,17 @@ def _geometry_requests(runs):
             if not valid:
                 raise ValueError(f"{name}: frame is one to three named orthogonal nonzero source-frame axes")
         if "axis" in _GEOMETRY_OPTIONS[estimator] and options.get("reference") != "sites":
-            axis = np.asarray(options.setdefault("axis", [0, 0, 1]), dtype=float)
+            axis = np.asarray(options.setdefault("axis", declared("geometry", estimator, "axis")), dtype=float)
             if axis.shape != (3,) or not np.isfinite(axis).all() or not np.any(axis):
                 raise ValueError(f"{name}: expected a finite nonzero source-frame axis")
         if estimator == "orientation_relative_to_reference":
-            if options.setdefault("convention", "directed") not in {"directed", "axial"}:
+            if options.setdefault("convention", declared("geometry", estimator, "convention")) not in {"directed",
+                                                                                                       "axial"}:
                 raise ValueError(f"{name}: invalid orientation convention")
-            if options.setdefault("output", "angle") not in {"angle", "cosine"}:
+            if options.setdefault("output", declared("geometry", estimator, "output")) not in {"angle", "cosine"}:
                 raise ValueError(f"{name}: invalid angular output")
-        if type(options.setdefault("planar", False) if estimator == "projected_endpoint_displacement"
+        if type(options.setdefault("planar", declared("geometry", estimator, "planar"))
+                if estimator == "projected_endpoint_displacement"
                 else False) is not bool:
             raise ValueError(f"{name}: planar must be boolean")
         if (estimator == "spatial_span" or options.get("vector") == "principal"
@@ -282,15 +280,15 @@ def _membrane_requests(spec, runs):
     (``axis``, or ``outward`` from the bilayer for a leaflet surface) and
     residue or whole-selection grouping.
     """
-    default_axis = str(spec.get("axis", "z")).lower()
+    default_axis = spec.get("axis", ANALYSES["membrane"].options["axis"].default)
     for name, run in runs.items():
         estimator = run["estimator"]
         options = {key: value for key, value in run.items() if key not in {"estimator", "budget_bytes"}}
-        options["axis"] = str(options.get("axis", default_axis)).lower()
+        options["axis"] = options.get("axis") or default_axis
         if options["axis"] not in {"x", "y", "z"}:
             raise ValueError(f"{name}: axis must be x, y or z")
         options["leaflet_geometry"] = LEAFLET_GEOMETRY
-        resources = {"budget_bytes": run.get("budget_bytes", 1 << 26)}
+        resources = {"budget_bytes": run.get("budget_bytes", declared("membrane", estimator, "budget_bytes"))}
         if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 4096:
             raise ValueError(f"{name}: membrane scratch budget must be at least 4096 bytes")
         roles = {"lipid_order": ("carbons",),
@@ -301,8 +299,8 @@ def _membrane_requests(spec, runs):
         selections = tuple(SelectionInput(role, options.pop(role), "source") for role in roles)
         grouping = estimator_definition(estimator).group_axes
         if estimator == "bilayer_normal":
-            radius = options.setdefault("radius_A", 15.)
-            neighbors = options.setdefault("min_neighbors", 5)
+            radius = options.setdefault("radius_A", declared("membrane", estimator, "radius_A"))
+            neighbors = options.setdefault("min_neighbors", declared("membrane", estimator, "min_neighbors"))
             if type(radius) not in (int, float) or not 0 < radius < np.inf:
                 raise ValueError(f"{name}: radius_A must be a positive finite Å distance")
             if type(neighbors) is not int or neighbors < 3:
@@ -319,7 +317,7 @@ def _membrane_requests(spec, runs):
                 raise ValueError(f"{name}: sign must be axis (along the oriented normal) or outward")
             if options["sign"] == "outward" and options["surface"] == "midplane":
                 raise ValueError(f"{name}: the midplane has no outward side; use sign axis")
-            target_grouping = options.pop("grouping", "residue")
+            target_grouping = options.pop("grouping", declared("membrane", estimator, "grouping"))
             if target_grouping not in {"residue", "selection"}:
                 raise ValueError(f"{name}: grouping must be residue or selection")
             grouping = ("residue", "surface") if target_grouping == "residue" else ("surface",)
@@ -349,20 +347,21 @@ def _contact_requests(runs, family="contacts"):
             raise ValueError(f"{name}: unsupported {family} estimator")
         options = {k: v for k, v in spec.items() if k not in {"estimator", "reference", *roles}}
         if hbonds:
-            options.setdefault("cutoff_A", 3.)
-            angle = options.setdefault("angle_deg", 150.)
+            options.setdefault("cutoff_A", declared(family, estimator, "cutoff_A"))
+            angle = options.setdefault("angle_deg", declared(family, estimator, "angle_deg"))
             if type(angle) not in (int, float) or not 0 < angle < 180:
                 raise ValueError(f"{name}: angle_deg must be a D–H···A angle in (0, 180) degrees")
         cutoff = options.get("cutoff_A")
         if type(cutoff) not in (int, float) or not 0 < cutoff < np.inf:
             raise ValueError(f"{name}: contact detection requires a positive finite cutoff in Å")
-        if type(options.setdefault("inclusive", True)) is not bool:
+        if type(options.setdefault("inclusive", declared(family, estimator, "inclusive"))) is not bool:
             raise ValueError(f"{name}: inclusive must be boolean")
         # A search's own frame budget, divided among its live allocations (contacts.pairs.budget_shares).
-        resources = {"budget_bytes": options.pop("budget_bytes", 1 << 26)}
+        resources = {"budget_bytes": options.pop("budget_bytes", declared(family, estimator, "budget_bytes"))}
         if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 4096:
             raise ValueError(f"{name}: contact scratch budget must be at least 4096 bytes")
-        if options.setdefault("chemistry", "hydrogen_bond" if hbonds else "geometric") not in (
+        if options.setdefault("chemistry", "hydrogen_bond" if hbonds
+                              else declared(family, estimator, "chemistry")) not in (
                 {"hydrogen_bond"} if hbonds else {"geometric", "salt_bridge"}):
             raise ValueError(f"{name}: unsupported contact chemistry")
         grouping = estimator_definition(estimator).group_axes
@@ -457,7 +456,7 @@ def _derived_requests(runs, prior):
             horizon = run.get("horizon_ps")
             if type(horizon) not in (int, float) or not 0 < horizon < np.inf:
                 raise ValueError(f"{name}: episodes need an explicit positive finite common horizon_ps")
-            criterion = {"gap_ps": GapPolicy(run.get("gap_ps", 0.)).gap_ps, "convention": "observed_span",
+            criterion = {"gap_ps": GapPolicy(run.get("gap_ps", declared("derived", estimator, "gap_ps"))).gap_ps, "convention": "observed_span",
                          "horizon_ps": float(horizon)}
             if survival and "duration_step_ps" in run:
                 step = run["duration_step_ps"]
@@ -494,7 +493,7 @@ def _derived_requests(runs, prior):
             yield _measurement_request(estimator, name, (), criterion, definition.group_axes,
                                        tuple(dict.fromkeys((state.key, outcome.key))))
         else:
-            method = run.get("method", "pearson")
+            method = run.get("method", declared("derived", estimator, "method"))
             if method not in ("pearson", "spearman"):
                 raise ValueError(f"{name}: correlation method must be pearson or spearman")
             x = _parent(name, "x", run.get("x"), prior, observables)
@@ -513,15 +512,13 @@ def _displacement_requests(runs):
     for name, run in runs.items():
         estimator = run["estimator"]
         diffusion = estimator == "diffusion_coefficient"
-        axis, grouping = run.get("axis", "z"), run.get("grouping", "leaflet")
+        axis, grouping = (run.get(key, declared("displacement", estimator, key)) for key in ("axis", "grouping"))
         if axis not in ("x", "y", "z") or grouping not in ("leaflet", "molecular_type"):
             raise ValueError(f"{name}: expected axis x, y or z and leaflet or molecular_type grouping")
         anchors = run.get("anchors")
         if not isinstance(anchors, str) or not anchors.strip():
             raise ValueError(f"{name}: displacement requires a bound anchors selection")
-        budget = run.get("budget_bytes", 64 << 20)
-        if type(budget) is not int or budget < 4096:
-            raise ValueError(f"{name}: budget_bytes must be an integer of at least 4096")
+        budget = run.get("budget_bytes", declared("displacement", estimator, "budget_bytes"))
         options = {"axis": axis, "leaflets": "fixed"}
         if diffusion:
             from ..contracts.measurements import diffusion_fit_window
@@ -541,9 +538,7 @@ def _distribution_requests(runs):
         ranks = {"density_1d": 1, "density_2d": 2, "density_3d": 3, "rdf": 1}
         rdf = estimator == "rdf"
         rank = ranks[estimator]
-        budget = run.get("budget_bytes", 64 << 20)
-        if type(budget) is not int or budget < 4096:
-            raise ValueError(f"{name}: budget_bytes must be an integer of at least 4096")
+        budget = run.get("budget_bytes", declared("distributions", estimator, "budget_bytes"))
         edges = run.get("edges_A")
         if (not isinstance(edges, (tuple, list)) or len(edges) != rank
                 or any(not isinstance(axis, (tuple, list)) or len(axis) < 2 for axis in edges)):
@@ -572,7 +567,7 @@ def _distribution_requests(runs):
             if mode not in ("bulk", "aqueous"):
                 raise ValueError(f"{name}: RDF reference must be bulk or aqueous")
             options["reference"] = mode
-            options["partner_name"] = run.get("partner_name", "partner")
+            options["partner_name"] = run.get("partner_name", declared("distributions", estimator, "partner_name"))
             if not isinstance(options["partner_name"], str) or not options["partner_name"].strip():
                 raise ValueError(f"{name}: partner_name must be a nonempty scientific label")
             selections = (selection("target"), selection("partner", False))
@@ -580,18 +575,16 @@ def _distribution_requests(runs):
             allowed = {"target", "partner", "partner_name"}
             if mode == "aqueous":
                 width = run.get("half_width_A")
-                axis = run.get("axis", "z")
+                axis = run.get("axis", declared("distributions", estimator, "axis"))
                 if type(width) not in (int, float) or not 0 < width < 1e12 or axis not in ("x", "y", "z"):
                     raise ValueError(f"{name}: aqueous reference needs positive half_width_A and axis x, y or z")
                 options.update(half_width_A=float(width), axis=axis)
                 selections += (selection("membrane"),)
                 allowed |= {"membrane", "half_width_A", "axis"}
         else:
-            mode = run.get("reference", "box_center")
-            axis = run.get("axis", "z")
-            weighting = run.get("weighting", "number")
-            group = run.get("grouping", "selection")
-            leaflets = run.get("leaflets", False)
+            mode, axis, weighting, group, leaflets = (
+                run.get(key, declared("distributions", estimator, key))
+                for key in ("reference", "axis", "weighting", "grouping", "leaflets"))
             if (mode not in ("box_center", "membrane", "domain_pair") or axis not in ("x", "y", "z")
                     or weighting not in ("number", "mass") or group not in ("selection", "molecular_type")
                     or type(leaflets) is not bool
@@ -636,7 +629,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
     parent. Undeclared owners, owner keys and run keys are refused against
     ``config.options`` before any value is interpreted.
     """
-    from ..contracts.sasa import ELIGIBLE_ATOMS, SASA_DEFAULTS, sasa_algorithm
+    from ..contracts.sasa import ELIGIBLE_ATOMS, sasa_algorithm
     from .validation import validate_measurement_requests
 
     analyses = cfg.get("analyses", {})
@@ -649,7 +642,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
         requests.append(_measurement_request(
             "area_per_lipid", DEFAULT_RUN,
             (SelectionInput("headgroups", spec.get("headgroup_selection"), "source"),),
-            {"axis": str(spec.get("axis", "z")).lower()}, ("leaflet",),
+            {"axis": spec.get("axis", ANALYSES["membrane"].options["axis"].default)}, ("leaflet",),
         ))
 
     sasa_runs = analysis_runs(cfg, "sasa")
@@ -661,7 +654,8 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
         occluder = spec.get("occluder_selection") or target
         selectors = (SelectionInput("target", target, "source"),
                      SelectionInput("occluder", occluder, "source"))
-        criterion = {**SASA_DEFAULTS, **{name: spec[name] for name in (
+        criterion = {**{name: declared("sasa", "sasa", name) for name in ("algorithm", "periodic", "probe_radius_A")},
+                     **{name: spec[name] for name in (
             "algorithm", "periodic", "probe_radius_A", "element_radii_A",
             "n_points", "n_slices", "atom_sasa_expected_matches",
         ) if spec.get(name) is not None}}
@@ -669,10 +663,10 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
         criterion["probe_radius_A"] = float(criterion["probe_radius_A"])
         if "element_radii_A" in criterion:
             criterion["element_radii_A"] = {str(k).upper(): float(v) for k, v in criterion["element_radii_A"].items()}
-        grouping = spec.get("grouping") or "residue"
+        grouping = spec.get("grouping") or declared("sasa", "sasa", "grouping")
         if grouping not in {"residue", "molecular_type"}:
             raise ValueError(f"SASA run {run_id}: invalid grouping")
-        criterion["eligible_atoms"] = spec.get("eligible_atoms") or "all"
+        criterion["eligible_atoms"] = spec.get("eligible_atoms") or declared("sasa", "sasa", "eligible_atoms")
         if criterion["eligible_atoms"] not in ELIGIBLE_ATOMS:
             raise ValueError(f"SASA run {run_id}: eligible_atoms must be one of {ELIGIBLE_ATOMS}")
         surface[run_id] = _measurement_request(
@@ -698,13 +692,14 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             definition = estimator_definition(estimator)
             criteria = {key: value for key, value in options.items() if key != "selection"}
             if estimator in {"radius_of_gyration", "shape_anisotropy"}:
-                if criteria.setdefault("weights", "mass") not in {"mass", "equal"}:
+                if criteria.setdefault("weights", declared(estimator, estimator, "weights")) not in {"mass", "equal"}:
                     raise ValueError(f"{name}: gyration weights must be mass or equal")
-                if type(criteria.setdefault("periodic", True)) is not bool:
+                if type(criteria.setdefault("periodic", declared(estimator, estimator, "periodic"))) is not bool:
                     raise ValueError(f"{name}: gyration periodic flag must be boolean")
                 if criteria["periodic"]:
                     criteria["reconstruction"] = RECONSTRUCTION
-            elif estimator == "rmsf" and criteria.setdefault("sites", "ca") not in {"ca", "selected"}:
+            elif estimator == "rmsf" and criteria.setdefault("sites", declared(estimator, estimator, "sites")) not in {
+                    "ca", "selected"}:
                 raise ValueError(f"{name}: RMSF sites must be ca or selected")
             elif estimator == "dssp":
                 if not isinstance(criteria.get("backend_version"), str):

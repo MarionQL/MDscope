@@ -74,7 +74,7 @@ def test_canonical_estimator_definitions_and_requests():
     from mdscope.contracts.measurements import estimator_definition, estimator_definitions
 
     cfg = {"plots": {"enabled": True}, "analyses": {
-        "membrane": {"enabled": True, "axis": "Z", "headgroup_selection": "name P"},
+        "membrane": {"enabled": True, "axis": "z", "headgroup_selection": "name P"},
         "sasa": {"enabled": True, "runs": {
             "environment": {"target_selection": "protein"},
             "disabled": {"enabled": False, "target_selection": "not a runnable selection"},
@@ -102,6 +102,9 @@ def test_canonical_estimator_definitions_and_requests():
     with pytest.raises(ValueError, match="does not use 'label'"):
         measurement_requests(cfg)
     del cfg["analyses"]["sasa"]["runs"]["environment"]["label"]
+    cfg["analyses"]["membrane"]["axis"] = "Z"
+    with pytest.raises(ValueError, match="analyses.membrane.axis must be one of x, y, z; got 'Z'"):
+        measurement_requests(cfg)
     cfg["analyses"]["membrane"]["axis"] = "x"
     changed = next(r for r in measurement_requests(cfg) if r.key.estimator_id == "area_per_lipid")
     assert changed.key.scientific_id != apl.key.scientific_id
@@ -143,8 +146,11 @@ def test_canonical_request_fingerprints_include_exact_dependencies():
     with pytest.raises(ValueError, match="scientific fingerprint"):
         validate_measurement_requests((replace(first, key=replace(first.key, scientific_id="0" * 64)),))
 
-    # An algorithm alias names the same canonical algorithm: the identity is unchanged.
+    # Only the declared algorithm names are accepted; an alias is refused by the authority.
     environment.update(algorithm="SR")
+    with pytest.raises(ValueError, match="algorithm must be one of shrake_rupley, lee_richards; got 'SR'"):
+        measurement_requests(cfg)
+    environment.update(algorithm="shrake_rupley")
     cfg["plots"] = {"enabled": True}
     assert original == measurement_requests(cfg)
     isolated["probe_radius_A"] = 1.5

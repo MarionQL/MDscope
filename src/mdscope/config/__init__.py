@@ -66,40 +66,59 @@ def load_config(path: str | Path, *, check_paths: bool = True) -> dict[str, Any]
 
 
 def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = False):
-    """Check an in-memory document and return its canonical measurement requests."""
+    """Check an in-memory document and return its canonical measurement requests.
+
+    ``check_document`` checks every declared key and value; this adds the
+    rules that relate several values. ``check_paths`` also requires every
+    configured input file to exist: execution and topology binding need
+    them, while planning, saved statistics and publication read none.
+    """
     check_document(raw)
     _validate_path_component(raw["project"]["name"], "project.name")
+    systems = raw.get("systems", {})
     species = set()
-    for system, spec in raw.get("systems", {}).items():
+    fitted_inputs = False
+    for system, spec in systems.items():
         _validate_path_component(system, "System name")
         composition = spec["composition"]
-        if (not isinstance(composition, dict) or not composition
-                or any(type(count) is not int or count <= 0 for count in composition.values())):
+        if not composition or any(type(count) is not int or count <= 0 for count in composition.values()):
             raise ValueError(f"systems.{system}.composition maps each species to a positive count")
         species |= set(composition)
-        for name in ("chemistry", "condition"):
-            if not isinstance(spec[name], str) or not spec[name].strip():
-                raise ValueError(f"systems.{system}.{name} must be a nonblank identifier")
         if not spec["replicas"]:
             raise ValueError(f"systems.{system}.replicas needs at least one replica")
         for replica, item in spec["replicas"].items():
             _validate_path_component(replica, "Replica name")
-            paths = [spec["topology"], item["trajectory"], *([item["msd_trajectory"]] if "msd_trajectory" in item
-                                                              else [])]
-            for value in paths:
-                if not isinstance(value, str) or not value:
-                    raise ValueError(f"systems.{system}: input paths must be nonempty strings")
-                if check_paths and not (Path(base) / value).exists():
-                    raise InputPathError(f"systems.{system}: input does not exist: {value}")
+            where = f"systems.{system}.replicas.{replica}"
+            if "topology" not in item and "topology" not in spec:
+                raise ValueError(f"{where} needs a topology (or systems.{system}.topology for every replica)")
+            fitted_inputs |= "fit_reference" in item
+            if check_paths:
+                for key in ("topology", "trajectory", "msd_trajectory", "fit_reference"):
+                    value = item.get(key, spec.get(key) if key == "topology" else None)
+                    if value is not None and not (Path(base) / value).exists():
+                        raise InputPathError(f"{where}: {key} does not exist: {value}")
+    if fitted_inputs and "fit" not in raw:
+        raise ValueError("A replica fit_reference needs the fit section (fit.selection)")
+    if check_paths and raw.get("fit", {}).get("reference") and not (Path(base) / raw["fit"]["reference"]).exists():
+        raise InputPathError(f"fit.reference does not exist: {raw['fit']['reference']}")
     unknown(raw.get("populations", {}), sorted(species) or ("<a species of systems.*.composition>",),
             "populations")
-    contrast = raw.get("statistics", {}).get("contrast")
-    if contrast is not None and (not isinstance(contrast, list) or len(contrast) != 2 or len(set(contrast)) != 2
-                                 or set(contrast) - set(raw.get("systems", {}))):
+    frames = raw.get("frames", {})
+    if frames.get("stop") is not None and frames["stop"] <= frames.get("start", 0):
+        raise ValueError("frames.stop must come after frames.start")
+    statistics = raw.get("statistics", {})
+    window = statistics.get("window_ps")
+    if window is not None and (len(window) != 2 or not window[0] < window[1]):
+        raise ValueError("statistics.window_ps is an increasing [start, stop] in ps")
+    contrast = statistics.get("contrast")
+    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) - set(systems)):
         raise ValueError("statistics.contrast names two different configured systems")
     for name in PUBLICATION:
-        for system in raw.get(name, {}).get("systems", ()):
-            if system not in raw.get("systems", {}):
+        chosen = raw.get(name, {}).get("systems") or ()
+        if len(set(chosen)) != len(chosen):
+            raise ValueError(f"{name}.systems repeats a system")
+        for system in chosen:
+            if system not in systems:
                 raise ValueError(f"{name}.systems names {system!r}, which is not a configured system")
     return measurement_requests(raw)
 
