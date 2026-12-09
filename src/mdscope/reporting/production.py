@@ -71,7 +71,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
     section, = sections
     structural, saved = section == "structural_publication", section == "saved_publication"
     if budget_bytes is None:
-        budget_bytes = (128 if saved else 16) << 20
+        budget_bytes = 128 << 20
     if type(budget_bytes) is not int or budget_bytes < 16:
         raise ValueError("Publication needs a positive metadata and record budget")
     read_budget = budget_bytes // 2
@@ -189,9 +189,10 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
                 rows = prepare_figure(plan, records)
                 if structural:
                     paths = render_structural(plan, rows, systems, annotations, formats=formats, destination=stage,
-                                              style=style)
+                                              budget_bytes=read_budget, style=style)
                 else:
-                    paths = render_figure(plan, rows, systems, formats=formats, destination=stage, style=style)
+                    paths = render_figure(plan, rows, systems, formats=formats, destination=stage,
+                                          budget_bytes=read_budget, style=style)
             generated.extend(paths)
             entry["artifacts"] = [path.name for path in paths]
         if (file_digest(statistics_root / "manifest.json") != manifest_digest

@@ -9,7 +9,7 @@ from matplotlib import rc_context
 from matplotlib.ticker import MaxNLocator
 
 from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR
-from .layout import DEFAULT_STYLE, scalar_page
+from .layout import DEFAULT_STYLE, admit_page, scalar_page
 
 
 def interval_color(bounds, target_color, reference_color):
@@ -21,8 +21,17 @@ def interval_color(bounds, target_color, reference_color):
     return color, color
 
 
-def render_figure(plan, rows, systems, *, formats, destination, style=DEFAULT_STYLE):
-    """Render already prepared scalar records and their supported intervals."""
+def scalar_artists(rows, columns, forests):
+    """Artists of one scalar page: three marks per record and a fixed set per panel."""
+    return 3 * rows + 24 * (columns + forests)
+
+
+def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, style=DEFAULT_STYLE):
+    """Render already prepared scalar records and their supported intervals.
+
+    The page is admitted from the same ``scalar_page`` size it is drawn at
+    before any figure is allocated.
+    """
     by_metric = defaultdict(list)
     forests = defaultdict(list)
     for row in rows:
@@ -33,10 +42,13 @@ def render_figure(plan, rows, systems, *, formats, destination, style=DEFAULT_ST
             forests[row.units].append(row)
     columns = len(plan.record_keys)
     size, heights = scalar_page(columns, [len(values) for values in forests.values()], style)
-    figure = Figure(figsize=size, layout="constrained")
-    FigureCanvasAgg(figure)
-    sections = figure.subfigures(1 + len(forests), 1, squeeze=False, height_ratios=heights)
-    absolute = sections[0, 0].subplots(1, columns, squeeze=False)[0]
+    admit_page(*size, scalar_artists(len(rows), columns, len(forests)), budget_bytes, style)
+    # Axes take their tick and label sizes from the style when they are created.
+    with rc_context(style.rc()):
+        figure = Figure(figsize=size, layout="constrained")
+        FigureCanvasAgg(figure)
+        sections = figure.subfigures(1 + len(forests), 1, squeeze=False, height_ratios=heights)
+        absolute = sections[0, 0].subplots(1, columns, squeeze=False)[0]
     marker = 36. * style.marker_scale
     with rc_context(style.rc()):
         for index, key in enumerate(plan.record_keys):

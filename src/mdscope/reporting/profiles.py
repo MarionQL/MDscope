@@ -132,13 +132,22 @@ def _category_panel(ax, rows, systems, categories, contrast, style):
         ax.legend(frameon=False, fontsize=style.small_font_size)
 
 
-def render_structural(plan, rows, systems, annotations, *, formats, destination, style=DEFAULT_STYLE):
-    """Render validated numerical rows with independent chain panels."""
+def render_structural(plan, rows, systems, annotations, *, formats, destination, budget_bytes, style=DEFAULT_STYLE):
+    """Render validated numerical rows with independent chain panels.
+
+    The page is admitted from the same ``structural_page`` size it is drawn
+    at before any figure is allocated.
+    """
     contrast = any(row.record_kind == "contrast" for row in rows)
     chains = tuple(dict.fromkeys(row.group[0] for row in rows)) if plan.family == "profile" else (None,)
-    figure = Figure(figsize=structural_page(contrast, len(chains), style), layout="constrained")
-    FigureCanvasAgg(figure)
-    axes = figure.subplots(len(chains), 1 + contrast, squeeze=False, sharey="col" if plan.family == "profile" else False)
+    size = structural_page(contrast, len(chains), style)
+    admit_page(*size, 3 * len(rows) + 4 * len(annotations) + 24 * len(chains) * (1 + contrast), budget_bytes, style)
+    # Axes take their tick and label sizes from the style when they are created.
+    with rc_context(style.rc()):
+        figure = Figure(figsize=size, layout="constrained")
+        FigureCanvasAgg(figure)
+        axes = figure.subplots(len(chains), 1 + contrast, squeeze=False,
+                               sharey="col" if plan.family == "profile" else False)
     with rc_context(style.rc()):
         for index, chain in enumerate(chains):
             current = [row for row in rows if chain is None or row.group[0] == chain]
