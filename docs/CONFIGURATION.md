@@ -899,7 +899,7 @@ Choose one section per generation. `systems` defaults to every configured system
 | `systems` | Ordered system names to publish; defaults to every configured system | — | — |
 | `formats` | Output formats | `["pdf", "svg"]` | `pdf`, `svg`, `png` |
 | `style` | Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale | — | — |
-| `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB for saved and 16 MiB for scalar or structural publication | — | — |
+| `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB | — | — |
 | `mode` | Combined or one figure per scalar | `"combined"` | `combined`, `separate` |
 | `compositions` | Named scalar compositions: name → exact scalar identities | — | — |
 
@@ -910,7 +910,7 @@ Choose one section per generation. `systems` defaults to every configured system
 | `systems` | Ordered system names to publish; defaults to every configured system | — | — |
 | `formats` | Output formats | `["pdf", "svg"]` | `pdf`, `svg`, `png` |
 | `style` | Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale | — | — |
-| `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB for saved and 16 MiB for scalar or structural publication | — | — |
+| `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB | — | — |
 | `annotations` | Sequence annotations: {sequence: [{kind, chain, label, …}]} | — | — |
 
 ### `saved_publication`
@@ -920,7 +920,7 @@ Choose one section per generation. `systems` defaults to every configured system
 | `systems` | Ordered system names to publish; defaults to every configured system | — | — |
 | `formats` | Output formats | `["pdf", "svg"]` | `pdf`, `svg`, `png` |
 | `style` | Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale | — | — |
-| `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB for saved and 16 MiB for scalar or structural publication | — | — |
+| `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB | — | — |
 | `figures` | Figures: {measurement: {estimator_id, run_id}, composition | family, …} | required | — |
 | `annotations` | Sequence annotations: {sequence: [{kind, chain, label, …}]} | — | — |
 | `study_label` | One short display line naming the study | — | — |
