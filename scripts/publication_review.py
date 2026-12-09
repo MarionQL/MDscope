@@ -17,10 +17,8 @@ def build_review(root, generations):
         "",
         "The scientific examples use accepted inference paths with synthetic evidence. The stress fixtures"
         " exercise missingness, ordering and pagination with deliberately artificial groups.",
-        "The original figure files and exact numerical exports are linked under each generation's caption legend.",
-        "",
-        "For each figure, use the caption to check its question and quantity, population and conditions,"
-        " quantitative units and reference values, visual encodings, uncertainty and unavailable support.",
+        "Use the original figures for embedded legends and the publication receipts for exact measurement keys,"
+        " settings, source digests and saved support diagnostics.",
         "The full-size files are authoritative for visual review.",
         "",
     ]
@@ -29,19 +27,19 @@ def build_review(root, generations):
         receipt = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
         path = f"../{name}"
         blocks.extend((f"## {name.split('/')[0]}", "",
-                       f"[Numerical records]({path}/records.jsonl) · [Publication receipt]({path}/manifest.json)",
-                       "", "| Figure and scientific question | Caption | Original files |",
-                       "| --- | --- | --- |"))
+                       "| Figure | Exact measurement and figure ID | Data and provenance | Original files |",
+                       "| --- | --- | --- | --- |"))
         for entry in receipt["figures"]:
             title = entry["title"].split(" · ", 1)[-1]
-            caption = entry["caption"]
+            plan = entry["plan"]
+            measurement = plan["measurement"]
+            identifier = f"`{measurement['estimator_id']}/{measurement['run_id']}` · `{plan['id']}`"
             figure_files = ", ".join(f"[{Path(file).suffix[1:].upper()} {i + 1}]({path}/{file})"
                                      for i, file in enumerate(entry["artifacts"]))
-            question = f"How does {title[0].lower()}{title[1:]} vary over the displayed groups or conditions?"
             if not figure_files:
-                question = f"{title} — availability check"
-                figure_files = "Unavailable"
-            blocks.append(f"| {question} | [Legend]({path}/{caption['path']}#{caption['anchor']}) | {figure_files} |")
+                figure_files = plan.get("eligibility_reason") or entry["unavailable_reason"]
+            sources = f"[Numbers]({path}/records.jsonl) · [Receipt]({path}/manifest.json)"
+            blocks.append(f"| {title} | {identifier} | {sources} | {figure_files} |")
             for file in entry["artifacts"]:
                 if file.endswith(".png"):
                     thumbnails.append((title, bundle / file))

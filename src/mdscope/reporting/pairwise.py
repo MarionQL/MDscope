@@ -19,7 +19,7 @@ from .interpretation import Interpretation, biological_label, group_label, quant
 from .prepare import DisplaySummary, admit_page, page_charge, saved_row_charge, sequence_annotation_charge, summarize_display
 from .profiles import sequence_overlays
 from .render import (
-    POINTWISE_KEY, cell_mark, cell_palette, display_scales, draw_cell_marks, interval_note,
+    POINTWISE_KEY, cell_mark, cell_palette, display_scales, draw_cell_marks, figure_key, interval_note,
     pages, panel_label, save_figure, visible,
 )
 
@@ -306,8 +306,9 @@ def _draw_atlas_page(atlas, page, systems):
     coverage = (f"Rows {first_row}–{first_row + len(page.yaxis) - 1} of {len(atlas.axes[0])} · "
                 f"columns {first_col}–{first_col + len(page.xaxis) - 1} of {len(atlas.axes[1])}")
     fig.suptitle(atlas.interpretation.heading + "\n" + coverage)
-    tracks = " · Marginal tracks: see caption" if atlas.overlays else ""
-    fig.supxlabel(interval_note(atlas.summary) + tracks + "\n" + POINTWISE_KEY, fontsize=8)
+    tracks = " · Marginal marks: sequence landmarks" if atlas.overlays else ""
+    fig.supxlabel("\n".join(filter(None, (figure_key(atlas.interpretation, atlas.summary),
+                   interval_note(atlas.summary) + tracks, POINTWISE_KEY))), fontsize=8)
     return fig
 
 

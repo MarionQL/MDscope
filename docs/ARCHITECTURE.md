@@ -1693,7 +1693,7 @@ unavailable selection receives a reason in the publication manifest.
   break at unsupported positions or skipped residues. Sequence regions
   reuse the shared annotation logic on runs of at least four supported
   residues. Comparable DSSP state occupancy remains unavailable for saved
-  full-state evidence alone. The proposed #373 follow-up needs validated recoding
+  full-state evidence alone. The mandatory #373 inference path requires validated recoding
   and residue correspondence plus a saved inference adapter that passes
   the observed-frame indicator through the existing scalar system and
   direct contrast machinery. The publication fixture uses genuine
@@ -1724,39 +1724,34 @@ exact export against the regular line renderer. A permanent renderer would
 use that prepared-data interface and the reporting dispatch. No scientific
 kernel, trajectory execution, persistence or inference edit is required.
 
-### Publication interpretation and captions
+### Embedded legends and publication provenance
 
-Saved publication writes editable `captions.md` alongside the original
-figures, exact numerical records, and publication receipt. Every saved
-figure or coherent page set references an exact Markdown anchor in the
-receipt and the captions file has its own digest. Unavailable selections
-also receive a caption with their reason. Existing scalar and structural
-publication paths retain their established byte-for-byte outputs.
+Saved publication places scientific quantities, biological labels, units,
+contrast direction, pointwise confidence levels and relevant support
+symbols in the figures. Original figures, exact numerical records and
+publication receipts share one staged generation.
 
 Use `publish_project(..., measurement_context=requests)` to supply the
 original canonical `MeasurementRequest` values, including exact parents
 when applicable. Reporting verifies the scientific fingerprints and
-uses the existing request validator before consuming selections and
-criteria. A context entry applies only to the same exact measurement
-key. Reporting labels unavailable criteria explicitly when the caller
-has saved records alone. The optional `study_label` is a short display
-label for an explicitly described example. It never changes the
-scientific request, inference, or saved records.
+uses the existing request validator before displaying selections and
+criteria. An entry applies only to its exact measurement key. When an
+essential criterion is absent, the display omits that value and the
+receipt indicates whether the request context was verified. The optional
+`study_label` is a short display label and does not affect scientific
+identity or saved records.
 
-`reporting/interpretation.py` owns presentation names and shared caption
-clauses. Definitions, allowed axes, quantities, and criteria derive from
-the existing contracts. Captions use recorded pointwise confidence
-methods and levels, exact contrast direction, support reasons and,
-where available, saved episode cadence and conditional support counts.
-Large support inventories stay complete in the numerical export. The
-analysis and inference paths do not participate in caption creation.
+`reporting/interpretation.py` owns labels and compact embedded keys.
+Scientific meaning comes from canonical requests, estimator definitions
+and saved support. Complete computational provenance and saved diagnostic
+counts stay in the numerical export. The review index points to figures,
+exact measurement identities, numerical exports and receipts. Its contact
+sheets separate synthetic scientific examples from engineering stress
+fixtures.
 
-Synthetic demonstration generations show real saved inference with
-documented selections and condition identities. Their engineering stress
-companions use deliberately artificial category and matrix identities.
-The hosted review artifact includes an index, contact sheets and the
-original files. Comparable per-residue DSSP occupancy remains unavailable
-and its acceptance criterion is pending.
+Comparable per-residue DSSP inference is a mandatory #373 deliverable
+under the owner-approved transfer from #369. Saved publication explicitly
+reports its unavailability until the required statistical records exist.
 
 ## Saved pairwise atlas and ordered connectivity
 

@@ -171,10 +171,17 @@ def cell_mark(row):
     return None
 
 
+def figure_key(interpretation, summary):
+    sample = summary.episode_sample_ps
+    if sample is None:
+        return interpretation.key
+    return " · ".join(filter(None, (interpretation.key, f"Sample interval {sample:g} ps")))
+
+
 def interval_note(summary):
     from .interpretation import confidence_label
 
-    levels = ", ".join(confidence_label(level) for level in sorted({level for level, _ in summary.intervals}))
+    levels = ", ".join(confidence_label(level) for level in summary.confidence_levels)
     return f"{levels} pointwise confidence intervals" if levels else "Confidence intervals unavailable"
 
 

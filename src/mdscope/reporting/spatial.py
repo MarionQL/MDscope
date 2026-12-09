@@ -12,7 +12,7 @@ import numpy as np
 from .interpretation import group_label, quantity_axis, unavailable_reason
 from .profiles import _profile_panel, category_estimate
 from .render import (
-    POINTWISE_KEY, cell_palette, draw_cell_marks, interval_color, interval_note, pages, panel_label, save_figure, visible,
+    POINTWISE_KEY, cell_palette, draw_cell_marks, figure_key, interval_color, interval_note, pages, panel_label, save_figure, visible,
 )
 
 def _runs(flags):
@@ -94,7 +94,8 @@ def _line_pages(data, systems, annotations):
                     ax.set_xticks([])
                     ax.yaxis.set_visible(False)
         detail = " · Empty event groups remain in the export" if len(facets) < len(data.facets) else ""
-        fig.supxlabel(interval_note(data.summary) + " · Hollow: unavailable interval · gap: unavailable estimate" + detail, fontsize=8)
+        fig.supxlabel("\n".join(filter(None, (figure_key(data.interpretation, data.summary), interval_note(data.summary)
+                          + " · Hollow: unavailable interval · gap: unavailable estimate" + detail))), fontsize=8)
         yield fig
 
 
@@ -158,8 +159,9 @@ def _categorical_pages(data, systems):
             legend_axes[j].set_axis_off()
             legend_axes[j].legend(handles, legend_labels, frameon=False, fontsize=8, loc="center", ncol=3)
         support_key = " · ".join(f"{mark} {' / '.join(sorted(reasons))}" for mark, reasons in keys.items())
-        fig.supxlabel(interval_note(data.summary) + " · Hollow: interval unavailable"
-                       + (f"\nStatus column: {support_key}" if compact and keys else ""), fontsize=8)
+        fig.supxlabel("\n".join(filter(None, (figure_key(data.interpretation, data.summary),
+                       interval_note(data.summary) + " · Hollow: interval unavailable",
+                       f"Status column: {support_key}" if compact and keys else ""))), fontsize=8)
         yield fig
 
 
@@ -188,7 +190,8 @@ def _map_pages(data, systems):
         if plan.slice_at is not None:
             index, at = plan.slice_at
             fig.suptitle(f"{data.interpretation.heading} · fixed {'xyz'[index]} = {at:g} Å")
-        fig.supxlabel(interval_note(data.summary) + "\n" + POINTWISE_KEY, fontsize=8)
+        fig.supxlabel("\n".join(filter(None, (figure_key(data.interpretation, data.summary), interval_note(data.summary), POINTWISE_KEY))),
+                       fontsize=8)
         yield fig
 
 

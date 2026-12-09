@@ -94,15 +94,17 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
     assert "No supported direct contrasts" in quantity_titles[("category",)]
     assert "Ala 2 (chain A)" in quantity_titles[("category",)]
     assert "State occupancy" in quantity_titles[("state_occupancy",)]
-    captions = (output / "captions.md").read_text()
-    assert "4/8" in captions and "0/8" in captions and "state never visited" in captions
-    assert "Contact cutoff 3.0 Å" in captions and "Sample interval 1 ps" in captions
-    assert "observed span" in captions and "right censoring" in captions and "common restriction horizon" in captions
-    assert "DSSP state codes HG" in captions
-    assert "Recorded pointwise intervals" in captions
-    for entry in entries:
-        assert entry["caption"] == {"path": "captions.md", "anchor": entry["plan"]["id"]}
-        assert f'id="{entry["plan"]["id"]}"' in captions
+    assert "DSSP HG" in quantity_titles[("state_occupancy",)]
+    assert "State observations / valid labels" in quantity_titles[("state_occupancy",)]
+    assert lookup["system", Y, ("state_occupancy",)].conditional_support.valid_labels == 8
+    outcome = quantity_titles[("category",)]
+    assert "Mean of valid outcomes in the selected state" in outcome
+    episode = next(entry for entry in entries if entry["plan"]["measurement"]["estimator_id"] == "event_survival_function")
+    survival_svg = (output / episode["artifacts"][0]).read_text()
+    assert "Sample interval 1 ps" in survival_svg and "Observed span" in survival_svg and "Horizon 2 ps" in survival_svg
+    receipt = manifest(output)
+    assert set(receipt["artifacts"]) == {"records.jsonl", *(f for entry in entries for f in entry["artifacts"])}
+    assert {p.name for p in output.iterdir()} == {"manifest.json", *receipt["artifacts"]}
     corr = next(entry for entry in entries if entry["plan"]["measurement"]["estimator_id"] == "correlations")
     svg = (output / corr["artifacts"][0]).read_text()
     assert "Synthetic system X" in svg and "− Synthetic system Y" in svg and "Spearman correlation" in svg
@@ -159,9 +161,8 @@ def test_actual_enrichment_publication_has_interpretable_reference(tmp_path_fact
     svg = (output / entry["artifacts"][0]).read_text()
     assert all(label in svg for label in ("CHL", "SOD", "SOL", "contact shell",
                                           "Difference in enrichment ratios", "Local / reference mole fraction (ratio)"))
-    captions = (output / "captions.md").read_text()
-    assert "matched reference mole fraction" in captions and "Contact cutoff 4.0 Å" in captions
-    assert "name CA" in captions and "name CB" in captions and "neutral absolute ratio is one" in captions
+    assert "matched-reference mole fraction" in svg and "Contact cutoff 4 Å" in svg
+    assert "neutral ratio 1" in svg and "neutral difference 0" in svg
 
 
 def test_ordered_connectivity_from_saved_local_long_and_cross_chain_contacts(tmp_path_factory):

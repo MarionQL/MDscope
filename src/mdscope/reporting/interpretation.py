@@ -1,4 +1,4 @@
-"""Resolve display names and captions from exact request and result contracts."""
+"""Resolve embedded figure labels from exact request and result contracts."""
 
 from dataclasses import dataclass
 from decimal import Decimal
@@ -7,7 +7,6 @@ import re
 
 from ..config.runs import MeasurementRequest
 from ..config.validation import validate_measurement_requests
-from ..contracts.measurements import estimator_definition
 
 _NAMES = {
     "area_per_lipid": "Molecular area per lipid",
@@ -40,19 +39,6 @@ _SUPPORT = {
     "invalid_denominator": "invalid denominator",
     "missing_observation": "missing observation",
 }
-_SETTINGS = {
-    "cutoff_A": ("Contact cutoff", " Å"),
-    "reference": ("Reference", ""),
-    "weighting": ("Weighting", ""),
-    "axis": ("Analysis axis", ""),
-    "horizon_ps": ("Restriction horizon", " ps"),
-    "duration_step_ps": ("Requested duration increment", " ps"),
-    "gap_ps": ("Maximum bridged gap", " ps"),
-    "fit_window_ps": ("Fit window (ps)", ""),
-    "method": ("Association method", ""),
-}
-
-
 def confidence_label(level):
     """Express the recorded level as a percentage without whole-percent rounding."""
     return f"{(Decimal(str(level)) * 100).normalize():f}%"
@@ -117,69 +103,82 @@ def admitted_context(requests, budget_bytes):
 @dataclass(frozen=True)
 class Interpretation:
     title: str
-    definition: str
-    settings: tuple[str, ...]
     study: str
     population: str | None = None
+    key: str = ""
 
     @property
     def heading(self):
         return f"{self.study}\n{self.title}" if self.study else self.title
 
 
-def _settings(request):
-    values = dict(request.criterion_values)
-    result = [f"`{item.id}` selection `{item.expression}`" for item in request.selections]
-    for key, (label, suffix) in _SETTINGS.items():
-        if key in values:
-            value = json.loads(values[key])
-            if isinstance(value, str):
-                value = value.replace("_", " ")
-            result.append(f"{label} {value}{suffix}")
-    return result
-
-
 def interpret(plan, context, study):
-    measurement = plan.measurement
-    estimator = measurement.estimator_id
+    estimator = plan.measurement.estimator_id
     title = quantity(estimator)
-    definition = estimator_definition(estimator).reduction
-    request = context.get(measurement)
-    criteria = {key: json.loads(value) for key, value in request.criterion_values} if request else {}
-    settings = _settings(request) if request else ["Exact request criteria unavailable in this publication"]
+    request = context.get(plan.measurement)
+    criteria = dict(request.criterion_values) if request else {}
+
+    def read(name):
+        return json.loads(criteria.get(name, "null"))
+
     population = None
-    if request:
-        for dependency in request.dependencies:
-            if parent := context.get(dependency):
-                details = _settings(parent)
-                if details:
-                    settings.append(f"{quantity(dependency.estimator_id)} parent — " + "; ".join(details))
+    key = ""
     if estimator == "state_conditioned_mean":
-        state = criteria.get("state", {})
+        state = read("state") or {}
         outcome = request.dependencies[-1] if request and request.dependencies else None
-        # The structured request carries exact identities for the state and outcome.
-        residue = biological_label(state["group"][-1]) if state.get("group") else None
-        label = state.get("label")
-        if residue and label:
-            population = f"{residue} · {label} state"
+        if state.get("group") and state.get("label"):
+            residue = biological_label(state["group"][-1])
+            population = f"{residue} · {state['label']} state"
             if state.get("codes"):
-                settings.append(f"DSSP state codes {state['codes']} for {residue}")
+                population += f" (DSSP {state['codes']})"
         if plan.axes == ("state_occupancy",):
             title = "State occupancy"
-            definition = "Within each replica, frames assigned to the state divided by frames with valid state labels."
+            key = "State observations / valid labels"
         else:
             title = f"Conditional {quantity(outcome.estimator_id)}" if outcome else "Conditional outcome"
-            definition = "Within each replica, mean outcome among valid outcome samples in the specified state."
-    elif estimator == "correlations" and criteria.get("method") in {"pearson", "spearman"}:
-        title = f"{criteria['method'].capitalize()} correlation of paired observables"
+            key = "Mean of valid outcomes in the selected state"
+    elif estimator == "composition_enrichment":
+        key = "Local / matched-reference mole fraction · neutral ratio 1 · neutral difference 0"
+    elif estimator == "correlations":
+        if (method := read("method")) in {"pearson", "spearman"}:
+            title = f"{method.capitalize()} correlation of paired observables"
     elif estimator.startswith("density_"):
-        weighting = criteria.get("weighting")
+        weighting = read("weighting")
         title = f"Spatial {'number' if weighting == 'number' else 'mass' if weighting == 'mass' else 'quantity'} density"
-        if criteria.get("reference") in {"box_center", "membrane", "domain_pair"}:
-            frame = {"box_center": "box-centered", "membrane": "membrane-relative",
-                     "domain_pair": "domain-aligned"}[criteria["reference"]]
+        frame = {"box_center": "box-centered", "membrane": "membrane-relative",
+                 "domain_pair": "domain-aligned"}.get(read("reference"))
+        if frame:
             title += f" ({frame})"
-    return Interpretation(title, definition, tuple(settings), study, population)
+        key = "Marks at saved bin centers"
+        if request:
+            population_selection = next((part.expression for part in request.selections
+                                         if part.id == "population" and len(part.expression) <= 60), None)
+            if population_selection:
+                key += f" · Selection: {population_selection}"
+    elif plan.geometry == "history":
+        key = "Replica trajectories referenced to their initial lateral configurations"
+    elif estimator == "multi_origin_msd":
+        key = "Lateral displacement averaged over time origins"
+    if estimator in {"event_survival_function", "restricted_mean_episode_duration"}:
+        items = ["Kaplan–Meier steps" if plan.geometry == "step" else "Area under sampled survival curve"]
+        if (horizon := read("horizon_ps")) is not None:
+            items.append(f"Horizon {horizon:g} ps")
+        if read("convention") == "observed_span":
+            items.append("Observed span")
+        if (gap := read("gap_ps")) is not None:
+            items.append(f"Gap allowance {gap:g} ps")
+        if request and len(request.dependencies) == 1:
+            parent = context.get(request.dependencies[0])
+            cutoff = json.loads(dict(parent.criterion_values).get("cutoff_A", "null")) if parent else None
+            if cutoff is not None:
+                items.append(f"Contact cutoff {cutoff:g} Å")
+        key = " · ".join(items)
+    if estimator in {"composition_enrichment", "contact_occupancy", "coordination_count"}:
+        if (cutoff := read("cutoff_A")) is not None:
+            key = " · ".join(filter(None, (key, f"Contact cutoff {cutoff:g} Å")))
+    if estimator == "contact_occupancy":
+        key = " · ".join(filter(None, (key, "Saved pair screening")))
+    return Interpretation(title, study, population, key)
 
 
 def quantity_axis(plan, description, units, *, contrast=False):
@@ -198,98 +197,3 @@ def quantity_axis(plan, description, units, *, contrast=False):
     else:
         name = quantity(estimator)
     return f"{'Difference in ' if contrast else ''}{name} ({units})"
-
-
-def write_caption(stream, plan, description, summary, systems, paths, entry, annotations):
-    """Write an editable legend linked to the exact plan ID and saved receipts."""
-    title = description.heading.replace("\n", " · ")
-    print(f'<a id="{plan.id}"></a>\n\n## {title}\n', file=stream)
-    print(description.definition, file=stream)
-    if description.population:
-        print(f"Population and state — {description.population}.", file=stream)
-    if description.settings:
-        print("\nMeasurement context — " + "; ".join(description.settings) + ".", file=stream)
-    print(f"\nNamed run `{plan.measurement.run_id}`. Exact keys, hashes and source receipts are in the publication manifest.", file=stream)
-    if summary is None:
-        print(f"\nUnavailable — {entry.get('unavailable_reason') or plan.eligibility_reason}.\n", file=stream)
-        return
-    groups = {}
-    if not description.population and not summary.feature_pairs:
-        for _, group, _ in plan.record_keys:
-            groups.setdefault(group, None)
-            if len(groups) > 6:
-                break
-    if groups:
-        examples = ", ".join(group_label(plan.measurement, group) for group in tuple(groups)[:6])
-        suffix = "; additional identities are listed in the numerical export" if len(groups) > 6 else ""
-        print(f"\nBiological groups — {examples}{suffix}.", file=stream)
-    for pair in summary.feature_pairs:
-        features = [f"{quantity(key.estimator_id)} for {group_label(key, endpoint)}"
-                    for key, endpoint in pair]
-        print(f"Paired observables — {features[0]} and {features[1]}.", file=stream)
-    conditions = [systems[target][0] for target, reference in summary.panels if reference is None]
-    contrasts = [f"{systems[target][0]} minus {systems[reference][0]}"
-                 for target, reference in summary.panels if reference is not None]
-    if conditions:
-        print("\nConditions — " + ", ".join(conditions) + ".", file=stream)
-    if contrasts:
-        print("Direct contrasts — " + "; ".join(contrasts) + ".", file=stream)
-    if plan.geometry == "history":
-        print("Replica trajectories are referenced to their initial lateral configuration. The abscissa is elapsed trajectory time. This diagnostic does not determine a diffusion coefficient.", file=stream)
-    else:
-        print("System estimates give equal weight to contributing independent replicas after within-replica reduction. Exact expected and contributing replicas are listed per value in the numerical export.", file=stream)
-    if plan.measurement.estimator_id == "multi_origin_msd":
-        print("The abscissa is lag time over supported lateral displacement origins. This curve alone does not establish a diffusion coefficient.", file=stream)
-    print(f"Recorded numerical units — {summary.units}.", file=stream)
-    if plan.slice_at:
-        axis, at = plan.slice_at
-        print(f"Displayed slice — {'xyz'[axis]} = {at:g} Å in the named coordinate frame.", file=stream)
-    if plan.geometry == "profile" or plan.geometry == "sequence":
-        print("Sequence positions are shown as integer residue positions; exact residue identities are retained in the export.", file=stream)
-    if plan.geometry == "map":
-        print("Colored squares are marks at saved physical bin centers. Their glyph size does not encode bin extents. Comparable slices use the same absolute and signed contrast scales.", file=stream)
-    if plan.geometry in {"ordered", "history", "sequence", "step"}:
-        print("Gaps preserve unavailable positions. Shading or whiskers show recorded pointwise intervals where supported.", file=stream)
-    if plan.geometry == "sequence":
-        print("Sequence positions retain their residue and chain identities. Named regions use the validated contiguous-position annotation settings.", file=stream)
-    if plan.geometry == "step":
-        print("Groups without a visible estimate are retained in the export and omitted from plots when supported groups exist. Post-steps show the exact sampled Kaplan–Meier knots. Risk sets retain onset-observed episodes and right censoring.", file=stream)
-    if plan.measurement.estimator_id == "restricted_mean_episode_duration":
-        print("RMST is the integral of the supported survival curve through the common restriction horizon. The units describe sampled durations.", file=stream)
-    if plan.measurement.estimator_id == "composition_enrichment":
-        print("The numerator is the local species mole fraction and the denominator is its matched reference mole fraction. The neutral absolute ratio is one and the neutral between-system difference is zero.", file=stream)
-    if plan.measurement.estimator_id == "contact_occupancy":
-        print("Absolute estimates are percentages of eligible frames with contact. Differences are percentage points. A pair passes the union screen when any eligible system reaches the occupancy threshold (canonical default 20%). The exact run threshold is unavailable here; stored screening statuses govern display.", file=stream)
-    if plan.geometry in {"atlas", "map"}:
-        print("Color encodes the saved value. The diverging scale centers on zero for signed contrasts. Status glyphs distinguish unsupported estimates and uncertainty from measured zero.", file=stream)
-    if summary.intervals:
-        labels = [f"{confidence_label(level)} {method.replace('_', ' ')}" for level, method in summary.intervals]
-        print("Recorded pointwise intervals — " + "; ".join(labels) + ". Intervals describe individual estimates.", file=stream)
-    else:
-        print("Confidence intervals are unavailable for the displayed estimates.", file=stream)
-    if plan.geometry not in {"atlas", "map"}:
-        print("Hollow points indicate unavailable intervals. Whiskers or bands show supported pointwise bounds.", file=stream)
-    for cadence, gap, horizon, convention in summary.episodes:
-        sampling = f"{cadence:g} ps" if cadence is not None else "unavailable"
-        print(f"Sample interval {sampling}; gap allowance {gap:g} ps; restriction horizon {horizon:g} ps; duration convention {convention.replace('_', ' ')}.", file=stream)
-        if convention == "observed_span":
-            print("Observed span runs from the first to the last observed in-episode sample.", file=stream)
-    if summary.conditional:
-        print("Saved conditional support by system (state assignments / valid labels; valid in-state outcomes; status):", file=stream)
-        for system, group, assigned, valid, outcomes, status in summary.conditional:
-            print(f"- {systems[system][0]} · {description.population or group_label(plan.measurement, group)} — {assigned}/{valid}; {outcomes}; {support_label(status)}.", file=stream)
-        if contrasts:
-            print("A conditional outcome contrast requires supported outcomes in both conditions.", file=stream)
-    for name in ("conditional_support", "episode_support"):
-        if found := summary.support.get(name):
-            print(f"Recorded {name.replace('_', ' ')} — " + ", ".join(support_label(x) for x in sorted(found)) + ".", file=stream)
-    if summary.additional_support:
-        print("Additional recorded support combinations appear in the full numerical export.", file=stream)
-    if plan.geometry in {"sequence", "atlas"} and annotations:
-        print("Sequence annotations — " + "; ".join(
-            f"{item['label']} on chain {item['chain']} ({item['kind']})" for item in annotations
-        ) + ". Exact chain positions accompany the receipt.", file=stream)
-    if plan.connectivity and any("_connections." in path.name for path in paths):
-        print("Ordered track arrows follow the saved direction. Width scales with the larger supported system estimate; descriptive color gives the condition with the larger estimate beyond the neutral band. Dashed arrows have no supported interval.", file=stream)
-    if paths:
-        print("\nFigure files — " + ", ".join(f"[`{path.name}`]({path.name})" for path in paths) + ".\n", file=stream)

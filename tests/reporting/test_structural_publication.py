@@ -123,7 +123,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
                     numerical, saved, measurement_context=requests)
     assert file_digest(saved / "records.jsonl") == file_digest(numerical / "records.jsonl")
     assert all("Supported sequence" in svg.read_text() for svg in saved.glob("*.svg"))
-    legends = (saved / "captions.md").read_text()
+    legends = " ".join(svg.read_text() for svg in saved.glob("*.svg"))
     assert "Solvent-accessible surface area (SASA)" in legends and "Root-mean-square fluctuation (RMSF)" in legends
 
 

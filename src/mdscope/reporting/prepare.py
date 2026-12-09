@@ -215,11 +215,8 @@ class DisplaySummary:
     absolute: tuple[float, float]
     contrast: tuple[float, float]
     support: dict
-    intervals: tuple
-    episodes: tuple
-    conditional: tuple
-    additional_support: bool
-    feature_pairs: tuple
+    confidence_levels: tuple[float, ...]
+    episode_sample_ps: float | None
 
 
 def summarize_display(rows, systems):
@@ -231,15 +228,8 @@ def summarize_display(rows, systems):
     units = ""
     window = None
     replica_only = True
-    intervals, episodes, conditional, features = set(), set(), set(), set()
-    additional_support = False
-
-    def caption_fact(facts, value):
-        nonlocal additional_support
-        if len(facts) < 32 or value in facts:
-            facts.add(value)
-        else:
-            additional_support = True
+    confidence_levels = set()
+    episode_samples = set()
     support = {"support": Counter(), "conditional_support": Counter(), "episode_support": Counter()}
     for row in rows:
         if window is not None and (row.units, row.window) != (units, window):
@@ -251,16 +241,10 @@ def summarize_display(rows, systems):
         for name in ("conditional_support", "episode_support"):
             if item := getattr(row, name):
                 support[name][item.status] += 1
-        if row.pair_features:
-            caption_fact(features, row.pair_features)
-        if row.confidence_interval is not None:
-            caption_fact(intervals, (row.confidence_level, row.interval_method))
-        if support_item := row.episode_support:
-            caption_fact(episodes, (support_item.sampling_interval_ps, support_item.gap_ps,
-                          support_item.horizon_ps, support_item.convention))
-        if row.record_kind == "system" and (sample := row.conditional_support):
-            caption_fact(conditional, (row.system, row.group, sample.state_assigned, sample.valid_labels,
-                             sample.in_state_outcomes, sample.status))
+        if row.episode_support is not None and len(episode_samples) < 2:
+            episode_samples.add(row.episode_support.sampling_interval_ps)
+        if row.confidence_interval is not None and len(confidence_levels) < 32:
+            confidence_levels.add(row.confidence_level)
         if not visible(row):
             continue
         if row.reference_system is None:
@@ -274,7 +258,8 @@ def summarize_display(rows, systems):
     extent = extent or 1.
     return DisplaySummary(units, ordered, (lo, hi if hi != lo else lo + 1.), (-extent, extent),
                           {name: dict(counts) for name, counts in support.items() if counts},
-                          tuple(sorted(intervals)), tuple(sorted(episodes, key=repr)), tuple(sorted(conditional)), additional_support, tuple(sorted(features, key=repr)))
+                          tuple(sorted(confidence_levels)),
+                          next(iter(episode_samples)) if len(episode_samples) == 1 else None)
 
 
 def saved_row_charge(keys, inventory):
