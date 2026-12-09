@@ -30,10 +30,12 @@ def build_review(root, generations, *, index="publication-review-index"):
                        "| Figure | Exact measurement and figure ID | Data and provenance | Original files |",
                        "| --- | --- | --- | --- |"))
         for entry in receipt["figures"]:
-            title = entry["title"].split(" · ", 1)[-1]
             plan = entry["plan"]
-            measurement = plan["measurement"]
-            identifier = f"`{measurement['estimator_id']}/{measurement['run_id']}` · `{plan['id']}`"
+            measurements = ([plan["measurement"]] if "measurement" in plan
+                            else [key[0] for key in plan["record_keys"]])
+            names = list(dict.fromkeys(f"{m['estimator_id']}/{m['run_id']}" for m in measurements))
+            title = entry.get("title", ", ".join(names)).split(" · ", 1)[-1]
+            identifier = " · ".join(f"`{name}`" for name in (*names, plan["id"]))
             figure_files = ", ".join(f"[{Path(file).suffix[1:].upper()} {i + 1}]({path}/{file})"
                                      for i, file in enumerate(entry["artifacts"]))
             if not figure_files:

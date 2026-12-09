@@ -75,9 +75,10 @@ saved_publication:
 """
 
 
-def write_study(root, *, style="{}", composition="category_estimates"):
+def write_study(root, *, style="{}", composition="category_estimates", peptide_targets=TARGETS):
     """Write topologies, trajectories and ``study.yaml``; returns the configuration path."""
     root = Path(root)
+    peptide_targets = np.asarray(peptide_targets, dtype=float)
     root.mkdir(parents=True, exist_ok=True)
     for system, extra in (("plain", 0.), ("enriched", 2.)):
         universe = UNIVERSE.copy()
@@ -91,7 +92,7 @@ def write_study(root, *, style="{}", composition="category_estimates"):
                 upper = np.c_[xy, CENTER + HALF + extra + rng.normal(0, .4, len(xy))]
                 anchors = np.r_[lower, upper]
                 leaflet = np.r_[np.zeros(len(xy), bool), np.ones(len(xy), bool)]
-                positions = coordinates(anchors, leaflet, TARGETS)
+                positions = coordinates(anchors, leaflet, peptide_targets)
                 # The three ALA residues jitter so fitted RMSF and SASA vary between frames.
                 positions[-6:] += rng.normal(0, .3, (6, 3))
                 xyz.append(positions)

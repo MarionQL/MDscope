@@ -31,7 +31,9 @@ def _hashes(root):
 
 def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, monkeypatch):
     root = tmp_path_factory.getbasetemp() / "publication-review-373"
-    path = write_study(root)
+    # Keep all four torsion sites and the three fit anchors within a single
+    # compact image so the publication verifies observed physical estimates.
+    path = write_study(root, peptide_targets=((27., 27., 48.), (30., 28., 48.), (30., 32., 51.)))
     cfg = yaml.safe_load(path.read_text())
     cfg["statistics"].update(draws=24, window_ps=[40, 180])
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
@@ -98,6 +100,9 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     assert _hashes(stats) == _hashes(before) == _hashes(uninterrupted)
     rows = [json.loads(line) for line in (stats / "records.jsonl").read_text().splitlines()]
     assert {(row["window"]["start_ps"], row["window"]["stop_ps"]) for row in rows} == {(40, 180)}
+    required = {"peptide", "torsion", "bins", "span_second"}
+    assert {r["measurement"]["run_id"] for r in rows if r["record_kind"] == "system"
+            and r["value"] is not None} >= required
 
     cfg["statistics"]["contrast"].reverse()
     reversed_config = root / "reversed.yaml"
@@ -136,6 +141,16 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     assert cli.main(publish) == 0
     assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
     assert _hashes(replica_root) == resumed
+
+    scalar = root / "scalar.yaml"
+    cfg.pop("saved_publication")
+    cfg["scalar_publication"] = {"formats": ["png", "svg"], "compositions": {
+        "source_and_fitted": [["dihedral_angle", "torsion", "torsion"], ["rmsd", "peptide", "peptide"]],
+    }}
+    scalar.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    scalar_output = root / "scalar-publication"
+    assert cli.main(["publish", str(scalar), "--statistics", str(stats), "--output", str(scalar_output)]) == 0
+    assert (scalar_output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
 
     summary = {
         "recovered_checkpoint": 1,

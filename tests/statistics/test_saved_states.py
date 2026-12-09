@@ -149,3 +149,45 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_f
     assert (stats / "records.jsonl").read_bytes() == (output / "records.jsonl").read_bytes()
     receipts = json.loads((output / "manifest.json").read_text())
     assert all(figure["artifacts"] for figure in receipts["figures"])
+
+
+@pytest.mark.parametrize("mismatch", ["missing residue", "ambiguous axis"])
+def test_dssp_refuses_inexact_chain_correspondence(tmp_path, mismatch):
+    request, = measurement_requests({"analyses": {"dssp": {"runs": {"full": {
+        "selection": "protein", "backend_version": "fixture",
+    }}}}})
+    groups = (("A", "A:ALA:1"), ("A", "A:ALA:1A"))
+    if mismatch == "missing residue":
+        groups = (groups[0], ("A", "A:GLY:2"))
+    sources = {}
+    for index in range(2):
+        replica = (*SYSTEMS[0], str(index))
+        selection = groups[:1] if index == 1 and mismatch == "missing residue" else groups
+        assignments = np.zeros((8, len(selection)), dtype=np.uint8)
+        sources[replica] = saved_states(tmp_path, request, "residue_state", "DSSP code", replica,
+                                       selection, assignments, True)
+    reason = "exact dssp group" if mismatch == "missing residue" else "unique numeric positions"
+    with pytest.raises(ValueError, match=reason):
+        list(infer_configured(request, {request.key: sources}, POLICY))
+
+
+def test_framewise_manifest_budget_refuses_before_decode(tmp_path, monkeypatch):
+    from mdscope.core.evidence_io import manifest_retained_bytes, manifest_decode_bytes
+    from mdscope.statistics import common
+
+    request, = measurement_requests({"analyses": {"dssp": {"runs": {"full": {
+        "selection": "protein", "backend_version": "fixture",
+    }}}}})
+    replica = (*SYSTEMS[0], "r1")
+    group = (("A", "A:ALA:1"),)
+    source = saved_states(tmp_path, request, "residue_state", "DSSP code", replica, group,
+                          np.zeros((8, 1), dtype=np.uint8), True)
+    root = source.root
+    required = manifest_retained_bytes(root) + manifest_decode_bytes(root, request.key)
+
+    def refuse(*args, **kwargs):
+        pytest.fail("A rejected manifest must not be decoded")
+
+    monkeypatch.setattr(common, "load_evidence_manifest", refuse)
+    with pytest.raises(ValueError, match="before its parent manifests are loaded"):
+        list(infer_configured(request, {request.key: {replica: source}}, POLICY, budget_bytes=required - 1))
