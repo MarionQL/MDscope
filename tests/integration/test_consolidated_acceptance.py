@@ -30,6 +30,11 @@ def _hashes(root):
             for path in root.rglob("*") if path.is_file()}
 
 
+def _file_revision(path):
+    stat = path.stat()
+    return stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def _geometry_oracles(root, system, replica):
     """Independent Cartesian references for the compact selected sites."""
     universe = mda.Universe(str(root / f"{system}.pdb"), str(root / f"{system}_{replica}.xtc"))
@@ -107,7 +112,9 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
     assert cli.main(["execute", str(path)]) == 0
 
-    original = _hashes(root / "results" / "replicas")
+    replica_root = root / "results" / "replicas"
+    original = _hashes(replica_root)
+    sibling_files = {name: _file_revision(replica_root / name) for name in original if "/evidence/" in name}
     _, _, existing = cli._load(path, "plan")
     completed = {request.key for request in existing}
     sites = [f"chainID A and resid {n} and name {atom}" for n, atom in
@@ -177,8 +184,8 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
         ready.setattr(runner, "build_observers", refuse_replay)
         ready.setattr(runner, "run_replica", refuse_replay)
         assert cli.main(["execute", str(path)]) == 0
-    replica_root = root / "results" / "replicas"
     resumed = _hashes(replica_root)
+    assert {name: _file_revision(replica_root / name) for name in sibling_files} == sibling_files
     clean = tmp_path_factory.mktemp("373-uninterrupted")
     for item in root.iterdir():
         if item.is_file() and item.suffix in {".yaml", ".pdb", ".xtc"}:
@@ -287,7 +294,7 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
 
     summary = {
         "recovered_checkpoint": 1,
-        "unchanged_evidence_files": sum("/evidence/" in name for name in original),
+        "unchanged_evidence_files": len(sibling_files),
         "records": len(rows),
         "numerical_export_sha256": file_digest(output / "records.jsonl"),
         "retained_manifest_bytes_on_disk": sum(p.stat().st_size for p in replica_root.rglob("manifest.json")),
