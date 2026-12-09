@@ -201,7 +201,10 @@ def _wrapped_reader(topology, frames, box):
 
 def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
     # RMSD and gyration see the same bonded molecule split across the boundary.
-    topology = mda.Universe.empty(5, trajectory=True)
+    topology = mda.Universe.empty(5, n_residues=5, atom_resindex=np.arange(5), trajectory=True)
+    topology.add_TopologyAttr("resids", np.arange(1, 6))
+    topology.add_TopologyAttr("resnames", ["ALA"] * 5)
+    topology.add_TopologyAttr("chainIDs", ["A"] * 5)
     topology.add_TopologyAttr("names", ["F", "F", "F", "M", "M"])
     topology.add_TopologyAttr("masses", [1.] * 5)
     topology.add_TopologyAttr("bonds", [(0, 1), (0, 2), (0, 3), (3, 4)])
@@ -394,3 +397,48 @@ def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path)
         sheet = [row.value for row in rows if row.record_kind == "system"
                  and row.group[0] == chain and row.group[2] == "E"]
         assert sum(value == 1 for value in sheet) >= 3
+
+
+@pytest.mark.parametrize("variant", ["equivalent", "fit", "measurement", "ambiguous"])
+def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path, monkeypatch, variant):
+    from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+    from mdscope.core.provenance import file_digest
+    from mdscope.statistics.dispatch import infer_configured
+
+    request, = measurement_requests({"analyses": {"rmsd": {"runs": {"domain": {"selection": "name M"}}}}})
+    sources = {}
+    specs = ((np.arange(5), 0), (np.array([4, 2, 3, 0, 1]), 2))
+    for index, (order, solvent) in enumerate(specs):
+        topology = mda.Universe.empty(5 + solvent, n_residues=5 + solvent,
+                                      atom_resindex=np.arange(5 + solvent), trajectory=True)
+        topology.add_TopologyAttr("names", list(np.array(["F"] * 3 + ["M"] * 2)[order]) + ["OW"] * solvent)
+        topology.add_TopologyAttr("resnames", ["ALA"] * 5 + ["SOL"] * solvent)
+        resids = order + 1
+        if index and variant == "ambiguous":
+            resids[resids == 5] = 4
+        topology.add_TopologyAttr("resids", list(resids) + [100, 101][:solvent])
+        topology.add_TopologyAttr("chainIDs", ["A"] * 5 + ["W"] * solvent)
+        coords = np.vstack((REFERENCE[order], np.full((solvent, 3), 12.)))
+        if index and variant in {"fit", "measurement"}:
+            changed, = np.flatnonzero(order == (1 if variant == "fit" else 4))
+            coords[changed, 2] += .25
+        fit_atoms = np.flatnonzero(order < 3)
+        fit = FitReference(fit_atoms, coords[fit_atoms], coords)
+        root = tmp_path / str(index)
+        replica = ("fixture", str(index), "r1")
+        plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fit=fit)
+        xyz = np.vstack((ROTATED[order], np.full((solvent, 3), 14.))).astype(np.float32)
+        manifests = run_replica(plan, build_observers(plan),
+                                lambda: topology.copy().load_new(xyz[None], format=MemoryReader),
+                                root, chunk_frames=1, encoding="npy")
+        sources[replica] = ReplicaSource(evidence_root(root, request.key), manifests[request.key].binding,
+                                         SystemDefinition((("peptide", 1),), "fixture", str(index)))
+    before = {path: file_digest(path) for path in tmp_path.rglob("*") if path.is_file()}
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved RMSD opened raw inputs"))
+    if variant == "equivalent":
+        rows = list(infer_configured(request, {request.key: sources}))
+        assert [row.value for row in rows] == pytest.approx([np.sqrt(2)] * 4, abs=1e-6)
+    else:
+        with pytest.raises(ValueError, match="canonical fit and measurement reference"):
+            list(infer_configured(request, {request.key: sources}))
+    assert before == {path: file_digest(path) for path in tmp_path.rglob("*") if path.is_file()}

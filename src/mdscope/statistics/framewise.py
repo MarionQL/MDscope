@@ -6,7 +6,7 @@ import json
 import numpy as np
 
 from ..contracts.measurements import DSSP_STATES, estimator_definition
-from ..contracts.outputs import ObservationState
+from ..contracts.outputs import ObservationState, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
 from .common import admit_manifest_metadata, admit_replicas, common_window, temporal_support, validate_policy
@@ -120,11 +120,10 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
     if contrast is not None and (len(contrast) != 2 or set(contrast) != set(systems)):
         raise ValueError("Choose two explicitly configured independent systems")
     if definition.id == "rmsd":
-        # The existing receipt includes the ordered measured reference and its
-        # topology. Matching just the fit-site hash would admit different RMSD references.
-        references = {m.fit_reference_id for m in manifests.values()}
-        if len(references) != 1 or not next(iter(references)):
-            raise ValueError("RMSD inference requires the same exact topology and fit/measurement reference")
+        references = {m.binding.fit_correspondence for m in manifests.values()}
+        if (len(references) != 1 or not next(iter(references)).startswith(RMSD_CORRESPONDENCE_PREFIX)
+                or any(not manifest.fit_reference_id for manifest in manifests.values())):
+            raise ValueError("RMSD inference requires matching canonical fit and measurement reference sites")
     groups = {stream.group: stream.unit for stream in first.streams}
     for replica, manifest in manifests.items():
         if (any(stream.role != role or stream.intrinsic_axes for stream in manifest.streams)

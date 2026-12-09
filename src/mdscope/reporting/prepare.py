@@ -229,6 +229,11 @@ def _saved_plans(request, keys, inventory, systems):
         known_groups = {key[1] for key in keys}
         if any(group not in known_groups for group in request.category_order):
             raise ValueError("Category order contains an unknown saved group")
+        if definition.id == "minimum_distance_proximity":
+            if len(known_groups) != len(keys):
+                raise ValueError("Minimum-distance categories need one saved coordinate per exact group")
+            yield make("categories", sorted(keys, key=lambda key: key[1]), axes=("category",))
+            return
         for coordinate, members in groupby(sorted(keys, key=lambda k: (repr(k[2]), k[1])), key=lambda k: k[2]):
             if any(not isinstance(value, str) for value in coordinate):
                 yield make("unavailable", reason="A categorical figure needs discrete saved identities")

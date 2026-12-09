@@ -15,12 +15,7 @@ class RMSD:
         self.atoms = bound.selections[0].atom_indices
         if not has_fit_rank(fit.positions):
             raise ValueError("RMSD requires a non-collinear fit reference")
-        if fit.measurement_positions is None:
-            if np.setdiff1d(self.atoms, fit.atom_indices).size:
-                raise ValueError("RMSD needs explicit reference coordinates for measurement sites outside the fit")
-            self.reference = fit.positions[np.searchsorted(fit.atom_indices, self.atoms)]
-        else:
-            self.reference = fit.measurement_positions[self.atoms]
+        self.reference = fit.coordinates_for(self.atoms)
         self.fit_atoms = fit.atom_indices
         self.rows = []
 

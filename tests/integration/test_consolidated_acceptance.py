@@ -5,13 +5,14 @@ import resource
 import shutil
 
 import MDAnalysis as mda
+import numpy as np
 import pytest
 import yaml
 
 from mdscope import cli
 from mdscope.contracts.measurements import estimator_definitions
 from mdscope.core.provenance import file_digest
-from mdscope.pipeline import streaming
+from mdscope.pipeline import runner, streaming
 from mdscope.reporting import production
 from mdscope.statistics.dispatch import inference_availability
 from tests.study_fixture import write_study
@@ -29,17 +30,86 @@ def _hashes(root):
             for path in root.rglob("*") if path.is_file()}
 
 
+def _geometry_oracles(root, system, replica):
+    """Independent Cartesian references for the compact selected sites."""
+    universe = mda.Universe(str(root / f"{system}.pdb"), str(root / f"{system}_{replica}.xtc"))
+    selected = universe.select_atoms("chainID A")
+    columns = {}
+    for frame in universe.trajectory:
+        if not 40 <= frame.time <= 180:
+            continue
+        a, b, c, d, e, f = selected.positions.astype(float)
+        ca, cb = np.array([a, c, e]), np.array([b, d, f])
+        forward, second = c - a, f - e
+        handedness = np.dot(np.cross(forward, second), e - a)
+        angle = np.degrees(np.arccos(np.clip(
+            np.dot(forward, second) / np.linalg.norm(forward) / np.linalg.norm(second), -1., 1.)))
+        eigenvalues = np.linalg.eigvalsh(np.cov(ca, rowvar=False, bias=True))
+        trace = eigenvalues.sum()
+        points = {
+            ("projection", "projection"): forward[2],
+            ("offset", "normal"): (a - c)[2],
+            ("orientation", "orientation"): forward[2] / np.linalg.norm(forward),
+            ("length", "length"): abs(a[0] - b[0]),
+            ("gyration", "gyration"): np.sqrt(trace),
+            ("anisotropy", "anisotropy"): 1.5 * np.sum((eigenvalues / trace)**2) - .5,
+            ("crossing", "crossing"): np.sign(handedness) * angle,
+        }
+        for index, distance in enumerate(np.linalg.norm(ca[:, None] - cb, axis=2).min(axis=1), 1):
+            points["nearest", f"A:ALA:{index}"] = distance
+        for key, value in points.items():
+            columns.setdefault(key, []).append(value)
+    return columns
+
+
+def _check_oracles(rows, oracle):
+    def reduce(values, circular):
+        return (np.degrees(np.angle(np.exp(1j * np.deg2rad(values)).mean()))
+                if circular else np.mean(values))
+
+    expected_keys = set(next(iter(oracle.values())))
+    covered = set()
+    for row in rows:
+        run = row["measurement"]["run_id"]
+        group = row["group"]
+        label = group[0] if run == "nearest" else group[-1]
+        key = (run, label)
+        if key not in expected_keys:
+            continue
+        circular = run == "crossing"
+        system = row["system"][-1]
+        if row["record_kind"] == "replica":
+            _, _, replica = row["replica"]
+            point = reduce(oracle[system, replica][key], circular)
+        else:
+            def system_point(name):
+                return reduce([reduce(columns[key], circular) for (owner, _), columns in oracle.items()
+                               if owner == name], circular)
+
+            point = system_point(system)
+            if row["record_kind"] == "contrast":
+                point -= system_point(row["reference_system"][-1])
+                if circular:
+                    point = (point + 180.) % 360 - 180.
+        assert row["value"] == pytest.approx(point, abs=1e-5), (run, row["system"], row["record_kind"])
+        assert row["confidence_interval"] is not None, (run, row["system"], row["record_kind"])
+        covered.add((key, row["record_kind"]))
+    assert covered == {(key, kind) for key in expected_keys for kind in ("replica", "system", "contrast")}
+
+
 def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, monkeypatch):
     root = tmp_path_factory.getbasetemp() / "publication-review-373"
     # Keep all four torsion sites and the three fit anchors within a single
     # compact image so the publication verifies observed physical estimates.
     path = write_study(root, peptide_targets=((27., 27., 48.), (30., 28., 48.), (30., 32., 51.)))
     cfg = yaml.safe_load(path.read_text())
-    cfg["statistics"].update(draws=24, window_ps=[40, 180])
+    cfg["statistics"].update(draws=24, window_ps=[40, 180], block_frames=2, min_effective=2)
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
     assert cli.main(["execute", str(path)]) == 0
 
     original = _hashes(root / "results" / "replicas")
+    _, _, existing = cli._load(path, "plan")
+    completed = {request.key for request in existing}
     sites = [f"chainID A and resid {n} and name {atom}" for n, atom in
              ((1, "CA"), (1, "CB"), (2, "CA"), (3, "CA"))]
     geometry = cfg["analyses"]["geometry"]["runs"]
@@ -47,10 +117,27 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     geometry["torsion"] = {"estimator": "dihedral_angle", "sites": sites}
     geometry["bins"] = {"estimator": "conformational_categories", "sites": sites,
                         "bins": [["negative", -180, 0], ["positive", 0, 180]]}
+    cb3 = "chainID A and resid 3 and name CB"
+    geometry.update(
+        projection={"estimator": "projected_endpoint_displacement", "sites": sites[::2], "axis": [0, 0, 1]},
+        offset={"estimator": "relative_position", "sites": sites[::2], "frame": [["normal", [0, 0, 1]]]},
+        orientation={"estimator": "orientation_relative_to_reference", "sites": sites[::2],
+                     "axis": [0, 0, 1], "output": "cosine"},
+        length={"estimator": "spatial_span", "sites": ["chainID A and resid 1"], "axis": [1, 0, 0]},
+        nearest={"estimator": "minimum_distance_proximity",
+                 "sites": ["chainID A and name CA", "chainID A and name CB"]},
+        crossing={"estimator": "signed_axis_crossing_angle", "sites": [sites[0], sites[2], sites[3], cb3]},
+    )
+    for estimator, run in (("radius_of_gyration", "gyration"), ("shape_anisotropy", "anisotropy")):
+        cfg["analyses"][estimator] = {"runs": {run: {
+            "selection": "chainID A and name CA", "weights": "equal", "periodic": False}}}
     cfg["analyses"]["rmsd"] = {"runs": {"peptide": {"selection": "chainID A and name CA"}}}
     cfg["saved_publication"]["formats"] = ["png", "svg"]
     cfg["saved_publication"]["figures"].append(
         {"measurement": {"estimator_id": "conformational_categories", "run_id": "bins"}, "family": "categorical"})
+    for family in ("categorical", "profile"):
+        cfg["saved_publication"]["figures"].append({
+            "measurement": {"estimator_id": "minimum_distance_proximity", "run_id": "nearest"}, "family": family})
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
 
     atomic = streaming.atomic_json
@@ -62,12 +149,34 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
         commits.append(payload.get("next_part"))
         return atomic(checkpoint, payload)
 
-    with monkeypatch.context() as failure:
-        failure.setattr(streaming, "atomic_json", stop_before_second_checkpoint)
-        with pytest.raises(RuntimeError, match="injected checkpoint"):
-            cli.main(["execute", str(path)])
-    assert 1 in commits
-    assert cli.main(["execute", str(path)]) == 0
+    builds = []
+    build = runner.build_observers
+
+    def build_new_only(plan):
+        observers = build(plan)
+        keys = {key for observer in observers for key in observer.keys}
+        assert keys.isdisjoint(completed)
+        assert keys == plan.pending
+        builds.append(keys)
+        return observers
+
+    with monkeypatch.context() as retry:
+        retry.setattr(runner, "build_observers", build_new_only)
+        with monkeypatch.context() as failure:
+            failure.setattr(streaming, "atomic_json", stop_before_second_checkpoint)
+            with pytest.raises(RuntimeError, match="injected checkpoint"):
+                cli.main(["execute", str(path)])
+        assert 1 in commits
+        assert cli.main(["execute", str(path)]) == 0
+    assert len(builds) == 5
+
+    def refuse_replay(*args, **kwargs):
+        pytest.fail("A completed study must not build observers or replay frames")
+
+    with monkeypatch.context() as ready:
+        ready.setattr(runner, "build_observers", refuse_replay)
+        ready.setattr(runner, "run_replica", refuse_replay)
+        assert cli.main(["execute", str(path)]) == 0
     replica_root = root / "results" / "replicas"
     resumed = _hashes(replica_root)
     clean = tmp_path_factory.mktemp("373-uninterrupted")
@@ -91,6 +200,8 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     roles = {row["run_id"]: row["coordinates"] for row in catalog}
     assert roles["torsion"] == "source" and roles["peptide"] == "fitted"
 
+    oracle = {(system, replica): _geometry_oracles(root, system, replica)
+              for system in cfg["systems"] for replica in cfg["systems"][system]["replicas"]}
     for suffix in ("*.pdb", "*.xtc"):
         for raw in root.glob(suffix):
             raw.unlink()
@@ -100,7 +211,9 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     assert _hashes(stats) == _hashes(before) == _hashes(uninterrupted)
     rows = [json.loads(line) for line in (stats / "records.jsonl").read_text().splitlines()]
     assert {(row["window"]["start_ps"], row["window"]["stop_ps"]) for row in rows} == {(40, 180)}
-    required = {"peptide", "torsion", "bins", "span_second"}
+    _check_oracles(rows, oracle)
+    new_routes = {run for run, _ in next(iter(oracle.values()))}
+    required = {"peptide", "torsion", "bins", "span_second"} | new_routes
     assert {r["measurement"]["run_id"] for r in rows if r["record_kind"] == "system"
             and r["value"] is not None} >= required
 
@@ -124,6 +237,15 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
         assert row["value"] == expected
         assert row["confidence_interval"] == ([-bounds[1], -bounds[0]] if bounds else None)
     assert not contrasts
+    short = root / "short.yaml"
+    cfg["statistics"]["window_ps"] = [40, 41]
+    short.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    short_stats = root / "short"
+    assert cli.main(["statistics", str(short), "--output", str(short_stats)]) == 0
+    short_rows = [json.loads(line) for line in (short_stats / "records.jsonl").read_text().splitlines()]
+    assert all(row["confidence_interval"] is None for row in short_rows
+               if row["measurement"]["run_id"] in new_routes)
+    cfg["statistics"]["window_ps"] = [40, 180]
 
     output = root / "publication"
     publish = ["publish", str(path), "--statistics", str(stats), "--output", str(output)]
@@ -151,6 +273,17 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     scalar_output = root / "scalar-publication"
     assert cli.main(["publish", str(scalar), "--statistics", str(stats), "--output", str(scalar_output)]) == 0
     assert (scalar_output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+    panels = set()
+    for bundle in (output, scalar_output):
+        manifest = json.loads((bundle / "manifest.json").read_text())
+        for figure in manifest["figures"]:
+            assert figure["plan"]["eligible"] and figure["artifacts"]
+            for artifact in figure["artifacts"]:
+                assert manifest["artifacts"][artifact] == file_digest(bundle / artifact)
+            for key, _, _ in figure["plan"]["record_keys"]:
+                panels.add((key["run_id"], figure["plan"]["family"]))
+    assert new_routes <= {run for run, _ in panels}
+    assert {("nearest", family) for family in ("scalar", "categorical", "profile")} <= panels
 
     summary = {
         "recovered_checkpoint": 1,

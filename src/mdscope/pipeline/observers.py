@@ -25,7 +25,7 @@ from numpy.typing import NDArray
 from ..config.runs import (CONTACT_ESTIMATORS, HBOND_ESTIMATORS, HBOND_PAIR_ESTIMATORS, PAIR_ESTIMATORS,
                            bind_measurement_selections)
 from ..contracts.measurements import MeasurementKey, estimator_definition
-from ..contracts.outputs import EvidenceBinding
+from ..contracts.outputs import EvidenceBinding, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import DEFAULT_MAX_PART_BYTES, load_evidence_manifest
 from ..core.molecules import residue_keys
 from ..core.periodic import RECONSTRUCTION
@@ -98,6 +98,14 @@ class FitReference:
         object.__setattr__(self, "atom_indices", indices)
         object.__setattr__(self, "positions", positions)
 
+    def coordinates_for(self, atoms):
+        """Select ordered reference coordinates for the requested measurement atoms."""
+        if self.measurement_positions is not None:
+            return self.measurement_positions[atoms]
+        if np.setdiff1d(atoms, self.atom_indices).size:
+            raise ValueError("RMSD needs explicit reference coordinates for measurement sites outside the fit")
+        return self.positions[np.searchsorted(self.atom_indices, atoms)]
+
 
 @dataclass(frozen=True, eq=False)
 class ReplicaPlan:
@@ -133,7 +141,7 @@ def evidence_root(repout: Path, key: MeasurementKey) -> Path:
     return Path(repout) / "evidence" / key.estimator_id / key.run_id
 
 
-def _fit_correspondence(table, fit) -> str:
+def _fit_correspondence(table, atoms, positions) -> str:
     """Canonical identity of the fit: each site's residue key and atom name with its reference coordinates.
 
     It is independent of topology atom order, so replicas of different
@@ -142,11 +150,11 @@ def _fit_correspondence(table, fit) -> str:
     leave it undefined ("").
     """
     try:
-        keys = residue_keys(table, table.residue_index[fit.atom_indices])
+        keys = residue_keys(table, table.residue_index[atoms])
     except ValueError:
         return ""
     sites = sorted(((keys[int(table.residue_index[atom])], str(table.atom_name[atom])), position.tolist())
-                   for atom, position in zip(fit.atom_indices, fit.positions))
+                   for atom, position in zip(atoms, positions))
     labels = [label for label, _ in sites]
     if any(not name for _, name in labels) or len(set(labels)) != len(labels):
         return ""
@@ -224,10 +232,18 @@ def plan_replica(
                 raise ValueError("Measurement reference must cover the ordered replica topology")
             fit_identity["measurement_positions"] = fit.measurement_positions.tolist()
         fit_reference_id = _digest(fit_identity)
-        correspondence = _fit_correspondence(table, fit)
+        correspondence = _fit_correspondence(table, fit.atom_indices, fit.positions)
         for request in frame_requests:
             if request.coordinate_role == "fitted":
-                bindings[request.key] = replace(bindings[request.key], fit_correspondence=correspondence)
+                selected = correspondence
+                if request.key.estimator_id == "rmsd":
+                    atoms = bound[request.key].selections[0].atom_indices
+                    measurement = _fit_correspondence(table, atoms, fit.coordinates_for(atoms))
+                    union = np.union1d(fit.atom_indices, atoms)
+                    unambiguous = _fit_correspondence(table, union, fit.coordinates_for(union))
+                    selected = (RMSD_CORRESPONDENCE_PREFIX + _digest((correspondence, measurement))
+                                if correspondence and measurement and unambiguous else "")
+                bindings[request.key] = replace(bindings[request.key], fit_correspondence=selected)
     if msd_trajectory_id is not None and (not isinstance(msd_trajectory_id, str) or not msd_trajectory_id.strip()):
         raise ValueError("MSD trajectory identity must be nonempty")
     cohort = _leaflet_cohort(table, leaflet_cohort)

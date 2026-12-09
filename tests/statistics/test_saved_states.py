@@ -191,3 +191,58 @@ def test_framewise_manifest_budget_refuses_before_decode(tmp_path, monkeypatch):
     monkeypatch.setattr(common, "load_evidence_manifest", refuse)
     with pytest.raises(ValueError, match="before its parent manifests are loaded"):
         list(infer_configured(request, {request.key: {replica: source}}, POLICY, budget_bytes=required - 1))
+
+
+@pytest.mark.parametrize(("frames", "replicas", "indicators"), [(512, 6, 8), (1024, 8, 24)])
+def test_framewise_indicator_working_set_budget(tmp_path_factory, monkeypatch, frames, replicas, indicators):
+    import json
+    import tracemalloc
+
+    from mdscope.core.evidence_io import manifest_decode_bytes, manifest_retained_bytes
+    from mdscope.statistics import framewise
+
+    root = tmp_path_factory.mktemp("framewise-budget")
+    edges = np.linspace(-180, 180, indicators + 1)
+    bins = [[f"s{i}", float(low), float(high)] for i, (low, high) in enumerate(zip(edges, edges[1:]))]
+    request, = measurement_requests({"analyses": {"geometry": {"runs": {"turn": {
+        "estimator": "conformational_categories", "sites": [f"index {i}" for i in range(4)], "bins": bins,
+    }}}}})
+    groups = tuple(("turn", item[0]) for item in bins)
+    sources = {}
+    for index in range(replicas):
+        replica = (*SYSTEMS[index % len(SYSTEMS)], str(index))
+        values = (np.arange(frames)[:, None] % indicators == np.arange(indicators)).astype(float)
+        sources[replica] = saved_states(root, request, "eligible_state", "indicator", replica, groups, values, True)
+    policy = InferencePolicy(draws=4, block_frames=2, min_effective=2, min_blocks=2)
+    retained = sum(manifest_retained_bytes(source.root) for source in sources.values())
+    decoder = max(manifest_decode_bytes(source.root, request.key) for source in sources.values())
+    working = (512 * frames * replicas + 128 * policy.draws * (len(SYSTEMS) + 2)
+               + 512 * replicas**2 + 64 * frames * replicas * indicators)
+    required = max(2 * (retained + working) - 1, retained + working + decoder)
+
+    def no_indicators(*args, **kwargs):
+        pytest.fail("Indicator working set allocated before admission")
+
+    with monkeypatch.context() as rejected:
+        rejected.setattr(framewise, "_conformational_categories", no_indicators)
+        with pytest.raises(ValueError, match="framewise inference exceeds the byte budget"):
+            for _ in infer_configured(request, {request.key: sources}, policy, budget_bytes=required - 1):
+                pass
+
+    tracemalloc.start()
+    try:
+        emitted = sum(1 for _ in infer_configured(request, {request.key: sources}, policy, budget_bytes=required))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert emitted == indicators * (replicas + len(SYSTEMS))
+    assert 0 < peak <= required
+    artifact = tmp_path_factory.getbasetemp() / "publication-review-373" / f"framewise-budget-{frames}.json"
+    artifact.parent.mkdir(exist_ok=True)
+    artifact.write_text(json.dumps({
+        "frames_per_replica": frames, "replicas": replicas, "indicators": indicators,
+        "admitted_budget_bytes": required, "refusal_before_indicators_bytes": required - 1,
+        "retained_manifest_charge_bytes": retained, "largest_decoder_bytes": decoder,
+        "numerical_working_set_charge_bytes": working, "python_tracemalloc_peak_bytes": peak,
+        "records": emitted,
+    }, indent=2) + "\n")

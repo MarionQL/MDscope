@@ -169,10 +169,15 @@ statistics generation.
 Framewise geometry and structure use the same saved-role projection and scalar
 inference. Each group keeps its exact unit, physical window and observation
 states. Nearest-distance profiles require complete matching residue groups.
-RMSD compares the same ordered fit and measurement reference. Different local
-topologies for which the existing receipts cannot prove reference equivalence
-are refused for RMSD. Other accepted topology-specific routes keep their
-own correspondence rules. Signed crossing and dihedral estimates use circular
+RMSD attests canonical fit and measurement sites and their reference
+coordinates separately, then tags their combined identity in the existing
+fit correspondence receipt. Local atom ordering and unrelated populations
+can differ. Both exact selected references must agree and the selected
+identities must be unambiguous. The replica-local frame provenance still
+records the full ordered reference and reconstruction policy. A fit-only
+RMSD receipt requires a fresh compatible RMSD generation. Nearest-distance
+scalar and categorical views use exact saved groups, and residue profiles
+use the same records with their saved numerical coordinates. Signed crossing and dihedral estimates use circular
 replica means and direct wrapped contrasts. The exact export stores percentile
 offsets around the point. Scalar plots split arcs at the ±180° seam.
 Conformational bins are checked against their joint frame grid and partition
