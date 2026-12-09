@@ -15,10 +15,14 @@ touched.
 ## Packages and dependency direction
 
 ```text
-contracts/   estimator definitions and measurement keys, evidence and frame contracts (no mdscope imports)
-config/      YAML loading and validation; MeasurementRequest expansion and topology binding (config/runs.py)
+contracts/   estimator definitions and measurement keys, evidence, statistics and figure-composition contracts
+config/      the YAML authority (options.py), loading, request expansion and topology binding (runs.py)
 core/        topology identity, evidence generations (evidence_io.py), frame view, rigid fit, persistence
-pipeline/    replica preflight, observer construction and the shared frame stream
+analyses/    numerical producers of the eight scientific families
+pipeline/    replica planning, observer construction, the shared frame stream and the study runner
+statistics/  saved-only inference adapters and their routing table (dispatch.py)
+reporting/   pure publication preparation and layout; Matplotlib rendering in render/profiles/spatial
+cli.py       the mdscope command: catalog, schema, reference, validate, plan, execute, statistics, publish
 ```
 
 Lower layers never import higher ones (`tests/contracts/test_import_layering.py`).
@@ -32,7 +36,8 @@ scheduling. Saved-evidence inference and figure publication are rebuilt in
 ```mermaid
 flowchart TD
     analyses["analyses/"]
-    config_config_schema["config/ + config_schema.py"]
+    cli["cli.py"]
+    config["config/"]
     contracts["contracts/"]
     core["core/"]
     errors["errors.py"]
@@ -40,22 +45,62 @@ flowchart TD
     reporting["reporting/"]
     statistics["statistics/"]
     analyses --> core
-    config_config_schema --> core
-    config_config_schema --> errors
+    cli -.-> pipeline
+    cli -.-> reporting
+    cli -.-> statistics
+    config --> core
+    config --> errors
     core --> contracts
     pipeline -.-> analyses
-    pipeline --> config_config_schema
-    reporting --> config_config_schema
+    pipeline --> config
+    reporting --> config
     statistics --> analyses
 ```
 
-- `config/ + config_schema.py` import each other and are drawn as one node.
 <!-- END GENERATED package dependencies -->
 
-`config/` and `contracts/` still carry the legacy YAML schema, output
-descriptors and publisher declarations that the accepted
-`measurement_requests` expansion depends on. They are replaced with the YAML
-migration (#372) and the reporting rebuild (#357), not here.
+## Authoring and the command line
+
+One YAML document describes a study: `project`, `systems` (topology,
+composition, chemistry, condition, replicas), `frames`, `execution`, `fit`,
+`populations`, `leaflet_cohort`, `selections`, `analyses`, `statistics` and
+at most one publication section. `config/options.py` declares every key with
+its help, default and choices; it is the only authority:
+
+- `config.load_config` refuses undeclared keys at every level with the
+  closest declared key, checks systems, populations and contrasts, and
+  expands every run with `measurement_requests`, so an unmeasurable run fails
+  at load time;
+- `measurement_requests` checks each named run against its estimator's
+  options (`options.run_options`) before interpreting values; semantic checks
+  stay with the expander that uses the value;
+- `mdscope schema` (JSON Schema for editor completion), `mdscope catalog`
+  and [CONFIGURATION.md](CONFIGURATION.md) (`mdscope reference`, checked by
+  `tests/test_cli.py`) are generated from the same tables.
+
+```text
+mdscope catalog                         measurements, saved inference, compositions, style limits
+mdscope validate study.yaml --bind      load, expand, and resolve every selection on each topology
+mdscope plan study.yaml [--json]        exact estimator/run/scientific_id readback
+mdscope execute study.yaml              plan_replica + run_replica per replica; missing-only replay
+mdscope statistics study.yaml           saved-only inference into one statistics generation
+mdscope publish study.yaml --statistics DIR --output DIR
+```
+
+`pipeline/runner.py` resolves each replica's topology, trajectory identity
+(configured path and byte size), frame slice, fit reference (topology or
+`fit.reference` coordinates), species anchors and fixed leaflet cohort, then
+calls the accepted `plan_replica` / `run_replica` and publishes matched
+burial. Evidence lives under `<output>/replicas/<system>/<replica>`.
+`statistics/dispatch.py` holds one explicit routing table from estimator to
+saved inference adapter (`inference_availability`); estimators without an
+adapter are skipped with their stated reason, never inferred approximately.
+`publish` resolves each figure's `{estimator_id, run_id}` to the configured
+key (a stale `scientific_id` is refused), refuses a composition the
+estimator contract cannot draw, and reads saved statistics only.
+Presentation (`style`, `formats`, labels, colors, compositions) never enters
+a request, so `plan` identities, statistics and exact exports are unchanged
+by it. Extension steps are in [EXTENDING.md](EXTENDING.md).
 
 ## Replica execution and recovery
 
@@ -1616,7 +1661,7 @@ if family == "membrane":
 The frame loop, commit, recovery, replay and publication need no change. The
 two synthetic observers in `tests/pipeline/test_replica_stream.py` (about 40
 lines each, for whole-leaflet APL roles and aligned RMSD) show the complete
-contract. A producer that needs state across chunks (multi-origin
+contract; [EXTENDING.md](EXTENDING.md) lists every file an analysis touches. A producer that needs state across chunks (multi-origin
 displacement, episodes) must add checkpointed state explicitly when it lands.
 
 ## Retained and removed components
@@ -1626,14 +1671,19 @@ displacement, episodes) must add checkpointed state explicitly when it lands.
 | `contracts/measurements.py`, `contracts/outputs.py` evidence types, `config/runs.py` requests and binding, `config/validation.py`, `core/molecules.py` | Accepted #349 identity contracts |
 | `core/evidence_io.py`, `pipeline/persisted_inputs.validate_saved_evidence` | Accepted #359 evidence generations and admission; the persisted-input module keeps only this function |
 | `core/alignment.fit_transform`, `apply_transform` | Validated Kabsch fit, extracted for the fitted phase |
-| `core/glycans.py`, `core/sequence.py`, `core/motifs.py`, `core/persistence.py`, `core/provenance.py`, `config/` | Imported by the retained contracts and topology binding |
+| `core/glycans.py`, `core/sequence.py`, `core/persistence.py`, `core/provenance.py` | Imported by the retained contracts and topology binding |
 
 Removed from this branch: the legacy CLI and authoring, planning and
 registry, all legacy observers (`observables/`, `interactions/`,
 `mechanisms/`, `systems/`), legacy statistics and reporting, the fused
 pipeline (`fused_*`, `runner`, `replica_tasks`, `preflight`), chunk-file
 checkpoints, the SDC4 YAML and SLURM scripts, and every test of removed
-behavior. Retained accepted tests moved to `tests/contracts/test_measurement_contracts.py`
+behavior. #372 removed the legacy YAML schema (`config_schema.py`,
+`config/defaults.py`, `config/validators/`, `config/mechanisms.py`, the
+legacy `OPTION_RULES`), the legacy output descriptors of `contracts/outputs.py`,
+the legacy statistics metric contracts of `contracts/statistics.py`,
+`contracts/state_feature_spec.py` and the uncalled `core/motifs.py` schema.
+Retained accepted tests moved to `tests/contracts/test_measurement_contracts.py`
 and `tests/core/test_evidence_io.py`.
 
 ## Blueprint deviations
@@ -1652,6 +1702,8 @@ and `tests/core/test_evidence_io.py`.
 | Normal shear refused | Missing observation per frame | A sheared frame is unsupported geometry, not a configuration error; the replica keeps its other frames |
 | `survival_curve(...) -> EvidenceBatch`, `restricted_mean(curve: EvidenceBatch, ...)` | `SurvivalCurve`, a typed step curve with knots, risk, event and censor counts and grid values | Approved in review. The exact steps are saved on the statistical records (`SurvivalStep`, survival coordinates at every knot), not as a separate evidence batch |
 | Derived evidence (`replica_risk_curve`, `paired_state_outcome`, `paired_observables`) | Saved-only reductions of the parents' committed framewise evidence, with typed `EpisodeSupport` on the records | MEASUREMENTS.md §6 asks for shared episode records and no duplicate input series; the parents' evidence already holds them |
+| `authoring.py`, `registry.py`, `planning.py`, `config/editor.py` | `config/options.py` (authority), `config/runs.py` (expansion), `cli.py` | One declarative table serves loading, expansion, schema, catalog and docs; a separate registry, planner or editor would duplicate it |
+| `pipeline/preflight.py`, `pipeline/replica_tasks.py` | Topology preflight in `cli._bind` and `plan_replica`; replicas run in order in `pipeline/runner.py` | Binding already happens in `plan_replica`; no scheduler or task layer is needed for sequential replicas |
 | Project-level locking and saved-only publication | One advisory lock per replica and saved consolidation inside `run_replica` | #300 protects its replica transaction. Project-level publishing and reader coordination belong to later assignments. |
 
 ## Validation
@@ -1660,6 +1712,7 @@ and `tests/core/test_evidence_io.py`.
 python -m pytest -q tests
 ruff check src tests scripts
 python scripts/architecture_map.py --check-docs --check-links
+mdscope reference > docs/CONFIGURATION.md   # after changing config/options.py
 ```
 
 `tests/pipeline/test_replica_stream.py` compares the stream with independent
@@ -1677,7 +1730,8 @@ nor locks on distributed filesystems.
 `publish_project` also accepts a `saved_publication` section with the
 same ordered `systems` and `formats` as scalar publication. Provide
 `figures` as a list of `{measurement, family}` entries. The measurement
-is the complete saved key `{estimator_id, run_id, scientific_id}`.
+is the complete saved key `{estimator_id, run_id, scientific_id}`; in YAML
+`mdscope publish` resolves it from `{estimator_id, run_id}`.
 Eligibility follows the estimator contract and exact saved axes. An
 unavailable selection receives a reason in the publication manifest.
 
@@ -1717,12 +1771,14 @@ unavailable selection receives a reason in the publication manifest.
 The metadata plan admits exact records through the existing projected
 reader. The publisher writes an immutable generation with the full
 unfiltered `records.jsonl` and digests, including records outside a
-requested slice. The disposable lollipop test substitutes a renderer at
-`reporting/production.py::render_spatial`. The test draws stems from
-`PreparedSavedFigure.ordered` and compares the statistics manifest receipt and
-exact export against the regular line renderer. A permanent renderer would
-use that prepared-data interface and the reporting dispatch. No scientific
-kernel, trajectory execution, persistence or inference edit is required.
+requested slice. Figures name a visual composition from
+`contracts/reporting.COMPOSITIONS` (default: the result shape's default);
+`category_contrasts` draws the same saved categorical records as
+`category_estimates` without the estimate panel. The disposable lollipop
+test adds a composition with one entry in `COMPOSITIONS` and one in
+`reporting/spatial.PAGE_COMPOSITIONS` and compares the exact export with the
+regular renderer; no scientific kernel, trajectory execution, persistence or
+inference edit is required ([EXTENDING.md](EXTENDING.md)).
 
 ### Embedded legends and publication provenance
 

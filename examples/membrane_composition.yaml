@@ -1,0 +1,52 @@
+# Lipid-only bilayers of different composition (membrane-composition series).
+# Template: paths, counts and selections are generic placeholders; confirm
+# them against each topology with `mdscope validate --bind`.
+project: {name: membrane-composition, output: results}
+systems:
+  popc_chol:
+    topology: inputs/popc_chol.gro
+    composition: {POPC: 160, CHOL: 40}
+    chemistry: charmm36
+    condition: popc-chol-20
+    label: POPC/CHOL
+    color: "#3b6e8f"
+    replicas:
+      r1: {trajectory: inputs/popc_chol_r1.xtc, msd_trajectory: inputs/popc_chol_r1_nojump.xtc}
+  popc:
+    topology: inputs/popc.gro
+    composition: {POPC: 200}
+    chemistry: charmm36
+    condition: popc
+    label: POPC
+    color: "#8f5a3b"
+    replicas:
+      r1: {trajectory: inputs/popc_r1.xtc, msd_trajectory: inputs/popc_r1_nojump.xtc}
+populations:
+  POPC: resname POPC and name P
+  CHOL: resname CHOL and name O3
+leaflet_cohort: {frame: 0, axis: z}
+analyses:
+  membrane:
+    headgroup_selection: name P O3
+    runs:
+      thickness: {estimator: thickness, anchors: name P}
+      tilt: {estimator: bilayer_normal, anchors: name P}
+      order_fixed: {estimator: lipid_order, carbons: resname POPC and name C2* C3*, leaflets: fixed}
+  displacement:
+    runs:
+      diffusion: {estimator: diffusion_coefficient, anchors: name P O3, grouping: molecular_type,
+                  fit_window_ps: [1000, 10000]}
+  distributions:
+    runs:
+      profile: {estimator: density_1d, population: all, reference: membrane, membrane: name P,
+                edges_A: [[-40, -30, -20, -10, 0, 10, 20, 30, 40]]}
+      lateral: {estimator: density_2d, population: resname CHOL, edges_A: [[0, 20, 40, 60, 80], [0, 20, 40, 60, 80]]}
+      chol_rdf: {estimator: rdf, reference: bulk, target: resname CHOL and name O3, partner: name P,
+                 edges_A: [[0, 2, 4, 6, 8, 10, 12]]}
+  contacts:
+    runs:
+      mixing: {estimator: composition_enrichment, left: resname CHOL and name O3, right: name P O3, cutoff_A: 10.0}
+statistics: {contrast: [popc_chol, popc]}
+scalar_publication:
+  mode: combined
+  formats: [pdf, svg]

@@ -1,0 +1,67 @@
+# Soluble PDZ domain with a bound peptide: structure, binding contacts,
+# secondary structure as a derived state, and paired correlations.
+# Template: chains and paths are generic placeholders.
+project: {name: pdz-peptide, output: results}
+systems:
+  apo_like:
+    topology: inputs/pdz_wt.pdb
+    composition: {PDZ: 1, peptide: 1}
+    chemistry: amber-ff19sb-opc
+    condition: wild-type
+    label: Wild type
+    color: "#33658a"
+    replicas:
+      r1: {trajectory: inputs/pdz_wt_r1.xtc}
+      r2: {trajectory: inputs/pdz_wt_r2.xtc}
+  variant:
+    topology: inputs/pdz_variant.pdb
+    composition: {PDZ: 1, peptide: 1}
+    chemistry: amber-ff19sb-opc
+    condition: variant
+    label: Variant
+    color: "#c45a3b"
+    replicas:
+      r1: {trajectory: inputs/pdz_variant_r1.xtc}
+      r2: {trajectory: inputs/pdz_variant_r2.xtc}
+fit: {selection: chainID A and name CA}
+selections: {protein: chainID A}
+analyses:
+  rmsd:
+    runs: {domain: {selection: chainID A and name CA}}
+  rmsf:
+    runs: {domain: {selection: chainID A and name CA}}
+  radius_of_gyration:
+    runs: {domain: {selection: chainID A}}
+  sasa:
+    runs:
+      apo: {occluder_selection: chainID A}
+      bound: {occluder_selection: chainID A B, reference_run: apo}
+  dssp:
+    runs: {domain: {selection: chainID A, backend_version: 4.4.0}}
+  geometry:
+    runs:
+      groove: {estimator: endpoint_distance, sites: [chainID A and resid 20 and name CA, chainID A and resid 70 and name CA]}
+  contacts:
+    runs:
+      binding: {estimator: contact_occupancy, left: chainID A, right: chainID B, cutoff_A: 4.5}
+      coordination: {estimator: coordination_count, left: chainID A, right: chainID B, cutoff_A: 4.5}
+  hydrogen_bonds:
+    runs:
+      binding: {estimator: hydrogen_bond_occupancy, left: chainID A, right: chainID B,
+                hydrogens: chainID A and name H*, acceptors: chainID B and name O*}
+  derived:
+    runs:
+      binding_lifetime: {estimator: restricted_mean_episode_duration,
+                         events: {estimator: contact_occupancy, run: binding}, horizon_ps: 5000}
+      helix_contacts:
+        estimator: state_conditioned_mean
+        state: {estimator: dssp, run: domain, group: ["A", "A:LEU:25"], codes: HGI, label: helix}
+        outcome: {estimator: coordination_count, run: coordination, group: ["A:LEU:25", "peptide"]}
+      coupled:
+        estimator: correlations
+        method: spearman
+        x: {estimator: coordination_count, run: coordination, group: ["A:LEU:25", "peptide"]}
+        y: {estimator: coordination_count, run: coordination, group: ["A:GLY:24", "peptide"]}
+statistics: {contrast: [apo_like, variant]}
+structural_publication:
+  formats: [pdf]

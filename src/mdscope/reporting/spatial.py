@@ -240,6 +240,11 @@ def render_spatial(data, systems, annotations, *, formats, destination, style=DE
             fig.set_canvas(None)
             del fig
             collect()
+    if not paths:
+        key = plan.measurement
+        raise ValueError(f"Composition {plan.composition} has nothing to draw for {key.estimator_id}/{key.run_id}: "
+                         "the saved statistics hold no records it shows (category_contrasts needs saved direct "
+                         "contrasts: set statistics.contrast)")
     return tuple(paths)
 
 
