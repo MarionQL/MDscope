@@ -5,12 +5,13 @@ from gc import collect
 from matplotlib import rc_context
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
 import numpy as np
 
-from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR
+from .interpretation import group_label, quantity_axis, unavailable_reason
 from .profiles import _profile_panel, category_estimate
 from .render import (
-    POINTWISE_KEY, cell_palette, draw_cell_marks, interval_color, measurement_label, pages, panel_label, save_figure, visible,
+    POINTWISE_KEY, cell_palette, draw_cell_marks, interval_color, interval_note, pages, panel_label, save_figure, visible,
 )
 
 def _runs(flags):
@@ -50,7 +51,9 @@ def _ordered_panel(ax, series, systems, *, step, contrast):
         for i in np.flatnonzero(np.isfinite(ys)):
             bounds = records[i].confidence_interval
             edge, fill = (interval_color(bounds, color, systems[reference][1]) if contrast else
-                          (color, color) if bounds else (NEUTRAL_INTERVAL_COLOR, "white"))
+                          (color, color) if bounds else (color, "white"))
+            if not bounds:
+                edge = color
             ax.scatter(xs[i], ys[i], edgecolors=edge, facecolors=fill, s=19, zorder=3)
     if ax.get_legend_handles_labels()[0]:
         ax.legend(frameon=False, fontsize=8)
@@ -59,7 +62,11 @@ def _ordered_panel(ax, series, systems, *, step, contrast):
 def _line_pages(data, systems, annotations):
     plan = data.plan
     contrast = any(reference for _, reference in data.summary.panels)
-    for group_page in pages(data.facets, 5):
+    facets = data.facets
+    if plan.geometry == "step":
+        supported = tuple((key, rows) for key, rows in facets if any(visible(row) for row in rows))
+        facets = supported or facets[:1]
+    for group_page in pages(facets, 5):
         fig = Figure(figsize=(5.6 * (1 + contrast), 3 * len(group_page)), layout="constrained")
         FigureCanvasAgg(fig)
         axes = fig.subplots(len(group_page), 1 + contrast, squeeze=False, sharey="col")
@@ -68,17 +75,32 @@ def _line_pages(data, systems, annotations):
                 selected = sorted((r for r in group if bool(r.reference_system) == bool(j)),
                                   key=lambda r: r.metric_coordinate)
                 if plan.geometry == "sequence":
-                    _profile_panel(ax, selected, systems, annotations, key[0], bool(j))
+                    _profile_panel(ax, selected, systems, annotations, key[0], bool(j), saved=True)
+                    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
                 else:
                     _ordered_panel(ax, (series for series in data.ordered[key] if bool(series.identity[1]) == bool(j)),
                                    systems, step=plan.geometry == "step", contrast=bool(j))
-                ax.set_title(" / ".join(key) + (" · direct contrast" if j else ""))
+                name = ("Chain " + key[0] + (" · " + " · ".join(key[1:]) if key[1:] else "")
+                        if plan.geometry == "sequence" else group_label(plan.measurement, key))
+                ax.set_title(name + (" · direct contrast" if j else ""))
                 axis = {"position": "Position (Å)", "lag_ps": "Lag (ps)", "duration_ps": "Duration (ps)",
                         "radius": "Radius (Å)"}.get(plan.axes[0], plan.axes[0])
-                ax.set(xlabel="Elapsed time (ps)" if plan.geometry == "history" else axis.replace("_", " "), ylabel=data.summary.units,
-                       ylim=data.limits[j])
-        fig.supxlabel("Open circle: interval unavailable · gap: no visible estimate", fontsize=8)
+                ax.set(xlabel="Elapsed time (ps)" if plan.geometry == "history" else axis.replace("_", " "), ylabel=quantity_axis(plan, data.interpretation, data.summary.units, contrast=bool(j)),
+                       ylim=(0., 1.) if plan.geometry == "step" and not j else data.limits[j])
+                if not any(visible(row) for row in selected):
+                    reasons = ", ".join(dict.fromkeys(unavailable_reason(row) or row.screening_status for row in selected))
+                    ax.text(.5, .52, reasons.capitalize() or "No saved estimates", ha="center", transform=ax.transAxes)
+                    ax.yaxis.set_visible(False)
+        detail = " · Empty event groups remain in the export" if len(facets) < len(data.facets) else ""
+        fig.supxlabel(interval_note(data.summary) + " · Hollow: unavailable interval · gap: unavailable estimate" + detail, fontsize=8)
         yield fig
+
+
+_STATUS = {
+    "row omitted": "|", "missing observation": "×", "outcome missing": "×", "state labels missing": "×",
+    "population absent": "+", "state never visited": "–", "screened": "□",
+    "invalid denominator": "▽", "in-state outcome invalid": "▽",
+}
 
 
 def _categorical_pages(data, systems):
@@ -87,42 +109,49 @@ def _categorical_pages(data, systems):
     columns = tuple(column for column in columns if column)
     for start in range(0, len(data.categories), 24):
         stop = min(start + 24, len(data.categories))
-        labels = [" / ".join(group) for group in data.categories[start:stop]]
+        labels = [data.interpretation.population or group_label(data.plan.measurement, group)
+                  for group in data.categories[start:stop]]
+        compact = len(labels) > 4
+        keys = {}
         fig = Figure(figsize=(6 * len(columns), max(3., .45 * len(labels) + 1.7)), layout="constrained")
         FigureCanvasAgg(fig)
         for j, (ax, column) in enumerate(zip(fig.subplots(1, len(columns), squeeze=False)[0], columns, strict=True)):
-            if j or data.summary.units.casefold() == "fold":
+            available = any(point.reason is None for _, points in column for point in points[start:stop])
+            if available and (j or data.summary.units.casefold() == "fold"):
                 ax.axvline(0 if j else 1, color=".55", lw=.8, ls="--")
             for index, (panel, points) in enumerate(column):
                 offset = .6 * ((index + .5) / len(column) - .5)
                 label = panel_label(panel, systems)
                 color = systems[panel[0]][1]
-                # A series remains identifiable even if this page has no observed point.
-                ax.plot([], [], ls="none", marker="o", markersize=5, color=color, label=label)
+                supported = next((point.row for point in points if point.reason is None), None)
+                bounds = supported.confidence_interval if supported else None
+                edge, fill = ((color, "white") if bounds is None else
+                              interval_color(bounds, color, systems[panel[1]][1]) if j else (color, color))
+                ax.plot([], [], ls="none", marker="o", markersize=5, markeredgecolor=edge,
+                        markerfacecolor=fill, label=label)
                 for k, point in enumerate(points[start:stop]):
                     y = k + offset
                     if point.reason is None:
-                        category_estimate(ax, point.row, y, systems, bool(j))
+                        category_estimate(ax, point.row, y, systems, bool(j), saved=True)
                     else:
-                        ax.text(.97, y, f"{label}: {point.reason}", color=color,
-                                transform=ax.get_yaxis_transform(), fontsize=8, ha="right", va="center")
+                        mark = _STATUS.get(point.reason, "◇")
+                        keys.setdefault(mark, set()).add(point.reason)
+                        text = mark if compact else f"{label}: {point.reason}"
+                        ax.text(1.015 if compact else .97, y, text, color=color,
+                                transform=ax.get_yaxis_transform(), fontsize=8,
+                                ha="left" if compact else "right", va="center")
             ax.set_yticks(range(len(labels)), labels)
-            ax.set(xlabel=data.summary.units, xlim=data.limits[j], ylim=(len(labels) - .5, -.5),
-                   title="Direct contrast" if j else "System estimates")
-            ax.legend(frameon=False, fontsize=8)
+            ax.set(xlabel=quantity_axis(data.plan, data.interpretation, data.summary.units, contrast=bool(j)),
+                   xlim=data.limits[j], ylim=(len(labels) - .5, -.5),
+                   title="Direct contrasts" if j else "System estimates")
+            if not available:
+                ax.xaxis.set_visible(False)
+                ax.set_title("No supported direct contrasts" if j else "No supported system estimates")
+            ax.legend(frameon=False, fontsize=8, loc="lower center", bbox_to_anchor=(.5, -.32), ncol=3)
+        support_key = " · ".join(f"{mark} {' / '.join(sorted(reasons))}" for mark, reasons in keys.items())
+        fig.supxlabel(interval_note(data.summary) + " · Hollow: interval unavailable"
+                       + (f"\nStatus column: {support_key}" if compact and keys else ""), fontsize=8)
         yield fig
-
-
-def _figure_title(plan):
-    title = measurement_label(plan.measurement)
-    if plan.geometry != "categories":
-        return title
-    if plan.measurement.estimator_id == "state_conditioned_mean":
-        quantity = "State occupancy" if plan.axes == ("state_occupancy",) else "Conditional outcome"
-        return f"{title} · {quantity}"
-    if plan.axes != ("category",):
-        return f"{title} · " + " / ".join(axis.replace("_", " ") for axis in plan.axes)
-    return title
 
 
 def _map_pages(data, systems):
@@ -141,7 +170,7 @@ def _map_pages(data, systems):
                                     norm=data.scales[panel[1] is not None])
                 fig.colorbar(colors, ax=ax, label=rows[0].units)
             draw_cell_marks(ax, marks)
-            ax.set(title=f"{' / '.join(group)} · {panel_label(panel, systems)}",
+            ax.set(title=f"{group_label(plan.measurement, group)} · {panel_label(panel, systems)}",
                    xlabel=f"{plan.axes[0]} (Å)", ylabel=f"{plan.axes[1]} (Å)", aspect="equal")
             dx, dy = max((extent[1] - extent[0]) * .07, .05), max((extent[3] - extent[2]) * .07, .05)
             ax.set(xlim=(extent[0] - dx, extent[1] + dx), ylim=(extent[2] - dy, extent[3] + dy))
@@ -149,8 +178,8 @@ def _map_pages(data, systems):
             ax.set_visible(False)
         if plan.slice_at is not None:
             index, at = plan.slice_at
-            fig.suptitle(f"{measurement_label(plan.measurement)} · fixed {'xyz'[index]} = {at} Å")
-        fig.supxlabel(POINTWISE_KEY, fontsize=8)
+            fig.suptitle(f"{data.interpretation.heading} · fixed {'xyz'[index]} = {at:g} Å")
+        fig.supxlabel(interval_note(data.summary) + "\n" + POINTWISE_KEY, fontsize=8)
         yield fig
 
 
@@ -163,7 +192,7 @@ def render_spatial(data, systems, annotations, *, formats, destination):
     with rc_context({"svg.hashsalt": "mdscope", "font.family": "sans-serif"}):
         for index, fig in enumerate(figures, 1):
             if plan.slice_at is None:
-                fig.suptitle(_figure_title(plan))
+                fig.suptitle(data.interpretation.heading)
             paths.extend(save_figure(fig, f"{plan.id}_p{index:02}", destination, formats))
             fig.clear()
             fig.set_canvas(None)

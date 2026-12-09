@@ -10,6 +10,7 @@ from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.reporting import FigurePlan, SavedFigurePlan
 from ..contracts.statistics import StatisticalRecord
+from .interpretation import Interpretation
 
 
 def plan_figures(inventory, systems, compositions, mode):
@@ -214,6 +215,11 @@ class DisplaySummary:
     absolute: tuple[float, float]
     contrast: tuple[float, float]
     support: dict
+    intervals: tuple
+    episodes: tuple
+    conditional: tuple
+    additional_support: bool
+    feature_pairs: tuple
 
 
 def summarize_display(rows, systems):
@@ -225,6 +231,15 @@ def summarize_display(rows, systems):
     units = ""
     window = None
     replica_only = True
+    intervals, episodes, conditional, features = set(), set(), set(), set()
+    additional_support = False
+
+    def caption_fact(facts, value):
+        nonlocal additional_support
+        if len(facts) < 32 or value in facts:
+            facts.add(value)
+        else:
+            additional_support = True
     support = {"support": Counter(), "conditional_support": Counter(), "episode_support": Counter()}
     for row in rows:
         if window is not None and (row.units, row.window) != (units, window):
@@ -236,6 +251,16 @@ def summarize_display(rows, systems):
         for name in ("conditional_support", "episode_support"):
             if item := getattr(row, name):
                 support[name][item.status] += 1
+        if row.pair_features:
+            caption_fact(features, row.pair_features)
+        if row.confidence_interval is not None:
+            caption_fact(intervals, (row.confidence_level, row.interval_method))
+        if support_item := row.episode_support:
+            caption_fact(episodes, (support_item.sampling_interval_ps, support_item.gap_ps,
+                          support_item.horizon_ps, support_item.convention))
+        if row.record_kind == "system" and (sample := row.conditional_support):
+            caption_fact(conditional, (row.system, row.group, sample.state_assigned, sample.valid_labels,
+                             sample.in_state_outcomes, sample.status))
         if not visible(row):
             continue
         if row.reference_system is None:
@@ -248,7 +273,8 @@ def summarize_display(rows, systems):
     ordered = tuple(sorted(panels, key=lambda pair: (pair[1] is not None, rank[pair[0]], rank.get(pair[1], -1))))
     extent = extent or 1.
     return DisplaySummary(units, ordered, (lo, hi if hi != lo else lo + 1.), (-extent, extent),
-                          {name: dict(counts) for name, counts in support.items() if counts})
+                          {name: dict(counts) for name, counts in support.items() if counts},
+                          tuple(sorted(intervals)), tuple(sorted(episodes, key=repr)), tuple(sorted(conditional)), additional_support, tuple(sorted(features, key=repr)))
 
 
 def saved_row_charge(keys, inventory):
@@ -298,6 +324,7 @@ class PreparedSavedFigure:
     categories: tuple = ()
     category_series: tuple = ()
     map_panels: tuple = ()
+    interpretation: Interpretation | None = None
 
 
 def sequence_annotation_charge(annotations, chain, positions):
@@ -355,14 +382,10 @@ class CategoryPoint:
 def _category_point(row):
     from .render import visible
 
-    if row is None:
-        return CategoryPoint(None, "row omitted")
-    if row.observation_status == ObservationState.ABSENT_POPULATION:
-        return CategoryPoint(row, "absent population")
-    if row.observation_status == ObservationState.INVALID_DENOMINATOR:
-        return CategoryPoint(row, "invalid support")
-    if row.value is None:
-        return CategoryPoint(row, "missing observation")
+    from .interpretation import unavailable_reason
+
+    if reason := unavailable_reason(row):
+        return CategoryPoint(row, reason)
     return CategoryPoint(row, None if visible(row) else row.screening_status)
 
 

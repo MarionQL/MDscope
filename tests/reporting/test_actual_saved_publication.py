@@ -19,13 +19,15 @@ from tests.reporting.test_saved_profiles import figure, manifest
 from tests.statistics.test_derived import POLICY, REQUESTS, X, Y, _build, _dssp_sasa, _episodes, _paired, _sources
 
 
-def _publish(root, systems, rows, selections, **options):
+def _publish(root, systems, rows, selections, *, context=(), labels=None, **options):
     stats, output = root / "statistics", root / "publication"
     write_statistics(stats, rows)
-    setup = {"systems": [{"project": p, "system": s, "color": color}
-                         for (p, s), color in zip(systems, ("#AA4B26", "#006971"), strict=True)],
-             "formats": ["svg"], "figures": selections, **options}
-    publish_project({"saved_publication": setup}, stats, output)
+    labels = labels or tuple(f"Synthetic system {system}" for _, system in systems)
+    setup = {"systems": [{"project": p, "system": s, "label": label, "color": color}
+                         for (p, s), color, label in zip(systems, ("#AA4B26", "#006971"), labels, strict=True)],
+             "formats": ["svg", "png"], "figures": selections,
+             "study_label": "Synthetic scientific demonstration", **options}
+    publish_project({"saved_publication": setup}, stats, output, measurement_context=context)
     assert (stats / "records.jsonl").read_bytes() == (output / "records.jsonl").read_bytes()
     return output
 
@@ -56,6 +58,12 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
     assert next(r.value for r in conditioned if r.record_kind == "system" and r.system == Y
                 and r.metric_coordinate == ("state_occupancy",)) == 0.
 
+    lookup = {(r.record_kind, r.system, r.metric_coordinate): r for r in conditioned}
+    assert lookup["system", X, ()].value == 2.5
+    assert lookup["system", Y, ()].conditional_support.status == "state_absent"
+    assert lookup["contrast", Y, ()].value is None
+    assert lookup["contrast", Y, ("state_occupancy",)].value == -.5
+
     episodes = _episodes(survival, built, contrast=(X, Y))
     assert any(r.episode_support and r.episode_support.at_risk is not None for r in episodes)
     pair_rows = list(infer_pairwise(contact, _sources(built, "pairs"), POLICY, contrast=(X, Y)))
@@ -73,7 +81,7 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
             {"label": "Chain A", "nodes": [{"id": contact_pair[0], "position": 1}]},
             {"label": "Chain W", "nodes": [{"id": contact_pair[1], "position": 1}]},
         ]}),
-    ])
+    ], context=(correlation, survival, rmst, coord, contact, conditional, *parents))
     entries = manifest(output)["figures"]
     dssp = next(entry for entry in entries if entry["plan"]["measurement"]["estimator_id"] == "dssp")
     assert not dssp["plan"]["eligible"] and not dssp["artifacts"]
@@ -81,11 +89,24 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
     categories = [entry for entry in entries if entry["plan"]["geometry"] == "categories"]
     quantity_titles = {tuple(entry["plan"]["axes"]): (output / entry["artifacts"][0]).read_text()
                        for entry in categories}
-    assert f"State conditioned mean · {conditional.key.run_id} · Conditional outcome" in quantity_titles[("category",)]
-    assert f"State conditioned mean · {conditional.key.run_id} · State occupancy" in quantity_titles[("state_occupancy",)]
+    assert "Conditional Solvent-accessible surface area (SASA)" in quantity_titles[("category",)]
+    assert "state never visited" in quantity_titles[("category",)]
+    assert "No supported direct contrasts" in quantity_titles[("category",)]
+    assert "Ala 2 (chain A)" in quantity_titles[("category",)]
+    assert "State occupancy" in quantity_titles[("state_occupancy",)]
+    captions = (output / "captions.md").read_text()
+    assert "4/8" in captions and "0/8" in captions and "state never visited" in captions
+    assert "Contact cutoff 3.0 Å" in captions and "Sample interval 1 ps" in captions
+    assert "observed span" in captions and "right censoring" in captions and "common restriction horizon" in captions
+    assert "DSSP state codes HG" in captions
+    assert "Recorded pointwise intervals" in captions
+    for entry in entries:
+        assert entry["caption"] == {"path": "captions.md", "anchor": entry["plan"]["id"]}
+        assert f'id="{entry["plan"]["id"]}"' in captions
     corr = next(entry for entry in entries if entry["plan"]["measurement"]["estimator_id"] == "correlations")
     svg = (output / corr["artifacts"][0]).read_text()
-    assert "X − Y" in svg and "coordination_count/coordination" in svg
+    assert "Synthetic system X − Synthetic system Y" in svg and "Spearman correlation" in svg
+    assert "Gly 1 (chain A)" in svg and "Unique coordinating entities" in svg
     assert any(path.name.endswith("_connections.svg") for path in output.glob("*.svg"))
     assert any(name.endswith("/unsupported") for row in entries for name in row.get("support", {}))
     with (output / "records.jsonl").open() as exported:
@@ -122,5 +143,69 @@ def test_actual_distribution_and_displacement_publication(tmp_path_factory):
     output = _publish(root, (X, Y), [*density_rows, *motion_rows, *history_rows], [
         figure(density.key, "profile", slices=[{"axis": "z", "at": z} for z in (-2., 2.)]),
         figure(msd.key, "profile"), figure(history.key, "profile", history=True),
-    ])
+    ], context=(density, msd, history))
     assert all(entry["artifacts"] for entry in manifest(output)["figures"])
+
+
+def test_actual_enrichment_publication_has_interpretable_reference(tmp_path_factory):
+    from tests.statistics.test_composition import POLICY, REQUEST, SYSTEMS, fixture, infer_composition
+
+    root = tmp_path_factory.getbasetemp() / "publication-review-enrichment"
+    _, sources = fixture(root / "sources")
+    rows = tuple(infer_composition(REQUEST, sources, POLICY, contrast=SYSTEMS))
+    output = _publish(root, SYSTEMS, rows, [figure(REQUEST.key, "categorical")], context=(REQUEST,),
+                      labels=("Synthetic condition A", "Synthetic condition B"))
+    entry, = manifest(output)["figures"]
+    svg = (output / entry["artifacts"][0]).read_text()
+    assert all(label in svg for label in ("CHL", "SOD", "SOL", "contact shell",
+                                          "Difference in enrichment ratios", "Local / reference mole fraction (ratio)"))
+    captions = (output / "captions.md").read_text()
+    assert "matched reference mole fraction" in captions and "Contact cutoff 4.0 Å" in captions
+    assert "name CA" in captions and "name CB" in captions and "neutral absolute ratio is one" in captions
+
+
+def test_ordered_connectivity_from_saved_local_long_and_cross_chain_contacts(tmp_path_factory):
+    import MDAnalysis as mda
+    from MDAnalysis.coordinates.memory import MemoryReader
+
+    from mdscope.config.runs import measurement_requests
+    from mdscope.pipeline.observers import build_observers, plan_replica
+    from mdscope.pipeline.streaming import run_replica
+
+    root = tmp_path_factory.getbasetemp() / "publication-review-connectivity"
+    request, = measurement_requests({"analyses": {"contacts": {"runs": {"ordered_demo": {
+        "estimator": "contact_occupancy", "left": "name CA", "right": "name CB", "cutoff_A": 3.,
+    }}}}})
+    sources = {}
+    for side, system in enumerate((X, Y)):
+        replica = (*system, "r")
+        topo = mda.Universe.empty(4, n_residues=4, atom_resindex=np.arange(4), trajectory=True)
+        topo.add_TopologyAttr("bonds", [])
+        topo.add_TopologyAttr("names", ["CA", "CB", "CB", "CB"])
+        topo.add_TopologyAttr("resnames", ["ALA", "SER", "LEU", "TYR"])
+        topo.add_TopologyAttr("resids", [1, 2, 8, 4])
+        topo.add_TopologyAttr("chainIDs", ["A", "A", "A", "B"])
+        xyz = np.zeros((10, 4, 3))
+        for index, count in enumerate(((5, 7, 3), (8, 4, 4))[side], 1):
+            xyz[:, index, index % 3] = np.where(np.arange(10) < count, 2., 7.)
+        raw = root / "inputs" / system[1]
+        planned = plan_replica((request,), topo, raw, replica=replica, trajectory_id=system[1])
+        run_replica(planned, build_observers(planned), lambda: topo.copy().load_new(
+            xyz, format=MemoryReader, dimensions=np.tile([30, 30, 30, 90, 90, 90], (10, 1))), raw,
+            chunk_frames=5, encoding="npy")
+        sources[replica] = ReplicaSource(evidence_root(raw, request.key), planned.bindings[request.key],
+                                         SystemDefinition((("protein", 1),), "synthetic two-chain peptide", system[1]))
+    rows = tuple(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
+    groups = (("A:ALA:1", "A:SER:2"), ("A:ALA:1", "A:LEU:8"), ("A:ALA:1", "B:TYR:4"))
+    contrasts = {row.group: row.value for row in rows if row.record_kind == "contrast"}
+    assert [contrasts[group] for group in groups] == pytest.approx([.3, -.3, .1])
+    tracks = [{"label": chain, "nodes": [{"id": key, "position": pos} for key, pos in entries]}
+              for chain, entries in [("Chain A", (("A:ALA:1", 1), ("A:SER:2", 2), ("A:LEU:8", 8))),
+                                     ("Chain B", (("B:TYR:4", 4),))]]
+    output = _publish(root, (X, Y), rows, [figure(request.key, "pairwise", connectivity={
+        "local_separation": 2, "tracks": tracks})], context=(request,))
+    svg, = output.glob("*_connections.svg")
+    expected = ("Ser 2 (chain A)", "Leu 8 (chain A)", "Tyr 4 (chain B)", "Neutral difference",
+                "Interval unavailable", "arrowheads show ordered pair direction")
+    text = svg.read_text()
+    assert all(term in text for term in expected)

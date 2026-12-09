@@ -1,6 +1,7 @@
 """Composition-enrichment inference against independent pooled-fold and moving-block references (#365)."""
 
 from dataclasses import asdict
+from hashlib import sha256
 
 import numpy as np
 import pytest
@@ -24,7 +25,7 @@ POLICY = InferencePolicy(seed=7, draws=200, block_frames=4)
 def saved(tmp_path, system, number, local, available, missing=()):
     """One replica's matched counts: ``local`` and ``available`` are (frames, types) arrays."""
     replica = (*system, str(number))
-    identity = f"{abs(hash(replica)):064x}"[-64:]
+    identity = sha256("/".join(replica).encode()).hexdigest()
     binding = EvidenceBinding(REQUEST.key, identity, identity, identity, True, ("molecular_type", "region"))
     n = len(local)
     grid = FrameGrid(replica, np.arange(n), np.arange(n), np.arange(n) * 2., np.ones(n, bool), identity, "source",

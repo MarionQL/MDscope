@@ -132,7 +132,7 @@ def test_category_and_dssp_preserve_absence_sequence_and_annotations(tmp_path, m
                                                        "start": 1, "end": 7}]}), stats, out)
     assert [1, 2, 3, 4] in lines and [7] in lines and [1, 2, 3, 4, 7] not in lines
     assert len(patches) == 1
-    assert any("absent population" in text for text in texts)
+    assert any("state never visited" in text for text in texts)
     entries = manifest(out)["figures"]
     assert len(entries) == 3
     assert sum(item.get("conditional_support", {}).get("state_absent", 0) for item in entries) == 2
@@ -262,7 +262,7 @@ def test_slices_with_unequal_values_share_norm_and_mark_omitted_cells(tmp_path, 
     publish_project(config(figure(key, "profile", slices=[{"axis": "z", "at": p} for p in (0., 1.)])),
                     stats, output)
     assert norm == [[(0., 60.), (0., 60.), (-30., 30.)]] * 2
-    assert marked.count((0., 0., "x")) == 2
+    assert marked.count((0., 0., "|")) == 2
 
 
 def test_large_spatial_refuses_before_decoding_or_overwrite(tmp_path, monkeypatch):
@@ -351,7 +351,7 @@ def test_categorical_alignment_distinguishes_absence_missing_and_zero(tmp_path_f
             replace(row(23, .6), record_kind="replica", replica=(*A, "r1")),
             row(24, .5, system=B, reference=A)]
     write_statistics(stats, sorted(rows, key=lambda item: item.group))
-    setup = config(figure(key, "categorical"))
+    setup = config(figure(key, "categorical"), study_label="Synthetic engineering stress test", formats=["svg", "png"])
     setup["saved_publication"]["systems"].append({"project": "project", "system": "C", "color": "#444444"})
     seen = []
     save = spatial.save_figure
@@ -368,13 +368,13 @@ def test_categorical_alignment_distinguishes_absence_missing_and_zero(tmp_path_f
     first, second = seen
     assert first[0][0] == second[0][0] == ["A", "B", "C"]
     assert first[1][0] == second[1][0] == ["B − A"]
-    assert dict(first[0][1])["C: row omitted"] == pytest.approx(23.2)
+    assert any(text == "|" and y == pytest.approx(23.2) for text, y in first[0][1])
     assert dict(second[0][1])["C: row omitted"] == pytest.approx(.2)
-    assert ("A: row omitted", pytest.approx(22.8)) in first[0][1]
-    assert any(text == "A: absent population" for text, _ in first[0][1])
-    assert any(text == "B: missing observation" for text, _ in first[0][1])
-    assert any(text == "B: screened" for text, _ in first[0][1])
-    assert any(text == "B − A: row omitted" for text, _ in first[1][1])
+    assert ("|", pytest.approx(22.8)) in first[0][1]
+    assert any(text == "+" for text, _ in first[0][1])
+    assert any(text == "×" for text, _ in first[0][1])
+    assert any(text == "□" for text, _ in first[0][1])
+    assert any(text == "|" for text, _ in first[1][1])
     assert (0., .8) == pytest.approx(first[0][2][0])
     assert second[1][2] == [(.5, 0.)]
     assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
@@ -391,4 +391,16 @@ def test_sequence_profile_rejects_excessive_annotation_artists_before_read(tmp_p
     with pytest.raises(ValueError, match="presentation budget"):
         publish_project(config(figure(key, "profile"), annotations={"sequence": config_items}), stats, output,
                         budget_bytes=36 << 20)
+    assert not output.exists()
+
+
+def test_publication_context_requires_matching_canonical_fingerprint(tmp_path):
+    from tests.statistics.test_composition import REQUEST
+
+    stats, output = tmp_path / "stats", tmp_path / "publication"
+    record_key = REQUEST.key
+    write_statistics(stats, [record(record_key, ("CHL", "contact"), (), 0., units="Fold")])
+    wrong = replace(REQUEST, criterion_values=(("cutoff_A", "17"),))
+    with pytest.raises(ValueError, match="fingerprint"):
+        publish_project(config(figure(record_key, "categorical")), stats, output, measurement_context=(wrong,))
     assert not output.exists()

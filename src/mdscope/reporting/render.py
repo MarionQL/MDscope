@@ -114,8 +114,8 @@ def _label(row):
     return f"{label}{run} · {group}" if group else f"{label}{run}"
 
 
-POINTWISE_KEY = ("○ no interval   · pointwise CI excludes zero   × missing   + absent   ▪ screened   "
-                 "◇ unresolved")
+POINTWISE_KEY = ("○ interval unavailable · × missing · + population absent · | omitted\n"
+                 "□ screened · ◇ screen unresolved · ▽ invalid denominator")
 _SCREENED = {"screened", "unresolved", "unavailable"}
 
 
@@ -134,10 +134,13 @@ def visible(row):
     return row.value is not None and row.screening_status not in _SCREENED
 
 
-def cell_palette(panel, systems):
+def cell_palette(panel, systems, *, signed=False):
     target, reference = panel
     if reference is None:
-        return "viridis"
+        colors = ["#F7F8F9", systems[target][1]]
+        if signed:
+            colors = ["#79527c", "#FAF9F7", systems[target][1]]
+        return LinearSegmentedColormap.from_list("system", colors)
     return LinearSegmentedColormap.from_list("ordered_contrast",
                                              [systems[reference][1], "#FAF9F7", systems[target][1]])
 
@@ -152,9 +155,11 @@ def display_scales(absolute, contrast):
 
 def cell_mark(row):
     if row is None:
-        return "x"
+        return "|"
     if row.observation_status == ObservationState.ABSENT_POPULATION:
         return "+"
+    if row.observation_status == ObservationState.INVALID_DENOMINATOR:
+        return "v"
     if row.value is None:
         return "x"
     if row.screening_status == "screened":
@@ -163,9 +168,12 @@ def cell_mark(row):
         return "D"
     if row.confidence_interval is None:
         return "o"
-    if row.reference_system and (row.confidence_interval[0] > 0 or row.confidence_interval[1] < 0):
-        return "."
     return None
+
+
+def interval_note(summary):
+    levels = ", ".join(f"{level:.0%}" for level in sorted({level for level, _ in summary.intervals}))
+    return f"{levels} pointwise confidence intervals" if levels else "Confidence intervals unavailable"
 
 
 def draw_cell_marks(ax, cells):

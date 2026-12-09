@@ -11,6 +11,7 @@ from ..config.reporting import (saved_figure_requests, saved_presentation_charge
 from ..contracts.sequence_annotations import sequence_annotations
 from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
+from .interpretation import admitted_context, interpret, write_caption
 from .pairwise import iter_atlas_pages, prepare_atlas, render_atlas
 from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_saved_figure,
                       profile_read_budget, saved_rows, summarize_display)
@@ -20,7 +21,7 @@ from .saved_products import iter_statistical_records, read_statistics_inventory
 from .spatial import render_spatial
 
 
-def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, attestation=None):
+def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, attestation=None, measurement_context=()):
     """Atomically publish figures, exact exports and their scientific receipts.
 
     ``attestation`` = ``(statistics manifest sha256, recipe)`` states the
@@ -42,13 +43,18 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
         raise ValueError("Publication needs a positive metadata and record budget")
     read_budget = budget_bytes // 2
     metadata = saved_presentation_charge(cfg[section], read_budget) if saved else 0
+    context, context_charge = admitted_context(measurement_context, read_budget - metadata) if saved else ({}, 0)
+    metadata += context_charge
+    study = cfg[section].get("study_label", "") if saved else ""
+    if not isinstance(study, str) or len(study) > 100 or "\n" in study:
+        raise ValueError("Publication study_label needs one short display line")
     systems, compositions, formats, mode = scalar_publication_plan(cfg, section=section)
     annotations = (saved_sequence_annotations(cfg[section]) if saved else
                    sequence_annotations(cfg[section]) if structural else ())
     if (structural or saved) and compositions:
         raise ValueError("Named scalar compositions are only available for scalar publication")
     manifest_digest, statistics_digest, inventory = read_statistics_inventory(
-        statistics_root, budget_bytes=read_budget, attestation=attestation)
+        statistics_root, budget_bytes=read_budget - metadata, attestation=attestation)
     if saved:
         requests = saved_figure_requests(cfg[section])
         # Inventory decoding and the concurrently retained plan/annotation indexes
@@ -76,11 +82,23 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
             raise ValueError("Saved statistical record digest differs from receipt")
         figures = []
         generated = [exact]
+        captions = stage / "captions.md"
+        if saved:
+            captions.write_text("# Figure legends\n\nEditable baseline captions for the receipt-linked figures.\n\n", encoding="utf-8")
+            generated.append(captions)
         map_scales = {}
         for plan in planned:
             entry = {"plan": asdict(plan), "artifacts": []}
             figures.append(entry)
+            if saved:
+                description = interpret(plan, context, study)
+                entry.update(title=description.heading.replace("\n", " · "),
+                             request_context_verified=plan.measurement in context,
+                             caption={"path": captions.name, "anchor": plan.id})
             if not plan.eligible:
+                if saved:
+                    with captions.open("a", encoding="utf-8") as stream:
+                        write_caption(stream, plan, description, None, systems, (), entry, annotations)
                 continue
             if saved:
                 def load(keys, available=read_budget, active=plan):
@@ -93,6 +111,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
                 if plan.geometry == "atlas":
                     atlas = prepare_atlas(plan, inventory, load, systems, annotations,
                                           metadata_bytes=read_budget - metadata, budget_bytes=read_budget)
+                    atlas = replace(atlas, interpretation=description)
+                    summary = atlas.summary
                     if atlas.panels:
                         # In the smallest possible tile one cell can need a page.
                         # Bound retained file receipts even for a sparse Cartesian union.
@@ -129,12 +149,16 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
                             del keys
                         common = map_scales[plan.measurement]
                     data = prepare_saved_figure(plan, load(plan.record_keys, available), systems, common=common)
+                    data = replace(data, interpretation=description)
+                    summary = data.summary
                     if data.rows:
                         paths = render_spatial(data, systems, annotations, formats=formats, destination=stage)
                     entry.update(data.summary.support)
                     del data
                 if not paths:
                     entry["unavailable_reason"] = "No matching saved display records"
+                with captions.open("a", encoding="utf-8") as stream:
+                    write_caption(stream, plan, description, summary if paths else None, systems, paths, entry, annotations)
             else:
                 records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget)
                 rows = prepare_figure(plan, records)

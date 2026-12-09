@@ -1724,6 +1724,40 @@ exact export against the regular line renderer. A permanent renderer would
 use that prepared-data interface and the reporting dispatch. No scientific
 kernel, trajectory execution, persistence or inference edit is required.
 
+### Publication interpretation and captions
+
+Saved publication writes editable `captions.md` alongside the original
+figures, exact numerical records, and publication receipt. Every saved
+figure or coherent page set references an exact Markdown anchor in the
+receipt and the captions file has its own digest. Unavailable selections
+also receive a caption with their reason. Existing scalar and structural
+publication paths retain their established byte-for-byte outputs.
+
+Use `publish_project(..., measurement_context=requests)` to supply the
+original canonical `MeasurementRequest` values, including exact parents
+when applicable. Reporting verifies the scientific fingerprints and
+uses the existing request validator before consuming selections and
+criteria. A context entry applies only to the same exact measurement
+key. Reporting labels unavailable criteria explicitly when the caller
+has saved records alone. The optional `study_label` is a short display
+label for an explicitly described example. It never changes the
+scientific request, inference, or saved records.
+
+`reporting/interpretation.py` owns presentation names and shared caption
+clauses. Definitions, allowed axes, quantities, and criteria derive from
+the existing contracts. Captions use recorded pointwise confidence
+methods and levels, exact contrast direction, support reasons and,
+where available, saved episode cadence and conditional support counts.
+Large support inventories stay complete in the numerical export. The
+analysis and inference paths do not participate in caption creation.
+
+Synthetic demonstration generations show real saved inference with
+documented selections and condition identities. Their engineering stress
+companions use deliberately artificial category and matrix identities.
+The hosted review artifact includes an index, contact sheets and the
+original files. Comparable per-residue DSSP occupancy remains unavailable
+and its acceptance criterion is pending.
+
 ## Saved pairwise atlas and ordered connectivity
 
 Select `family: pairwise` for an exact saved measurement with two
@@ -1781,6 +1815,13 @@ each planned page, including optional connectivity.
 Atlas preparation streams one exact range per cell for shared scales and
 support, and retains metadata and a sparse optional connection list.
 The second pass projects at most a 24 × 24 tile and three panels at a time.
+For the 25 × 26 three-panel review atlas, combining numerical subtiles would
+need only 15,600 B for the dense float64 values. The existing 16 KiB-per-cell
+display allowance alone would exceed 30 MiB before raster and layout charges.
+This exceeds the drawing half of the 56 MiB review budget; the figure remains
+paginated and each page reports its coverage. Larger page assembly would
+require its own admitted rendering layout. Atlas sequence marks use marginal
+tracks that leave data colors unobscured.
 Tiles split further when their read and drawing charges require it.
 Prepared tiles carry arrays and support masks. Numerical records are
 released before drawing and the previous page is released before decoding the

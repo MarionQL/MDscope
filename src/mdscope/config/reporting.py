@@ -110,7 +110,7 @@ def saved_presentation_charge(spec, budget_bytes):
             for item in value:
                 visit(item, depth + 1)
 
-    for field in ("systems", "formats", "mode", "figures", "annotations", "compositions"):
+    for field in ("systems", "formats", "mode", "figures", "annotations", "compositions", "study_label"):
         visit(spec.get(field))
     return charge
 

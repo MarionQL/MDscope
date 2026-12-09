@@ -8,16 +8,18 @@ from math import isclose
 from matplotlib import rc_context
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 from matplotlib.patches import FancyArrowPatch
 from matplotlib.ticker import PercentFormatter
 import numpy as np
 
 from ..contracts.measurements import estimator_definition
 from ..contracts.reporting import NEUTRAL_INTERVAL_COLOR, SavedFigurePlan
-from .prepare import admit_page, page_charge, saved_row_charge, sequence_annotation_charge, summarize_display
+from .interpretation import Interpretation, biological_label, group_label, quantity
+from .prepare import DisplaySummary, admit_page, page_charge, saved_row_charge, sequence_annotation_charge, summarize_display
 from .profiles import sequence_overlays
 from .render import (
-    POINTWISE_KEY, cell_mark, cell_palette, display_scales, draw_cell_marks, measurement_label,
+    POINTWISE_KEY, cell_mark, cell_palette, display_scales, draw_cell_marks, interval_note,
     pages, panel_label, save_figure, visible,
 )
 
@@ -48,6 +50,9 @@ class PreparedAtlas:
     diagnostic_reason: str | None
     overlays: tuple
     annotation_artists: int
+    summary: DisplaySummary
+    axis_display: tuple
+    interpretation: Interpretation | None = None
 
 
 def _feature_label(endpoint):
@@ -167,7 +172,9 @@ def prepare_atlas(plan, inventory, load, systems, annotations, *, metadata_bytes
     )
     return PreparedAtlas(plan, summary.units, kind, display_scales(absolute, summary.contrast), axes,
                          facets, summary.panels, summary.support, tuple(edges) if reason is None else (),
-                         .10 if neutral is None else neutral, reason, overlays, artists)
+                         .10 if neutral is None else neutral, reason, overlays, artists, summary,
+                         tuple({label: f"{quantity(key.estimator_id)}\n{group_label(key, group)}"
+                                for label, (key, group) in side.items()} for side in labels))
 
 
 @dataclass(frozen=True)
@@ -232,15 +239,16 @@ def _draw_atlas_page(atlas, page, systems):
     for ax, panel, values, marks in zip(axes, page.panels, page.values, page.marks, strict=True):
         contrast = panel[1] is not None
         image = ax.imshow(np.ma.masked_invalid(values), norm=atlas.scales[contrast],
-                          cmap=cell_palette(panel, systems), interpolation="none", aspect="auto")
+                          cmap=cell_palette(panel, systems, signed=atlas.kind == "correlation"), interpolation="none", aspect="auto")
         ax.set_facecolor("#e9ecee")
         draw_cell_marks(ax, marks)
         if atlas.kind == "correlation":
-            ax.set_xticks(range(len(page.xaxis)), page.xaxis, fontsize=7)
-            ax.set_yticks(range(len(page.yaxis)), page.yaxis, fontsize=7)
+            ax.set_xticks(range(len(page.xaxis)), [atlas.axis_display[1][key] for key in page.xaxis],
+                          fontsize=8, rotation=30 if len(page.xaxis) > 2 else 0)
+            ax.set_yticks(range(len(page.yaxis)), [atlas.axis_display[0][key] for key in page.yaxis], fontsize=8)
         else:
-            ax.set_xticks(range(len(page.xaxis)), page.xaxis, rotation=60, ha="right")
-            ax.set_yticks(range(len(page.yaxis)), page.yaxis)
+            ax.set_xticks(range(len(page.xaxis)), [biological_label(key) for key in page.xaxis], rotation=48, ha="right", fontsize=8)
+            ax.set_yticks(range(len(page.yaxis)), [biological_label(key) for key in page.yaxis], fontsize=8)
         for direction, sequence in enumerate(atlas.plan.pair_sequence):
             axis = page.yaxis if direction == 0 else page.xaxis
             chains = {identity: chain for identity, chain, _ in sequence}
@@ -257,26 +265,47 @@ def _draw_atlas_page(atlas, page, systems):
                 continue
             begin, finish = first - full_axis.index(axis[0]), last - full_axis.index(axis[0])
             color = annotation.get("color", "#82949c")
-            if annotation["kind"] == "line":
-                line = ax.axhline if direction == 0 else ax.axvline
-                line(begin, color=color, lw=.7, ls=":", label=annotation["label"])
+            # Project the annotation just beyond the data axes.
+            if direction == 0:
+                ax.plot([1.015, 1.015], [begin - .15, finish + .15], transform=ax.get_yaxis_transform(),
+                        clip_on=False, color=color, lw=2, label=annotation["label"])
             else:
-                span = ax.axhspan if direction == 0 else ax.axvspan
-                span(begin - .5, finish + .5, color=color, alpha=.12, linewidth=0, label=annotation["label"])
+                ax.plot([begin - .15, finish + .15], [1.015, 1.015], transform=ax.get_xaxis_transform(),
+                        clip_on=False, color=color, lw=2, label=annotation["label"])
         handles, labels = ax.get_legend_handles_labels()
-        if labels:
+        if 0 < len(set(labels)) <= 3:
             by_label = dict(zip(labels, handles, strict=True))
-            ax.legend(by_label.values(), by_label.keys(), loc="upper left", frameon=False, fontsize=7)
-        ax.set(title=f"{page.prefix} · {panel_label(panel, systems)}",
-               xlabel=atlas.plan.axes[1].replace("_", " "), ylabel=atlas.plan.axes[0].replace("_", " "))
+            ax.legend(by_label.values(), by_label.keys(), loc="lower center", bbox_to_anchor=(.5, 1.02),
+                      frameon=False, fontsize=7)
+        facet = "" if page.prefix == "Pairs" else f"{page.prefix} · "
+        ax.set(title=f"{facet}Pair panel · {panel_label(panel, systems)}",
+               xlabel=atlas.plan.axes[1].replace("_", " ").capitalize(),
+               ylabel=atlas.plan.axes[0].replace("_", " ").capitalize())
         fraction = atlas.kind == "occupancy"
         scale = fig.colorbar(image, ax=ax, format=PercentFormatter(1., symbol="" if contrast else "%")
                              if fraction else None)
-        scale.set_label("Percentage points" if contrast and fraction else atlas.units)
+        label = ("Difference in " if contrast else "") + atlas.units
+        if fraction:
+            label = "Percentage points" if contrast else "Eligible frames (%)"
+        elif atlas.kind == "correlation":
+            label = "Difference in correlation" if contrast else "Correlation coefficient"
+        elif atlas.units.casefold() == "entities":
+            label = "Difference in entity counts" if contrast else "Unique coordinating entities"
+        elif atlas.units == "ps":
+            label = "Difference in duration (ps)" if contrast else "Duration (ps)"
+        scale.set_label(label)
+        if atlas.kind == "correlation" and values.size <= 4:
+            for (row, column), value in np.ndenumerate(values):
+                if np.isfinite(value):
+                    ax.text(column, row - .22, f"{value:+.2f}", ha="center", va="center", color="#20252a",
+                            bbox={"facecolor": "white", "alpha": .86, "edgecolor": "none", "pad": 2})
         if not contrast and atlas.units.casefold() == "fold":
             scale.ax.axhline(1., color="#222222", lw=.7)
-    fig.suptitle(measurement_label(atlas.plan.measurement))
-    fig.supxlabel(POINTWISE_KEY, fontsize=8)
+    first_row, first_col = atlas.axes[0].index(page.yaxis[0]) + 1, atlas.axes[1].index(page.xaxis[0]) + 1
+    coverage = (f"Rows {first_row}–{first_row + len(page.yaxis) - 1} of {len(atlas.axes[0])} · "
+                f"columns {first_col}–{first_col + len(page.xaxis) - 1} of {len(atlas.axes[1])}")
+    fig.suptitle(atlas.interpretation.heading + "\n" + coverage)
+    fig.supxlabel(interval_note(atlas.summary) + "\n" + POINTWISE_KEY, fontsize=8)
     return fig
 
 
@@ -292,7 +321,7 @@ def _connections(atlas, systems):
         ax.hlines(y, positions[0], positions[-1], color="#69757b", lw=.7)
         for name, pos in track:
             nodes[name] = (pos, y)
-            ax.annotate(name, (pos, y), xytext=(0, 6), textcoords="offset points", ha="center", fontsize=8)
+            ax.annotate(biological_label(name), (pos, y), xytext=(0, 6), textcoords="offset points", ha="center", fontsize=8)
         ax.annotate(label, (positions[0], y), xytext=(-12, 0), textcoords="offset points",
                     ha="right", va="center", fontsize=9)
     scale = max(edge.magnitude for edge in atlas.connections)
@@ -310,9 +339,21 @@ def _connections(atlas, systems):
                                     mutation_scale=8, color=color, lw=.6 + 3 * edge.magnitude / scale,
                                     linestyle="-" if edge.has_interval else "--"))
     ax.set_title(panel_label((target, reference), systems) + " · ordered connections")
-    ax.set_xlabel("Width: larger system estimate · dashed: interval unavailable")
+    threshold = (f"{100 * atlas.neutral_difference:g} percentage points" if atlas.kind == "occupancy"
+                 else f"{atlas.neutral_difference:g} {atlas.units}")
+    handles = [
+        Line2D([], [], color="#3c464b", lw=.8, label="Thinner: smaller maximum"),
+        Line2D([], [], color="#3c464b", lw=3.6, label="Thicker: larger maximum"),
+        Line2D([], [], color=systems[target][1], lw=2, label=f"Higher in {systems[target][0]}"),
+        Line2D([], [], color=systems[reference][1], lw=2, label=f"Higher in {systems[reference][0]}"),
+        Line2D([], [], color=NEUTRAL_INTERVAL_COLOR, lw=2, label=f"Neutral difference ≤ {threshold}"),
+        Line2D([], [], color="#3c464b", ls="--", label="Interval unavailable"),
+    ]
+    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, -.16), ncol=3, frameon=False, fontsize=8)
+    ax.set_xlabel("Track order is biological position · arrowheads show ordered pair direction")
     ax.autoscale_view()
     ax.margins(.16, .4)
+    ax.set_xticks([])
     ax.set_yticks([])
     return fig
 
@@ -334,7 +375,7 @@ def render_atlas(atlas, tiles, systems, *, formats, destination, budget_bytes):
             nodes = sum(len(track) for _, track in atlas.plan.connectivity.tracks)
             admit_page(10., 4.5, len(atlas.connections) * 3 + 2 * nodes + 4, budget_bytes)
             fig = _connections(atlas, systems)
-            fig.suptitle(measurement_label(atlas.plan.measurement))
+            fig.suptitle(atlas.interpretation.heading)
             out.extend(save_figure(fig, f"{identifier}_connections", destination, formats))
             fig.clear()
     return tuple(out)

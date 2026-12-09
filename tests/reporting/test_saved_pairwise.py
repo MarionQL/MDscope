@@ -187,7 +187,8 @@ def test_large_complete_atlas_reads_bounded_tiles_and_releases_rows(tmp_path, mo
     monkeypatch.setattr(pairwise, "_draw_atlas_page", capture)
     order = [[dict(id=name, chain="A", position=i) for i, name in enumerate(first, 1)], list(second)]
     annotations = {"sequence": [{"kind": "region", "label": "Mapped domain", "chain": "A", "start": 7, "end": 10}]}
-    cfg = config(figure(key, "pairwise", pair_order=order), annotations=annotations, formats=["png"])
+    cfg = config(figure(key, "pairwise", pair_order=order), annotations=annotations, formats=["png"],
+                 study_label="Synthetic engineering stress test")
     publish_project(cfg, stats, output, budget_bytes=56 << 20)
     assert 0 < max(working) < 3 * len(first) * len(second) // 2
     assert len(observed) == len(first) * len(second) * 3
@@ -283,3 +284,23 @@ def test_unbounded_ordering_input_refused_before_plan_and_connectivity_normaliza
     with pytest.raises(ValueError, match="presentation metadata exceeds"):
         publish_project(config(presentation), stats, output, budget_bytes=256 << 10)
     assert not output.exists()
+
+
+def test_presentation_and_inventory_share_admission_before_json(tmp_path, monkeypatch):
+    from mdscope.config.reporting import saved_presentation_charge
+    from mdscope.reporting import saved_products
+
+    key = MeasurementKey("contact_occupancy", "combined_metadata", "review")
+    stats, output = tmp_path / "statistics", tmp_path / "publication"
+    write_statistics(stats, (row for n in range(12) for row in pair_records(key, (f"left{n}", "right"), .4, .5)))
+    annotations = [{"kind": "line", "chain": "A", "position": i + 1, "label": f"Landmark {i}"} for i in range(20)]
+    setup = config(figure(key, "pairwise"), annotations={"sequence": annotations})
+    presentation = saved_presentation_charge(setup["saved_publication"], 1 << 20)
+    inventory = 8 * (stats / "manifest.json").stat().st_size
+    allowance = max(presentation, inventory)
+    assert presentation <= allowance and inventory <= allowance < presentation + inventory
+    saved_products.read_statistics_inventory(stats, budget_bytes=allowance)
+    monkeypatch.setattr(saved_products.json, "loads", lambda *_: pytest.fail("decoded over-budget combined metadata"))
+    with pytest.raises(ValueError, match="Statistics inventory exceeds the metadata budget"):
+        publish_project(setup, stats, output, budget_bytes=2 * allowance)
+    assert not output.exists() and not list(tmp_path.glob(".publication-*"))
