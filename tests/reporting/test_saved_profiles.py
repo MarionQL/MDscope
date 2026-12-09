@@ -395,6 +395,9 @@ def test_sequence_profile_rejects_excessive_annotation_artists_before_read(tmp_p
 
 
 def test_publication_context_requires_matching_canonical_fingerprint(tmp_path):
+    from mdscope.reporting.interpretation import confidence_label
+
+    assert confidence_label(.925) == "92.5%"
     from tests.statistics.test_composition import REQUEST
 
     stats, output = tmp_path / "stats", tmp_path / "publication"

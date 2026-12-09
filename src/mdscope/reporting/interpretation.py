@@ -1,6 +1,7 @@
 """Resolve display names and captions from exact request and result contracts."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 import json
 import re
 
@@ -50,6 +51,11 @@ _SETTINGS = {
     "fit_window_ps": ("Fit window (ps)", ""),
     "method": ("Association method", ""),
 }
+
+
+def confidence_label(level):
+    """Express the recorded level as a percentage without whole-percent rounding."""
+    return f"{(Decimal(str(level)) * 100).normalize():f}%"
 
 
 def quantity(estimator):
@@ -257,7 +263,7 @@ def write_caption(stream, plan, description, summary, systems, paths, entry, ann
     if plan.geometry in {"atlas", "map"}:
         print("Color encodes the saved value. The diverging scale centers on zero for signed contrasts. Status glyphs distinguish unsupported estimates and uncertainty from measured zero.", file=stream)
     if summary.intervals:
-        labels = [f"{level:.0%} {method.replace('_', ' ')}" for level, method in summary.intervals]
+        labels = [f"{confidence_label(level)} {method.replace('_', ' ')}" for level, method in summary.intervals]
         print("Recorded pointwise intervals — " + "; ".join(labels) + ". Intervals describe individual estimates.", file=stream)
     else:
         print("Confidence intervals are unavailable for the displayed estimates.", file=stream)

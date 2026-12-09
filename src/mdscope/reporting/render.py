@@ -172,7 +172,9 @@ def cell_mark(row):
 
 
 def interval_note(summary):
-    levels = ", ".join(f"{level:.0%}" for level in sorted({level for level, _ in summary.intervals}))
+    from .interpretation import confidence_label
+
+    levels = ", ".join(confidence_label(level) for level in sorted({level for level, _ in summary.intervals}))
     return f"{levels} pointwise confidence intervals" if levels else "Confidence intervals unavailable"
 
 
