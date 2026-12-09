@@ -77,7 +77,9 @@ def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
         list(infer_configured(request, {request.key: {replica: source}}, POLICY))
 
 
-def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path, monkeypatch):
+def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_factory, monkeypatch):
+    tmp_path = tmp_path_factory.getbasetemp() / "publication-review-373-dssp"
+    tmp_path.mkdir()
     import json
 
     from mdscope.contracts.measurements import DSSP_STATES
@@ -140,7 +142,7 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path, 
     publish_project({"saved_publication": {
         "systems": [{"project": s[0], "system": s[1], "role": role} for s, role in
                     zip(SYSTEMS, ("without_glycolipids", "with_glycolipids"))],
-        "figures": [{"measurement": asdict(request.key), "family": "profile"}], "formats": ["svg"],
+        "figures": [{"measurement": asdict(request.key), "family": "profile"}], "formats": ["png", "svg"],
     }}, stats, output)
     assert ("Chain A · helix · direct contrast", 1) in bands
     assert ("Chain B · helix · direct contrast", 0) in bands

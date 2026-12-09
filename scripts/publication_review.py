@@ -8,8 +8,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 
-def build_review(root, generations):
-    destination = root / "publication-review-index"
+def build_review(root, generations, *, index="publication-review-index"):
+    destination = root / index
     destination.mkdir()
     thumbnails = []
     blocks = [
@@ -65,5 +65,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("generations", nargs="+")
+    parser.add_argument("--index", default="publication-review-index")
     arguments = parser.parse_args()
-    build_review(arguments.root, arguments.generations)
+    build_review(arguments.root, arguments.generations, index=arguments.index)

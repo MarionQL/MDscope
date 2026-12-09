@@ -87,6 +87,26 @@ jobs:
             /tmp/mdscope-ci-tests/test_absent_lipid_type_categor0/publication/
           if-no-files-found: error
           retention-days: 30
+      - name: Build consolidated scientific review index
+        if: matrix.python-version == '3.11'
+        run: |
+          python scripts/publication_review.py /tmp/mdscope-ci-tests \
+            publication-review-373/publication publication-review-373-dssp/figures \
+            --index publication-review-373-index
+      - name: Archive consolidated scientific review evidence
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mdscope-373-scientific-review
+          path: |
+            /tmp/mdscope-ci-tests/publication-review-373-index/
+            /tmp/mdscope-ci-tests/publication-review-373/publication/
+            /tmp/mdscope-ci-tests/publication-review-373/statistics/
+            /tmp/mdscope-ci-tests/publication-review-373/recovery-and-resources.json
+            /tmp/mdscope-ci-tests/publication-review-373-dssp/figures/
+            /tmp/mdscope-ci-tests/publication-review-373-dssp/statistics/
+          if-no-files-found: error
+          retention-days: 30
       - name: Build figure review index and contact sheets
         if: matrix.python-version == '3.11'
         run: |
