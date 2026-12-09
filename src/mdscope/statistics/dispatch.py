@@ -97,7 +97,7 @@ _GEOMETRY = ("endpoint_distance", "projected_endpoint_displacement", "relative_p
              "orientation_relative_to_reference", "signed_axis_crossing_angle", "spatial_span", "dihedral_angle",
              "conformational_categories", "minimum_distance_proximity")
 _REQUIRED = ("required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved "
-             "inference adapter is available yet (mandatory #373 deliverable)")
+             "inference adapter exists yet (mandatory #373 deliverable)")
 UNAVAILABLE = {
     **dict.fromkeys(_GEOMETRY, _REQUIRED),
     **dict.fromkeys(("rmsd", "radius_of_gyration", "shape_anisotropy"), _REQUIRED),
