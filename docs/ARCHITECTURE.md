@@ -127,8 +127,10 @@ residue numbering fails the order check.
 
 Saved-only statistics uses each replica's `inputs.json` to match the
 configured topology, trajectory and optional MSD source declarations,
-population selectors, sampling, fit and fixed-cohort definition to the
-saved source and binding identities. Available files are checked against
+population selectors, declared molecular counts (including zero for absent
+anchor species), chemistry, condition, sampling, fit and fixed-cohort
+definition to the saved source and binding identities. Labels and colors
+are presentation fields and can change independently. Available files are checked against
 their filesystem receipts without hashing or opening them. A study can
 move its YAML and results together with the same relative declarations and
 without the original inputs. Run `execute` to attest changed declarations
@@ -173,14 +175,13 @@ saved inference adapter:
 | Estimators | Status |
 |---|---|
 | `dssp` | Comparable per-residue occupancy, intervals, contrasts and chain profiles are a mandatory #373 deliverable |
-| `endpoint_distance`, `projected_endpoint_displacement`, `relative_position`, `orientation_relative_to_reference`, `signed_axis_crossing_angle`, `spatial_span`, `dihedral_angle`, `conformational_categories`, `minimum_distance_proximity` | Required baseline products; evidence is saved, no adapter and no assigned owner |
-| `rmsd`, `radius_of_gyration`, `shape_anisotropy` | Required baseline products; evidence is saved (#362), no adapter and no assigned owner |
+| `endpoint_distance`, `projected_endpoint_displacement`, `relative_position`, `orientation_relative_to_reference`, `signed_axis_crossing_angle`, `spatial_span`, `dihedral_angle`, `conformational_categories`, `minimum_distance_proximity` | Required baseline products; evidence is saved, inference and publication are mandatory #373 deliverables |
+| `rmsd`, `radius_of_gyration`, `shape_anisotropy` | Required baseline products; evidence is saved (#362), inference and publication are mandatory #373 deliverables |
 
-#373 must account for all 49 rows, including these unsupported instances;
-the twelve unassigned routes need an owner decision before production
-qualification. `mdscope catalog`, `plan`, `statistics` and the generated
-reference report these reasons from the same table and advertise no
-composition for them.
+#373 must account for all 49 rows and deliver these thirteen saved-only
+routes for production qualification. `mdscope catalog`, `plan`,
+`statistics` and the generated reference report their current unavailability
+from the same table.
 Presentation (`style`, `formats`, labels, colors, compositions) never enters
 a request, so `plan` identities, statistics and exact exports are unchanged
 by it. Extension steps are in [EXTENDING.md](EXTENDING.md).

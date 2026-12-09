@@ -175,6 +175,24 @@ def check_populations(cfg, system, anchors, where):
                              f"systems.{system}.composition declares {composition.get(species, 0)}")
 
 
+def _scientific_system_receipt(cfg, system):
+    """Project declared scientific metadata, including zero for each absent anchor population."""
+    spec = cfg["systems"][system]
+    composition = dict.fromkeys(cfg.get("populations") or {}, 0)
+    composition.update(spec["composition"])
+    return {"composition": composition, "chemistry": spec["chemistry"], "condition": spec["condition"]}
+
+
+def _check_scientific_system(saved, configured, where):
+    """Refuse reuse when a configured scientific system differs from its attested definition."""
+    if not isinstance(saved, dict):
+        raise ValueError(f"{where}: invalid scientific system in the saved input receipt")
+    for field, value in configured.items():
+        if saved.get(field) != value:
+            raise ValueError(f"{where}: configured {field} differs from the saved scientific system; "
+                             "use a separate output generation for changed scientific inputs")
+
+
 def fit_reference(cfg, topology, reference_path):
     """Fit sites and reference coordinates on one topology.
 
@@ -262,6 +280,9 @@ def plan_study_replica(cfg, base, requests, inputs):
     check_populations(cfg, inputs.key[1], anchors, label)
     root = replica_root(cfg, base, *inputs.key[1:])
     previous = read_receipt(root) or {}
+    system = _scientific_system_receipt(cfg, inputs.key[1])
+    if "system" in previous:
+        _check_scientific_system(previous["system"], system, label)
     sources = previous.get("sources", {})
     attested = {"topology": attest_input(inputs.topology, sources.get("topology")),
                 "trajectory": attest_input(inputs.trajectory, sources.get("trajectory")),
@@ -290,7 +311,7 @@ def plan_study_replica(cfg, base, requests, inputs):
     receipt = {
         "version": RECEIPT_VERSION, "replica": list(inputs.key), "topology_id": plan.table.topology_id,
         "sources": attested, "source_declarations": inputs.source_declarations,
-        "populations": cfg.get("populations") or {}, "grouping_id": plan.table.grouping_id,
+        "populations": cfg.get("populations") or {}, "grouping_id": plan.table.grouping_id, "system": system,
         "frames": list(plan.frames), "source_id": plan.source_id,
         "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
         "fit": ({**fit_definition(cfg, inputs.key), "fit_reference_id": plan.fit_reference_id,
@@ -418,7 +439,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
         if receipt.get("replica") != list(inputs.key):
             raise ValueError(f"{label} cannot use an input receipt for another replica")
         declarations = receipt.get("source_declarations")
-        if declarations is None or "populations" not in receipt or "grouping_id" not in receipt:
+        if declarations is None or not {"populations", "grouping_id", "system"} <= receipt.keys():
             raise ValueError(f"{label} needs a fresh input receipt; run mdscope execute to attest the saved inputs")
         for name, declared in inputs.source_declarations.items():
             if declarations.get(name) != declared:
@@ -426,6 +447,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
                                  "run mdscope execute to attest the configured inputs")
         if receipt["populations"] != populations:
             raise ValueError(f"{label} configured population anchor selections differ from the saved inputs")
+        _check_scientific_system(receipt["system"], _scientific_system_receipt(cfg, inputs.key[1]), label)
         attested = receipt["sources"]
         for name in inputs.source_declarations:
             source = attested[name]

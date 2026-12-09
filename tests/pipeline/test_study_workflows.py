@@ -412,3 +412,58 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
     assert decoded == [path]
     assert sources[request.key]["synthetic-bilayer", "plain", "r1"].root == path
     assert remaining == minimum - retained
+
+
+def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path, monkeypatch, capsys):
+    config = write_study(tmp_path)
+    edit(config, lambda cfg: cfg["populations"].update(CHOL="resname CHOL and name O3"))
+    assert run("execute", config) == 0
+    before = digests(tmp_path)
+    for path in (*tmp_path.glob("*.pdb"), *tmp_path.glob("*.xtc")):
+        path.unlink()
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved inference opened an input"))
+    assert run("statistics", config, "--output", tmp_path / "valid") == 0
+    assert digests(tmp_path) == before
+
+    edit(config, lambda cfg: cfg["systems"]["plain"]["composition"].update(CHOL=5))
+    capsys.readouterr()
+    refused = tmp_path / "refused"
+    assert run("statistics", config, "--output", refused) == 2
+    assert "composition differs from the saved scientific system" in capsys.readouterr().err
+    assert not refused.exists()
+    assert digests(tmp_path) == before
+
+
+def test_saved_generation_requires_scientific_system_ids_but_allows_presentation(study, monkeypatch, capsys):
+    root = study.parent
+    before = digests(root)
+    for path in (*root.glob("*.pdb"), *root.glob("*.xtc")):
+        path.unlink()
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved inference opened an input"))
+    valid = root / "valid"
+    assert run("statistics", study, "--output", valid) == 0
+    original = study.read_text()
+    refused = root / "refused"
+    for field in ("chemistry", "condition"):
+        study.write_text(original)
+        edit(study, lambda cfg: cfg["systems"]["plain"].update({field: "different"}))
+        capsys.readouterr()
+        assert run("statistics", study, "--output", refused) == 2
+        assert f"{field} differs from the saved scientific system" in capsys.readouterr().err
+        assert not refused.exists()
+
+    def restyle(cfg):
+        plain = cfg["systems"]["plain"]
+        plain.pop("role")
+        plain.update(label="Renamed plain", color="#224466")
+
+    study.write_text(original)
+    edit(study, restyle)
+    restyled = root / "restyled"
+    assert run("statistics", study, "--output", restyled) == 0
+    assert (restyled / "records.jsonl").read_bytes() == (valid / "records.jsonl").read_bytes()
+    assert run("publish", study, "--statistics", restyled, "--output", root / "published") == 0
+    published = json.loads((root / "published" / "manifest.json").read_text())
+    assert next(item for item in published["systems"] if item["key"][-1] == "plain") == {
+        "key": ["synthetic-bilayer", "plain"], "label": "Renamed plain", "color": "#224466"}
+    assert digests(root) == before

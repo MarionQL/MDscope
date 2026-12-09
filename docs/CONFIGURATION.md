@@ -200,7 +200,7 @@ Source-frame molecular geometry.
 
 #### `endpoint_distance`
 
-Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -209,7 +209,7 @@ Source-frame molecular geometry.
 
 #### `projected_endpoint_displacement`
 
-Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -220,7 +220,7 @@ Source-frame molecular geometry.
 
 #### `relative_position`
 
-Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -230,7 +230,7 @@ Source-frame molecular geometry.
 
 #### `orientation_relative_to_reference`
 
-° or dimensionless; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+° or dimensionless; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -244,7 +244,7 @@ Source-frame molecular geometry.
 
 #### `signed_axis_crossing_angle`
 
-°; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+°; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -254,7 +254,7 @@ Source-frame molecular geometry.
 
 #### `spatial_span`
 
-Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -263,7 +263,7 @@ Source-frame molecular geometry.
 
 #### `dihedral_angle`
 
-°; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+°; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -272,7 +272,7 @@ Source-frame molecular geometry.
 
 #### `conformational_categories`
 
-Fraction; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+Fraction; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -282,7 +282,7 @@ Fraction; saved inference unavailable: required baseline product (MEASUREMENTS.m
 
 #### `minimum_distance_proximity`
 
-Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -295,7 +295,7 @@ Fitted root-mean-square deviation from the fit reference.
 
 #### `rmsd`
 
-Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -307,7 +307,7 @@ Radius of gyration.
 
 #### `radius_of_gyration`
 
-Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -321,7 +321,7 @@ Relative shape anisotropy of the gyration tensor.
 
 #### `shape_anisotropy`
 
-Dimensionless; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
+Dimensionless; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable).
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -845,18 +845,18 @@ Dimensionless; saved inference: `paired`; compositions: `pair_atlas`.
 | `thickness` | `membrane` | `membrane` |
 | `sasa` | `sasa` | `surface` |
 | `sasa_burial` | `sasa` | `surface` |
-| `conformational_categories` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `dihedral_angle` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `endpoint_distance` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `minimum_distance_proximity` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `orientation_relative_to_reference` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `projected_endpoint_displacement` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `relative_position` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `signed_axis_crossing_angle` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `spatial_span` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `rmsd` | `rmsd` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `radius_of_gyration` | `radius_of_gyration` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
-| `shape_anisotropy` | `shape_anisotropy` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `conformational_categories` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `dihedral_angle` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `endpoint_distance` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `minimum_distance_proximity` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `orientation_relative_to_reference` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `projected_endpoint_displacement` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `relative_position` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `signed_axis_crossing_angle` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `spatial_span` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `rmsd` | `rmsd` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `radius_of_gyration` | `radius_of_gyration` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
+| `shape_anisotropy` | `shape_anisotropy` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter is available yet (mandatory #373 deliverable) |
 | `rmsf` | `rmsf` | `rmsf` |
 | `dssp` | `dssp` | full per-frame state assignments are saved and usable as derived states; comparable per-residue occupancy, intervals and contrasts are a mandatory #373 deliverable |
 | `diffusion_coefficient` | `displacement` | `displacement` |

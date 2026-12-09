@@ -91,14 +91,13 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
 # or per-target uncertainty for every unavailable estimator below, so none is
 # descriptive-only: each is a required baseline product whose saved evidence
 # exists and whose inference adapter is not yet implemented. Comparable DSSP
-# occupancy is a mandatory #373 deliverable; the scalar geometry and
-# structural routes have no assigned owner (docs/ARCHITECTURE.md, "Saved
-# inference coverage").
+# occupancy and the twelve geometry and structural routes are mandatory
+# #373 deliverables (docs/ARCHITECTURE.md, "Saved inference coverage").
 _GEOMETRY = ("endpoint_distance", "projected_endpoint_displacement", "relative_position",
              "orientation_relative_to_reference", "signed_axis_crossing_angle", "spatial_span", "dihedral_angle",
              "conformational_categories", "minimum_distance_proximity")
 _REQUIRED = ("required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved "
-             "inference adapter exists and none is assigned yet")
+             "inference adapter is available yet (mandatory #373 deliverable)")
 UNAVAILABLE = {
     **dict.fromkeys(_GEOMETRY, _REQUIRED),
     **dict.fromkeys(("rmsd", "radius_of_gyration", "shape_anisotropy"), _REQUIRED),
