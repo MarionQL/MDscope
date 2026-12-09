@@ -163,6 +163,19 @@ def _residue_identity(atoms, chains):
     return numbers, keys
 
 
+def atom_labels(universe: mda.Universe) -> NDArray[np.str_]:
+    """Ordered ``RESNAME:resid[icode]:name`` of every atom, independent of file format and chain labels.
+
+    Two files correspond atom for atom when these arrays are equal: a
+    coordinate file and a topology may label chains differently, never
+    residues or atoms.
+    """
+    atoms = universe.atoms
+    _, keys = _residue_identity(atoms, [""] * len(atoms))
+    names = getattr(atoms, "names", [""] * len(atoms))
+    return np.asarray([f"{key[1:]}:{name}" for key, name in zip(keys, names)], dtype=str)
+
+
 def residue_number(key: str) -> int:
     """Biological resid of a canonical residue key (insertion code dropped)."""
     number = key.rsplit(":", 1)[-1]

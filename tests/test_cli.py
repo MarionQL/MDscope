@@ -64,7 +64,49 @@ def test_plan_reads_back_exact_named_runs_and_execution_replays_nothing(study, c
     assert capsys.readouterr().out.count("produced 0") == 4
     records = [json.loads(line) for line in (statistics / "records.jsonl").read_text().splitlines()]
     assert {row["measurement"]["estimator_id"] for row in records} == {
-        "area_per_lipid", "thickness", "lipid_order", "density_1d"}
+        "area_per_lipid", "thickness", "lipid_order", "density_1d", "sasa", "sasa_burial", "rmsf"}
+
+
+def section(study, tmp_path, name, spec):
+    """A copy of the study configuration publishing one other section."""
+    config, _ = study
+    cfg = yaml.safe_load(config.read_text())
+    cfg.pop("saved_publication")
+    cfg[name] = spec
+    path = config.parent / f"{tmp_path.name}-{name}.yaml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    return path
+
+
+def test_mixed_family_generation_publishes_through_every_compatible_section(study, tmp_path):
+    config, statistics = study
+    exact = (statistics / "records.jsonl").read_bytes()
+    measured = {json.loads(line)["measurement"]["estimator_id"] for line in exact.splitlines()}
+    drawn = {}
+    for name in ("scalar_publication", "structural_publication"):
+        output = tmp_path / name
+        assert run("publish", section(study, tmp_path, name, {"formats": ["svg"]}), "--statistics", statistics,
+                   "--output", output) == 0
+        manifest = json.loads((output / "manifest.json").read_text())
+        # The fixed section draws its compatible records; the exact export keeps all of them.
+        assert (output / "records.jsonl").read_bytes() == exact
+        drawn[name] = {key[0]["estimator_id"] for figure in manifest["figures"] for key in figure["plan"]["record_keys"]}
+        skipped = {item["measurement"]["estimator_id"]: item["drawn_by"] for item in manifest["not_drawn"]}
+        assert drawn[name].isdisjoint(skipped) and drawn[name] | skipped.keys() == measured
+        assert all(sections and name not in sections for sections in skipped.values())
+        assert all(figure["artifacts"] for figure in manifest["figures"])
+    assert drawn == {"scalar_publication": {"area_per_lipid", "thickness"},
+                     "structural_publication": {"sasa", "sasa_burial", "rmsf"}}
+    saved = publish(study, tmp_path, "saved", figures=[
+        {"measurement": {"estimator_id": "lipid_order", "run_id": "order"}, "composition": "category_estimates"},
+        {"measurement": {"estimator_id": "density_1d", "run_id": "heads"}, "family": "profile"},
+        {"measurement": {"estimator_id": "rmsf", "run_id": "backbone"}, "composition": "sequence_profile"},
+        {"measurement": {"estimator_id": "sasa_burial", "run_id": "environment"}, "family": "profile"}])
+    manifest = json.loads((saved / "manifest.json").read_text())
+    assert (saved / "records.jsonl").read_bytes() == exact
+    assert [figure["plan"]["composition"] for figure in manifest["figures"]] == [
+        "category_estimates", "ordered_profile", "sequence_profile", "sequence_profile"]
+    assert all(figure["artifacts"] for figure in manifest["figures"])
 
 
 def test_presentation_preserves_scientific_identity_and_exact_exports(study, tmp_path):
@@ -198,7 +240,7 @@ def test_unsupported_configuration_fails_with_actionable_diagnostics(study, tmp_
     ({"measurement": {"estimator_id": "lipid_order", "run_id": "order", "scientific_id": "0" * 64},
       "family": "categorical"}, "scientific_id is stale"),
     ({"measurement": {"estimator_id": "lipid_order", "run_id": "order"}, "composition": "lollipop"},
-     "Unknown figure composition"),
+     "composition must be one of category_estimates, category_contrasts"),
 ])
 def test_unsupported_figure_requests_fail_before_publication(study, tmp_path, capsys, figure, message):
     import re
@@ -215,8 +257,13 @@ def test_statistics_reports_unavailable_inference_explicitly(study, tmp_path, ca
     config, _ = study
     assert run("statistics", config, "--output", tmp_path / "again") == 0
     output = capsys.readouterr().out
-    assert "skipped endpoint_distance/span: evidence is saved; no saved inference adapter" in output
+    assert "skipped endpoint_distance/span: required baseline product" in output
     assert (tmp_path / "again" / "records.jsonl").read_bytes() == (study[1] / "records.jsonl").read_bytes()
+    # The omission is part of the generation's receipt, never only a log line.
+    receipt = json.loads((tmp_path / "again" / "manifest.json").read_text())
+    assert [(item["measurement"]["estimator_id"], item["measurement"]["run_id"])
+            for item in receipt["unavailable"]] == [("endpoint_distance", "span")]
+    assert "no saved inference adapter exists" in receipt["unavailable"][0]["reason"]
     assert run("statistics", config, "--output", tmp_path / "again") == 2
 
 
@@ -225,7 +272,7 @@ def test_generated_reference_schema_and_catalog_advertise_only_supported_capabil
 
     from mdscope.config.options import ANALYSES, json_schema
     from mdscope.contracts.measurements import estimator_definitions
-    from mdscope.contracts.reporting import COMPOSITIONS
+    from mdscope.contracts.reporting import COMPOSITIONS, draws
     from mdscope.statistics.dispatch import inference_availability
 
     document = cli.reference()
@@ -239,7 +286,7 @@ def test_generated_reference_schema_and_catalog_advertise_only_supported_capabil
         estimator, _, availability = (cell.strip() for cell in line.strip("|").split("|"))
         adapter, _ = inference_availability(estimator.strip("`"))
         assert (adapter is not None) == availability.startswith("`"), line
-    assert "dssp" in table and "until #373" in table
+    assert "dssp" in table and "mandatory #373 deliverable" in table
     catalog = cli.catalog()
     configurable = {name for entry in ANALYSES.values() for name in entry.estimators} | {
         "area_per_lipid", "sasa_burial"}
@@ -247,6 +294,11 @@ def test_generated_reference_schema_and_catalog_advertise_only_supported_capabil
     assert configurable == {d.id for d in estimator_definitions()}
     for item in catalog["measurements"]:
         assert (item["inference"] is None) == (inference_availability(item["estimator"])[0] is None)
+        # Only compositions that can draw this estimator's saved records are advertised.
+        if item["inference"] is None:
+            assert item["compositions"] == [] and item["unavailable"]
+        assert all(draws(name, item["estimator"]) for name in item["compositions"])
+        assert ("structural_profile" in item["compositions"]) == (item["estimator"] in {"rmsf", "sasa", "sasa_burial"})
     validator = Draft202012Validator(json_schema())
     examples = sorted((Path(__file__).parents[1] / "examples").glob("*.yaml"))
     assert examples

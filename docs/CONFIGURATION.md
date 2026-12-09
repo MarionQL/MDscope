@@ -27,7 +27,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `start` | First sampled frame | `0` | — |
-| `stop` | Exclusive last frame; null reads to the end | — | — |
+| `stop` | Exclusive last frame, after start; null reads to the end | — | — |
 | `stride` | Sample every stride-th frame | `1` | — |
 
 ### `execution`
@@ -67,28 +67,30 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `block_frames` | Block length in frames; null chooses it from the autocorrelation | — | — |
 | `min_effective` | Minimum effective samples for an interval | `20` | — |
 | `min_blocks` | Minimum blocks for an interval | `10` | — |
-| `contrast` | Two system names whose direct contrast is inferred and saved | — | — |
+| `contrast` | Two system names whose direct contrast is inferred and saved; null infers none | — | — |
 | `budget_bytes` | Inference scratch bound per measurement (resources only) | `67108864` | — |
 
 ### `systems.<name>`
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `topology` | Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML | required | — |
-| `composition` | Molecular species and their counts, e.g. {SDC4: 2, POPC: 200} | required | — |
+| `topology` | Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology | — | — |
+| `composition` | Molecular species and their positive counts, e.g. {SDC4: 2, POPC: 200} | required | — |
 | `chemistry` | Force field and chemistry identifier shared by the system's replicas | required | — |
 | `condition` | Experimental condition identifier | required | — |
 | `label` | Display label in publications (presentation only) | — | — |
 | `role` | Display condition role (presentation only) | — | `with_glycolipids`, `without_glycolipids` |
 | `color` | Display color #RRGGBB when no role is given (presentation only) | — | — |
-| `replicas` | Independent replicas: name → {trajectory, msd_trajectory} | required | — |
+| `replicas` | Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference} | required | — |
 
 ### `systems.<name>.replicas.<name>`
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `trajectory` | Trajectory file, relative to the YAML | required | — |
+| `topology` | This replica's own topology (e.g. a different solvent count); defaults to systems.<name>.topology | — | — |
 | `msd_trajectory` | Unwrapped trajectory for displacement runs; defaults to trajectory | — | — |
+| `fit_reference` | This replica's fit reference coordinates in its topology's atom order; defaults to fit.reference | — | — |
 
 ## Analyses
 
@@ -107,7 +109,7 @@ Owner keys:
 
 #### `thickness`
 
-Å; saved inference: `membrane`.
+Å; saved inference: `membrane`; compositions: `scalar_forest`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -117,7 +119,7 @@ Owner keys:
 
 #### `bilayer_normal`
 
-°; saved inference: `membrane`.
+°; saved inference: `membrane`; compositions: `scalar_forest`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -129,7 +131,7 @@ Owner keys:
 
 #### `lipid_order`
 
-Dimensionless; saved inference: `membrane`.
+Dimensionless; saved inference: `membrane`; compositions: `category_estimates`, `category_contrasts`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -140,7 +142,7 @@ Dimensionless; saved inference: `membrane`.
 
 #### `signed_surface_distance`
 
-Å; saved inference: `membrane`.
+Å; saved inference: `membrane`; compositions: `scalar_forest`, `sequence_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -160,7 +162,7 @@ Owner keys:
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `target_selection` | Atoms whose surface is measured; defaults to selections.protein | — | — |
+| `target_selection` | Atoms whose surface is measured; defaults to the owner's target_selection, then selections.protein | — | — |
 | `occluder_selection` | Atoms that occlude the target; defaults to the target | — | — |
 | `algorithm` | Surface algorithm | `"shrake_rupley"` | `shrake_rupley`, `lee_richards` |
 | `periodic` | Use periodic images | `false` | — |
@@ -175,11 +177,11 @@ Owner keys:
 
 #### `sasa`
 
-nm²; saved inference: `surface`.
+nm²; saved inference: `surface`; compositions: `structural_profile`, `category_estimates`, `category_contrasts`, `sequence_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `target_selection` | Atoms whose surface is measured; defaults to selections.protein | — | — |
+| `target_selection` | Atoms whose surface is measured; defaults to the owner's target_selection, then selections.protein | — | — |
 | `occluder_selection` | Atoms that occlude the target; defaults to the target | — | — |
 | `algorithm` | Surface algorithm | `"shrake_rupley"` | `shrake_rupley`, `lee_richards` |
 | `periodic` | Use periodic images | `false` | — |
@@ -198,42 +200,42 @@ Source-frame molecular geometry.
 
 #### `endpoint_distance`
 
-Å; saved inference unavailable: evidence is saved; no saved inference adapter exists for source geometry yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `sites` | Ordered site selections | required | — |
-| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom) | — | — |
+| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for torsions | — | `atom`, `cog`, `com` |
 
 #### `projected_endpoint_displacement`
 
-Å; saved inference unavailable: evidence is saved; no saved inference adapter exists for source geometry yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `sites` | Ordered site selections | required | — |
-| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom) | — | — |
+| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for torsions | — | `atom`, `cog`, `com` |
 | `axis` | Fixed source-frame axis [x, y, z] | `[0, 0, 1]` | — |
 | `planar` | Project onto the plane normal to axis | `false` | — |
 
 #### `relative_position`
 
-Å; saved inference unavailable: evidence is saved; no saved inference adapter exists for source geometry yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `sites` | Ordered site selections | required | — |
-| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom) | — | — |
-| `frame` | One to three named orthogonal axes [[name, [x, y, z]], …] | — | — |
+| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for torsions | — | `atom`, `cog`, `com` |
+| `frame` | One to three named orthogonal axes [[name, [x, y, z]], …] | `[["x", [1, 0, 0]], ["y", [0, 1, 0]], ["z", [0, 0, 1]]]` | — |
 
 #### `orientation_relative_to_reference`
 
-° or dimensionless; saved inference unavailable: evidence is saved; no saved inference adapter exists for source geometry yet.
+° or dimensionless; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `sites` | Ordered site selections | required | — |
-| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom) | — | — |
+| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for torsions | — | `atom`, `cog`, `com` |
 | `axis` | Fixed source-frame axis [x, y, z] | `[0, 0, 1]` | — |
 | `vector` | Molecular vector from two endpoints or one selection's principal axis | `"endpoints"` | `endpoints`, `principal` |
 | `convention` | Directed or axial angle | `"directed"` | `directed`, `axial` |
@@ -242,17 +244,17 @@ Source-frame molecular geometry.
 
 #### `signed_axis_crossing_angle`
 
-°; saved inference unavailable: evidence is saved; no saved inference adapter exists for source geometry yet.
+°; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `sites` | Ordered site selections | required | — |
-| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom) | — | — |
+| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for torsions | — | `atom`, `cog`, `com` |
 | `vector` | Molecular vector from two endpoints or one selection's principal axis | `"endpoints"` | `endpoints`, `principal` |
 
 #### `spatial_span`
 
-Å; saved inference unavailable: evidence is saved; no saved inference adapter exists for source geometry yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -261,26 +263,26 @@ Source-frame molecular geometry.
 
 #### `dihedral_angle`
 
-°; saved inference unavailable: evidence is saved; no saved inference adapter exists for source geometry yet.
+°; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `sites` | Ordered site selections | required | — |
-| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom) | — | — |
+| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for torsions | — | `atom`, `cog`, `com` |
 
 #### `conformational_categories`
 
-Fraction; saved inference unavailable: evidence is saved; no saved inference adapter exists for source geometry yet.
+Fraction; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `sites` | Ordered site selections | required | — |
-| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom) | — | — |
+| `endpoints` | Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for torsions | — | `atom`, `cog`, `com` |
 | `bins` | Torsion bins [[name, low, high], …] partitioning [-180, 180) | required | — |
 
 #### `minimum_distance_proximity`
 
-Å; saved inference unavailable: evidence is saved; no saved inference adapter exists for source geometry yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -293,7 +295,7 @@ Fitted root-mean-square deviation from the fit reference.
 
 #### `rmsd`
 
-Å; saved inference unavailable: evidence is saved; no saved inference adapter exists for this structural scalar yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -305,7 +307,7 @@ Radius of gyration.
 
 #### `radius_of_gyration`
 
-Å; saved inference unavailable: evidence is saved; no saved inference adapter exists for this structural scalar yet.
+Å; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -319,7 +321,7 @@ Relative shape anisotropy of the gyration tensor.
 
 #### `shape_anisotropy`
 
-Dimensionless; saved inference unavailable: evidence is saved; no saved inference adapter exists for this structural scalar yet.
+Dimensionless; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -333,7 +335,7 @@ Fitted per-residue fluctuation.
 
 #### `rmsf`
 
-Å; saved inference: `rmsf`.
+Å; saved inference: `rmsf`; compositions: `structural_profile`, `sequence_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -346,7 +348,7 @@ Per-residue DSSP states (CHBEGITSP); saved inference awaits #373.
 
 #### `dssp`
 
-Fraction; saved inference unavailable: full per-frame state assignments are saved and usable as derived states; comparable per-residue occupancy and contrasts are unavailable until #373.
+Fraction; saved inference unavailable: full per-frame state assignments are saved and usable as derived states; comparable per-residue occupancy, intervals and contrasts are a mandatory #373 deliverable.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -359,7 +361,7 @@ Lateral mean-squared displacement and diffusion.
 
 #### `single_origin_msd`
 
-Å²; saved inference: `displacement`.
+Å²; saved inference: `displacement`; compositions: `ordered_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -370,7 +372,7 @@ Lateral mean-squared displacement and diffusion.
 
 #### `multi_origin_msd`
 
-Å²; saved inference: `displacement`.
+Å²; saved inference: `displacement`; compositions: `ordered_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -381,7 +383,7 @@ Lateral mean-squared displacement and diffusion.
 
 #### `diffusion_coefficient`
 
-nm²/ns; saved inference: `displacement`.
+nm²/ns; saved inference: `displacement`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -397,7 +399,7 @@ Cartesian densities and radial distributions.
 
 #### `density_1d`
 
-nm⁻³ or mass/nm³; saved inference: `distributions`.
+nm⁻³ or mass/nm³; saved inference: `distributions`; compositions: `ordered_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -413,7 +415,7 @@ nm⁻³ or mass/nm³; saved inference: `distributions`.
 
 #### `density_2d`
 
-nm⁻² or mass/nm²; saved inference: `distributions`.
+nm⁻² or mass/nm²; saved inference: `distributions`; compositions: `spatial_map`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -431,7 +433,7 @@ nm⁻² or mass/nm²; saved inference: `distributions`.
 
 #### `density_3d`
 
-nm⁻³ or mass/nm³; saved inference: `distributions`.
+nm⁻³ or mass/nm³; saved inference: `distributions`; compositions: `spatial_map`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -447,11 +449,11 @@ nm⁻³ or mass/nm³; saved inference: `distributions`.
 
 #### `rdf`
 
-Dimensionless; saved inference: `distributions`.
+Dimensionless; saved inference: `distributions`; compositions: `ordered_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `edges_A` | Ordered radial bin edges in Å | required | — |
+| `edges_A` | Ordered bin edges in Å per grid axis | required | — |
 | `reference` | Normalization reference | required | `bulk`, `aqueous` |
 | `target` | Reference atoms | required | — |
 | `partner` | Partner atoms | required | — |
@@ -467,7 +469,7 @@ Geometric contacts, coordination and enrichment.
 
 #### `contact_count`
 
-Pairs; saved inference: `pairwise`.
+Pairs; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -476,14 +478,14 @@ Pairs; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `atom_pair_contact_count`
 
-Atom pairs; saved inference: `pairwise`.
+Atom pairs; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -492,14 +494,14 @@ Atom pairs; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `contact_neighbors_per_entity`
 
-Entities/entity; saved inference: `pairwise`.
+Entities/entity; saved inference: `pairwise`; compositions: `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -508,14 +510,14 @@ Entities/entity; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `contact_pair_enrichment`
 
-Fold; saved inference: `pairwise`.
+Fold; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -524,14 +526,14 @@ Fold; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `contact_occupancy`
 
-Fraction; saved inference: `pairwise`.
+Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -540,14 +542,14 @@ Fraction; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `connected_partner_fraction`
 
-Fraction; saved inference: `pairwise`.
+Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -556,14 +558,14 @@ Fraction; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `residue_occlusion`
 
-Fraction; saved inference: `pairwise`.
+Fraction; saved inference: `pairwise`; compositions: `sequence_profile`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -572,14 +574,14 @@ Fraction; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `coordination_count`
 
-Entities; saved inference: `pairwise`.
+Entities; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -588,14 +590,14 @@ Entities; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `normalized_coordination_count`
 
-Entities/site; saved inference: `pairwise`.
+Entities/site; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -604,14 +606,14 @@ Entities/site; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `coordination_occupancy`
 
-Fraction; saved inference: `pairwise`.
+Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -620,14 +622,14 @@ Fraction; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `shared_entity_bridge_occupancy`
 
-Fraction; saved inference: `pairwise`.
+Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -636,14 +638,14 @@ Fraction; saved inference: `pairwise`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `composition_enrichment`
 
-Fold; saved inference: `composition`.
+Fold; saved inference: `composition`; compositions: `category_estimates`, `category_contrasts`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -652,9 +654,9 @@ Fold; saved inference: `composition`.
 | `cutoff_A` | Contact distance in Å | required | — |
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 | `reference` | Matched local reference region atoms | — | — |
 
@@ -664,7 +666,7 @@ Hydrogen bonds and H-bond-qualified partners.
 
 #### `hydrogen_bond_occupancy`
 
-Fraction; saved inference: `pairwise`.
+Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -675,14 +677,14 @@ Fraction; saved inference: `pairwise`.
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `hydrogen_bond_count`
 
-Bonds; saved inference: `pairwise`.
+Bonds; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -693,14 +695,14 @@ Bonds; saved inference: `pairwise`.
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `hbonds_per_reference_entity`
 
-Bonds/entity; saved inference: `pairwise`.
+Bonds/entity; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -711,14 +713,14 @@ Bonds/entity; saved inference: `pairwise`.
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `hbonded_neighbors_per_entity`
 
-Entities/entity; saved inference: `pairwise`.
+Entities/entity; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -729,14 +731,14 @@ Entities/entity; saved inference: `pairwise`.
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `unique_hbonded_partner_count`
 
-Entities; saved inference: `pairwise`.
+Entities; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -747,14 +749,14 @@ Entities; saved inference: `pairwise`.
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `shared_entity_bridge_occupancy`
 
-Fraction; saved inference: `pairwise`.
+Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -765,14 +767,14 @@ Fraction; saved inference: `pairwise`.
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 #### `connected_partner_fraction`
 
-Fraction; saved inference: `pairwise`.
+Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -783,9 +785,9 @@ Fraction; saved inference: `pairwise`.
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union | — | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
 ### `analyses.derived`
@@ -794,7 +796,7 @@ Saved-only reductions of configured parents.
 
 #### `restricted_mean_episode_duration`
 
-ps; saved inference: `episodes`.
+ps; saved inference: `episodes`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -804,7 +806,7 @@ ps; saved inference: `episodes`.
 
 #### `event_survival_function`
 
-Fraction; saved inference: `episodes`.
+Fraction; saved inference: `episodes`; compositions: `ordered_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -815,21 +817,21 @@ Fraction; saved inference: `episodes`.
 
 #### `state_conditioned_mean`
 
-Underlying units; saved inference: `paired`.
+Underlying units; saved inference: `paired`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `state` | A configured parent {estimator, run, group} with codes and label (DSSP) or present (events) | required | — |
-| `outcome` | A configured parent {estimator, run, group} | required | — |
+| `outcome` | A configured observable {estimator, run, group} | required | — |
 
 #### `correlations`
 
-Dimensionless; saved inference: `paired`.
+Dimensionless; saved inference: `paired`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `x` | A configured parent {estimator, run, group} | required | — |
-| `y` | A configured parent {estimator, run, group} | required | — |
+| `x` | A configured observable {estimator, run, group} | required | — |
+| `y` | A configured observable {estimator, run, group} | required | — |
 | `method` | Correlation | `"pearson"` | `pearson`, `spearman` |
 
 ## Saved inference availability
@@ -843,20 +845,20 @@ Dimensionless; saved inference: `paired`.
 | `thickness` | `membrane` | `membrane` |
 | `sasa` | `sasa` | `surface` |
 | `sasa_burial` | `sasa` | `surface` |
-| `conformational_categories` | `geometry` | evidence is saved; no saved inference adapter exists for source geometry yet |
-| `dihedral_angle` | `geometry` | evidence is saved; no saved inference adapter exists for source geometry yet |
-| `endpoint_distance` | `geometry` | evidence is saved; no saved inference adapter exists for source geometry yet |
-| `minimum_distance_proximity` | `geometry` | evidence is saved; no saved inference adapter exists for source geometry yet |
-| `orientation_relative_to_reference` | `geometry` | evidence is saved; no saved inference adapter exists for source geometry yet |
-| `projected_endpoint_displacement` | `geometry` | evidence is saved; no saved inference adapter exists for source geometry yet |
-| `relative_position` | `geometry` | evidence is saved; no saved inference adapter exists for source geometry yet |
-| `signed_axis_crossing_angle` | `geometry` | evidence is saved; no saved inference adapter exists for source geometry yet |
-| `spatial_span` | `geometry` | evidence is saved; no saved inference adapter exists for source geometry yet |
-| `rmsd` | `rmsd` | evidence is saved; no saved inference adapter exists for this structural scalar yet |
-| `radius_of_gyration` | `radius_of_gyration` | evidence is saved; no saved inference adapter exists for this structural scalar yet |
-| `shape_anisotropy` | `shape_anisotropy` | evidence is saved; no saved inference adapter exists for this structural scalar yet |
+| `conformational_categories` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `dihedral_angle` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `endpoint_distance` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `minimum_distance_proximity` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `orientation_relative_to_reference` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `projected_endpoint_displacement` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `relative_position` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `signed_axis_crossing_angle` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `spatial_span` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `rmsd` | `rmsd` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `radius_of_gyration` | `radius_of_gyration` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
+| `shape_anisotropy` | `shape_anisotropy` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists and none is assigned yet |
 | `rmsf` | `rmsf` | `rmsf` |
-| `dssp` | `dssp` | full per-frame state assignments are saved and usable as derived states; comparable per-residue occupancy and contrasts are unavailable until #373 |
+| `dssp` | `dssp` | full per-frame state assignments are saved and usable as derived states; comparable per-residue occupancy, intervals and contrasts are a mandatory #373 deliverable |
 | `diffusion_coefficient` | `displacement` | `displacement` |
 | `multi_origin_msd` | `displacement` | `displacement` |
 | `single_origin_msd` | `displacement` | `displacement` |
@@ -897,7 +899,7 @@ Choose one section per generation. `systems` defaults to every configured system
 | `systems` | Ordered system names to publish; defaults to every configured system | — | — |
 | `formats` | Output formats | `["pdf", "svg"]` | `pdf`, `svg`, `png` |
 | `style` | Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale | — | — |
-| `budget_bytes` | Publication read and page bound (resources only) | — | — |
+| `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB for saved and 16 MiB for scalar or structural publication | — | — |
 | `mode` | Combined or one figure per scalar | `"combined"` | `combined`, `separate` |
 | `compositions` | Named scalar compositions: name → exact scalar identities | — | — |
 
@@ -908,7 +910,7 @@ Choose one section per generation. `systems` defaults to every configured system
 | `systems` | Ordered system names to publish; defaults to every configured system | — | — |
 | `formats` | Output formats | `["pdf", "svg"]` | `pdf`, `svg`, `png` |
 | `style` | Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale | — | — |
-| `budget_bytes` | Publication read and page bound (resources only) | — | — |
+| `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB for saved and 16 MiB for scalar or structural publication | — | — |
 | `annotations` | Sequence annotations: {sequence: [{kind, chain, label, …}]} | — | — |
 
 ### `saved_publication`
@@ -918,7 +920,7 @@ Choose one section per generation. `systems` defaults to every configured system
 | `systems` | Ordered system names to publish; defaults to every configured system | — | — |
 | `formats` | Output formats | `["pdf", "svg"]` | `pdf`, `svg`, `png` |
 | `style` | Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale | — | — |
-| `budget_bytes` | Publication read and page bound (resources only) | — | — |
+| `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB for saved and 16 MiB for scalar or structural publication | — | — |
 | `figures` | Figures: {measurement: {estimator_id, run_id}, composition | family, …} | required | — |
 | `annotations` | Sequence annotations: {sequence: [{kind, chain, label, …}]} | — | — |
 | `study_label` | One short display line naming the study | — | — |
@@ -941,7 +943,7 @@ Choose one section per generation. `systems` defaults to every configured system
 | Composition | Section | Family | Result shapes | Default | Draws |
 |---|---|---|---|---|---|
 | `scalar_forest` | `scalar_publication` | scalar | scalar | yes | Per-system estimates with intervals above direct-contrast forests; named groups share a page. |
-| `structural_profile` | `structural_publication` | profile | structural | yes | Chain-aware RMSF, SASA and burial sequence panels or per-type points, with contrasts. |
+| `structural_profile` | `structural_publication` | profile | structural | yes | Chain-aware RMSF, SASA and burial sequence panels or per-type points, with contrasts. Only `rmsf`, `sasa`, `sasa_burial`. |
 | `category_estimates` | `saved_publication` | categorical | categories | yes | System estimates and direct contrasts side by side for each exact saved group. |
 | `category_contrasts` | `saved_publication` | categorical | categories | — | Direct contrasts only, as a compact forest of the same saved groups. |
 | `ordered_profile` | `saved_publication` | profile | ordered, step, history | yes | Curves along one physical axis (lag, radius, duration, elapsed time) with interval bands. |

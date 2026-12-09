@@ -4,9 +4,11 @@ The lattice bilayer of ``tests/analyses/test_membrane_geometry.py`` (DPPC and
 POPC with bonded C–H tail sites, three ALA residues on chain A) is written as
 a PDB topology with CONECT bonds and one XTC trajectory per replica. The
 ``enriched`` system is 4 Å thicker; replicas differ by small deterministic
-height noise. Nothing here is a production selection.
+height noise, and the peptide jitters so fitted RMSF, residue SASA and
+matched burial vary between frames. Nothing here is a production selection.
 """
 from pathlib import Path
+import shutil
 
 import MDAnalysis as mda
 import numpy as np
@@ -53,6 +55,15 @@ analyses:
   geometry:
     runs:
       span: {{estimator: endpoint_distance, sites: [chainID A and resid 1 and name CA, chainID A and resid 2 and name CA]}}
+  sasa:
+    n_points: 100
+    runs:
+      isolated: {{target_selection: resname ALA}}
+      environment: {{target_selection: resname ALA, occluder_selection: resname ALA or name P, reference_run: isolated}}
+  rmsf:
+    runs:
+      backbone: {{selection: chainID A and name CA}}
+fit: {{selection: chainID A and name CA, reference: reference.pdb}}
 statistics: {{draws: 200, min_effective: 4, min_blocks: 2, contrast: [enriched, plain]}}
 saved_publication:
   study_label: Synthetic lattice bilayer
@@ -80,7 +91,10 @@ def write_study(root, *, style="{}", composition="category_estimates"):
                 upper = np.c_[xy, CENTER + HALF + extra + rng.normal(0, .4, len(xy))]
                 anchors = np.r_[lower, upper]
                 leaflet = np.r_[np.zeros(len(xy), bool), np.ones(len(xy), bool)]
-                xyz.append(coordinates(anchors, leaflet, TARGETS))
+                positions = coordinates(anchors, leaflet, TARGETS)
+                # The three ALA residues jitter so fitted RMSF and SASA vary between frames.
+                positions[-6:] += rng.normal(0, .3, (6, 3))
+                xyz.append(positions)
             frames.append(np.asarray(xyz, dtype=np.float32))
         universe.atoms.positions = frames[0][0]
         universe.dimensions = BOX
@@ -93,6 +107,8 @@ def write_study(root, *, style="{}", composition="category_estimates"):
                     topology.dimensions = BOX
                     topology.trajectory.ts.time = 10. * index
                     writer.write(topology.atoms)
+    # One shared fit reference in topology atom order, so RMSF compares systems on one frame.
+    shutil.copyfile(root / "plain.pdb", root / "reference.pdb")
     path = root / "study.yaml"
     path.write_text(CONFIG.format(style=style, composition=composition))
     return path

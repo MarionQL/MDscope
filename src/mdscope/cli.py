@@ -2,9 +2,11 @@
 
 Every command reads the same YAML document through ``config.load_config`` and
 expands the same canonical requests, so the identities ``plan`` prints are the
-ones ``execute`` writes, ``statistics`` infers and ``publish`` draws.
-``publish`` reads saved statistics only: changing presentation and publishing
-again opens no trajectory and performs no inference.
+ones ``execute`` writes, ``statistics`` infers and ``publish`` draws. Only
+``validate`` and ``execute`` need the input files; ``statistics`` reads saved
+evidence and its input receipts, and ``publish`` reads saved statistics only:
+changing presentation and publishing again opens no trajectory and performs
+no inference.
 """
 from __future__ import annotations
 
@@ -15,10 +17,14 @@ from dataclasses import asdict
 from pathlib import Path
 
 
-def _load(path, *, check_paths=True):
+# Commands that read the configured input files, and so require them to exist.
+INPUT_COMMANDS = ("validate", "execute")
+
+
+def _load(path, command):
     from .config import load_config, resolve_config
 
-    cfg = load_config(path, check_paths=check_paths)
+    cfg = load_config(path, check_paths=command in INPUT_COMMANDS)
     return cfg, Path(path).resolve().parent, resolve_config(cfg)
 
 
@@ -26,19 +32,20 @@ def catalog():
     """Configurable measurements, their saved inference, figure compositions and style limits."""
     from .config.options import ANALYSES, owner_of
     from .contracts.measurements import estimator_definitions
-    from .contracts.reporting import COMPOSITIONS, OUTPUT_FORMATS, STYLE_LIMITS, FigureStyle
+    from .contracts.reporting import COMPOSITIONS, OUTPUT_FORMATS, STYLE_LIMITS, FigureStyle, draws
     from .statistics.dispatch import inference_availability
 
     measurements = []
     for definition in estimator_definitions():
         adapter, reason = inference_availability(definition.id)
+        # Only an estimator with saved inference has records any composition can draw.
+        drawable = [item.id for item in COMPOSITIONS.values() if draws(item, definition.id)] if adapter else []
         measurements.append({
             "estimator": definition.id, "owner": owner_of(definition.id), "family": definition.family,
             "units": definition.units, "coordinates": definition.coordinate_role,
             "figure_families": list(definition.allowed_figure_families),
             "inference": adapter, "unavailable": reason,
-            "compositions": [item.id for item in COMPOSITIONS.values()
-                             if item.family in definition.allowed_figure_families],
+            "compositions": drawable,
         })
     order = list(ANALYSES)
     measurements.sort(key=lambda item: (order.index(item["owner"]), item["estimator"]))
@@ -91,7 +98,8 @@ def reference():
             lines += ["Owner keys:", "", table(owner_keys), ""]
         for estimator, options in entry.estimators.items():
             item = by_estimator[estimator]
-            inference = (f"saved inference: `{item['inference']}`" if item["inference"]
+            inference = (f"saved inference: `{item['inference']}`; compositions: "
+                         + ", ".join(f"`{name}`" for name in item["compositions"]) if item["inference"]
                          else f"saved inference unavailable: {item['unavailable']}")
             lines += [f"#### `{estimator}`", "", f"{item['units']}; {inference}.", "", table(options), ""]
     lines += ["## Saved inference availability", "", "| Estimator | Owner | Adapter or reason |", "|---|---|---|",
@@ -107,7 +115,9 @@ def reference():
               "### Compositions", "", "| Composition | Section | Family | Result shapes | Default | Draws |",
               "|---|---|---|---|---|---|",
               *[f"| `{item['id']}` | `{item['section']}` | {item['family']} | {', '.join(item['geometries'])} | "
-                f"{'yes' if item['default'] else '—'} | {item['summary']} |" for item in data["compositions"]],
+                f"{'yes' if item['default'] else '—'} | {item['summary']}"
+                f"{' Only ' + ', '.join(f'`{name}`' for name in item['estimators']) + '.' if item['estimators'] else ''} |"
+                for item in data["compositions"]],
               "", "### Style (`<publication>.style`)", "",
               table({name: Option(f"Range {bounds['range'][0]}–{bounds['range'][1]}", "number",
                                   bounds["default"]) for name, bounds in data["style"].items()}),
@@ -116,37 +126,39 @@ def reference():
 
 
 def _bind(cfg, base, requests):
-    """Topology preflight: resolve every selection and population on each system's first topology."""
+    """Topology preflight: resolve every selection, population and fit reference on each distinct topology."""
     from .config.runs import bind_measurement_selections
-    from .pipeline.runner import _universe, frame_requests, replicas, species_anchors
+    from .pipeline.runner import (_universe, burial_requests, check_populations, fit_reference, frame_requests,
+                                  replicas, species_anchors)
 
-    burials = tuple(request for request in requests if request.key.estimator_id == "sasa_burial")
-    seen = set()
-    for replica, topology_path, *_ in replicas(cfg, base):
-        if replica[1] in seen:
-            continue
-        seen.add(replica[1])
-        topology = _universe(topology_path)
-        anchors = species_anchors(cfg, topology) or {}
-        composition = cfg["systems"][replica[1]]["composition"]
-        for species, atoms in anchors.items():
-            counted = len(atoms)
-            if counted and counted != composition.get(species):
-                raise ValueError(f"systems.{replica[1]}: populations.{species} selects {counted} anchors, but the "
-                                 f"composition declares {composition.get(species, 0)}")
-        try:
-            table, bound = bind_measurement_selections(topology, frame_requests(requests) + burials,
-                                                       species_anchors=anchors or None)
-        except ValueError as exc:
-            residues = sorted(set(topology.residues.resnames))[:20]
-            chains = sorted(set(getattr(topology.atoms, "chainIDs", ())) or set(topology.segments.segids))
-            raise ValueError(f"systems.{replica[1]}: {exc}. Topology residue names: {', '.join(residues)}; "
-                             f"chains/segments: {', '.join(map(str, chains))}") from exc
-        print(f"{replica[1]}: {topology.atoms.n_atoms} atoms; populations "
-              + (", ".join(f"{name}={len(atoms)}" for name, atoms in anchors.items()) or "none"))
-        for key, receipt in bound.items():
-            counts = ", ".join(f"{item.selection.id}={len(item.atom_indices)}" for item in receipt.selections)
-            print(f"  {key.estimator_id}/{key.run_id}: {counts}")
+    measured = frame_requests(requests) + burial_requests(requests)
+    fitted = any(request.coordinate_role == "fitted" for request in measured)
+    seen, references = set(), set()
+    for inputs in replicas(cfg, base):
+        system = inputs.key[1]
+        where = f"systems.{system} ({inputs.topology.name})"
+        if (system, inputs.topology) not in seen:
+            seen.add((system, inputs.topology))
+            topology = _universe(inputs.topology)
+            anchors = species_anchors(cfg, topology)
+            check_populations(cfg, system, anchors, where)
+            try:
+                _, bound = bind_measurement_selections(topology, measured, species_anchors=anchors)
+            except ValueError as exc:
+                residues = sorted(set(topology.residues.resnames))[:20]
+                chains = sorted(set(getattr(topology.atoms, "chainIDs", ())) or set(topology.segments.segids))
+                raise ValueError(f"{where}: {exc}. Topology residue names: {', '.join(residues)}; "
+                                 f"chains/segments: {', '.join(map(str, chains))}") from exc
+            print(f"{where}: {topology.atoms.n_atoms} atoms; populations "
+                  + (", ".join(f"{name}={len(atoms)}" for name, atoms in (anchors or {}).items()) or "none"))
+            for key, receipt in bound.items():
+                counts = ", ".join(f"{item.selection.id}={len(item.atom_indices)}" for item in receipt.selections)
+                print(f"  {key.estimator_id}/{key.run_id}: {counts}")
+        if fitted and (inputs.topology, inputs.fit_reference) not in references:
+            references.add((inputs.topology, inputs.fit_reference))
+            fit = fit_reference(cfg, _universe(inputs.topology), inputs.fit_reference)
+            print(f"  fit: {len(fit.atom_indices)} sites on "
+                  f"{inputs.fit_reference.name if inputs.fit_reference else 'topology coordinates'}")
 
 
 def plan(cfg, requests):
@@ -165,51 +177,100 @@ def plan(cfg, requests):
 
 
 def statistics(cfg, base, requests, destination, *, log=print):
-    """Infer every configured request with a saved adapter into one statistics generation."""
+    """Infer every configured request with a saved adapter into one new statistics generation.
+
+    A configured run without a saved inference adapter is not inferred
+    approximately: it is logged and listed, with its reason, under
+    ``unavailable`` in the generation's receipt.
+
+    Reads saved evidence and the replicas' input receipts only. The policy,
+    destination and every replica's receipt are checked before any evidence
+    is read; each inference then admits only the manifests it reads.
+    """
     from .config.options import setting
     from .contracts.statistics import InferencePolicy
-    from .pipeline.runner import saved_sources
+    from .pipeline.runner import burial_requests, frame_requests, saved_sources
+    from .statistics.common import validate_policy
     from .statistics.dispatch import infer_configured, inference_availability
     from .statistics.manifest import write_statistics
 
+    destination = Path(destination)
+    if destination.exists():
+        raise FileExistsError(f"{destination} exists; a statistics generation is never replaced")
+    window = setting(cfg, "statistics", "window_ps")
+    policy = InferencePolicy(**{key: setting(cfg, "statistics", key) for key in
+                                ("seed", "draws", "block_frames", "min_effective", "min_blocks")},
+                             window_ps=tuple(window) if window else None)
+    validate_policy(policy)
+    budget = setting(cfg, "statistics", "budget_bytes")
     by_key = {request.key: request for request in requests}
-    supported = []
+    supported, unavailable = [], []
     for request in requests:
         adapter, reason = inference_availability(request.key.estimator_id)
         if adapter is None:
             log(f"skipped {request.key.estimator_id}/{request.key.run_id}: {reason}")
+            unavailable.append((request.key, reason))
         else:
             supported.append(request)
     if not supported:
         raise ValueError("No configured run has saved inference; mdscope catalog lists availability")
-    sources = saved_sources(cfg, base, requests)
-    policy = InferencePolicy(**{key: setting(cfg, "statistics", key) for key in
-                                ("seed", "draws", "block_frames", "min_effective", "min_blocks")},
-                             window_ps=(tuple(setting(cfg, "statistics", "window_ps"))
-                                        if setting(cfg, "statistics", "window_ps") else None))
+    saved_sources(cfg, base, requests, (), budget_bytes=budget)  # every replica's receipt and sample
+    stored = {request.key for request in frame_requests(requests) + burial_requests(requests)}
     project = cfg["project"]["name"]
     contrast = setting(cfg, "statistics", "contrast")
     contrast = tuple((project, system) for system in contrast) if contrast else None
-    fit = cfg.get("fit", {})
-    fit_definition = f"{fit.get('selection')} @ {fit.get('reference', 'topology')}" if fit else None
+    fit = cfg.get("fit")
+    references = sorted({str(item.get("fit_reference", fit.get("reference", "topology")))
+                         for spec in cfg["systems"].values() for item in spec["replicas"].values()}) if fit else ()
+    fit_definition = f"{fit['selection']} @ {', '.join(references)}" if fit else None
 
     def records():
         for request in supported:
             log(f"inferring {request.key.estimator_id}/{request.key.run_id}")
+            keys = {request.key, *request.dependencies} & stored
+            sources = saved_sources(cfg, base, requests, keys, budget_bytes=budget)
             yield from infer_configured(
                 request, sources, policy, parents=tuple(by_key[key] for key in request.dependencies),
-                contrast=contrast, budget_bytes=setting(cfg, "statistics", "budget_bytes"),
-                fit_definition=fit_definition)
+                contrast=contrast, budget_bytes=budget, fit_definition=fit_definition)
+            del sources
 
-    return write_statistics(destination, records())
+    return write_statistics(destination, records(), unavailable=unavailable)
+
+
+def publication(cfg, requests):
+    """Resolve the publication section and refuse figures no statistics generation can hold.
+
+    A figure must name a configured run whose estimator has saved inference
+    and a composition able to draw it; both are reported before any record
+    is read.
+    """
+    from .config.reporting import publication_config
+    from .contracts.reporting import section_draws
+    from .statistics.dispatch import inference_availability
+
+    resolved, budget = publication_config(cfg, requests)
+    (section, spec), = resolved.items()
+    for index, figure in enumerate(spec.get("figures", ())):
+        estimator, run = figure["measurement"]["estimator_id"], figure["measurement"]["run_id"]
+        adapter, reason = inference_availability(estimator)
+        if adapter is None:
+            raise ValueError(f"{section}.figures[{index}]: {estimator}/{run} cannot be published: {reason}")
+        if not section_draws(section, estimator):
+            raise ValueError(f"{section}.figures[{index}]: no {section} composition draws {estimator}")
+    return resolved, budget
 
 
 def publish(cfg, requests, statistics_root, destination, attestation=None):
     """Publish one generation from saved statistics only."""
-    from .config.reporting import publication_config
     from .reporting.production import publish_project
 
-    resolved, budget = publication_config(cfg, requests)
+    statistics_root, destination = Path(statistics_root), Path(destination)
+    if destination.exists():
+        raise FileExistsError(f"{destination} exists; a publication generation is never replaced")
+    resolved, budget = publication(cfg, requests)
+    if not (statistics_root / "manifest.json").is_file():
+        raise FileNotFoundError(f"{statistics_root} is not a statistics generation (no manifest.json); "
+                                "run mdscope statistics first")
     return publish_project(resolved, statistics_root, destination, budget_bytes=budget,
                            attestation=attestation, measurement_context=requests)
 
@@ -273,11 +334,15 @@ def main(argv=None):
         if args.command == "reference":
             print(reference(), end="")
             return 0
-        cfg, base, requests = _load(args.config, check_paths=args.command != "plan")
+        cfg, base, requests = _load(args.config, args.command)
         if args.command == "validate":
             print(f"{args.config}: {len(cfg.get('systems', {}))} systems, "
                   f"{sum(len(s['replicas']) for s in cfg.get('systems', {}).values())} replicas, "
                   f"{len(requests)} measurements")
+            from .contracts.reporting import PUBLICATION_SECTIONS
+
+            if any(name in cfg for name in PUBLICATION_SECTIONS):
+                publication(cfg, requests)
             if args.bind:
                 _bind(cfg, base, requests)
             return 0

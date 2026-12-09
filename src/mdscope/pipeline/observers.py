@@ -157,6 +157,11 @@ def _digest(identity) -> str:
     return sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
+def source_identity(trajectory_id: str, frames: tuple[int, int | None, int]) -> str:
+    """Identity of the sampled frames: the trajectory's attested identity and (start, stop, step)."""
+    return _digest({"trajectory": trajectory_id, "frames": list(frames)})
+
+
 def _frame_selection(frames: slice) -> tuple[int, int | None, int]:
     start = 0 if frames.start is None else frames.start
     stop = frames.stop
@@ -205,7 +210,7 @@ def plan_replica(
     selection = _frame_selection(frames)
     start, stop, step = selection
     max_samples = (stop - start + step - 1) // step if stop is not None else None
-    source_id = _digest({"trajectory": trajectory_id, "frames": selection})
+    source_id = source_identity(trajectory_id, selection)
     fit_reference_id = None
     if any(request.coordinate_role == "fitted" for request in frame_requests):
         if fit is None:
