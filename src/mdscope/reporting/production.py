@@ -134,7 +134,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
                     elif plan.geometry == "map":
                         page_bound = ceil(count * len(systems)**2 / 6)
                     else:
-                        page_bound = ceil(count / 5)
+                        page_bound = ceil(count / 3)
                     metadata += 256 * len(formats) * page_bound
                     if metadata > read_budget:
                         raise ValueError("Saved profile page receipts exceed the metadata budget; narrow the figure selection")

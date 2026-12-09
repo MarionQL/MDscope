@@ -105,7 +105,7 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
         assert f'id="{entry["plan"]["id"]}"' in captions
     corr = next(entry for entry in entries if entry["plan"]["measurement"]["estimator_id"] == "correlations")
     svg = (output / corr["artifacts"][0]).read_text()
-    assert "Synthetic system X − Synthetic system Y" in svg and "Spearman correlation" in svg
+    assert "Synthetic system X" in svg and "− Synthetic system Y" in svg and "Spearman correlation" in svg
     assert "Gly 1 (chain A)" in svg and "Unique coordinating entities" in svg
     assert any(path.name.endswith("_connections.svg") for path in output.glob("*.svg"))
     assert any(name.endswith("/unsupported") for row in entries for name in row.get("support", {}))

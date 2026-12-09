@@ -365,7 +365,7 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=()):
     elif plan.geometry == "categories":
         width, height = 12., max(3., .45 * min(24, n_groups) + 1.7)
     else:
-        width, height = 11.2, 3. * min(5, n_groups)
+        width, height = 11.2, 3. * min(3, n_groups)
     charge = admit_page(width, height, count, budget_bytes)
     available = budget_bytes - charge
     if saved_row_charge(plan.record_keys, inventory) > available:
@@ -455,10 +455,18 @@ def prepare_saved_figure(plan, rows, systems, *, common=None):
         if len(set(labels)) != len(labels):
             raise ValueError("Ambiguous display label for saved categories")
         indexed = {(row.group, row.system, row.reference_system): row for row in rows}
-        category_series = tuple(
-            (panel, tuple(_category_point(indexed.get((group, *panel))) for group in categories))
-            for panel in summary.panels
-        )
+        def category(group, panel):
+            point = _category_point(indexed.get((group, *panel)))
+            if point.row and point.row.conditional_support and point.reason and panel[1]:
+                reasons = [(systems[system][0], _category_point(indexed.get((group, system, None))).reason)
+                           for system in panel]
+                detail = "; ".join(f"{label}: {reason}" for label, reason in reasons if reason)
+                if detail:
+                    return CategoryPoint(point.row, detail)
+            return point
+
+        category_series = tuple((panel, tuple(category(group, panel) for group in categories))
+                                for panel in summary.panels)
     if plan.geometry != "map":
         for contrast in (False, True):
             points = [value for r in rows if bool(r.reference_system) == contrast and visible(r)

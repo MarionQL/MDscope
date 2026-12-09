@@ -185,6 +185,8 @@ def quantity_axis(plan, description, units, *, contrast=False):
         return f"Difference in {name.lower()}" if contrast else name
     if estimator in {"single_origin_msd", "multi_origin_msd"}:
         name = "Lateral MSD"
+    elif estimator in {"sasa", "sasa_burial", "rmsf"}:
+        name = {"sasa": "SASA", "sasa_burial": "Buried SASA", "rmsf": "RMSF"}[estimator]
     elif estimator == "state_conditioned_mean" and " (SASA)" in description.title:
         name = "Conditional SASA"
     else:

@@ -66,7 +66,7 @@ def _line_pages(data, systems, annotations):
     if plan.geometry == "step":
         supported = tuple((key, rows) for key, rows in facets if any(visible(row) for row in rows))
         facets = supported or facets[:1]
-    for group_page in pages(facets, 5):
+    for group_page in pages(facets, 3):
         fig = Figure(figsize=(5.6 * (1 + contrast), 3 * len(group_page)), layout="constrained")
         FigureCanvasAgg(fig)
         axes = fig.subplots(len(group_page), 1 + contrast, squeeze=False, sharey="col")
@@ -115,7 +115,9 @@ def _categorical_pages(data, systems):
         keys = {}
         fig = Figure(figsize=(6 * len(columns), max(3., .45 * len(labels) + 1.7)), layout="constrained")
         FigureCanvasAgg(fig)
-        for j, (ax, column) in enumerate(zip(fig.subplots(1, len(columns), squeeze=False)[0], columns, strict=True)):
+        axes, legend_axes = fig.subplots(2, len(columns), squeeze=False,
+                                        height_ratios=(max(2., .45 * len(labels)), .28))
+        for j, (ax, column) in enumerate(zip(axes, columns, strict=True)):
             available = any(point.reason is None for _, points in column for point in points[start:stop])
             if available and (j or data.summary.units.casefold() == "fold"):
                 ax.axvline(0 if j else 1, color=".55", lw=.8, ls="--")
@@ -147,7 +149,9 @@ def _categorical_pages(data, systems):
             if not available:
                 ax.xaxis.set_visible(False)
                 ax.set_title("No supported direct contrasts" if j else "No supported system estimates")
-            ax.legend(frameon=False, fontsize=8, loc="lower center", bbox_to_anchor=(.5, -.32), ncol=3)
+            handles, legend_labels = ax.get_legend_handles_labels()
+            legend_axes[j].set_axis_off()
+            legend_axes[j].legend(handles, legend_labels, frameon=False, fontsize=8, loc="center", ncol=3)
         support_key = " · ".join(f"{mark} {' / '.join(sorted(reasons))}" for mark, reasons in keys.items())
         fig.supxlabel(interval_note(data.summary) + " · Hollow: interval unavailable"
                        + (f"\nStatus column: {support_key}" if compact and keys else ""), fontsize=8)

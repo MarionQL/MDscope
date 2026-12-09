@@ -272,13 +272,11 @@ def _draw_atlas_page(atlas, page, systems):
             else:
                 ax.plot([begin - .15, finish + .15], [1.015, 1.015], transform=ax.get_xaxis_transform(),
                         clip_on=False, color=color, lw=2, label=annotation["label"])
-        handles, labels = ax.get_legend_handles_labels()
-        if 0 < len(set(labels)) <= 3:
-            by_label = dict(zip(labels, handles, strict=True))
-            ax.legend(by_label.values(), by_label.keys(), loc="lower center", bbox_to_anchor=(.5, 1.02),
-                      frameon=False, fontsize=7)
         facet = "" if page.prefix == "Pairs" else f"{page.prefix} · "
-        ax.set(title=f"{facet}Pair panel · {panel_label(panel, systems)}",
+        label = panel_label(panel, systems)
+        if len(label) > 28 and panel[1] is not None:
+            label = label.replace(" − ", "\n− ", 1)
+        ax.set(title=f"{facet}Pair panel · {label}",
                xlabel=atlas.plan.axes[1].replace("_", " ").capitalize(),
                ylabel=atlas.plan.axes[0].replace("_", " ").capitalize())
         fraction = atlas.kind == "occupancy"
@@ -305,7 +303,8 @@ def _draw_atlas_page(atlas, page, systems):
     coverage = (f"Rows {first_row}–{first_row + len(page.yaxis) - 1} of {len(atlas.axes[0])} · "
                 f"columns {first_col}–{first_col + len(page.xaxis) - 1} of {len(atlas.axes[1])}")
     fig.suptitle(atlas.interpretation.heading + "\n" + coverage)
-    fig.supxlabel(interval_note(atlas.summary) + "\n" + POINTWISE_KEY, fontsize=8)
+    tracks = " · Marginal tracks: see caption" if atlas.overlays else ""
+    fig.supxlabel(interval_note(atlas.summary) + tracks + "\n" + POINTWISE_KEY, fontsize=8)
     return fig
 
 
@@ -313,7 +312,7 @@ def _connections(atlas, systems):
     selection = atlas.plan.connectivity
     fig = Figure(figsize=(10., 4.5), layout="constrained")
     FigureCanvasAgg(fig)
-    ax = fig.subplots()
+    ax, legend_ax = fig.subplots(2, 1, height_ratios=(4, 1))
     nodes = {}
     for i, (label, track) in enumerate(selection.tracks):
         y = 1. - i
@@ -349,8 +348,9 @@ def _connections(atlas, systems):
         Line2D([], [], color=NEUTRAL_INTERVAL_COLOR, lw=2, label=f"Neutral difference ≤ {threshold}"),
         Line2D([], [], color="#3c464b", ls="--", label="Interval unavailable"),
     ]
-    ax.legend(handles=handles, loc="lower center", bbox_to_anchor=(.5, -.16), ncol=3, frameon=False, fontsize=8)
-    ax.set_xlabel("Track order is biological position · arrowheads show ordered pair direction")
+    legend_ax.set_axis_off()
+    legend_ax.legend(handles=handles, loc="center", ncol=3, frameon=False, fontsize=8)
+    fig.supxlabel("Track order is biological position · arrowheads show ordered pair direction", fontsize=8)
     ax.autoscale_view()
     ax.margins(.16, .4)
     ax.set_xticks([])
