@@ -46,6 +46,7 @@ def test_same_size_different_content_cannot_reuse_evidence(study, capsys):
     root = study.parent
     trajectory = root / "plain_r1.xtc"
     before, size, stat = digests(root), trajectory.stat().st_size, trajectory.stat()
+    original = file_digest(trajectory)
     universe = mda.Universe(str(root / "plain.pdb"), str(trajectory))
     rewritten = root / "rewritten.xtc"
     with mda.Writer(str(rewritten), universe.atoms.n_atoms) as writer:
@@ -54,8 +55,11 @@ def test_same_size_different_content_cannot_reuse_evidence(study, capsys):
             writer.write(universe.atoms)
     rewritten.replace(trajectory)
     os.utime(trajectory, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    assert trajectory.stat().st_size == size and file_digest(trajectory) != before["plain/r1/inputs.json"]
+    assert trajectory.stat().st_size == size and file_digest(trajectory) != original
     capsys.readouterr()
+    assert run("statistics", study) == 2
+    assert "trajectory has changed filesystem metadata" in capsys.readouterr().err
+    assert not (root / "results/statistics").exists()
     assert run("execute", study) == 2
     assert "Published evidence is invalid for the configured measurements and was left unchanged" in (
         capsys.readouterr().err)
@@ -266,3 +270,145 @@ def test_oversized_manifest_is_refused_before_it_is_decoded(study, tmp_path, mon
     assert "exceed the statistics metadata budget before they are read; raise statistics.budget_bytes" in (
         capsys.readouterr().err)
     assert not (tmp_path / "refused").exists()
+
+
+def test_saved_generation_checks_source_and_population_declarations_after_relocation(study, tmp_path, monkeypatch,
+                                                                                    capsys):
+    import shutil
+
+    relocated = tmp_path / "relocated"
+    relocated.mkdir()
+    shutil.copytree(study.parent / "results", relocated / "results")
+    config = relocated / "study.yaml"
+    original = study.read_text()
+    config.write_text(original)
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved inference opened an input"))
+    first = relocated / "valid"
+    assert run("statistics", config, "--output", first) == 0
+    before = digests(relocated)
+
+    for key, value in (("topology", "other.pdb"), ("trajectory", "other.xtc"), ("msd_trajectory", "unwrapped.xtc")):
+        config.write_text(original)
+        edit(config, lambda cfg: cfg["systems"]["plain"]["replicas"]["r1"].update({key: value}))
+        capsys.readouterr()
+        assert run("statistics", config, "--output", relocated / "refused") == 2
+        assert f"configured {key} differs from the saved input declaration" in capsys.readouterr().err
+    config.write_text(original)
+    edit(config, lambda cfg: cfg["populations"].update(DPPC="resname DPPC and name C1"))
+    assert run("statistics", config, "--output", relocated / "refused") == 2
+    assert "population anchor selections differ" in capsys.readouterr().err
+    config.write_text(original)
+    edit(config, lambda cfg: cfg["fit"].update(selection="chainID A and backbone"))
+    assert run("statistics", config, "--output", relocated / "refused") == 2
+    assert "another reference than the configured fit" in capsys.readouterr().err
+    assert not (relocated / "refused").exists() and digests(relocated) == before
+
+
+def test_saved_fixed_cohort_requires_original_frame_and_axis(study, tmp_path, monkeypatch, capsys):
+    edit(study, lambda cfg: cfg["analyses"]["membrane"]["runs"].update(
+        fixed={"estimator": "lipid_order", "carbons": "name C1 C2 C3", "leaflets": "fixed"}))
+    assert run("execute", study) == 0
+    original = study.read_text()
+    before = digests(study.parent)
+    for path in (*tmp_path.glob("*.pdb"), *tmp_path.glob("*.xtc")):
+        path.unlink()
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved inference opened an input"))
+    assert run("statistics", study, "--output", tmp_path / "valid") == 0
+    for definition in ({"frame": 1}, {"axis": "x"}):
+        study.write_text(original)
+        edit(study, lambda cfg: cfg.update(leaflet_cohort=definition))
+        capsys.readouterr()
+        assert run("statistics", study, "--output", tmp_path / "refused") == 2
+        assert "different saved fixed leaflet-cohort frame, definition or binding" in capsys.readouterr().err
+    assert not (tmp_path / "refused").exists() and digests(study.parent) == before
+
+
+def test_fit_reference_identifies_chains_with_repeated_residue_numbers(tmp_path):
+    from mdscope.pipeline.runner import fit_reference
+
+    topology = mda.Universe.empty(6, n_residues=6, atom_resindex=np.arange(6), trajectory=True)
+    topology.add_TopologyAttr("names", ["CA"] * 6)
+    topology.add_TopologyAttr("resnames", ["ALA"] * 6)
+    topology.add_TopologyAttr("resids", [1, 2, 3] * 2)
+    topology.add_TopologyAttr("chainIDs", ["A"] * 3 + ["B"] * 3)
+    topology.atoms.positions = [[0, 0, 0], [1, 1, 0], [0, 2, 0], [0, 0, 5], [1, 1, 5], [0, 2, 5]]
+    config = {"fit": {"selection": "all"}}
+
+    def write(name, chains, order):
+        reference = topology.copy()
+        reference.atoms.chainIDs = np.repeat(chains, 3)
+        path = tmp_path / f"{name}.pdb"
+        reference.atoms[order].write(path)
+        return path
+
+    for name, chains in (("ordered", ("A", "B")), ("one_rename", ("X", "B"))):
+        fitted = fit_reference(config, topology, write(name, chains, np.arange(6)))
+        np.testing.assert_array_equal(fitted.positions, topology.atoms.positions)
+    swapped = write("exchanged", ("A", "B"), np.r_[3:6, 0:3])
+    with pytest.raises(ValueError, match="does not follow the topology's atom order"):
+        fit_reference(config, topology, swapped)
+    ambiguous = write("ambiguous", ("X", "Y"), np.arange(6))
+    with pytest.raises(ValueError, match="ambiguous or incompatible chain correspondence"):
+        fit_reference(config, topology, ambiguous)
+    # A unique chemical signature permits both labels to change.
+    topology.residues.resnames = ["ALA"] * 3 + ["GLY"] * 3
+    renamed = write("renamed", ("X", "Y"), np.arange(6))
+    np.testing.assert_array_equal(fit_reference(config, topology, renamed).positions, topology.atoms.positions)
+
+
+def test_burial_metadata_admits_retained_manifests_and_reload_before_decode(study, monkeypatch):
+    from mdscope.core import evidence_io
+    from mdscope.pipeline.runner import check_burial, evidence_root, replica_root
+
+    cfg, base, requests = cli._load(study, "statistics")
+    burial = next(request for request in requests if request.key.estimator_id == "sasa_burial")
+    by_key = {request.key: request for request in requests}
+    parents = tuple(by_key[key] for key in burial.dependencies)
+    root = replica_root(cfg, base, "plain", "r1")
+    paths = [evidence_root(root, request.key) for request in (burial, *parents)]
+    parent = paths[1] / "manifest.json"
+    parent.write_bytes(parent.read_bytes() + b" " * (256 << 10))
+    retained = sum(evidence_io.manifest_retained_bytes(path) for path in paths)
+    reload = max(evidence_io.manifest_decode_bytes(path, request.key)
+                 for path, request in zip(paths, (burial, *parents)))
+    minimum = retained + reload
+    load, reads = evidence_io._load_manifest, []
+
+    def record(path):
+        reads.append(path)
+        return load(path)
+
+    monkeypatch.setattr(evidence_io, "_load_manifest", record)
+    with pytest.raises(ValueError, match=f"before manifests are read: needs {minimum} bytes"):
+        check_burial(burial, parents, root, budget_bytes=minimum - 1)
+    assert not reads
+    check_burial(burial, parents, root, budget_bytes=minimum)
+    assert reads == [*paths, paths[0]]
+
+
+def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch):
+    from mdscope.core import evidence_io
+    from mdscope.pipeline.runner import evidence_root, receipt_read_bytes, replica_root, saved_sources
+
+    cfg, base, requests = cli._load(study, "statistics")
+    plain = cfg["systems"]["plain"]
+    cfg["systems"] = {"plain": {**plain, "replicas": {"r1": plain["replicas"]["r1"]}}}
+    request = next(item for item in requests if item.key.estimator_id == "thickness")
+    replica = replica_root(cfg, base, "plain", "r1")
+    path = evidence_root(replica, request.key)
+    retained = evidence_io.manifest_retained_bytes(path)
+    minimum = receipt_read_bytes(replica) + retained + evidence_io.manifest_decode_bytes(path, request.key)
+    load, decoded = evidence_io._load_manifest, []
+
+    def record(root):
+        decoded.append(root)
+        return load(root)
+
+    monkeypatch.setattr(evidence_io, "_load_manifest", record)
+    with pytest.raises(ValueError, match="metadata budget before they are read"):
+        saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum - 1)
+    assert not decoded
+    sources, remaining = saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum)
+    assert decoded == [path]
+    assert sources[request.key]["synthetic-bilayer", "plain", "r1"].root == path
+    assert remaining == minimum - retained

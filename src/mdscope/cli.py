@@ -228,10 +228,10 @@ def statistics(cfg, base, requests, destination, *, log=print):
         for request in supported:
             log(f"inferring {request.key.estimator_id}/{request.key.run_id}")
             keys = {request.key, *request.dependencies} & stored
-            sources = saved_sources(cfg, base, requests, keys, budget_bytes=budget)
+            sources, remaining = saved_sources(cfg, base, requests, keys, budget_bytes=budget)
             yield from infer_configured(
                 request, sources, policy, parents=tuple(by_key[key] for key in request.dependencies),
-                contrast=contrast, budget_bytes=budget, fit_definition=fit_definition)
+                contrast=contrast, budget_bytes=remaining, fit_definition=fit_definition)
             del sources
 
     return write_statistics(destination, records(), unavailable=unavailable)

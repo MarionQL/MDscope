@@ -636,6 +636,22 @@ def manifest_read_bytes(root, *, bytes_per_file_byte, kind=""):
         raise ValueError(f"Missing committed {kind}evidence manifest") from exc
 
 
+MANIFEST_BYTES_PER_FILE_BYTE = 5
+MANIFEST_RELOAD_BYTES_PER_FILE_BYTE = 10
+
+
+def manifest_retained_bytes(root):
+    """Conservative charge for a retained manifest or its binding/inventory projection."""
+    return manifest_read_bytes(root, bytes_per_file_byte=MANIFEST_BYTES_PER_FILE_BYTE)
+
+
+def manifest_decode_bytes(root, key):
+    """Transient allowance for a whole manifest decode, including any intrinsic axes."""
+    if estimator_definition(key.estimator_id).family in {"distributions", "displacement"}:
+        return profile_manifest_read_bytes(root) + 1  # profile admission requires positive headroom
+    return manifest_read_bytes(root, bytes_per_file_byte=MANIFEST_RELOAD_BYTES_PER_FILE_BYTE)
+
+
 def profile_manifest_read_bytes(root):
     """Preflight the decoded JSON, immutable receipts and digest scratch from file size."""
     return manifest_read_bytes(root, bytes_per_file_byte=24, kind="profile ")

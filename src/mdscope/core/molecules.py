@@ -163,17 +163,49 @@ def _residue_identity(atoms, chains):
     return numbers, keys
 
 
-def atom_labels(universe: mda.Universe) -> NDArray[np.str_]:
-    """Ordered ``RESNAME:resid[icode]:name`` of every atom, independent of file format and chain labels.
-
-    Two files correspond atom for atom when these arrays are equal: a
-    coordinate file and a topology may label chains differently, never
-    residues or atoms.
-    """
+def atom_labels(universe: mda.Universe) -> tuple[tuple[str, str], ...]:
+    """Ordered canonical chain and local residue/atom labels for coordinate correspondence."""
     atoms = universe.atoms
-    _, keys = _residue_identity(atoms, [""] * len(atoms))
-    names = getattr(atoms, "names", [""] * len(atoms))
-    return np.asarray([f"{key[1:]}:{name}" for key, name in zip(keys, names)], dtype=str)
+    chains = tuple(chain_label(atom) for atom in atoms)
+    _, keys = _residue_identity(atoms, chains)
+    return tuple((chain, f"{key[len(chain) + 1:]}:{name}")
+                 for chain, key, name in zip(chains, keys, atoms.names))
+
+
+def validate_atom_correspondence(topology, reference):
+    """Require ordered atom correspondence, allowing only uniquely identified chain renames."""
+    expected, found = atom_labels(topology), atom_labels(reference)
+    if len(found) != len(expected):
+        raise ValueError(f"holds {len(found)} atoms; the topology has {len(expected)}")
+
+    def signatures(labels):
+        chains = {}
+        for chain, site in labels:
+            chains.setdefault(chain, []).append(site)
+        return {chain: tuple(sites) for chain, sites in chains.items()}
+
+    target, source = signatures(expected), signatures(found)
+    shared = target.keys() & source.keys()
+    # Existing canonical identities take precedence. Unmatched labels can be
+    # renamed only when one remaining chain on each side has that signature.
+    renamed = {}
+    if target.keys() != source.keys():
+        from collections import Counter
+
+        target_counts = Counter(target[chain] for chain in target.keys() - shared)
+        source_counts = Counter(source[chain] for chain in source.keys() - shared)
+        unique = {target[chain]: chain for chain in target.keys() - shared
+                  if target_counts[target[chain]] == source_counts[target[chain]] == 1}
+        for chain in source.keys() - shared:
+            if source[chain] not in unique:
+                raise ValueError("has ambiguous or incompatible chain correspondence")
+            renamed[chain] = unique[source[chain]]
+    for index, ((chain, site), (other_chain, other_site)) in enumerate(zip(expected, found)):
+        if (chain, site) != (renamed.get(other_chain, other_chain), other_site):
+            raise ValueError(f"does not follow the topology's atom order at atom {index}: "
+                             f"{other_chain}:{other_site} differs from {chain}:{site}")
+    if any(len(sites) != len(set(sites)) for sites in target.values()):
+        raise ValueError("has ambiguous repeated atom identities within a chain")
 
 
 def residue_number(key: str) -> int:

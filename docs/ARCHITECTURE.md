@@ -119,19 +119,30 @@ Binding preflight (`validate --bind`, `execute`) opens every distinct
 topology once, requires each configured population to bind exactly its
 declared count (a declared positive count with no anchors is refused), and
 checks that an external fit reference holds every topology atom in the
-same order (`core.molecules.atom_labels`: residue name, number, insertion
-code and atom name), naming the first differing atom.
+same order. The canonical labels include chain, residue name, residue
+number, insertion code and atom name. A reference may rename chains only
+when unchanged labels and unique ordered site signatures establish a
+one-to-one correspondence. Exchanging identical chains with repeated
+residue numbering fails the order check.
 
-Saved-only work (`runner.saved_sources`, used by `statistics`) reads the
-receipts and evidence manifests, never topologies or trajectories: each
-replica's receipt must match the configured frames, every manifest must
-carry the attested source, topology, fit and MSD identities, and a burial
-must carry its parents' current receipts (`runner.check_burial`, which
-`execute` also applies to existing burials, refusing an invalid one
-without overwriting it). Manifests are charged from their file sizes
-before any is decoded, and only bindings are retained, one inference at a
-time. `validate` and `execute` need the inputs; `plan`, `statistics` and
-`publish` do not.
+Saved-only statistics uses each replica's `inputs.json` to match the
+configured topology, trajectory and optional MSD source declarations,
+population selectors, sampling, fit and fixed-cohort definition to the
+saved source and binding identities. Available files are checked against
+their filesystem receipts without hashing or opening them. A study can
+move its YAML and results together with the same relative declarations and
+without the original inputs. Run `execute` to attest changed declarations
+or relocated input files against existing evidence. It can refresh older
+input receipts if the files are still available and the bindings agree.
+Use a separate output generation for scientifically different inputs.
+
+Saved burial must carry its exact configured parents' current receipts.
+The budget covers concurrently retained child and parent manifests, one
+transient decode and the remaining verification work. Saved statistics
+charges each input receipt while it is live and subtracts retained
+bindings and group inventories from the downstream allowance.
+`validate` and `execute` need the inputs. `plan`, `statistics` and
+`publish` can run without them.
 
 `statistics/dispatch.py` holds one explicit routing table from estimator to
 saved inference adapter (`inference_availability`); a configured run without
@@ -144,9 +155,12 @@ as an `ABSENT_POPULATION` group. `publish` resolves each figure's
 `{estimator_id, run_id}` to the configured key (a stale `scientific_id` is
 refused), refuses a figure whose estimator has no saved inference or whose
 composition cannot draw it (also at `validate`), and reads saved statistics
-only. The scalar and structural sections draw the compatible records of a
-mixed-family generation (`contracts.reporting.draws`) and list the others
-under `not_drawn`; the exact export always holds every record.
+only. The scalar and structural CLI sections draw compatible records
+whose full measurement keys match the study, including criteria and
+dependencies. The manifest lists excluded keys and their reasons under
+`not_drawn`. The exact export always holds every record. To regenerate
+historical figures, use the matching study configuration with the saved
+statistics generation.
 
 ### Saved inference coverage
 

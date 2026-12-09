@@ -23,7 +23,7 @@ from .saved_products import iter_statistical_records, read_statistics_inventory
 from .spatial import render_atlas, render_spatial
 
 
-def drawable_inventory(section, inventory):
+def drawable_inventory(section, inventory, *, context=None):
     """Split a statistics inventory into what one fixed section draws and what it does not.
 
     A statistics generation may hold every configured family. The scalar and
@@ -31,25 +31,34 @@ def drawable_inventory(section, inventory):
     (``contracts.reporting.draws``); every other measurement is listed with
     the sections that can draw it. The exact export always keeps all records.
     """
-    drawn, skipped = {}, {}
+    drawn, skipped, excluded = {}, {}, set()
     for key, item in inventory.items():
-        estimator = key[0].estimator_id
+        measurement, group, coordinate = key
+        estimator = measurement.estimator_id
         # A scalar forest draws one value per exact group, never a coordinate axis or a pair range.
-        shaped = section != "scalar_publication" or (not key[2] and "pair_features" not in item)
-        if shaped and section_draws(section, estimator):
-            drawn[key] = item
+        shaped = section != "scalar_publication" or (not coordinate and "pair_features" not in item)
+        if not shaped or not section_draws(section, estimator):
+            reason = f"{section} does not draw {estimator}"
+        elif context is not None and measurement not in context:
+            reason = "Saved scientific identity does not match an exact configured measurement"
+            if section == "scalar_publication":
+                excluded.update((key, (estimator, measurement.run_id, *group)))
         else:
-            skipped.setdefault(key[0], sorted({candidate.section for candidate in COMPOSITIONS.values()
-                                               if draws(candidate, estimator)}))
-    if not drawn:
+            drawn[key] = item
+            continue
+        if measurement not in skipped:
+            skipped[measurement] = {
+                "measurement": asdict(measurement), "reason": reason,
+                "drawn_by": sorted({candidate.section for candidate in COMPOSITIONS.values()
+                                    if draws(candidate, estimator)}),
+            }
+    if not drawn and context is None:
         raise ValueError(f"No saved measurement in this statistics generation can be drawn by {section}; "
                          "mdscope catalog lists each estimator's compositions")
-    return drawn, [{"measurement": asdict(measurement),
-                    "reason": f"{section} does not draw {measurement.estimator_id}",
-                    "drawn_by": sections} for measurement, sections in skipped.items()]
+    return drawn, list(skipped.values()), excluded
 
 
-def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, attestation=None, measurement_context=()):
+def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, attestation=None, measurement_context=None):
     """Atomically publish figures, exact exports and their scientific receipts.
 
     Publication reads only the saved statistics generation: it opens no
@@ -76,7 +85,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
         raise ValueError("Publication needs a positive metadata and record budget")
     read_budget = budget_bytes // 2
     metadata = saved_presentation_charge(cfg[section], read_budget) if saved else 0
-    context, context_charge = admitted_context(measurement_context, read_budget - metadata) if saved else ({}, 0)
+    context, context_charge = (admitted_context(measurement_context, read_budget - metadata)
+                               if measurement_context is not None else ({}, 0))
     metadata += context_charge
     study = cfg[section].get("study_label", "") if saved else ""
     if not isinstance(study, str) or len(study) > 100 or "\n" in study:
@@ -105,7 +115,15 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
         planned = tuple(plan_saved_figures(inventory, systems, requests))
         not_drawn = []
     else:
-        inventory, not_drawn = drawable_inventory(section, inventory)
+        inventory, not_drawn, excluded = drawable_inventory(
+            section, inventory, context=context if measurement_context is not None else None)
+        if excluded and compositions:
+            # An alias shared by an excluded generation and an exact match
+            # still selects the exact match. Preserve errors for unknown selectors.
+            aliases = {(key.estimator_id, key.run_id, *group) for key, group, _ in inventory}
+            compositions = {name: tuple(member for member in members if member not in excluded or member in aliases)
+                            for name, members in compositions.items()}
+            compositions = {name: members for name, members in compositions.items() if members}
         planned = tuple(plan_structural_figures(inventory, systems) if structural
                         else plan_figures(inventory, systems, compositions, mode))
     destination.parent.mkdir(parents=True, exist_ok=True)

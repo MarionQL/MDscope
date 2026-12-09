@@ -30,8 +30,13 @@ Changing `style`, `formats`, labels or compositions and publishing again
 reads only the saved statistics: no trajectory is opened, nothing is
 inferred, and the exact numerical export is unchanged. Trajectories are
 identified by the SHA-256 of their content; each replica's `inputs.json`
-receipt lets `plan`, `statistics` and `publish` run after the topologies and
-trajectories are removed. A replica may override its system's `topology` and
+receipt lets `statistics` run after the topologies and trajectories are
+removed, using the source declarations, populations, sampling, and
+applicable fit and cohort settings that produced the saved evidence.
+Use the matching study configuration when publishing saved statistics.
+In scalar and structural publication, stale measurement keys appear in
+`not_drawn` and remain in the full numerical export.
+A replica may override its system's `topology` and
 `fit_reference` (for example a different solvent count). `mdscope schema`
 prints a JSON Schema for editor completion. The [examples](examples/) are
 templates for Syndecan-4 with and without glycolipids, lipid-composition

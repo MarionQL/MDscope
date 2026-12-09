@@ -42,7 +42,7 @@ from .streaming import run_replica
 RECEIPT = "inputs.json"
 RECEIPT_VERSION = 1
 # A receipt holds digests, frame settings and at most two cohort marker lists.
-RECEIPT_BYTES_PER_FILE_BYTE = 8
+RECEIPT_BYTES_PER_FILE_BYTE = 24
 
 
 def output_root(cfg, base):
@@ -69,6 +69,7 @@ class ReplicaInputs:
     trajectory: Path
     msd_trajectory: Path | None
     fit_reference: Path | None
+    source_declarations: dict[str, str | None]
 
 
 def selected_systems(cfg, systems=None):
@@ -92,9 +93,11 @@ def replicas(cfg, base, systems=None):
     for system in selected_systems(cfg, systems):
         spec = cfg["systems"][system]
         for replica, item in spec["replicas"].items():
-            yield ReplicaInputs((project, system, replica), path(item.get("topology", spec.get("topology"))),
-                                path(item["trajectory"]), path(item.get("msd_trajectory")),
-                                path(item.get("fit_reference", reference)))
+            declared = {"topology": item.get("topology", spec.get("topology")),
+                        "trajectory": item["trajectory"], "msd_trajectory": item.get("msd_trajectory")}
+            declared = {name: str(Path(value)) if value is not None else None for name, value in declared.items()}
+            yield ReplicaInputs((project, system, replica), **{name: path(value) for name, value in declared.items()},
+                                fit_reference=path(item.get("fit_reference", reference)), source_declarations=declared)
 
 
 def _universe(*paths):
@@ -132,12 +135,19 @@ def attest_input(path, previous=None):
     return {"identity": f"sha256:{digest}", "receipt": receipt}
 
 
-def read_receipt(root, *, budget_bytes=1 << 20):
+def receipt_read_bytes(root):
+    """Charge the decoded input receipt and its transient JSON from its on-disk extent."""
+    path = Path(root) / RECEIPT
+    return 16_384 + RECEIPT_BYTES_PER_FILE_BYTE * path.stat().st_size if path.is_file() else 0
+
+
+def read_receipt(root, *, budget_bytes=16 << 20):
     """A replica's input receipt, or ``None`` before its first execution; admitted from its file size."""
     path = Path(root) / RECEIPT
-    if not path.is_file():
+    charge = receipt_read_bytes(root)
+    if not charge:
         return None
-    if RECEIPT_BYTES_PER_FILE_BYTE * path.stat().st_size > budget_bytes:
+    if charge > budget_bytes:
         raise ValueError(f"{path} exceeds the metadata budget; raise budget_bytes")
     receipt = json.loads(path.read_text())
     if not isinstance(receipt, dict) or receipt.get("version") != RECEIPT_VERSION:
@@ -168,29 +178,20 @@ def check_populations(cfg, system, anchors, where):
 def fit_reference(cfg, topology, reference_path):
     """Fit sites and reference coordinates on one topology.
 
-    The coordinates are the topology's own, or a reference file that must
-    hold every topology atom in topology order: its atom count and every
-    atom's residue name, residue number and atom name must equal the
-    topology's (``core.molecules.atom_labels``), so a reordered reference is
-    refused before any frame is fitted.
+    Reference files must supply every site in topology order with validated
+    chain, residue and atom correspondence.
     """
-    from ..core.molecules import atom_labels
+    from ..core.molecules import validate_atom_correspondence
 
     if "fit" not in cfg:
         raise ValueError("Fitted measurements (rmsd, rmsf) need fit.selection")
     coordinates = topology
     if reference_path is not None:
         coordinates = _universe(reference_path)
-        expected, found = atom_labels(topology), atom_labels(coordinates)
-        if len(found) != len(expected):
-            raise ValueError(f"Fit reference {reference_path} holds {len(found)} atoms; the topology has "
-                             f"{len(expected)}. Give coordinates for every topology atom in topology order")
-        differ = np.flatnonzero(found != expected)
-        if differ.size:
-            first = int(differ[0])
-            raise ValueError(f"Fit reference {reference_path} does not follow the topology's atom order: atom "
-                             f"{first} is {found[first]}, the topology has {expected[first]} "
-                             f"({differ.size} atoms differ)")
+        try:
+            validate_atom_correspondence(topology, coordinates)
+        except ValueError as exc:
+            raise ValueError(f"Fit reference {reference_path} {exc}") from exc
     sites = np.unique(topology.select_atoms(cfg["fit"]["selection"]).indices)
     positions = np.asarray(coordinates.atoms.positions, dtype=np.float64)
     return FitReference(sites, positions[sites], positions)
@@ -277,40 +278,58 @@ def plan_study_replica(cfg, base, requests, inputs):
         basis = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
         cohort, cohort_receipt = leaflet_cohort(cfg, open_trajectory, anchors, basis, previous.get("leaflet_cohort"))
     frames = configured_frames(cfg)
+    reference_file = inputs.fit_reference.resolve() if fitted and inputs.fit_reference is not None else None
+    reference_receipt = _filesystem_receipt(reference_file) if reference_file is not None else None
     plan = plan_replica(
         measured, topology, root, replica=inputs.key, trajectory_id=attested["trajectory"]["identity"],
         frames=slice(*frames), fit=fit_reference(cfg, topology, inputs.fit_reference) if fitted else None,
         species_anchors=anchors, leaflet_cohort=cohort,
         msd_trajectory_id=attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else None)
+    if reference_file is not None and _filesystem_receipt(reference_file) != reference_receipt:
+        raise ValueError(f"{reference_file} changed while the fit was resolved")
     receipt = {
         "version": RECEIPT_VERSION, "replica": list(inputs.key), "topology_id": plan.table.topology_id,
-        "sources": attested, "frames": list(plan.frames), "source_id": plan.source_id,
+        "sources": attested, "source_declarations": inputs.source_declarations,
+        "populations": cfg.get("populations") or {}, "grouping_id": plan.table.grouping_id,
+        "frames": list(plan.frames), "source_id": plan.source_id,
         "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
-        "fit": ({**fit_definition(cfg, inputs.key), "fit_reference_id": plan.fit_reference_id}
+        "fit": ({**fit_definition(cfg, inputs.key), "fit_reference_id": plan.fit_reference_id,
+                 "file_receipt": reference_receipt}
                 if plan.fit_reference_id else None),
         "leaflet_cohort": cohort_receipt,
+        "fixed_bindings": {f"{request.key.estimator_id}/{request.key.run_id}":
+                           plan.bindings[request.key].bound_scientific_id
+                           for request in measured if _fixed(request)},
     }
     return plan, topology, open_trajectory, open_msd, root, receipt
 
 
-def check_burial(burial, parents, root, *, binding=None):
-    """Admit published burial evidence only for its exact request, binding and current parent receipts.
-
-    Reuses ``validate_saved_evidence``: the manifest, every part and its
-    dependency receipts must equal ``(parent key, parent evidence identity)``
-    of the parents published now, on the parents' exact frames.
-    """
-    from ..core.evidence_io import load_evidence_manifest
+def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
+    """Verify the burial and both parents under one retained-manifest and reload allowance."""
+    from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
     from .persisted_inputs import validate_saved_evidence
 
-    destination = evidence_root(root, burial.key)
-    manifest = load_evidence_manifest(destination, key=burial.key)
-    found = tuple(load_evidence_manifest(evidence_root(root, parent.key), key=parent.key) for parent in parents)
-    validate_saved_evidence(manifest, burial, destination, binding=binding,
+    paths = tuple(evidence_root(root, request.key) for request in (burial, *parents))
+    retained = sum(manifest_retained_bytes(path) for path in paths)
+    reload = max(manifest_decode_bytes(path, request.key)
+                 for path, request in zip(paths, (burial, *parents)))
+    remaining = budget_bytes - retained
+    if reload > remaining:
+        raise ValueError(f"Burial metadata exceeds byte budget before manifests are read: "
+                         f"needs {retained + reload} bytes, budget {budget_bytes}; raise the byte budget")
+    destination, *parent_paths = paths
+    manifest = load_evidence_manifest(destination, key=burial.key, budget_bytes=remaining)
+    found = tuple(load_evidence_manifest(path, key=parent.key, budget_bytes=remaining)
+                  for path, parent in zip(parent_paths, parents))
+
+    def correspondence(item):
+        return (item.replica, item.source_id, item.grid_sha256, item.binding.topology_id, item.binding.grouping_id)
+
+    if any(item.binding.key != parent.key or correspondence(manifest) != correspondence(item)
+           for item, parent in zip(found, parents)):
+        raise ValueError("it does not cover its configured parents' exact identities and frames")
+    validate_saved_evidence(manifest, burial, destination, binding=binding, budget_bytes=remaining,
                             dependency_receipts=tuple((item.binding.key, item.scientific_id) for item in found))
-    if any((manifest.replica, manifest.source_id, manifest.grid_sha256)
-           != (item.replica, item.source_id, item.grid_sha256) for item in found):
-        raise ValueError("it does not cover its parents' exact frames")
     return manifest
 
 
@@ -329,6 +348,7 @@ def execute(cfg, base, requests, *, systems=None, log=print):
         plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(cfg, base, requests, inputs)
         root.mkdir(parents=True, exist_ok=True)
         atomic_json(root / RECEIPT, receipt)
+        del receipt
         log(f"{'/'.join(inputs.key)}: {len(plan.ready)} ready, {len(plan.pending)} to produce")
         produced = run_replica(plan, build_observers(plan), open_trajectory, root, chunk_frames=chunk,
                                encoding=encoding, open_msd_trajectory=open_msd) if plan.pending else {}
@@ -360,56 +380,85 @@ def execute(cfg, base, requests, *, systems=None, log=print):
     return summary
 
 
+def _check_available_input(path, receipt, where):
+    """Detect changes to an available input using file metadata alone."""
+    if path is None:
+        return
+    try:
+        current = _filesystem_receipt(path.resolve())
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return  # a saved generation is usable when the original files are inaccessible
+    if receipt is None or current != receipt:
+        raise ValueError(f"{where} has changed filesystem metadata; run mdscope execute to attest the available input")
+
+
 def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
-    """``{key: {replica: ReplicaSource}}`` of the measurements ``keys``, from saved output only.
+    """Return saved ReplicaSources and the budget remaining while their bindings are live.
 
-    ``requests`` are every configured request (a burial's parents are checked
-    against their own); ``keys`` are the frame or burial measurements one
-    inference reads, so no inventory outlives the inference that needs it.
-
-    Opens no topology or trajectory. Each replica's input receipt must exist
-    (``mdscope execute`` writes it) and every manifest must be the configured
-    generation: the configured frames of the attested trajectory, the
-    receipt's topology, fit and MSD source, and, for a burial, the current
-    receipts of its parents. Manifests are admitted from their file sizes
-    against ``budget_bytes`` before any is decoded; only bindings are kept.
+    Relative source declarations travel with a relocated study directory.
+    Changed declarations require execution to attest their content against
+    the existing evidence. No original input is opened for saved inference.
     """
     from ..contracts.statistics import ReplicaSource, SystemDefinition
-    from ..core.evidence_io import load_evidence_manifest, manifest_read_bytes
+    from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
 
     by_key = {request.key: request for request in requests}
     burials = burial_requests(requests)
     measured = tuple(request for request in frame_requests(requests) + burials if request.key in keys)
     frames = configured_frames(cfg)
-    sources, charge = {}, 0
+    populations = cfg.get("populations") or {}
+    sources, remaining = {}, budget_bytes
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)
         root = replica_root(cfg, base, *inputs.key[1:])
-        receipt = read_receipt(root, budget_bytes=budget_bytes)
+        receipt_charge = receipt_read_bytes(root)
+        receipt = read_receipt(root, budget_bytes=remaining)
         if receipt is None:
             raise ValueError(f"{label} has no input receipt ({root / RECEIPT}); run mdscope execute first")
-        trajectory = receipt["sources"]["trajectory"]["identity"]
-        expected_source = source_identity(trajectory, frames)
+        if receipt.get("replica") != list(inputs.key):
+            raise ValueError(f"{label} cannot use an input receipt for another replica")
+        declarations = receipt.get("source_declarations")
+        if declarations is None or "populations" not in receipt or "grouping_id" not in receipt:
+            raise ValueError(f"{label} needs a fresh input receipt; run mdscope execute to attest the saved inputs")
+        for name, declared in inputs.source_declarations.items():
+            if declarations.get(name) != declared:
+                raise ValueError(f"{label} configured {name} differs from the saved input declaration; "
+                                 "run mdscope execute to attest the configured inputs")
+        if receipt["populations"] != populations:
+            raise ValueError(f"{label} configured population anchor selections differ from the saved inputs")
+        attested = receipt["sources"]
+        for name in inputs.source_declarations:
+            source = attested[name]
+            _check_available_input(getattr(inputs, name), source["receipt"] if source else None, f"{label}: {name}")
+        del source
+        expected_source = source_identity(attested["trajectory"]["identity"], frames)
+        expected_msd = attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else expected_source
         if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:
             raise ValueError(f"{label} was executed with frames {receipt['frames']}, not the configured "
                              f"{list(frames)}; run mdscope execute to plan the configured sample")
         spec = cfg["systems"][inputs.key[1]]
         system = SystemDefinition(tuple(spec["composition"].items()), spec["chemistry"], spec["condition"])
         for request in measured:
-            where = f"{label}: {request.key.estimator_id}/{request.key.run_id}"
+            run = f"{request.key.estimator_id}/{request.key.run_id}"
+            where = f"{label}: {run}"
             path = evidence_root(root, request.key)
             if not path.exists():
                 raise ValueError(f"{where} has no evidence; run mdscope execute first")
-            charge += manifest_read_bytes(path, bytes_per_file_byte=5)
-            if charge > budget_bytes // 2:
+            charge = manifest_retained_bytes(path)
+            available = remaining - receipt_charge
+            if charge + manifest_decode_bytes(path, request.key) > available:
                 raise ValueError("Saved evidence manifests exceed the statistics metadata budget before they are "
                                  "read; raise statistics.budget_bytes or infer fewer runs")
-            manifest = load_evidence_manifest(path, key=request.key, budget_bytes=budget_bytes // 2)
-            if tuple(manifest.replica) != inputs.key or manifest.binding.topology_id != receipt["topology_id"]:
-                raise ValueError(f"{where} was bound to another replica or topology than {RECEIPT} attests")
             if request in burials:
-                check_burial(request, tuple(by_key[key] for key in request.dependencies), root)
-            elif manifest.source_id != expected_source:
+                manifest = check_burial(request, tuple(by_key[key] for key in request.dependencies), root,
+                                        budget_bytes=available)
+            else:
+                manifest = load_evidence_manifest(path, key=request.key, budget_bytes=available - charge)
+            if (manifest.binding.key != request.key or manifest.replica != inputs.key
+                    or manifest.binding.topology_id != receipt["topology_id"]
+                    or manifest.binding.grouping_id != receipt["grouping_id"]):
+                raise ValueError(f"{where} has an incompatible saved request, replica, topology or grouping binding")
+            if manifest.source_id != expected_source:
                 raise ValueError(f"{where} was sampled from other frames or another trajectory than the "
                                  "configured, attested sample; run mdscope execute to report it")
             if request.coordinate_role == "fitted" and (
@@ -417,9 +466,23 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
                     or {key: receipt["fit"][key] for key in ("selection", "reference")}
                     != fit_definition(cfg, inputs.key)):
                 raise ValueError(f"{where} was fitted onto another reference than the configured fit")
-            if (request.coordinate_role == "validated_msd_source"
-                    and manifest.binding.displacement_source_id not in (None, receipt["msd_source_id"])):
+            if request.coordinate_role == "fitted":
+                _check_available_input(inputs.fit_reference, receipt["fit"].get("file_receipt"),
+                                       f"{where} fit reference")
+            if request.coordinate_role == "validated_msd_source" and (
+                    receipt["msd_source_id"] != expected_msd or manifest.binding.displacement_source_id != expected_msd):
                 raise ValueError(f"{where} was measured on another MSD trajectory than the attested one")
+            if _fixed(request):
+                basis = (receipt["leaflet_cohort"] or {}).get("basis", {})
+                expected = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
+                expected.update({name: setting(cfg, "leaflet_cohort", name) for name in ("frame", "axis")})
+                if (any(basis.get(name) != value for name, value in expected.items())
+                        or receipt["fixed_bindings"].get(run) != manifest.binding.bound_scientific_id):
+                    raise ValueError(f"{where} has a different saved fixed leaflet-cohort frame, definition or binding")
+                del basis, expected
             sources.setdefault(request.key, {})[inputs.key] = ReplicaSource(path, manifest.binding, system)
+            remaining -= charge
             del manifest
-    return sources
+        # Release the receipt, including references into it, before decoding the next.
+        del receipt, declarations, attested
+    return sources, remaining

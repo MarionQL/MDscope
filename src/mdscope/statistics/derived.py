@@ -28,7 +28,7 @@ from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_RO
 from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
-from ..core.evidence_io import iter_evidence, manifest_read_bytes
+from ..core.evidence_io import iter_evidence, manifest_decode_bytes, manifest_retained_bytes
 from .common import (admit_replicas, common_window, draw_key, draw_rng, interval, ratio_linearization,
                      ratio_of_sums, validate_policy)
 from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
@@ -63,11 +63,6 @@ KNOT_BYTES, STEP_BYTES = 48, 256
 # - transient: one whole decode (admit_replicas' load or iter_evidence's per-column staleness
 #   reload, with its own inventory and digest scratch), measured at most 0.81 of 16 KiB + 10
 #   bytes per file byte (Python 3.11; 0.47 on 3.12 and 3.13). It overlaps no decoded stripe.
-# Profile manifests keep their own preflight (24 bytes per file byte; their axes are decoded too).
-MANIFEST_BYTES_PER_FILE_BYTE = 5
-MANIFEST_RELOAD_BYTES_PER_FILE_BYTE = 10
-
-
 def _admit_metadata(kind, sources, budget_bytes):
     """Split the budget and charge the parent manifests from their file sizes before any is loaded.
 
@@ -75,13 +70,11 @@ def _admit_metadata(kind, sources, budget_bytes):
     larger: every whole decode of a manifest runs in the idle lease, before any stripe of its
     column. The rest must hold every retained manifest (its persistent charge) before the
     numerical working set is charged. Uses the evidence preflight from file size
-    (``manifest_read_bytes``), so an inadmissible manifest set is refused before
+    (``manifest_retained_bytes``), so an inadmissible manifest set is refused before
     ``admit_replicas`` decodes any of it. Returns the lease, the rest and the persistent charge.
     """
-    persistent = sum(manifest_read_bytes(source.root, bytes_per_file_byte=MANIFEST_BYTES_PER_FILE_BYTE)
-                     for source in sources)
-    reload = max((manifest_read_bytes(source.root, bytes_per_file_byte=MANIFEST_RELOAD_BYTES_PER_FILE_BYTE)
-                  for source in sources), default=0)
+    persistent = sum(manifest_retained_bytes(source.root) for source in sources)
+    reload = max((manifest_decode_bytes(source.root, source.binding.key) for source in sources), default=0)
     lease = max(budget_bytes // 2, reload)
     if persistent > budget_bytes - lease:
         raise ValueError(f"{kind} inference exceeds its byte budget before its parent manifests are loaded "

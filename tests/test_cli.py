@@ -319,3 +319,29 @@ def test_console_script_and_pure_preparation_imports():
             "assert 'matplotlib' not in sys.modules, sorted(m for m in sys.modules if 'matplotlib' in m)")
     subprocess.run([sys.executable, "-c", code], check=True, env={"PYTHONPATH": str(Path(cli.__file__).parents[1]),
                                                                   "PATH": ""})
+
+
+@pytest.mark.parametrize(("section_name", "estimator", "run_id"), [
+    ("scalar_publication", "thickness", "thick"),
+    ("structural_publication", "sasa", "isolated"),
+])
+def test_study_publication_excludes_old_scientific_identity(study, tmp_path, section_name, estimator, run_id):
+    path = section(study, tmp_path, section_name, {"formats": ["svg"]})
+    cfg = yaml.safe_load(path.read_text())
+    if estimator == "thickness":
+        cfg["analyses"]["membrane"]["runs"][run_id]["axis"] = "x"
+        cfg[section_name]["compositions"] = {"thickness": [[estimator, run_id, "bilayer"]]}
+    else:
+        cfg["analyses"]["sasa"]["runs"][run_id]["n_points"] = 120
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    _, statistics = study
+    output = tmp_path / "exact"
+    assert run("publish", path, "--statistics", statistics, "--output", output) == 0
+    manifest = json.loads((output / "manifest.json").read_text())
+    skipped = next(item for item in manifest["not_drawn"]
+                   if (item["measurement"]["estimator_id"], item["measurement"]["run_id"]) == (estimator, run_id))
+    assert "does not match an exact configured measurement" in skipped["reason"]
+    assert manifest["figures"]
+    assert all(key[0] != skipped["measurement"]
+               for figure in manifest["figures"] for key in figure["plan"]["record_keys"])
+    assert (output / "records.jsonl").read_bytes() == (statistics / "records.jsonl").read_bytes()

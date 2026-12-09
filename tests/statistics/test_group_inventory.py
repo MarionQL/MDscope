@@ -59,7 +59,8 @@ def test_valid_absence_and_measured_zero_remain_in_the_inventory(tmp_path):
         mixed, free = (*SYSTEMS[0], number), (*SYSTEMS[1], number)
         sources[mixed] = _replica(tmp_path / "-".join(mixed), mixed, sterol=True, buried=True)
         sources[free] = _replica(tmp_path / "-".join(free), free, sterol=False)
-    assert group_inventory(REQUEST, sources, budget_bytes=1 << 24) == (("lipid",), ("sterol",))
+    groups, _ = group_inventory(REQUEST, sources, budget_bytes=1 << 24)
+    assert groups == (("lipid",), ("sterol",))
     rows = _records(sources)
     status = {(row.group, row.record_kind, row.system): row for row in rows}
     absent = status[("sterol",), "system", SYSTEMS[1]]
@@ -88,9 +89,35 @@ def test_incompatible_group_inventories_are_refused(tmp_path):
         group_inventory(REQUEST, sources, budget_bytes=1 << 24)
 
 
-def test_group_inventory_is_admitted_before_loading(tmp_path):
-    replica = (*SYSTEMS[0], "1")
-    sources = {replica: _replica(tmp_path / "a", replica, sterol=False)}
-    with pytest.raises(ValueError, match="Group inventory .* exceeds the byte budget"):
-        group_inventory(REQUEST, sources, budget_bytes=16_384)
+def test_group_inventory_is_admitted_before_loading(tmp_path, monkeypatch):
+    from mdscope.core import evidence_io
+    from mdscope.statistics import surface
 
+    left, right = (*SYSTEMS[0], "1"), (*SYSTEMS[1], "1")
+    sources = {left: _replica(tmp_path / "a", left, sterol=True),
+               right: _replica(tmp_path / "b", right, sterol=False)}
+    manifest = sources[left].root / "manifest.json"
+    manifest.write_bytes(manifest.read_bytes() + b" " * (128 << 10))
+    retained = sum(evidence_io.manifest_retained_bytes(source.root) for source in sources.values())
+    reload = max(evidence_io.manifest_decode_bytes(source.root, REQUEST.key) for source in sources.values())
+    minimum = retained + reload
+    load, reads = evidence_io._load_manifest, []
+
+    def record(path):
+        reads.append(path)
+        return load(path)
+
+    monkeypatch.setattr(evidence_io, "_load_manifest", record)
+    with pytest.raises(ValueError, match=f"before manifests are read: needs {minimum} bytes"):
+        group_inventory(REQUEST, sources, budget_bytes=minimum - 1)
+    assert not reads
+    assert group_inventory(REQUEST, sources, budget_bytes=minimum) == ((("lipid",), ("sterol",)), reload)
+    assert reads == [sources[replica].root for replica in sorted(sources)]
+
+    def infer(request, own, group, *, budget_bytes, **kwargs):
+        assert budget_bytes == reload
+        yield group
+
+    monkeypatch.setattr(surface, "infer_surface", infer)
+    assert list(infer_configured(REQUEST, {REQUEST.key: sources},
+                                budget_bytes=minimum)) == [("lipid",), ("sterol",)]

@@ -160,7 +160,9 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
         return
     own = sources[request.key]
     if adapter in ("surface", "rmsf"):
-        for group in group_inventory(request, own, budget_bytes=budget_bytes // 2):
+        groups, remaining = group_inventory(request, own, budget_bytes=budget_bytes)
+        options["budget_bytes"] = remaining
+        for group in groups:
             if adapter == "surface":
                 yield from infer_surface(request, own, group, policy=policy, **options)
             else:
@@ -181,27 +183,31 @@ def group_inventory(request, sources, *, budget_bytes):
     observations are ``ABSENT_POPULATION``, so a valid absence stays in the
     inventory and a measured zero stays a measurement. A replica missing
     any group is refused, naming the groups, before inference reads it.
-    Each manifest is charged against ``budget_bytes`` before it is loaded,
-    and only group keys are retained.
+    Admit the retained group projections and one transient manifest decode
+    before opening any manifest. Return groups with the remaining allowance.
     """
-    from ..core.evidence_io import load_evidence_manifest, manifest_read_bytes
+    from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
 
-    inventories, charged = {}, 0
+    retained = sum(manifest_retained_bytes(source.root) for source in sources.values())
+    reload = max((manifest_decode_bytes(source.root, request.key) for source in sources.values()), default=0)
+    remaining = budget_bytes - retained
+    if reload > remaining:
+        raise ValueError(f"Group inventory of {request.key.estimator_id}/{request.key.run_id} exceeds the "
+                         f"byte budget before manifests are read: needs {retained + reload} bytes, "
+                         f"budget {budget_bytes}; raise statistics.budget_bytes or select fewer replicas")
+    inventories = {}
     for replica, source in sorted(sources.items()):
-        charge = manifest_read_bytes(source.root, bytes_per_file_byte=5)
-        if charged + charge > budget_bytes:
-            raise ValueError(f"Group inventory of {request.key.estimator_id}/{request.key.run_id} exceeds the "
-                             "byte budget; raise statistics.budget_bytes or select fewer replicas")
-        manifest = load_evidence_manifest(source.root, key=request.key, budget_bytes=charge)
+        manifest = load_evidence_manifest(source.root, key=request.key, budget_bytes=remaining)
         inventories[replica] = tuple(dict.fromkeys(stream.group for stream in manifest.streams))
         del manifest
     union = tuple(dict.fromkeys(group for groups in inventories.values() for group in groups))
     for replica, groups in inventories.items():
-        missing = [group for group in union if group not in set(groups)]
+        present = set(groups)
+        missing = [group for group in union if group not in present]
         if missing:
             shown = ", ".join("/".join(map(str, group)) for group in missing[:5])
             more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
             raise ValueError(f"{replica} does not publish canonical groups {shown}{more} of "
                              f"{request.key.estimator_id}/{request.key.run_id}; configure target selections "
                              "and populations that bind the same residues or species in every replica")
-    return union
+    return union, remaining
