@@ -2,7 +2,6 @@
 
 
 def validate_plots(cfg):
-    from ..reporting import publication_plan
     from ...contracts.sequence_annotations import sequence_annotations
 
     plots = cfg.get("plots", {})
@@ -12,5 +11,4 @@ def validate_plots(cfg):
     if (not isinstance(reports, list) or any(name not in {"scientific", "quality_control"}
             for name in reports) or len(set(reports)) != len(reports)):
         raise ValueError("plots.reports must be a unique list of scientific and quality_control")
-    publication_plan(cfg)
     sequence_annotations(plots)

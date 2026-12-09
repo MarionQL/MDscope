@@ -28,7 +28,7 @@ def pair_records(key, group, left, right, *, screen="qualified", reverse=False, 
 
 
 def test_rectangular_atlas_preserves_order_screen_zero_and_reverse_sign(tmp_path, monkeypatch):
-    from mdscope.reporting import pairwise
+    from mdscope.reporting import spatial
 
     key = MeasurementKey("contact_occupancy", "directed", "pair-id")
     exact = occupancy_union({A: Fraction(0), B: Fraction(1, 5)}).status
@@ -41,7 +41,7 @@ def test_rectangular_atlas_preserves_order_screen_zero_and_reverse_sign(tmp_path
     stats = tmp_path / "stats"
     write_statistics(stats, rows)
     matrices = {}
-    save = pairwise.save_figure
+    save = spatial.save_figure
 
     def capture(fig, *args):
         for ax in fig.axes:
@@ -51,7 +51,7 @@ def test_rectangular_atlas_preserves_order_screen_zero_and_reverse_sign(tmp_path
                                              [label.get_text() for label in ax.get_xticklabels()])
         return save(fig, *args)
 
-    monkeypatch.setattr(pairwise, "save_figure", capture)
+    monkeypatch.setattr(spatial, "save_figure", capture)
     out = tmp_path / "out"
     publish_project(config(figure(key, "pairwise")), stats, out)
     values, limits, labels = next(value for label, value in matrices.items() if label.endswith("· A"))
@@ -67,7 +67,7 @@ def test_rectangular_atlas_preserves_order_screen_zero_and_reverse_sign(tmp_path
 
 
 def test_ordered_connectivity_draws_only_supported_pairs_and_records_refusal(tmp_path, monkeypatch):
-    from mdscope.reporting import pairwise
+    from mdscope.reporting import spatial
 
     key = MeasurementKey("contact_occupancy", "ordered", "pair-id")
     rows = [
@@ -84,14 +84,14 @@ def test_ordered_connectivity_draws_only_supported_pairs_and_records_refusal(tmp
               {"label": "Chain B", "nodes": [{"id": "b1", "position": 1}, {"id": "b2", "position": 2}]}]
     option = {"tracks": tracks, "local_separation": 2}
     captured = []
-    save = pairwise.save_figure
+    save = spatial.save_figure
 
     def capture(fig, identifier, *args):
         if identifier.endswith("_connections"):
             captured.extend(p for ax in fig.axes for p in ax.patches)
         return save(fig, identifier, *args)
 
-    monkeypatch.setattr(pairwise, "save_figure", capture)
+    monkeypatch.setattr(spatial, "save_figure", capture)
     out = tmp_path / "out"
     publish_project(config(figure(key, "pairwise", connectivity=option)), stats, out)
     assert len(captured) == 3
@@ -122,7 +122,7 @@ def test_atlas_budget_and_projection_refuse_atomically(tmp_path):
 
 
 def test_correlation_atlas_pages_keep_common_scale_and_complete_axes(tmp_path, monkeypatch):
-    from mdscope.reporting import pairwise
+    from mdscope.reporting import spatial
 
     key = MeasurementKey("correlations", "matched", "corr-id")
     stats = tmp_path / "stats"
@@ -136,13 +136,13 @@ def test_correlation_atlas_pages_keep_common_scale_and_complete_axes(tmp_path, m
                 screen="not_applicable", units="Dimensionless"))
     write_statistics(stats, rows)
     observed = []
-    save = pairwise.save_figure
+    save = spatial.save_figure
 
     def capture(fig, *args):
         observed.append([(im.get_clim(), im.get_array().shape) for ax in fig.axes for im in ax.images])
         return save(fig, *args)
 
-    monkeypatch.setattr(pairwise, "save_figure", capture)
+    monkeypatch.setattr(spatial, "save_figure", capture)
     output = tmp_path / "out"
     publish_project(config(figure(key, "pairwise")), stats, output)
     assert len(observed) == 2
@@ -152,7 +152,7 @@ def test_correlation_atlas_pages_keep_common_scale_and_complete_axes(tmp_path, m
 
 
 def test_large_complete_atlas_reads_bounded_tiles_and_releases_rows(tmp_path, monkeypatch):
-    from mdscope.reporting import pairwise, production
+    from mdscope.reporting import production, spatial
 
     key = MeasurementKey("contact_occupancy", "large_directed", "pair-id")
     first = tuple(f"A:GLY:{i}" for i in range(1, 26))
@@ -162,7 +162,7 @@ def test_large_complete_atlas_reads_bounded_tiles_and_releases_rows(tmp_path, mo
     stats, output = tmp_path / "stats", tmp_path / "out"
     write_statistics(stats, rows)
     observed, working, previous, matrices = {}, [], [], []
-    load, draw = production.saved_rows, pairwise._draw_atlas_page
+    load, draw = production.saved_rows, spatial._draw_atlas_page
 
     def track(plan, keys, inventory, read, *, budget_bytes):
         assert not any(pointer() is not None for pointer in previous + matrices)
@@ -172,7 +172,7 @@ def test_large_complete_atlas_reads_bounded_tiles_and_releases_rows(tmp_path, mo
             previous[:] = [ref(row) for row in rows]
         return rows
 
-    def capture(atlas, tile, systems):
+    def capture(atlas, tile, systems, *style):
         assert not any(pointer() is not None for pointer in previous + matrices)
         matrices[:] = [ref(array) for array in tile.values]
         for panel, values in zip(tile.panels, tile.values, strict=True):
@@ -181,10 +181,10 @@ def test_large_complete_atlas_reads_bounded_tiles_and_releases_rows(tmp_path, mo
                     cell = panel, x, y
                     assert cell not in observed
                     observed[cell] = values[i, j]
-        return draw(atlas, tile, systems)
+        return draw(atlas, tile, systems, *style)
 
     monkeypatch.setattr(production, "saved_rows", track)
-    monkeypatch.setattr(pairwise, "_draw_atlas_page", capture)
+    monkeypatch.setattr(spatial, "_draw_atlas_page", capture)
     order = [[dict(id=name, chain="A", position=i) for i, name in enumerate(first, 1)], list(second)]
     annotations = {"sequence": [{"kind": "region", "label": "Mapped domain", "chain": "A", "start": 7, "end": 10}]}
     cfg = config(figure(key, "pairwise", pair_order=order), annotations=annotations, formats=["png"],
@@ -211,7 +211,7 @@ def test_reciprocal_connectivity_is_explicitly_refused_without_losing_atlas(tmp_
 
 
 def test_forbidden_metadata_and_interrupted_page_leave_no_generation(tmp_path, monkeypatch):
-    from mdscope.reporting import pairwise, saved_products
+    from mdscope.reporting import saved_products, spatial
 
     key = MeasurementKey("contact_occupancy", "interrupted", "pair-id")
     stats, output = tmp_path / "stats", tmp_path / "out"
@@ -221,24 +221,24 @@ def test_forbidden_metadata_and_interrupted_page_leave_no_generation(tmp_path, m
         guard.setattr(saved_products.json, "loads", lambda *_: pytest.fail("oversized metadata decoded"))
         with pytest.raises(ValueError, match="inventory exceeds the metadata budget"):
             publish_project(cfg, stats, output, budget_bytes=128 << 10)
-    save = pairwise.save_figure
+    save = spatial.save_figure
 
-    def interrupted(fig, stem, path, formats):
+    def interrupted(fig, stem, path, formats, *style):
         if stem.endswith("p02"):
             raise RuntimeError("interrupted second page")
-        return save(fig, stem, path, formats)
+        return save(fig, stem, path, formats, *style)
 
-    monkeypatch.setattr(pairwise, "save_figure", interrupted)
+    monkeypatch.setattr(spatial, "save_figure", interrupted)
     with pytest.raises(RuntimeError, match="interrupted second page"):
         publish_project(cfg, stats, output)
     assert not output.exists() and not list(tmp_path.glob(".publication-*"))
-    monkeypatch.setattr(pairwise, "save_figure", save)
+    monkeypatch.setattr(spatial, "save_figure", save)
     publish_project(cfg, stats, output)
     assert len(manifest(output)["figures"][0]["artifacts"]) == 2
 
 
 def test_fixed_atlas_annotation_admission_and_equivalent_deduplication(tmp_path, monkeypatch):
-    from mdscope.reporting import pairwise
+    from mdscope.reporting import pairwise, spatial
 
     key = MeasurementKey("contact_occupancy", "annotations", "review")
     stats = tmp_path / "statistics"
@@ -247,7 +247,7 @@ def test_fixed_atlas_annotation_admission_and_equivalent_deduplication(tmp_path,
     annotations = [{"kind": "line", "chain": "A", "position": 1, "label": f"Landmark {n}"} for n in range(250)]
     with monkeypatch.context() as guard:
         guard.setattr(pairwise, "sequence_overlays", lambda *args: pytest.fail("constructed excessive overlays"))
-        guard.setattr(pairwise, "Figure", lambda *args, **kwargs: pytest.fail("constructed excessive artists"))
+        guard.setattr(spatial, "Figure", lambda *args, **kwargs: pytest.fail("constructed excessive artists"))
         with pytest.raises(ValueError, match="Atlas annotation artists exceed"):
             publish_project(config(selection, annotations={"sequence": annotations}), stats, tmp_path / "refused",
                             budget_bytes=36 << 20)
@@ -257,13 +257,13 @@ def test_fixed_atlas_annotation_admission_and_equivalent_deduplication(tmp_path,
                                        for item in annotations[:16] * 31)]
     output = tmp_path / "accepted"
     line_counts = []
-    save = pairwise.save_figure
+    save = spatial.save_figure
 
     def capture(fig, *args):
         line_counts.append(sum(len(axis.lines) for axis in fig.axes))
         return save(fig, *args)
 
-    monkeypatch.setattr(pairwise, "save_figure", capture)
+    monkeypatch.setattr(spatial, "save_figure", capture)
     publish_project(config(selection, annotations={"sequence": duplicated}), stats, output, budget_bytes=36 << 20)
     assert line_counts == [48]
     assert len(manifest(output)["sequence_annotations"]) == 16

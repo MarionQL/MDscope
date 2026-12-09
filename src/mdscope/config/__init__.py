@@ -137,12 +137,6 @@ def normalize_analysis_booleans(cfg):
         elif not isinstance(value, dict):
             raise ValueError(f"analyses.{name} must be a mapping or boolean")
 
-def figure_enabled(cfg, plot_id):
-    """Resolve an exact composition using the production selection contract."""
-    from .reporting import publication_plan
-    return plot_id in publication_plan(cfg)["figure_ids"]
-
-
 def statistics_family_config(cfg, family):
     """Resolve one statistics family's explicit overrides without mutating cfg."""
     from copy import deepcopy
@@ -177,5 +171,5 @@ __all__ = [
     "profile_dir", "project_root", "replicate_label", "replicate_specs",
     "system_label", "time_ps", "merge", "load_config", "resolve_config",
     "normalize_analysis_booleans", "validate_config",
-    "figure_enabled", "residue_response_settings", "statistics_family_config",
+    "residue_response_settings", "statistics_family_config",
 ]

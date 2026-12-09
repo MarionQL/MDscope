@@ -8,21 +8,28 @@ from tempfile import TemporaryDirectory
 
 from ..config.reporting import (saved_figure_requests, saved_presentation_charge, saved_sequence_annotations,
                                 scalar_publication_plan)
+from ..contracts.reporting import PUBLICATION_SECTIONS, figure_style
 from ..contracts.sequence_annotations import sequence_annotations
 from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
 from .interpretation import admitted_context, interpret
-from .pairwise import iter_atlas_pages, prepare_atlas, render_atlas
+from .layout import ATLAS_PANELS, CATEGORIES_PER_PAGE, LINE_ROWS, MAP_PANELS
+from .pairwise import iter_atlas_pages, prepare_atlas
 from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_saved_figure,
                       profile_read_budget, saved_rows, summarize_display)
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
 from .saved_products import iter_statistical_records, read_statistics_inventory
-from .spatial import render_spatial
+from .spatial import render_atlas, render_spatial
 
 
 def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, attestation=None, measurement_context=()):
     """Atomically publish figures, exact exports and their scientific receipts.
+
+    Publication reads only the saved statistics generation: it opens no
+    trajectory and performs no inference. Its section's ``style`` and
+    ``formats`` change presentation only; the exact numerical export and its
+    digests are copied unchanged.
 
     ``attestation`` = ``(statistics manifest sha256, recipe)`` states the
     resampling recipe of a version 2 statistics generation, which records
@@ -32,9 +39,9 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
     statistics_root, destination = Path(statistics_root), Path(destination)
     if destination.exists():
         raise FileExistsError(destination)
-    sections = {"saved_publication", "structural_publication", "scalar_publication"} & cfg.keys()
+    sections = set(PUBLICATION_SECTIONS) & cfg.keys()
     if len(sections) != 1:
-        raise ValueError("Choose one publication composition per generation")
+        raise ValueError(f"Choose exactly one of {', '.join(PUBLICATION_SECTIONS)} per publication generation")
     section, = sections
     structural, saved = section == "structural_publication", section == "saved_publication"
     if budget_bytes is None:
@@ -49,6 +56,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
     if not isinstance(study, str) or len(study) > 100 or "\n" in study:
         raise ValueError("Publication study_label needs one short display line")
     systems, compositions, formats, mode = scalar_publication_plan(cfg, section=section)
+    style = figure_style(cfg[section].get("style"))
     annotations = (saved_sequence_annotations(cfg[section]) if saved else
                    sequence_annotations(cfg[section]) if structural else ())
     if (structural or saved) and compositions:
@@ -102,18 +110,19 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
                 paths = ()
                 if plan.geometry == "atlas":
                     atlas = prepare_atlas(plan, inventory, load, systems, annotations,
-                                          metadata_bytes=read_budget - metadata, budget_bytes=read_budget)
+                                          metadata_bytes=read_budget - metadata, budget_bytes=read_budget, style=style)
                     atlas = replace(atlas, interpretation=description)
                     if atlas.panels:
                         # In the smallest possible tile one cell can need a page.
                         # Bound retained file receipts even for a sparse Cartesian union.
                         metadata += 256 * len(formats) * (
-                            len(atlas.facets) * len(atlas.axes[0]) * len(atlas.axes[1]) * ceil(len(atlas.panels) / 3)
+                            len(atlas.facets) * len(atlas.axes[0]) * len(atlas.axes[1])
+                            * ceil(len(atlas.panels) / ATLAS_PANELS)
                             + bool(atlas.connections))
                         if metadata + 256 * len(atlas.overlays) > read_budget:
                             raise ValueError("Atlas page receipts exceed the metadata budget; narrow the axes or raise budget_bytes")
-                        paths = render_atlas(atlas, iter_atlas_pages(atlas, inventory, load, read_budget), systems,
-                                             formats=formats, destination=stage, budget_bytes=read_budget)
+                        paths = render_atlas(atlas, iter_atlas_pages(atlas, inventory, load, read_budget, style), systems,
+                                             formats=formats, destination=stage, budget_bytes=read_budget, style=style)
                     if atlas.diagnostic_reason:
                         entry["diagnostic_unavailable_reason"] = atlas.diagnostic_reason
                     entry.update(atlas.support)
@@ -121,15 +130,15 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
                 else:
                     count = len(plan.record_keys)
                     if plan.geometry == "categories":
-                        page_bound = ceil((count + len(plan.category_order)) / 24)
+                        page_bound = ceil((count + len(plan.category_order)) / CATEGORIES_PER_PAGE)
                     elif plan.geometry == "map":
-                        page_bound = ceil(count * len(systems)**2 / 6)
+                        page_bound = ceil(count * len(systems)**2 / MAP_PANELS)
                     else:
-                        page_bound = ceil(count / 3)
+                        page_bound = ceil(count / LINE_ROWS)
                     metadata += 256 * len(formats) * page_bound
                     if metadata > read_budget:
                         raise ValueError("Saved profile page receipts exceed the metadata budget; narrow the figure selection")
-                    available = profile_read_budget(plan, inventory, systems, read_budget, annotations)
+                    available = profile_read_budget(plan, inventory, systems, read_budget, annotations, style)
                     common = None
                     if plan.geometry == "map":
                         if plan.measurement not in map_scales:
@@ -142,7 +151,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
                     data = prepare_saved_figure(plan, load(plan.record_keys, available), systems, common=common)
                     data = replace(data, interpretation=description)
                     if data.rows:
-                        paths = render_spatial(data, systems, annotations, formats=formats, destination=stage)
+                        paths = render_spatial(data, systems, annotations, formats=formats, destination=stage, style=style)
                     entry.update(data.summary.support)
                     del data
                 if not paths:
@@ -151,9 +160,10 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
                 records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget)
                 rows = prepare_figure(plan, records)
                 if structural:
-                    paths = render_structural(plan, rows, systems, annotations, formats=formats, destination=stage)
+                    paths = render_structural(plan, rows, systems, annotations, formats=formats, destination=stage,
+                                              style=style)
                 else:
-                    paths = render_figure(plan, rows, systems, formats=formats, destination=stage)
+                    paths = render_figure(plan, rows, systems, formats=formats, destination=stage, style=style)
             generated.extend(paths)
             entry["artifacts"] = [path.name for path in paths]
         if (file_digest(statistics_root / "manifest.json") != manifest_digest
@@ -163,7 +173,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
             "version": 1, "complete": True, "statistics_manifest_sha256": manifest_digest,
             "statistics_records_sha256": statistics_digest,
             "statistics_resampling_attestation": None if attestation is None else list(attestation),
-            "mode": mode, "figures": figures,
+            "mode": mode, "style": asdict(style), "figures": figures,
             "sequence_annotations": annotations,
             "systems": [{"key": key, "label": label, "color": color} for key, (label, color) in systems.items()],
             "artifacts": {path.name: file_digest(path) for path in generated},

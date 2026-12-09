@@ -1,0 +1,75 @@
+"""Page dimensions and drawing charges shared by resource admission and rendering.
+
+Every saved composition asks these functions for its page size, and the
+presentation budget charges the same size at the same resolution, so a
+change of ``FigureStyle.size_scale`` or ``dpi`` changes admission and output
+together. The module is pure: it never imports a plotting library.
+"""
+
+from ..contracts.reporting import FigureStyle
+
+DEFAULT_STYLE = FigureStyle()
+
+# Saved compositions page their facets, tiles and panels in these bounded units.
+LINE_ROWS = 3
+CATEGORIES_PER_PAGE = 24
+MAP_PANELS = 6
+ATLAS_TILE = 24
+ATLAS_PANELS = 3
+
+
+def _scaled(style, width, height):
+    return width * style.size_scale, height * style.size_scale
+
+
+def line_page(rows, contrast, style=DEFAULT_STYLE):
+    """Facet rows of curves, with an optional direct-contrast column."""
+    return _scaled(style, 5.6 * (1 + contrast), 3. * rows)
+
+
+def category_page(columns, labels, style=DEFAULT_STYLE):
+    """Columns of estimates or contrasts over ``labels`` category rows."""
+    return _scaled(style, 6. * columns, max(3., .45 * labels + 1.7))
+
+
+def map_page(panels, style=DEFAULT_STYLE):
+    """At most three map panels per row."""
+    return _scaled(style, 5.2 * min(3, panels), 4.6 * ((panels + 2) // 3))
+
+
+def atlas_tile(columns, rows, panels, style=DEFAULT_STYLE):
+    """``panels`` side-by-side matrices of ``rows`` × ``columns`` cells."""
+    return _scaled(style, max(4., .25 * columns + 2.) * panels, max(3.8, .22 * rows + 2.4))
+
+
+def connection_page(style=DEFAULT_STYLE):
+    return _scaled(style, 10., 4.5)
+
+
+def scalar_page(columns, forest_rows, style=DEFAULT_STYLE):
+    """Estimate panels above one forest section per unit; returns size and section heights."""
+    heights = [2.6, *(max(1.8, .45 * rows) for rows in forest_rows)]
+    width, height = _scaled(style, max(4.4, 3.2 * columns), 2.6 + sum(heights[1:]))
+    return (width, height), heights
+
+
+def structural_page(contrast, chains, style=DEFAULT_STYLE):
+    return _scaled(style, 5.6 * (1 + contrast), max(3.2, 2.8 * chains))
+
+
+def page_charge(width, height, artists, style=DEFAULT_STYLE):
+    """Bytes one page may hold while it is drawn and encoded.
+
+    Three RGBA surfaces at ``style.dpi`` cover drawing, encoding and
+    transient copies; Python artists and layout metadata are charged
+    separately from raster storage.
+    """
+    return int(3 * 4 * style.dpi ** 2 * width * height) + 16_384 * artists + (1 << 20)
+
+
+def admit_page(width, height, artists, budget_bytes, style=DEFAULT_STYLE):
+    charge = page_charge(width, height, artists, style)
+    if charge > budget_bytes:
+        raise ValueError("Saved rendering page exceeds the presentation budget; lower style.dpi or "
+                         "style.size_scale, narrow the selection or raise budget_bytes")
+    return charge
