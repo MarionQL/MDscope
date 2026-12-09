@@ -245,3 +245,24 @@ def test_unknown_selected_system_is_refused(study, capsys):
     capsys.readouterr()
     assert run("execute", study, "--system", "missing") == 2
     assert "Unknown system 'missing'" in capsys.readouterr().err
+
+
+def test_oversized_manifest_is_refused_before_it_is_decoded(study, tmp_path, monkeypatch, capsys):
+    import mdscope.core.evidence_io as evidence_io
+
+    manifest = next(path for path in (study.parent / "results/replicas").rglob("manifest.json")
+                    if "thickness" in str(path))
+    manifest.write_bytes(manifest.read_bytes() + b" " * (8 << 20))  # valid JSON, adversarially large
+    edit(study, lambda cfg: cfg["statistics"].update(budget_bytes=16 << 20))
+    load = evidence_io._load_manifest
+
+    def guard(root):
+        assert Path(root) != manifest.parent, "the oversized manifest was decoded"
+        return load(root)
+
+    monkeypatch.setattr(evidence_io, "_load_manifest", guard)
+    capsys.readouterr()
+    assert run("statistics", study, "--output", tmp_path / "refused") == 2
+    assert "exceed the statistics metadata budget before they are read; raise statistics.budget_bytes" in (
+        capsys.readouterr().err)
+    assert not (tmp_path / "refused").exists()

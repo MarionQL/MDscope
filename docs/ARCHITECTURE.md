@@ -68,12 +68,16 @@ at most one publication section. `config/options.py` declares every key with
 its help, default and choices; it is the only authority:
 
 - `config.load_config` refuses undeclared keys at every level with the
-  closest declared key, checks systems, populations and contrasts, and
-  expands every run with `measurement_requests`, so an unmeasurable run fails
-  at load time;
+  closest declared key, checks every value against its declaration
+  (`options.check_value`: kind, choices, required, nullable, numeric range,
+  nested `fields` and list `items`), checks systems, populations and
+  contrasts, and expands every run with `measurement_requests`, so an
+  unmeasurable run fails at load time;
 - `measurement_requests` checks each named run against its estimator's
-  options (`options.run_options`) before interpreting values; semantic checks
-  stay with the expander that uses the value;
+  options (`options.run_options`; `run: false` reserves a disabled run)
+  before interpreting values, and reads every default through
+  `options.declared`, never a literal; scientific cross-field checks stay
+  with the expander that uses the value;
 - `mdscope schema` (JSON Schema for editor completion), `mdscope catalog`
   and [CONFIGURATION.md](CONFIGURATION.md) (`mdscope reference`, checked by
   `tests/test_cli.py`) are generated from the same tables.
@@ -87,17 +91,82 @@ mdscope statistics study.yaml           saved-only inference into one statistics
 mdscope publish study.yaml --statistics DIR --output DIR
 ```
 
-`pipeline/runner.py` resolves each replica's topology, trajectory identity
-(configured path and byte size), frame slice, fit reference (topology or
-`fit.reference` coordinates), species anchors and fixed leaflet cohort, then
-calls the accepted `plan_replica` / `run_replica` and publishes matched
-burial. Evidence lives under `<output>/replicas/<system>/<replica>`.
+`pipeline/runner.py` resolves each replica's topology (its own `topology`,
+else its system's), trajectory identity, frame slice, fit reference (the
+replica's `fit_reference`, else `fit.reference`, else the topology's
+coordinates), species anchors and fixed leaflet cohort, then calls the
+accepted `plan_replica` / `run_replica` and publishes matched burial.
+Evidence lives under `<output>/replicas/<system>/<replica>`.
+
+Input identity. Trajectories (ordinary and MSD) are identified by the
+SHA-256 of their bytes (`core.provenance.file_digest`), so a file with
+different content of the same size and name can never reuse evidence: its
+sampled-frame identity changes and planning refuses the existing evidence,
+leaving it in place. Each replica keeps `inputs.json`: every input's digest
+with the filesystem receipt it was computed under (resolved path, size,
+`mtime_ns`, `ctime_ns`, inode, device), the configured frames, source and
+MSD source identities, topology and fit-reference identities, the fit
+definition and the fixed leaflet cohort. A digest is reused only while that
+receipt is unchanged, so replay hashes nothing and opens no trajectory; a
+new or touched file costs one sequential read, and a file that changes while
+it is read is refused. The receipt is written only after planning has
+validated every existing measurement against it. Limitation: an in-place
+rewrite that restores size, modification and status-change times, inode and
+device is not detected without hashing; `ctime_ns` cannot be set by
+ordinary tools.
+
+Binding preflight (`validate --bind`, `execute`) opens every distinct
+topology once, requires each configured population to bind exactly its
+declared count (a declared positive count with no anchors is refused), and
+checks that an external fit reference holds every topology atom in the
+same order (`core.molecules.atom_labels`: residue name, number, insertion
+code and atom name), naming the first differing atom.
+
+Saved-only work (`runner.saved_sources`, used by `statistics`) reads the
+receipts and evidence manifests, never topologies or trajectories: each
+replica's receipt must match the configured frames, every manifest must
+carry the attested source, topology, fit and MSD identities, and a burial
+must carry its parents' current receipts (`runner.check_burial`, which
+`execute` also applies to existing burials, refusing an invalid one
+without overwriting it). Manifests are charged from their file sizes
+before any is decoded, and only bindings are retained, one inference at a
+time. `validate` and `execute` need the inputs; `plan`, `statistics` and
+`publish` do not.
+
 `statistics/dispatch.py` holds one explicit routing table from estimator to
-saved inference adapter (`inference_availability`); estimators without an
-adapter are skipped with their stated reason, never inferred approximately.
-`publish` resolves each figure's `{estimator_id, run_id}` to the configured
-key (a stale `scientific_id` is refused), refuses a composition the
-estimator contract cannot draw, and reads saved statistics only.
+saved inference adapter (`inference_availability`); a configured run without
+an adapter is never inferred approximately: it is logged and listed with its
+reason under `unavailable` in the statistics receipt. Residue- and
+population-resolved surface and RMSF inference read the complete group
+inventory every replica publishes (`dispatch.group_inventory`); a replica
+missing a group is refused, naming it, while a declared absent species stays
+as an `ABSENT_POPULATION` group. `publish` resolves each figure's
+`{estimator_id, run_id}` to the configured key (a stale `scientific_id` is
+refused), refuses a figure whose estimator has no saved inference or whose
+composition cannot draw it (also at `validate`), and reads saved statistics
+only. The scalar and structural sections draw the compatible records of a
+mixed-family generation (`contracts.reporting.draws`) and list the others
+under `not_drawn`; the exact export always holds every record.
+
+### Saved inference coverage
+
+MEASUREMENTS.md section 3 approves an uncertainty for each of the thirteen
+estimators below, so none is a descriptive-only product (the documented
+descriptive or diagnostic reductions, the diffusion coefficient and
+single-origin MSD, already have routes). They have saved evidence but no
+saved inference adapter:
+
+| Estimators | Status |
+|---|---|
+| `dssp` | Comparable per-residue occupancy, intervals, contrasts and chain profiles are a mandatory #373 deliverable |
+| `endpoint_distance`, `projected_endpoint_displacement`, `relative_position`, `orientation_relative_to_reference`, `signed_axis_crossing_angle`, `spatial_span`, `dihedral_angle`, `conformational_categories`, `minimum_distance_proximity` | Required baseline products; evidence is saved, no adapter and no assigned owner |
+| `rmsd`, `radius_of_gyration`, `shape_anisotropy` | Required baseline products; evidence is saved (#362), no adapter and no assigned owner |
+
+#373 must account for all 49 rows, including these unsupported instances;
+the twelve unassigned routes need an owner decision before production
+qualification. `mdscope catalog`, `plan`, `statistics` and the generated
+reference report these reasons from the same table and advertise no
+composition for them.
 Presentation (`style`, `formats`, labels, colors, compositions) never enters
 a request, so `plan` identities, statistics and exact exports are unchanged
 by it. Extension steps are in [EXTENDING.md](EXTENDING.md).
@@ -1772,7 +1841,10 @@ The metadata plan admits exact records through the existing projected
 reader. The publisher writes an immutable generation with the full
 unfiltered `records.jsonl` and digests, including records outside a
 requested slice. Figures name a visual composition from
-`contracts/reporting.COMPOSITIONS` (default: the result shape's default);
+`contracts/reporting.COMPOSITIONS` (default: the result shape's default).
+`saved_geometries(estimator)` derives the shapes an estimator's records can
+resolve to from its contract, so the catalog, validation and the planner
+offer the same compositions, and the planner refuses an undeclared shape;
 `category_contrasts` draws the same saved categorical records as
 `category_estimates` without the estimate panel. The disposable lollipop
 test adds a composition with one entry in `COMPOSITIONS` and one in

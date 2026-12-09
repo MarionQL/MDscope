@@ -28,7 +28,11 @@ mdscope publish study.yaml --statistics results/statistics --output results/figu
 
 Changing `style`, `formats`, labels or compositions and publishing again
 reads only the saved statistics: no trajectory is opened, nothing is
-inferred, and the exact numerical export is unchanged. `mdscope schema`
+inferred, and the exact numerical export is unchanged. Trajectories are
+identified by the SHA-256 of their content; each replica's `inputs.json`
+receipt lets `plan`, `statistics` and `publish` run after the topologies and
+trajectories are removed. A replica may override its system's `topology` and
+`fit_reference` (for example a different solvent count). `mdscope schema`
 prints a JSON Schema for editor completion. The [examples](examples/) are
 templates for Syndecan-4 with and without glycolipids, lipid-composition
 bilayers, a transmembrane oligomer interface and a soluble PDZ–peptide

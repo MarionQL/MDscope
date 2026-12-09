@@ -50,13 +50,14 @@ A composition is a visual choice for an existing saved result shape
 
 | Step | File | Interface |
 |---|---|---|
-| Declaration | `contracts/reporting.py` | `COMPOSITIONS[id] = Composition(id, "saved_publication", family, geometries, summary)` |
+| Declaration | `contracts/reporting.py` | `COMPOSITIONS[id] = Composition(id, "saved_publication", family, geometries, summary)`; optional `estimators=(...)` restricts it |
 | Drawing | `reporting/spatial.py` | `PAGE_COMPOSITIONS[id] = generator(data: PreparedSavedFigure, systems, annotations, style)` yielding Matplotlib `Figure`s |
-| Page size | `reporting/layout.py` | reuse a page function (`category_page`, `line_page`, `map_page`) so admission and drawing agree |
+| Page size | `reporting/layout.py` | reuse a page function (`category_page`, `line_page`, `map_page`, `atlas_tile`, `scalar_page`, `structural_page`) and admit it with `admit_page` before allocating the `Figure`, so admission and drawing agree |
 
 Users select it with `composition: <id>` in a `saved_publication` figure.
-Configuration validation, family and shape compatibility checks, `mdscope
-catalog`, the JSON Schema and CONFIGURATION.md follow from `COMPOSITIONS`;
+Configuration validation, family and shape compatibility checks
+(`draws`, `saved_geometries`), `mdscope catalog`, the JSON Schema and
+CONFIGURATION.md follow from `COMPOSITIONS`;
 `spatial.py` refuses to import if a declared composition has no generator.
 A generator receives prepared, admitted data only (`PreparedSavedFigure`:
 `rows`, `ordered`, `categories`, `category_series`, `map_panels`, `scales`,
