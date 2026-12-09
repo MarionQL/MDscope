@@ -96,14 +96,15 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
 _REQUIRED = ("required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved "
              "inference adapter exists yet (mandatory #373 deliverable)")
 UNAVAILABLE = {
-    **dict.fromkeys(("signed_axis_crossing_angle", "dihedral_angle", "conformational_categories"), _REQUIRED),
+    "conformational_categories": _REQUIRED,
     "dssp": ("full per-frame state assignments are saved and usable as derived states; comparable per-residue "
              "occupancy, intervals and contrasts are a mandatory #373 deliverable"),
 }
 ADAPTERS = {
     **dict.fromkeys(("endpoint_distance", "projected_endpoint_displacement", "relative_position",
                      "orientation_relative_to_reference", "spatial_span", "minimum_distance_proximity",
-                     "rmsd", "radius_of_gyration", "shape_anisotropy"), "framewise"),
+                     "rmsd", "radius_of_gyration", "shape_anisotropy", "signed_axis_crossing_angle",
+                     "dihedral_angle"), "framewise"),
     "area_per_lipid": "scalar", "single_origin_msd": "displacement", "multi_origin_msd": "displacement",
     "diffusion_coefficient": "displacement",
     **dict.fromkeys(("thickness", "bilayer_normal", "lipid_order", "signed_surface_distance"), "membrane"),

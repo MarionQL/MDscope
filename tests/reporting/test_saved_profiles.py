@@ -418,3 +418,39 @@ def test_publication_context_requires_matching_canonical_fingerprint(tmp_path):
     with pytest.raises(ValueError, match="fingerprint"):
         publish_project(config(figure(record_key, "categorical")), stats, output, measurement_context=(wrong,))
     assert not output.exists()
+
+
+def test_scalar_publication_splits_circular_confidence_arc_at_seam(tmp_path, monkeypatch):
+    from matplotlib.collections import LineCollection
+
+    from mdscope.reporting import render
+
+    key = MeasurementKey("dihedral_angle", "torsion", "torsion-id")
+    support = dict(circular_period=360., confidence_interval=(-2., 3.), confidence_level=.95,
+                   interval_method="direct_hierarchical_moving_block", uncertainty_status="supported",
+                   bootstrap_draws=32, resampling_algorithm=RESAMPLING_ALGORITHM)
+    rows = [replace(record(key, ("torsion",), (), value, system=system, reference=reference,
+                           units="°"), **support)
+            for value, system, reference in ((179., A, None), (0., B, None), (-179., B, A))]
+    stats = tmp_path / "stats"
+    write_statistics(stats, rows)
+    segments = []
+    save = render.save_figure
+
+    def capture(fig, *args):
+        for axis in fig.axes:
+            for collection in axis.collections:
+                if isinstance(collection, LineCollection):
+                    segments.extend(segment.tolist() for segment in collection.get_segments())
+        return save(fig, *args)
+
+    monkeypatch.setattr(render, "save_figure", capture)
+    config_scalar = {"scalar_publication": {key: value for key, value in config()["saved_publication"].items()
+                                             if key != "figures"}}
+    out = tmp_path / "figures"
+    publish_project(config_scalar, stats, out)
+    assert [[0., 177.], [0., 180.]] in segments
+    assert [[0., -180.], [0., -178.]] in segments
+    assert [[179., 0.], [180., 0.]] in segments
+    assert [[-180., 0.], [-176., 0.]] in segments
+    assert (stats / "records.jsonl").read_bytes() == (out / "records.jsonl").read_bytes()

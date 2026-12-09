@@ -114,14 +114,19 @@ def prepare_figure(plan, records):
     rank = {system: index for index, system in enumerate(plan.system_order)}
     seen = set()
     for row in records:
-        if row.circular_period is not None:
-            raise ValueError("Circular confidence arcs require a circular publication plan")
+        if row.circular_period is not None and (
+                plan.family != "scalar" or row.circular_period != 360.
+                or estimator_definition(row.measurement.estimator_id).required_evidence_roles != ("circular_angle",)
+                or row.value is not None and not -180 <= row.value < 180):
+            raise ValueError("Invalid circular scalar publication record")
         if ((row.value is None) == (row.observation_status == ObservationState.OBSERVED)
                 or (row.value is not None and not isfinite(row.value))):
             raise ValueError("Invalid observed scalar value")
         bounds = row.confidence_interval
         if bounds is not None and (len(bounds) != 2 or row.value is None
-                                   or not all(map(isfinite, bounds)) or bounds[0] > bounds[1]):
+                                   or not all(map(isfinite, bounds)) or bounds[0] > bounds[1]
+                                   or row.circular_period is not None and (
+                                       min(bounds) <= -180 or max(bounds) >= 180 or bounds[1] - bounds[0] >= 180)):
             raise ValueError("Invalid saved confidence interval")
         if (row.uncertainty_status == "supported") != (bounds is not None):
             raise ValueError("Confidence interval disagrees with uncertainty status")

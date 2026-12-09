@@ -244,7 +244,7 @@ Source-frame molecular geometry.
 
 #### `signed_axis_crossing_angle`
 
-°; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists yet (mandatory #373 deliverable).
+°; saved inference: `framewise`; compositions: `scalar_forest`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -263,7 +263,7 @@ Source-frame molecular geometry.
 
 #### `dihedral_angle`
 
-°; saved inference unavailable: required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists yet (mandatory #373 deliverable).
+°; saved inference: `framewise`; compositions: `scalar_forest`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -846,13 +846,13 @@ Dimensionless; saved inference: `paired`; compositions: `pair_atlas`.
 | `sasa` | `sasa` | `surface` |
 | `sasa_burial` | `sasa` | `surface` |
 | `conformational_categories` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists yet (mandatory #373 deliverable) |
-| `dihedral_angle` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists yet (mandatory #373 deliverable) |
+| `dihedral_angle` | `geometry` | `framewise` |
 | `endpoint_distance` | `geometry` | `framewise` |
 | `minimum_distance_proximity` | `geometry` | `framewise` |
 | `orientation_relative_to_reference` | `geometry` | `framewise` |
 | `projected_endpoint_displacement` | `geometry` | `framewise` |
 | `relative_position` | `geometry` | `framewise` |
-| `signed_axis_crossing_angle` | `geometry` | required baseline product (MEASUREMENTS.md approves its uncertainty); evidence is saved, but no saved inference adapter exists yet (mandatory #373 deliverable) |
+| `signed_axis_crossing_angle` | `geometry` | `framewise` |
 | `spatial_span` | `geometry` | `framewise` |
 | `rmsd` | `rmsd` | `framewise` |
 | `radius_of_gyration` | `radius_of_gyration` | `framewise` |

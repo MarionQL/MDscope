@@ -67,4 +67,5 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
                    manifest.grid_sha256, manifest.scientific_id) for replica, manifest in manifests.items())
         sequence = definition.id == "minimum_distance_proximity" and group[0] != "unavailable"
         yield from infer_scalar(request.key, group, units, window, series, policy, identity, contrast,
-                                coordinate=(residue_number(group[0]),) if sequence else ())
+                                coordinate=(residue_number(group[0]),) if sequence else (),
+                                circular=role == "circular_angle")

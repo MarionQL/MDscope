@@ -172,7 +172,9 @@ states. Nearest-distance profiles require complete matching residue groups.
 RMSD compares the same ordered fit and measurement reference. Different local
 topologies for which the existing receipts cannot prove reference equivalence
 are refused for RMSD. Other accepted topology-specific routes keep their
-own correspondence rules.
+own correspondence rules. Signed crossing and dihedral estimates use circular
+replica means and direct wrapped contrasts. The exact export stores percentile
+offsets around the point. Scalar plots split arcs at the ±180° seam.
 
 Presentation (`style`, `formats`, labels, colors, compositions) never enters
 a request, so `plan` identities, statistics and exact exports are unchanged
