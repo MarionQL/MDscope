@@ -42,7 +42,7 @@ mdscope = "mdscope.cli:main"
 [project.urls]
 Repository = "https://github.com/MarionQL/MDscope"
 Issues = "https://github.com/MarionQL/MDscope/issues"
-Documentation = "https://github.com/MarionQL/MDscope/tree/main/docs"
+Documentation = "https://github.com/MarionQL/MDscope/blob/rebuild/scientific-contract/docs/index.md"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

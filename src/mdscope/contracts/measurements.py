@@ -113,7 +113,7 @@ class MeasurementKey:
     scientific_id: str
 
 
-# In approved MEASUREMENTS.md row order. Definitions carry no implementation routes.
+# In approved scientific requirements row order. Definitions carry no implementation routes.
 _DEFINITIONS = (
     EstimatorDefinition(
         'bilayer_normal', 'membrane', ('leaflet',), (),
@@ -577,7 +577,7 @@ class GapPolicy:
 # authoring and again at saved admission. Additional producer pairings are
 # audited at #373, not discovered.
 #
-# Episodes (MEASUREMENTS.md §4) need a persistent physical target–partner
+# Episodes (pinned scientific requirements §4) need a persistent physical target–partner
 # identity: the role whose observed value is that one pair's binary presence.
 # Only a residue × residue contact or H-bond pair is one physical pair; every
 # label of a residue axis is one chain-aware topology residue.

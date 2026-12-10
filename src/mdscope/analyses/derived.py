@@ -4,7 +4,7 @@ These kernels never read a trajectory or saved files. ``statistics/derived``
 projects committed evidence, validates its identity and matching, and calls
 them once per replica and group (and again inside temporal or replica draws).
 
-Episodes (estimators 46–47) follow MEASUREMENTS.md §4 "Sampled episodes and
+Episodes (estimators 46–47) follow pinned scientific requirements §4 "Sampled episodes and
 survival" with the observed-span convention (a one-frame episode has zero
 span); on a validated regular grid a span is the canonical duration of its
 whole sampled-interval count. Kaplan–Meier adapts ``observables/solvation_postprocess.py::kaplan_meier``

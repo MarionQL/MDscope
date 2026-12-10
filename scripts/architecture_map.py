@@ -403,7 +403,7 @@ def documentation_index(repo: Path) -> dict:
     """
     repo = repo.resolve()
     paths = sorted({*repo.glob("*.md"), *(repo / "docs").rglob("*.md"),
-                    *(repo / ".github").glob("*.md")})
+                    *(repo / "scripts").rglob("*.md"), *(repo / ".github").rglob("*.md")})
     documents = {}
     for path in paths:
         name = path.relative_to(repo).as_posix()

@@ -5,7 +5,7 @@ correlations (#368) share one projection of a parent group's framewise role
 column on the common physical window, validated against the parent's
 admitted manifest. No trajectory is opened and no derived evidence is
 persisted: the parents' framewise evidence already retains event identity,
-coverage and matched observations (MEASUREMENTS.md §6).
+coverage and matched observations (pinned scientific requirements §6).
 
 The uncertainty methods stay distinct. Survival curves and RMST resample
 replica clusters of supported curves (never episodes) on a fixed membership
@@ -361,7 +361,7 @@ def _episode_records(request, group, durations, units, window, manifests, system
     by_system = {system: [r for r in manifests if r[:2] == system] for system in systems}
     included = {system: [r for r in replicas if supports[r].status == "supported"]
                 for system, replicas in by_system.items()}
-    # A population interval needs every expected replica to support the horizon (MEASUREMENTS.md §5);
+    # A population interval needs every expected replica to support the horizon (pinned scientific requirements §5);
     # a supporting subset stays a descriptive mean.
     complete = {system: len(included[system]) == len(members) >= 2 for system, members in by_system.items()}
     # Each replica's value per coordinate: its survival or, for RMST, the restricted mean.

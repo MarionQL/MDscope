@@ -6,7 +6,7 @@ shape. Run it under each installed MDAnalysis version::
 
     python scripts/fastns_triclinic_evidence.py
 
-The result for each version is recorded in docs/ARCHITECTURE.md.
+Per-version measurements are preserved at revision c62516a1581c1a98072248044d09f986891f1ec4.
 """
 
 import itertools
