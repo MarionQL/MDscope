@@ -357,7 +357,7 @@ ANALYSES = {
         {"enabled": _ENABLED}, implicit=True),
     "dssp": Owner(f"Per-residue DSSP occupancy from full assignments ({DSSP_STATES})", {"dssp": {
         "selection": _STRUCTURE,
-        "backend_version": _required("Exact mkdssp version used for assignment", "text"),
+        "backend_version": Option("Exact mkdssp version; omit to detect and pin with mdscope resolve", "text"),
         "state_groups": Option("Occupancy labels mapped to distinct DSSP codes, e.g. {helix: HGI}; "
                                "omission reports every full state", "mapping")}},
         {"enabled": _ENABLED}, implicit=True),

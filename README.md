@@ -37,46 +37,44 @@ Explore the [scientific measurement guide](docs/science/measurements.md) and [es
 
 ## 1. Install MDscope
 
-### Requirements
+### Recommended: complete Conda environment
 
-| Requirement | Purpose |
-|---|---|
-| Python 3.11–3.13 | Tested Python versions |
-| Git | Download the repository |
-| FreeSASA | Optional SASA backend |
-| mkdssp | External backend for DSSP |
-
-### Download and install
-
-The scientific rebuild is available on `rebuild/scientific-contract`. Production qualification is still in progress.
+Install [Miniforge](https://github.com/conda-forge/miniforge) or use an existing Conda installation. The environment includes Python 3.12, all core dependencies, FreeSASA and DSSP.
 
 ```bash
 git clone --branch rebuild/scientific-contract https://github.com/MarionQL/MDscope.git
 cd MDscope
-
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install .
+conda env create -f environment.yml
+conda activate mdscope
 ```
 
-On Windows PowerShell, use `.venv\Scripts\Activate.ps1` instead of the `source` command.
+The scientific rebuild is undergoing production qualification. Record the installed package versions for reproducible research; the environment specification is not an exact lock.
 
-For SASA, install the optional dependency:
+<details>
+<summary>Alternative: Python virtual environment (Python 3.11–3.13)</summary>
+
+From the cloned repository:
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 python -m pip install '.[sasa]'
 ```
 
-DSSP requires a compatible external `mkdssp` installation and an explicitly configured backend version. See the [measurement reference](docs/reference/measurements/structure.md).
+On Windows PowerShell use `.venv\Scripts\Activate.ps1` instead of `source`. If you need DSSP, install a compatible DSSP 4 executable separately (e.g. `sudo apt install dssp` on supported Debian/Ubuntu systems). Ensure `mkdssp` and its chemical component data are available.
+
+</details>
 
 ### Verify the installation
 
 ```bash
 mdscope --help
 mdscope catalog
+python -c "import freesasa; print('FreeSASA available')"
+mkdssp --version
 ```
 
-The catalog lists the capabilities supported by the installed version.
+The last two checks apply to installations intended to support SASA and DSSP.
 
 ## 2. Configure your study
 
@@ -140,9 +138,17 @@ Add this as the first line of `study.yaml`:
 
 The editor can suggest configuration fields, permitted values and descriptions. Topology-dependent selections still require binding against the actual simulation inputs.
 
-## 3. Validate and plan
+## 3. Resolve, validate and plan
 
-Before processing trajectories:
+**If you use DSSP:** omit `backend_version` (remove illustrative pins from templates). Resolve the installed version automatically into a new YAML beside the original:
+
+```bash
+mdscope resolve study.yaml --output study.resolved.yaml
+```
+
+Use `study.resolved.yaml` as your study configuration for execution, statistics and publication. Keep it with your results. An explicit `backend_version` remains supported; no resolution step is needed for already-pinned or non-DSSP studies. See [DSSP version resolution](docs/user/configuration.md#dssp-backend-version).
+
+Before processing trajectories (use the resolved filename when applicable):
 
 ```bash
 mdscope validate study.yaml --bind

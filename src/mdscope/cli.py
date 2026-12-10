@@ -24,7 +24,8 @@ INPUT_COMMANDS = ("validate", "execute")
 def _load(path, command):
     from .config import load_config, resolve_config
 
-    cfg = load_config(path, check_paths=command in INPUT_COMMANDS)
+    cfg = load_config(path, check_paths=command in INPUT_COMMANDS,
+                      discover_backend=command in ("resolve", "validate", "plan"))
     return cfg, Path(path).resolve().parent, resolve_config(cfg)
 
 
@@ -282,6 +283,9 @@ def _parser():
     item.add_argument("--json", action="store_true")
     commands.add_parser("schema", help="print the configuration JSON Schema (editor completion)")
     commands.add_parser("reference", help="print the configuration and publication reference")
+    item = commands.add_parser("resolve", help="pin omitted backend versions in a new study YAML")
+    item.add_argument("config")
+    item.add_argument("--output", required=True, help="new resolved YAML in the same directory as config")
     for name, text in (("validate", "check a configuration; --bind also resolves selections on topologies"),
                        ("plan", "print every configured measurement with its exact identity")):
         item = commands.add_parser(name, help=text)
@@ -335,6 +339,17 @@ def main(argv=None):
             print(reference(), end="")
             return 0
         cfg, base, requests = _load(args.config, args.command)
+        if args.command == "resolve":
+            import yaml
+
+            output = Path(args.output).resolve()
+            if output.parent != base:
+                raise ValueError("Resolved YAML must be beside the original configuration to preserve relative paths")
+            content = yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
+            with output.open("x", encoding="utf-8") as handle:
+                handle.write(content)
+            print(output)
+            return 0
         if args.command == "validate":
             print(f"{args.config}: {len(cfg.get('systems', {}))} systems, "
                   f"{sum(len(s['replicas']) for s in cfg.get('systems', {}).values())} replicas, "

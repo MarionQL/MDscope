@@ -353,7 +353,7 @@ Fraction; saved inference: `framewise`; compositions: `sequence_profile`.
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `selection` | Atoms measured | required | — |
-| `backend_version` | Exact mkdssp version used for assignment | required | — |
+| `backend_version` | Exact mkdssp version; omit to detect and pin with mdscope resolve | — | — |
 | `state_groups` | Occupancy labels mapped to distinct DSSP codes, e.g. {helix: HGI}; omission reports every full state | — | — |
 
 ### `analyses.displacement`

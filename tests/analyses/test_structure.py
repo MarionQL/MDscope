@@ -186,6 +186,10 @@ def test_mkdssp_backend_keeps_missing_backbone_explicit(tmp_path):
         pytest.skip("Needs exact full-state mkdssp executable")
     version = subprocess.check_output([backend, "--version"], text=True).split()[-1]
     request, plan, reader = _short_backbone(tmp_path, version)
+    automatic, = measurement_requests({"analyses": {"dssp": {"runs": {"backbone": {
+        "selection": "all",
+    }}}}})
+    assert automatic == request
     manifest = run_replica(plan, build_observers(plan), reader, tmp_path, chunk_frames=1,
                            encoding="npy")[request.key]
     values, states = _read(tmp_path, manifest, ("A", "A:ALA:1"))

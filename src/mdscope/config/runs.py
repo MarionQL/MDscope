@@ -7,6 +7,7 @@ scientific fingerprint.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 import json
@@ -77,6 +78,31 @@ def analysis_runs(cfg: dict, name: str) -> dict[str, dict]:
         out[run_id] = None if run.get("enabled", True) is False else {
             key: value for key, value in run.items() if key != "enabled"}
     return {run_id: run for run_id, run in out.items() if run is not None}
+
+
+def pin_dssp_versions(cfg: dict, *, discover: bool = True) -> dict:
+    """Return an exact configuration without changing its authored document.
+
+    Only active DSSP runs lacking an explicit version need discovery. The
+    executable is queried once, and the exact string enters request identity.
+    Execution and saved-only CLI commands use a previously resolved document.
+    """
+    runs = analysis_runs(cfg, "dssp")
+    missing = {name for name, run in runs.items() if "backend_version" not in run}
+    if not missing:
+        return cfg
+    if not discover:
+        raise ValueError("DSSP backend version is not pinned; run mdscope resolve CONFIG "
+                         "--output RESOLVED_CONFIG in the measurement environment and use that YAML")
+    from ..core.dssp_backend import mkdssp_backend
+
+    _, version = mkdssp_backend()
+    resolved = deepcopy(cfg)
+    named = resolved["analyses"]["dssp"]["runs"]
+    for name, run in named.items():
+        if str(name) in missing:
+            named[name] = {**run, "backend_version": version}
+    return resolved
 
 
 @dataclass(frozen=True)
@@ -636,6 +662,7 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
     if not isinstance(analyses, dict):
         raise ValueError("analyses must be a mapping")
     unknown(analyses, ANALYSES, "analyses")
+    cfg = pin_dssp_versions(cfg)
     requests = []
     spec = analysis_spec(cfg, "membrane")
     if spec.get("enabled", True) is not False and "headgroup_selection" in spec:

@@ -30,6 +30,19 @@ options:
   -h, --help  show this help message and exit
 ```
 
+## resolve
+
+```text
+usage: mdscope resolve [-h] --output OUTPUT config
+
+positional arguments:
+  config
+
+options:
+  -h, --help       show this help message and exit
+  --output OUTPUT  new resolved YAML in the same directory as config
+```
+
 ## validate
 
 ```text

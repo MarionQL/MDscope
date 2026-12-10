@@ -91,7 +91,8 @@ analyses:
       domain:
         # @option Atoms measured. Required.
         selection: chainID A
-        # @option Exact mkdssp version used for assignment. Required.
+        # Illustrative pin; remove the key to detect the installed version with mdscope resolve.
+        # @option Exact mkdssp version; omit to detect and pin with mdscope resolve.
         backend_version: 4.4.0
   geometry:
     runs:

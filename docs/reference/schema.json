@@ -1424,7 +1424,7 @@
                         "pattern": "\\S"
                       },
                       "backend_version": {
-                        "description": "Exact mkdssp version used for assignment",
+                        "description": "Exact mkdssp version; omit to detect and pin with mdscope resolve",
                         "type": "string",
                         "pattern": "\\S"
                       },
@@ -1439,8 +1439,7 @@
                       }
                     },
                     "required": [
-                      "selection",
-                      "backend_version"
+                      "selection"
                     ]
                   },
                   {

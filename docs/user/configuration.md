@@ -52,3 +52,22 @@ With the YAML extension in VS Code, add this comment as the first line of `study
 ```
 
 The schema supplies field and choice completion. Bound validation also checks molecular correspondence and population counts.
+
+### DSSP backend version
+
+Omit `backend_version` from enabled DSSP runs to discover the installed version automatically. Remove illustrative version pins when adapting templates.
+
+```bash
+mdscope resolve study.yaml --output study.resolved.yaml
+```
+
+The command writes a new YAML beside the original, preserving relative paths and the exact version in each active DSSP request. It never replaces an existing file. Keep your commented original for editing and the resolved YAML for execution, saved statistics and publication.
+
+| Configuration | Behavior |
+|---|---|
+| Omitted version | Resolve using the installed `mkdssp` executable |
+| Explicit version | Preserve the pin; check it when producing DSSP evidence |
+| Disabled DSSP run | No discovery needed |
+| Saved-only statistics and publication | Use the resolved or explicitly pinned YAML; no executable discovery |
+
+Validation and planning can discover omitted versions for inspection. Execution requires the resolved pin to avoid an ambiguous saved scientific identity. If the backend changes, create a new compatible study generation rather than mixing versions.

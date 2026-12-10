@@ -3,8 +3,8 @@
 ``load_config`` refuses undeclared keys, expands every analysis run into its
 canonical request (so a run that cannot be measured fails here, not during
 execution) and checks the study's systems, populations and statistics. The
-document is returned as written; defaults come from ``config.options`` where
-each value is consumed.
+document preserves authored values, resolving only omitted DSSP backend pins;
+other defaults come from ``config.options`` where each value is consumed.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import yaml
 
 from ..errors import ConfigError, InputPathError
 from .options import PUBLICATION, check_document, unknown
-from .runs import _validate_path_component, measurement_requests
+from .runs import _validate_path_component, measurement_requests, pin_dssp_versions
 
 
 class _ConfigLoader(yaml.SafeLoader):
@@ -49,7 +49,7 @@ class _ConfigLoader(yaml.SafeLoader):
         super().flatten_mapping(node)
 
 
-def load_config(path: str | Path, *, check_paths: bool = True) -> dict[str, Any]:
+def load_config(path: str | Path, *, check_paths: bool = True, discover_backend: bool = True) -> dict[str, Any]:
     """Load a user YAML file; any parse or validation failure is a ``ConfigError``."""
     try:
         with open(path) as handle:
@@ -59,6 +59,8 @@ def load_config(path: str | Path, *, check_paths: bool = True) -> dict[str, Any]
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
     try:
+        check_document(raw)
+        raw = pin_dssp_versions(raw, discover=discover_backend)
         resolve_config(raw, base=Path(path).resolve().parent, check_paths=check_paths)
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
