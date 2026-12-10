@@ -34,6 +34,21 @@ jobs:
           path: /tmp/mdscope-325-preliminary/
           name: mdscope-325-preliminary-verified
           if-no-files-found: error
+      - name: Verify and stage the six saved RMSF seed exports
+        run: |
+          mkdir -p /tmp/mdscope-325-rmsf
+          git fetch --no-tags --depth=1 origin refs/heads/codex/325-rmsf-seed-evidence
+          test "$(git rev-parse FETCH_HEAD)" = 3a8fe657de8a5787fb440e89647b0457d35fabb0
+          git show FETCH_HEAD:mdscope-325-rmsf-seeds.zip > /tmp/mdscope-325-rmsf/mdscope-325-rmsf-seeds.zip
+          (cd /tmp/mdscope-325-rmsf &&
+           echo '31d6657b00d7197f0fa72f8a9be0a485a6eb7d36003f70d2aebbba8e2760c218  mdscope-325-rmsf-seeds.zip' |
+           sha256sum --strict --check && unzip -tq mdscope-325-rmsf-seeds.zip) | tee /tmp/mdscope-325-rmsf/verification.txt
+      - name: Archive six RMSF exports and receipts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: /tmp/mdscope-325-rmsf/
+          name: mdscope-325-rmsf-seed-exports
+          if-no-files-found: error
       - name: Install the candidate and test dependencies
         run: python -m pip install -e '.[test,sasa]'
       - name: Stage the two pinned topologies only

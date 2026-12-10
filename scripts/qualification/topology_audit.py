@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 from hashlib import sha256
+from itertools import combinations
 import json
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from mdscope.config.runs import bind_measurement_selections
 from mdscope.core.glycans import discover_covalent_glycans, glycan_sugars
 from mdscope.core.molecules import lipid_ownership
 from mdscope.core.provenance import file_digest
-from mdscope.pipeline.runner import check_populations, species_anchors
+from mdscope.pipeline.runner import burial_requests, check_populations, frame_requests, replicas, species_anchors
 
 HERE = Path(__file__).resolve().parent
 ATTACHMENTS = {"PROA_S39", "PROA_S61", "PROA_S63", "PROB_S309", "PROB_S331", "PROB_S333"}
@@ -45,6 +46,40 @@ def matches(expected, actual):
 
     return {"pass": expected == actual, "expected": fingerprint(expected), "actual": fingerprint(actual),
             "missing_atom_indices": sorted(expected - actual), "extra_atom_indices": sorted(actual - expected)}
+
+
+def disjoint_ownership(protein, hs, lipids):
+    populations = {"protein": protein, "HS": hs, "whole lipids": lipids}
+    pairs = {f"{a} / {b}": matches(set(), populations[a] & populations[b])
+             for a, b in combinations(populations, 2)}
+    return {"pass": all(pair["pass"] for pair in pairs.values()), "pairs": pairs}
+
+
+def compare_bound_selections(bound, mapping, references):
+    """Compare every bound role with the owner-specified historical expectation."""
+    actual = {f"{key.estimator_id}/{key.run_id}/{item.selection.id}": (key, item)
+              for key, measurement in bound.items() for item in measurement.selections}
+    if actual.keys() != mapping.keys():
+        raise ValueError(f"Mapping must cover all bound roles: missing {sorted(actual.keys() - mapping.keys())}, "
+                         f"unknown {sorted(mapping.keys() - actual.keys())}")
+    checks = {}
+    for role, (key, item) in actual.items():
+        declaration = mapping[role]
+        if isinstance(declaration, dict) and set(declaration) == {"atom_indices"}:
+            indices = declaration["atom_indices"]
+            if (not isinstance(indices, list) or any(type(i) is not int or i < 0 for i in indices)
+                    or len(set(indices)) != len(indices)):
+                raise ValueError(f"{role}: expected unique nonnegative owner-approved atom indices")
+            expected = set(indices)
+        elif (isinstance(declaration, list) and declaration
+              and all(isinstance(name, str) and name in references for name in declaration)):
+            expected = set().union(*(references[name] for name in declaration))
+        else:
+            raise ValueError(f"{role}: expected historical reference sets or owner-approved atom indices")
+        checks[role] = {**matches(expected, set(map(int, item.atom_indices))),
+                        "expectation": declaration, "scientific_id": key.scientific_id,
+                        "bound_selector": item.selection.expression}
+    return checks
 
 
 def neighbors_for(bonds, indices):
@@ -112,7 +147,7 @@ def audit_glycans(u, spec, protein, bonds, masses, charges, resindices, checks):
     checks["HS hydration oxygen"] = matches({i for i in expected_hs if abs(masses[i] - 16) < .6}, atom_ids(oxygen))
     expected_anions = anionic_oxygen(expected_hs, neighbors, masses, charges, resindices)
     checks["HS terminal anionic oxygen"] = matches(expected_anions, atom_ids(u.select_atoms(spec["anionic_oxygen"])))
-    return expected_hs
+    return actual
 
 
 def audit_lipids(u, cfg, spec, universe_species, bonds, masses, checks):
@@ -181,7 +216,7 @@ def audit_lipids(u, cfg, spec, universe_species, bonds, masses, checks):
     return expected_whole
 
 
-def audit(topology, system, output):
+def audit(topology, system, output, *, approved=None, mapping=None):
     spec = json.loads((HERE / "topology-selectors.json").read_text())
     sentinel = output / "trajectory-not-staged.xtc"
     if sentinel.exists() or sentinel.is_symlink():
@@ -202,6 +237,7 @@ def audit(topology, system, output):
     protein = u.select_atoms(spec["protein"])
     # Select the complete atoms of the independent pinned protein residue ranges.
     expected_protein = set()
+    references = {}
     signatures = {}
     for chain, start, tm_start in (("PROA", 1, 150), ("PROB", 271, 420)):
         local = (chains == chain) & (resids >= start) & (resids < start + 198)
@@ -215,6 +251,8 @@ def audit(topology, system, output):
         checks[f"{chain} protein identities"]["pass"] &= expected_resids == actual_resids
         tm = "A" if chain == "PROA" else "B"
         indices = np.flatnonzero(local & (names == "CA") & (resids >= tm_start) & (resids <= tm_start + 20))
+        references[f"protein.{chain}"] = expected
+        references[f"tm.{tm}"] = set(map(int, indices))
         checks[f"{chain} TM CA identities"] = matches(set(map(int, indices)), atom_ids(u.select_atoms(spec["tm"][tm])))
         checks[f"{chain} TM CA identities"]["pass"] &= len(indices) == 21
         expected_protein |= expected
@@ -223,6 +261,7 @@ def audit(topology, system, output):
         "pass": signatures["PROA"] == signatures["PROB"], "expected": signatures["PROA"], "actual": signatures["PROB"]}
     hs = audit_glycans(u, spec, protein, bonds, masses, charges, resindices, checks)
     lipids = audit_lipids(u, cfg, spec, system, bonds, masses, checks)
+    checks["cross-population disjoint ownership"] = disjoint_ownership(expected_protein, hs, lipids)
     _, bound = bind_measurement_selections(u, resolve_config(cfg), species_anchors=species_anchors(cfg, u))
     for key, measurement in bound.items():
         for item in measurement.selections:
@@ -254,6 +293,31 @@ def audit(topology, system, output):
     result = {"system": system, "topology_sha256": file_digest(topology), "atoms": len(u.atoms), "checks": checks,
               "selectors": spec, "canonical_request_keys": [key.__dict__ for key in bound],
               "command": f"python -m scripts.qualification.topology_audit {topology} {system} {output}"}
+    result["production_mapping_status"] = "awaiting owner-approved YAML and role expectations"
+    if approved is not None:
+        production = load_config(approved, check_paths=False)
+        inputs = list(replicas(production, approved.resolve().parent, (system,)))
+        for item in {replica.topology.resolve() for replica in inputs}:
+            if file_digest(item) != result["topology_sha256"]:
+                raise ValueError(f"{item}: production replica topology differs from the pinned topology")
+        anchors = species_anchors(production, u)
+        check_populations(production, system, anchors, system)
+        requests = resolve_config(production)
+        _, production_bound = bind_measurement_selections(
+            u, frame_requests(requests) + burial_requests(requests), species_anchors=anchors)
+        references.update({"protein": expected_protein, "hs": hs, "whole_lipids": lipids,
+                           "hydrophobic": atom_ids(u.select_atoms(spec["hydrophobic"])),
+                           "density_acyl": atom_ids(u.select_atoms(spec["density_acyl"])),
+                           "water_oxygen": set(map(int, water_o)),
+                           "hs_hydration_oxygen": atom_ids(glycan_sugars(u, spec["glycan"])[1]),
+                           "hs_anionic_oxygen": atom_ids(u.select_atoms(spec["anionic_oxygen"]))})
+        references.update({f"ion.{name}": atom_ids(u.select_atoms(sel)) for name, sel in spec["ions"].items()})
+        references.update({f"moiety.{name}": atom_ids(u.select_atoms(sel)) for name, sel in spec["moieties"].items()})
+        production_checks = compare_bound_selections(production_bound, json.loads(mapping.read_text())[system],
+                                                    references)
+        checks.update({f"production {role}": check for role, check in production_checks.items()})
+        result.update(production_mapping_status="compared", approved_yaml_sha256=file_digest(approved),
+                      role_mapping_sha256=file_digest(mapping), production_replicas=[item.key for item in inputs])
     (output / "topology-audit.json").write_text(json.dumps(result, indent=2) + "\n")
     failed = [label for label, check in checks.items() if not check["pass"]]
     print(f"{system}: {len(checks) - len(failed)}/{len(checks)} checks passed")
@@ -266,14 +330,18 @@ def main():
     parser.add_argument("tpr", type=Path)
     parser.add_argument("system", choices=tuple(EXTRA))
     parser.add_argument("output", type=Path)
+    parser.add_argument("--approved-production-yaml", type=Path)
+    parser.add_argument("--role-mapping", type=Path)
     args = parser.parse_args()
+    if (args.approved_production_yaml is None) != (args.role_mapping is None):
+        parser.error("Production comparison requires both an approved YAML and role mapping")
     topology = args.tpr.resolve()
     pinned = {name: digest for digest, name in (line.split() for line in (HERE / "topology-pins.sha256").read_text().splitlines())}
     if (topology.name != f"{args.system}-sdc4-step7_production.tpr"
             or file_digest(topology) != pinned[topology.name]):
         parser.error("Only the checksum-pinned topology for this system may be read")
     args.output.mkdir(parents=True)
-    audit(topology, args.system, args.output)
+    audit(topology, args.system, args.output, approved=args.approved_production_yaml, mapping=args.role_mapping)
 
 
 if __name__ == "__main__":
