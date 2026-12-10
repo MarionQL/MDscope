@@ -23,7 +23,7 @@ Length-3 blocks   [0  1  2]
 Example draw            [2  3  4] [0  1  2] [5  6  7]
 ```
 
-Positive temporal autocorrelation reduces independent information. Statistical inefficiency is approximately $g = 1 + 2\sum_k \rho_k$ over the retained autocorrelation lags, and effective sample size is approximately $N/g$. Automatic block length uses the estimated dependence, or set `block_frames` explicitly. Unreliable dependence, inadequate blocks and temporal gaps can limit uncertainty. Inspect effective support and block lengths in the export. For MSD, only valid origins and observed displacements contribute.
+Positive temporal autocorrelation reduces independent information. Statistical inefficiency is approximately $g = 1 + 2\sum_k \rho_k$ over the retained autocorrelation lags, and effective sample size is approximately $N/g$. On a regular grid, sum through the last positive lag before the first nonpositive lag and use $\lceil 2g\rceil$ frames per block. Set `block_frames` to override the block length. Unreliable dependence, inadequate blocks and temporal gaps can limit uncertainty. Inspect effective support and block lengths in the export. For MSD, only valid origins and observed displacements contribute.
 
 ### Direct contrasts and intervals
 
@@ -35,7 +35,7 @@ contrast: [control, treated]      Δ = treated − control
                                  0
 ```
 
-Use the direct difference on each draw and report it in the original units. Angular contrasts use the shortest signed angular difference, and poorly defined circular centers or arcs can lack support. The reference is zero for differences and one for absolute enrichment. A pointwise interval excluding the reference does not establish multiplicity-adjusted significance. Few independent replicas limit the precision of population-level inference. Increasing the draw count reduces Monte Carlo variation in endpoints.
+Use the direct difference on each draw and report it in the original units. Angular contrasts use the shortest signed angular difference, and poorly defined circular centers or arcs can lack support. The reference is zero for differences and one for absolute enrichment. A pointwise interval excluding the reference does not establish multiplicity-adjusted significance. At least two supported replicas are required for a system-level interval. Few replicas limit population-level inference. The default draw budget is 2,000. A larger budget reduces Monte Carlo variation in endpoints.
 
 | Record status | Interpretation |
 |---|---|

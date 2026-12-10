@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 230" role="img" aria-labelledby="title desc">
+  <title id="title">Leaflet anchor geometry</title>
+  <desc id="desc">Two rows of comparable lipid anchors define upper and lower surfaces. Thickness is the separation along the membrane normal. A local plane fit gives its own normal for angular deviation.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#264553"/>
+    </marker>
+    <g id="anchors">
+      <circle cx="60" cy="0" r="7"/><circle cx="103" cy="0" r="7"/><circle cx="146" cy="0" r="7"/>
+      <circle cx="189" cy="0" r="7"/><circle cx="232" cy="0" r="7"/><circle cx="275" cy="0" r="7"/>
+    </g>
+  </defs>
+  <rect width="700" height="230" fill="#fff"/>
+  <g fill="none" stroke="#93aab3" stroke-width="1.5" stroke-dasharray="5 5">
+    <path d="M 50 76 H 410 M 50 168 H 410"/>
+  </g>
+  <g fill="#18656b" stroke="#fff" stroke-width="1.5">
+    <use href="#anchors" transform="translate(0 76)"/><use href="#anchors" transform="translate(0 168)"/>
+  </g>
+  <g fill="none" stroke="#264553" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M 438 168 V 37"/>
+    <path d="M 317 165 V 79" marker-start="url(#arrow)"/>
+    <path d="M 189 75 L 166 35"/>
+  </g>
+  <g font-family="DejaVu Sans,sans-serif" font-size="16" fill="#223844">
+    <text x="51" y="105">Upper leaflet anchors</text>
+    <text x="51" y="197">Lower leaflet anchors</text>
+    <text x="78" y="28">Local plane normal</text>
+    <text x="450" y="43">Reference normal (+axis)</text>
+    <text x="327" y="130">Thickness</text>
+    <text x="50" y="221" font-size="13">Conceptual schematic · comparable anchors, one per lipid</text>
+  </g>
+</svg>

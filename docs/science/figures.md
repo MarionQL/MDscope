@@ -64,6 +64,12 @@ Rectangular pair atlas in bounded tiles, with an optional ordered connectivity v
 
 [![pair atlas](../assets/figures/pair_atlas.png)](../assets/figures/pair_atlas.png)
 
+### Pair connectivity
+
+Optional ordered view of contact differences in the atlas fixture.
+
+[![pair connectivity](../assets/figures/pair_connectivity.png)](../assets/figures/pair_connectivity.png)
+
 ### Dssp sequence
 
 Per-residue occupancy and direct contrast from synthetic saved DSSP states.

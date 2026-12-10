@@ -94,6 +94,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
     assert missing and all(r.value is None for r in missing)
     write_statistics(numerical, rows)
     cfg = {"structural_publication": {
+        "formats": ["pdf", "svg", "png"],
         "systems": [{"project": p, "system": s, "color": c}
                     for (p, s), c in zip(systems, ("#AA4B26", "#006971"))],
         "annotations": {"sequence": [{"kind": "region", "chain": "A", "start": 1, "end": 6,
@@ -108,6 +109,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
     publish_project(cfg, numerical, output)
     assert file_digest(output / "records.jsonl") == file_digest(numerical / "records.jsonl")
     assert len(list(output.glob("*.pdf"))) == 3
+    assert len(list(output.glob("*.png"))) == 3
     svg_paths = list(output.glob("*.svg"))
     assert len(svg_paths) == 3
     for path in svg_paths:
