@@ -9,7 +9,7 @@ flowchart LR
 
 | Start here | Next |
 |---|---|
-| [Quickstart](user/quickstart.md) | [Configuration](user/configuration.md) · [Execution](user/execution.md) · [Publication](user/publication.md) · [Troubleshooting](user/troubleshooting.md) |
+| [Configuration](user/configuration.md) | [Execution](user/execution.md) · [Publication](user/publication.md) · [Troubleshooting](user/troubleshooting.md) |
 | [Measurements](science/measurements.md) | [Statistics](science/statistics.md) · [Figure interpretation](science/figures.md) · [Validation](science/validation.md) |
 | [Architecture](developer/architecture.md) | [Extending](developer/extending.md) · [Testing](developer/testing.md) |
 | [Generated reference](reference/index.md) | Commands, YAML options, estimator contracts and figure compatibility |
