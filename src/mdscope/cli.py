@@ -342,8 +342,8 @@ def main(argv=None):
         if args.command == "resolve":
             import yaml
 
-            output = Path(args.output).resolve()
-            if output.parent != base:
+            output = Path(args.output).absolute()
+            if output.parent.resolve() != base:
                 raise ValueError("Resolved YAML must be beside the original configuration to preserve relative paths")
             content = yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
             with output.open("x", encoding="utf-8") as handle:

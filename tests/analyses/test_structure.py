@@ -197,6 +197,12 @@ def test_mkdssp_backend_keeps_missing_backbone_explicit(tmp_path):
     _, states = _read(tmp_path, manifest, ("B", "B:ALA:1"))
     assert states[0] == ObservationState.MISSING_OBSERVATION
 
+    # A changed pin cannot reuse evidence of the same named run.
+    with pytest.raises(ValueError, match="Published evidence is invalid"):
+        _short_backbone(tmp_path, "0.0.0")
+    with pytest.raises(ValueError, match="DSSP backend version differs"):
+        build_observers(_short_backbone(tmp_path / "new", "0.0.0")[1])
+
 
 def _wrapped_reader(topology, frames, box):
     return lambda: topology.copy().load_new(np.asarray(frames, dtype=np.float32), format=MemoryReader,

@@ -140,19 +140,19 @@ The editor can suggest configuration fields, permitted values and descriptions. 
 
 ## 3. Resolve, validate and plan
 
-**If you use DSSP:** omit `backend_version` (remove illustrative pins from templates). Resolve the installed version automatically into a new YAML beside the original:
+Resolve your configuration into a new YAML beside the original. If you use DSSP, omit `backend_version` (remove illustrative pins from templates) to automatically capture the installed version:
 
 ```bash
 mdscope resolve study.yaml --output study.resolved.yaml
 ```
 
-Use `study.resolved.yaml` as your study configuration for execution, statistics and publication. Keep it with your results. An explicit `backend_version` remains supported; no resolution step is needed for already-pinned or non-DSSP studies. See [DSSP version resolution](docs/user/configuration.md#dssp-backend-version).
+Use `study.resolved.yaml` for the remaining steps and keep it with your results. An explicit `backend_version` remains supported; already-pinned or non-DSSP studies can also use the original YAML directly. See [DSSP version resolution](docs/user/configuration.md#dssp-backend-version).
 
-Before processing trajectories (use the resolved filename when applicable):
+Before processing trajectories:
 
 ```bash
-mdscope validate study.yaml --bind
-mdscope plan study.yaml --bind
+mdscope validate study.resolved.yaml --bind
+mdscope plan study.resolved.yaml --bind
 ```
 
 | Command | Purpose |
@@ -166,7 +166,7 @@ Review the bound populations and planned measurements. Successful validation doe
 ## 4. Execute measurements
 
 ```bash
-mdscope execute study.yaml
+mdscope execute study.resolved.yaml
 ```
 
 Scientific evidence is saved under the configured project output. The command reports retained and newly produced evidence.
@@ -174,7 +174,7 @@ Scientific evidence is saved under the configured project output. The command re
 To process only a configured system, for example `control`:
 
 ```bash
-mdscope execute study.yaml --system control
+mdscope execute study.resolved.yaml --system control
 ```
 
 For local execution, Slurm, supported system-level parallelism and recovery, see the [execution guide](docs/user/execution.md).
@@ -184,7 +184,7 @@ For local execution, Slurm, supported system-level parallelism and recovery, see
 After all required measurement evidence is available:
 
 ```bash
-mdscope statistics study.yaml --output statistics-v1
+mdscope statistics study.resolved.yaml --output statistics-v1
 ```
 
 | Feature | Purpose |
@@ -202,7 +202,7 @@ See the [statistical methods guide](docs/science/statistics.md) for assumptions,
 Configure the publication section of your YAML using the [publication guide](docs/user/publication.md) and [figure compatibility reference](docs/reference/figures.md).
 
 ```bash
-mdscope publish study.yaml --statistics statistics-v1 --output figures-v1
+mdscope publish study.resolved.yaml --statistics statistics-v1 --output figures-v1
 ```
 
 Choose among eight supported compositions: scalar forests, structural profiles, category estimates and contrasts, ordered and sequence profiles, spatial maps and pair atlases. [Browse the figure gallery](docs/science/figures.md).
