@@ -3,7 +3,7 @@
 
 ``--output DIR`` writes the JSON inventory (including declaration locations,
 signatures and existing docstrings) and DOT graphs; ``--write-docs``
-regenerates the package-dependency diagram in docs/ARCHITECTURE.md
+regenerates the package-dependency diagram in docs/developer/architecture.md
 and ``--check-docs`` fails if it is stale (a test runs the check).
 
 No MDscope import, trajectory I/O, or third-party graph packages are required.
@@ -298,7 +298,7 @@ def git_revision(repo_root: Path) -> str | None:
 
 
 REPO = Path(__file__).resolve().parents[1]
-ARCHITECTURE_DOC = REPO / "docs/ARCHITECTURE.md"
+ARCHITECTURE_DOC = REPO / "docs/developer/architecture.md"
 LAYERING_TEST = REPO / "tests/contracts/test_import_layering.py"
 BEGIN = ("<!-- BEGIN GENERATED package dependencies; "
          "regenerate with: python scripts/architecture_map.py --write-docs -->")

@@ -2,71 +2,216 @@
 # Template: file paths, counts and selections are placeholders written with
 # generic CHARMM names, not production selections. Replace them with your
 # topology's and confirm every selection with `mdscope validate --bind`.
-project: {name: sdc4-glycolipids, output: results}
+
+project:
+  # @option Path-safe project identity recorded in every replica key. Required.
+  name: sdc4-glycolipids
+  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
+  output: results
 systems:
   with_gm3:
+    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/sdc4_gm3.pdb
-    composition: {SDC4: 2, POPC: 280, GM3: 20}
+    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
+    composition:
+      SDC4: 2
+      POPC: 280
+      GM3: 20
+    # @option Force field and chemistry identifier shared by the system's replicas. Required.
     chemistry: charmm36m
+    # @option Experimental condition identifier. Required.
     condition: glycolipid-bilayer
+    # @option Display label in publications (presentation only).
     label: SDC4 + GM3
+    # @option Display condition role (presentation only). Choices: with_glycolipids, without_glycolipids.
     role: with_glycolipids
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
     replicas:
-      r1: {trajectory: inputs/sdc4_gm3_r1.xtc}
-      r2: {trajectory: inputs/sdc4_gm3_r2.xtc}
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/sdc4_gm3_r1.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/sdc4_gm3_r2.xtc
   without_gm3:
+    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/sdc4.pdb
-    composition: {SDC4: 2, POPC: 300}
+    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
+    composition:
+      SDC4: 2
+      POPC: 300
+    # @option Force field and chemistry identifier shared by the system's replicas. Required.
     chemistry: charmm36m
+    # @option Experimental condition identifier. Required.
     condition: plain-bilayer
+    # @option Display label in publications (presentation only).
     label: SDC4
+    # @option Display condition role (presentation only). Choices: with_glycolipids, without_glycolipids.
     role: without_glycolipids
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
     replicas:
-      r1: {trajectory: inputs/sdc4_r1.xtc}
-      r2: {trajectory: inputs/sdc4_r2.xtc}
-frames: {start: 0, stride: 10}
-fit: {selection: protein and name CA}
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/sdc4_r1.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/sdc4_r2.xtc
+frames:
+  # @option First sampled frame. Default: 0.
+  start: 0
+  # @option Sample every stride-th frame. Default: 1.
+  stride: 10
+fit:
+  # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.
+  selection: protein and name CA
 populations:
   POPC: resname POPC and name P
   GM3: resname GM3 and name C1
-selections: {protein: protein}
+selections:
+  # @option Default SASA target when a run names none.
+  protein: protein
 analyses:
   membrane:
+    # @option Headgroup atoms; requests whole-leaflet area_per_lipid (run default).
     headgroup_selection: name P
     runs:
-      thickness: {estimator: thickness, anchors: name P}
-      order: {estimator: lipid_order, carbons: resname POPC and name C2* C3*, leaflets: dynamic}
-      depth: {estimator: signed_surface_distance, anchors: name P, target: protein and name CA,
-              surface: upper, sign: outward}
+      thickness:
+        estimator: thickness
+        # @option Membrane anchor atoms (one per lipid). Required.
+        anchors: name P
+      order:
+        estimator: lipid_order
+        # @option Tail carbons with bonded hydrogens. Required.
+        carbons: resname POPC and name C2* C3*
+        # @option Leaflet cohort policy. Required. Choices: dynamic, fixed.
+        leaflets: dynamic
+      depth:
+        estimator: signed_surface_distance
+        # @option Membrane anchor atoms (one per lipid). Required.
+        anchors: name P
+        # @option Atoms whose distance is measured. Required.
+        target: protein and name CA
+        # @option Reference surface. Required. Choices: lower, upper, midplane.
+        surface: upper
+        # @option Sign convention. Required. Choices: axis, outward.
+        sign: outward
   sasa:
+    # @option Atoms whose surface is measured; defaults to the owner's target_selection, then selections.protein.
     target_selection: protein
     runs:
-      isolated: {occluder_selection: protein}
-      membrane: {occluder_selection: all, reference_run: isolated}
+      isolated:
+        # @option Atoms that occlude the target; defaults to the target.
+        occluder_selection: protein
+      membrane:
+        # @option Atoms that occlude the target; defaults to the target.
+        occluder_selection: all
+        # @option Isolated SASA run; adds the matched burial (sasa_burial) of this run.
+        reference_run: isolated
   rmsf:
-    runs: {backbone: {selection: protein and name CA}}
+    runs:
+      backbone:
+        # @option Atoms measured. Required.
+        selection: protein and name CA
   dssp:
-    runs: {helix: {selection: protein, backend_version: 4.4.0}}
+    runs:
+      helix:
+        # @option Atoms measured. Required.
+        selection: protein
+        # @option Exact mkdssp version used for assignment. Required.
+        backend_version: 4.4.0
   contacts:
     runs:
-      dimer: {estimator: contact_occupancy, left: segid PROA, right: segid PROB, cutoff_A: 4.5}
-      lipids: {estimator: coordination_occupancy, left: protein, right: resname POPC GM3, cutoff_A: 4.5}
-      enrichment: {estimator: composition_enrichment, left: protein, right: resname POPC GM3 and name P C1,
-                   cutoff_A: 10.0}
+      dimer:
+        estimator: contact_occupancy
+        # @option Reference or target atoms. Required.
+        left: segid PROA
+        # @option Partner atoms. Required.
+        right: segid PROB
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+      lipids:
+        estimator: coordination_occupancy
+        # @option Reference or target atoms. Required.
+        left: protein
+        # @option Partner atoms. Required.
+        right: resname POPC GM3
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+      enrichment:
+        estimator: composition_enrichment
+        # @option Reference or target atoms. Required.
+        left: protein
+        # @option Partner atoms. Required.
+        right: resname POPC GM3 and name P C1
+        # @option Contact distance in Å. Required.
+        cutoff_A: 10.0
   hydrogen_bonds:
     runs:
-      glycolipid: {estimator: hydrogen_bond_occupancy, left: protein, right: resname GM3,
-                   hydrogens: protein and name H*, acceptors: resname GM3 and name O*}
+      glycolipid:
+        estimator: hydrogen_bond_occupancy
+        # @option Donor-side reference atoms. Required.
+        left: protein
+        # @option Partner atoms. Required.
+        right: resname GM3
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: protein and name H*
+        # @option Acceptor atoms. Required.
+        acceptors: resname GM3 and name O*
   derived:
     runs:
-      dimer_lifetime: {estimator: restricted_mean_episode_duration, events: {estimator: contact_occupancy, run: dimer},
-                       horizon_ps: 1000}
-statistics: {contrast: [with_gm3, without_gm3]}
+      dimer_lifetime:
+        estimator: restricted_mean_episode_duration
+        # @option A residue × residue occupancy parent {estimator, run}. Required.
+        events:
+          # @option Parent estimator. Required.
+          estimator: contact_occupancy
+          # @option Parent run name. Required.
+          run: dimer
+        # @option Common restriction horizon in ps. Required.
+        horizon_ps: 1000
+statistics:
+  # @option Two systems [reference, target] (target minus reference), or null for no contrast.
+  contrast:
+    - with_gm3
+    - without_gm3
 saved_publication:
+  # @option One short display line naming the study.
   study_label: Syndecan-4 with and without GM3
-  formats: [pdf, svg]
+  # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
+  formats:
+    - pdf
+    - svg
+  # @option Figures: {measurement: {estimator_id, run_id}, composition | family, …}. Required.
   figures:
-    - {measurement: {estimator_id: lipid_order, run_id: order}, composition: category_contrasts}
-    - {measurement: {estimator_id: rmsf, run_id: backbone}, family: profile}
-    - {measurement: {estimator_id: sasa_burial, run_id: membrane}, family: profile}
-    - {measurement: {estimator_id: contact_occupancy, run_id: dimer}, family: pairwise}
+      # @option The configured measurement {estimator_id, run_id}. Required.
+    - measurement:
+        # @option Configured estimator. Required.
+        estimator_id: lipid_order
+        # @option Configured run name. Required.
+        run_id: order
+      # @option Visual composition; defaults to the result shape's default. Choices: category_estimates, category_contrasts, ordered_profile, sequence_profile, spatial_map, pair_atlas.
+      composition: category_contrasts
+      # @option The configured measurement {estimator_id, run_id}. Required.
+    - measurement:
+        # @option Configured estimator. Required.
+        estimator_id: rmsf
+        # @option Configured run name. Required.
+        run_id: backbone
+      # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
+      family: profile
+      # @option The configured measurement {estimator_id, run_id}. Required.
+    - measurement:
+        # @option Configured estimator. Required.
+        estimator_id: sasa_burial
+        # @option Configured run name. Required.
+        run_id: membrane
+      # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
+      family: profile
+      # @option The configured measurement {estimator_id, run_id}. Required.
+    - measurement:
+        # @option Configured estimator. Required.
+        estimator_id: contact_occupancy
+        # @option Configured run name. Required.
+        run_id: dimer
+      # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
+      family: pairwise

@@ -1,67 +1,204 @@
 # Soluble PDZ domain with a bound peptide: structure, binding contacts,
 # secondary structure as a derived state, and paired correlations.
 # Template: chains and paths are generic placeholders.
-project: {name: pdz-peptide, output: results}
+
+project:
+  # @option Path-safe project identity recorded in every replica key. Required.
+  name: pdz-peptide
+  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
+  output: results
 systems:
   apo_like:
+    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/pdz_wt.pdb
-    composition: {PDZ: 1, peptide: 1}
+    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
+    composition:
+      PDZ: 1
+      peptide: 1
+    # @option Force field and chemistry identifier shared by the system's replicas. Required.
     chemistry: amber-ff19sb-opc
+    # @option Experimental condition identifier. Required.
     condition: wild-type
+    # @option Display label in publications (presentation only).
     label: Wild type
-    color: "#33658a"
+    # @option Display color #RRGGBB when no role is given (presentation only).
+    color: '#33658a'
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
     replicas:
-      r1: {trajectory: inputs/pdz_wt_r1.xtc}
-      r2: {trajectory: inputs/pdz_wt_r2.xtc}
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/pdz_wt_r1.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/pdz_wt_r2.xtc
   variant:
+    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/pdz_variant.pdb
-    composition: {PDZ: 1, peptide: 1}
+    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
+    composition:
+      PDZ: 1
+      peptide: 1
+    # @option Force field and chemistry identifier shared by the system's replicas. Required.
     chemistry: amber-ff19sb-opc
+    # @option Experimental condition identifier. Required.
     condition: variant
+    # @option Display label in publications (presentation only).
     label: Variant
-    color: "#c45a3b"
+    # @option Display color #RRGGBB when no role is given (presentation only).
+    color: '#c45a3b'
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
     replicas:
-      r1: {trajectory: inputs/pdz_variant_r1.xtc}
-      r2: {trajectory: inputs/pdz_variant_r2.xtc}
-fit: {selection: chainID A and name CA}
-selections: {protein: chainID A}
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/pdz_variant_r1.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/pdz_variant_r2.xtc
+fit:
+  # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.
+  selection: chainID A and name CA
+selections:
+  # @option Default SASA target when a run names none.
+  protein: chainID A
 analyses:
   rmsd:
-    runs: {domain: {selection: chainID A and name CA}}
+    runs:
+      domain:
+        # @option Atoms measured. Required.
+        selection: chainID A and name CA
   rmsf:
-    runs: {domain: {selection: chainID A and name CA}}
+    runs:
+      domain:
+        # @option Atoms measured. Required.
+        selection: chainID A and name CA
   radius_of_gyration:
-    runs: {domain: {selection: chainID A}}
+    runs:
+      domain:
+        # @option Atoms measured. Required.
+        selection: chainID A
   sasa:
     runs:
-      apo: {occluder_selection: chainID A}
-      bound: {occluder_selection: chainID A B, reference_run: apo}
+      apo:
+        # @option Atoms that occlude the target; defaults to the target.
+        occluder_selection: chainID A
+      bound:
+        # @option Atoms that occlude the target; defaults to the target.
+        occluder_selection: chainID A B
+        # @option Isolated SASA run; adds the matched burial (sasa_burial) of this run.
+        reference_run: apo
   dssp:
-    runs: {domain: {selection: chainID A, backend_version: 4.4.0}}
+    runs:
+      domain:
+        # @option Atoms measured. Required.
+        selection: chainID A
+        # @option Exact mkdssp version used for assignment. Required.
+        backend_version: 4.4.0
   geometry:
     runs:
-      groove: {estimator: endpoint_distance, sites: [chainID A and resid 20 and name CA, chainID A and resid 70 and name CA]}
+      groove:
+        estimator: endpoint_distance
+        # @option Ordered site selections. Required.
+        sites:
+          - chainID A and resid 20 and name CA
+          - chainID A and resid 70 and name CA
   contacts:
     runs:
-      binding: {estimator: contact_occupancy, left: chainID A, right: chainID B, cutoff_A: 4.5}
-      coordination: {estimator: coordination_count, left: chainID A, right: chainID B, cutoff_A: 4.5}
+      binding:
+        estimator: contact_occupancy
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: chainID B
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+      coordination:
+        estimator: coordination_count
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: chainID B
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
   hydrogen_bonds:
     runs:
-      binding: {estimator: hydrogen_bond_occupancy, left: chainID A, right: chainID B,
-                hydrogens: chainID A and name H*, acceptors: chainID B and name O*}
+      binding:
+        estimator: hydrogen_bond_occupancy
+        # @option Donor-side reference atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: chainID B
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: chainID A and name H*
+        # @option Acceptor atoms. Required.
+        acceptors: chainID B and name O*
   derived:
     runs:
-      binding_lifetime: {estimator: restricted_mean_episode_duration,
-                         events: {estimator: contact_occupancy, run: binding}, horizon_ps: 5000}
+      binding_lifetime:
+        estimator: restricted_mean_episode_duration
+        # @option A residue × residue occupancy parent {estimator, run}. Required.
+        events:
+          # @option Parent estimator. Required.
+          estimator: contact_occupancy
+          # @option Parent run name. Required.
+          run: binding
+        # @option Common restriction horizon in ps. Required.
+        horizon_ps: 5000
       helix_contacts:
         estimator: state_conditioned_mean
-        state: {estimator: dssp, run: domain, group: ["A", "A:LEU:25"], codes: HGI, label: helix}
-        outcome: {estimator: coordination_count, run: coordination, group: ["A:LEU:25", "peptide"]}
+        # @option A configured parent {estimator, run, group} with codes and label (DSSP) or present (events). Required.
+        state:
+          # @option Parent estimator. Required.
+          estimator: dssp
+          # @option Parent run name. Required.
+          run: domain
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A
+            - A:LEU:25
+          # @option DSSP state codes from CHBEGITSP (DSSP parents).
+          codes: HGI
+          # @option Display name of the DSSP state (DSSP parents).
+          label: helix
+        # @option A configured observable {estimator, run, group}. Required.
+        outcome:
+          # @option Parent estimator. Required.
+          estimator: coordination_count
+          # @option Parent run name. Required.
+          run: coordination
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A:LEU:25
+            - peptide
       coupled:
         estimator: correlations
+        # @option Correlation. Default: "pearson". Choices: pearson, spearman.
         method: spearman
-        x: {estimator: coordination_count, run: coordination, group: ["A:LEU:25", "peptide"]}
-        y: {estimator: coordination_count, run: coordination, group: ["A:GLY:24", "peptide"]}
-statistics: {contrast: [apo_like, variant]}
+        # @option A configured observable {estimator, run, group}. Required.
+        x:
+          # @option Parent estimator. Required.
+          estimator: coordination_count
+          # @option Parent run name. Required.
+          run: coordination
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A:LEU:25
+            - peptide
+        # @option A configured observable {estimator, run, group}. Required.
+        y:
+          # @option Parent estimator. Required.
+          estimator: coordination_count
+          # @option Parent run name. Required.
+          run: coordination
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A:GLY:24
+            - peptide
+statistics:
+  # @option Two systems [reference, target] (target minus reference), or null for no contrast.
+  contrast:
+    - apo_like
+    - variant
 structural_publication:
-  formats: [pdf]
+  # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
+  formats:
+    - pdf

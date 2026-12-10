@@ -273,8 +273,11 @@ def test_generated_reference_schema_and_catalog_advertise_only_supported_capabil
     from mdscope.statistics.dispatch import inference_availability
 
     document = cli.reference()
-    assert (Path(__file__).parents[1] / "docs" / "CONFIGURATION.md").read_text() == document, (
-        "Regenerate docs/CONFIGURATION.md with `mdscope reference > docs/CONFIGURATION.md`")
+    references = Path(__file__).parents[1] / "docs/reference"
+    config, _, publication = document.partition("\n## Publication\n")
+    assert (references / "configuration.md").read_text().split("\n\n", 2)[2] == (
+        config.split("\n\n", 2)[2].rstrip() + "\n")
+    assert (references / "figures.md").read_text().split("\n\n", 2)[2] == publication.lstrip()
     sections = document.split("\n### ")
     table, = (section for section in sections if section.startswith("Compositions"))
     assert {line.split("`")[1] for line in table.splitlines() if line.startswith("| `")} == set(COMPOSITIONS)

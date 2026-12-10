@@ -59,7 +59,7 @@ def catalog():
 
 
 def reference():
-    """docs/CONFIGURATION.md, generated from the authority and the catalog."""
+    """Configuration and publication reference generated from the authority and catalog."""
     from .config.options import (ANALYSES, FIGURE, NAMED_SECTIONS, PUBLICATION, REPLICA, SECTIONS, SYSTEM,
                                  Option)
 
@@ -281,7 +281,7 @@ def _parser():
     item = commands.add_parser("catalog", help="list measurements, saved inference, compositions and style")
     item.add_argument("--json", action="store_true")
     commands.add_parser("schema", help="print the configuration JSON Schema (editor completion)")
-    commands.add_parser("reference", help="print docs/CONFIGURATION.md")
+    commands.add_parser("reference", help="print the configuration and publication reference")
     for name, text in (("validate", "check a configuration; --bind also resolves selections on topologies"),
                        ("plan", "print every configured measurement with its exact identity")):
         item = commands.add_parser(name, help=text)
