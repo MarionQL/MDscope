@@ -1,0 +1,247 @@
+# Scientific measurements
+
+Coordinates and distances are in Å and time in ps unless specified. Use the recorded periodic cell for minimum-image distances. For an extended molecule, reconstruct its bonded geometry before deriving centers or shapes. Keep source and fitted coordinates separate: fitting can remove physical motion or rotate a membrane anisotropy. Displacement follows validated unwrapped source coordinates and matching times.
+
+```mermaid
+flowchart LR
+    A[Atom index and chemical role] --> R[Residue and chain context]
+    A --> B[Bond-connected molecule]
+    B --> P[Population: one anchor per molecule]
+    R --> G[Bound measurement groups]
+    P --> G
+```
+
+Molecular grouping preserves bonded ownership and chain context when residue numbers repeat. Evaluate atom, center-of-geometry and center-of-mass sites as configured. Declare absent populations explicitly. A failed required selection or a zero denominator cannot supply an eligible observation.
+
+Use the [generated estimator contracts](../reference/measurements/index.md) for units, axes, coordinate roles, evidence and compatible figures. The [complete example](../../examples/estimator_reference.yaml) names each estimator. Its selectors and inputs are illustrative. Each reference entry shows its run fragment. Copy dependent runs and binding fields from the complete YAML. See [statistics](statistics.md) for uncertainty and support.
+
+## Membrane geometry
+
+![Leaflet anchors, reference normal and thickness](../assets/diagrams/membrane.svg)
+
+### bilayer_normal
+
+Fit a local plane to nearby anchors and measure its angular deviation from the global reference normal. The radius and minimum neighbors control which neighborhoods support a plane. A broad angular deviation may indicate curvature or fluctuating local orientation.
+
+### thickness
+
+Average the upper-minus-lower leaflet heights from comparable anchors. The anchor chemistry defines the surfaces, so estimates from different anchor classes need separate interpretation.
+
+### area_per_lipid
+
+Divide the periodic projected membrane area by the eligible lipid count for each leaflet. This is a leaflet population summary and does not estimate a molecule's local area.
+
+### lipid_order
+
+Average signed $-S_{CH} = -\tfrac12(3\cos^2\theta-1)$ for bonded carbon–hydrogen orientations relative to the membrane normal, weighting sites within molecules and molecules within type. Specify dynamic leaflet assignment or a fixed cohort.
+
+### signed_surface_distance
+
+Measure a target's displacement from the configured leaflet surface or midplane along the reference normal. Axis and outward sign conventions assign different meanings to positive displacement. Compare results only with matching conventions.
+
+## Source geometry
+
+### orientation_relative_to_reference
+
+Measure the angle between a molecular vector and a fixed axis or site-defined vector. Directed angles distinguish opposite orientations. The axial convention identifies opposite directions, and cosine output uses a dimensionless scale.
+
+### signed_axis_crossing_angle
+
+Compute a handed angle between ordered molecular axes. Reversing the axes changes the signed interpretation. Use circular summaries and inspect support when angles straddle the wrap point.
+
+### endpoint_distance
+
+Measure the magnitude of the minimum-image displacement between two specified sites. Site weighting can change both the reference positions and the resulting distance.
+
+### projected_endpoint_displacement
+
+Project an ordered site displacement onto the configured axis or take the magnitude in its normal plane. Axial output retains a sign and planar output is nonnegative.
+
+### spatial_span
+
+Project reconstructed selected coordinates onto an axis and subtract the minimum projected coordinate from the maximum. Extreme atoms can dominate this extent.
+
+### relative_position
+
+Project the ordered site displacement onto each named orthogonal axis in the configured frame. Interpret each component in that frame. Changing the frame changes the observable.
+
+### minimum_distance_proximity
+
+Find the shortest eligible partner distance for each target, then aggregate. Zero or very short distances can indicate overlap or shared selection membership. This distance does not estimate affinity.
+
+### dihedral_angle
+
+Measure signed torsion from four ordered sites. The circular mean uses the argument of the mean unit phasor. An ill-defined mean direction can have insufficient support regardless of frame count.
+
+### conformational_categories
+
+Assign each eligible torsion to one configured bin in a complete partition of the angle circle. Report the fraction in each named bin. State labels and edges define the estimand.
+
+## Displacement
+
+```text
+  observed origin t ──────────────────────── observed sample t + lag
+                      squared lateral displacement
+```
+
+### single_origin_msd
+
+At each elapsed time, average squared lateral displacement from the initial origin over eligible bound anchors. This diagnostic depends on the initial state.
+
+### multi_origin_msd
+
+At each lag, average squared lateral displacement over valid origins within a replica. Longer lags have fewer contributing origins. Overlapping origins are temporally dependent.
+
+### diffusion_coefficient
+
+Fit the lateral MSD over the specified physical lag window. For two lateral dimensions the slope is $4D$. Treat the result as a descriptive fit and inspect whether the chosen region supports a linear regime.
+
+## Spatial distributions
+
+### density_1d
+
+Accumulate number or mass into slabs and divide by the per-frame bin volume. The grid origin determines what alignment the profile preserves. State the weighting whenever interpreting density magnitudes.
+
+### density_2d
+
+Accumulate number or mass projected into planar bins and divide by bin area. A domain-pair reference changes the coordinate frame and can reveal structure masked by a fixed laboratory frame.
+
+### density_3d
+
+Accumulate number or mass in volume bins on three axes. Publication renders compatible slices at specified physical coordinates. Bin resolution controls spatial detail and occupancy.
+
+### rdf
+
+Divide radial pair counts by compatible shell-volume exposures and the configured reference number density. Bulk and aqueous reference densities answer different questions. Interpret peaks and the reference level with the selected normalization.
+
+## Contacts and coordination
+
+```text
+  target atoms ── distance + chemistry ── partner atoms
+       │                                       │
+       └── bound target entity     bound partner entity
+                  └── distinct physical pair ──┘
+```
+
+### composition_enrichment
+
+Divide the local mole fraction by the specified matched reference mole fraction. A value above one indicates relative overrepresentation. An absent reference species can make the ratio undefined.
+
+### contact_count
+
+Count distinct qualifying physical entity pairs per frame. Multiple atom pairs between the same entities contribute once. The mean of a single eligible binary pair count is its occupancy.
+
+### atom_pair_contact_count
+
+Count qualifying atom pairs within each configured group pair. Larger selected groups offer more atom-pair opportunities. Preserve the selection when comparing counts.
+
+### contact_neighbors_per_entity
+
+Divide contacting entity-pair counts by eligible reference entities. For identical intermolecular types the undirected pair contributes a neighbor to both members, giving the factor of two.
+
+### contact_pair_enrichment
+
+Divide the observed share of contacts by the share expected from eligible possible pairs. Retain physical pair combinatorics and compare compatible populations. Sparse contacts can limit precision.
+
+### contact_occupancy
+
+Average the binary any-contact indicator over eligible sampled frames. A qualifying atom pair is sufficient. Increasing the cutoff generally increases the opportunities for a positive frame.
+
+### connected_partner_fraction
+
+Divide unique connected partners by the eligible partner population within each frame. The contact or H-bond criterion defines connection. An empty eligible population makes the fraction unavailable.
+
+### residue_occlusion
+
+Divide the number of unique selected target atoms with a qualifying contact by the eligible target-atom count. This proxy measures geometric contact coverage, with units and interpretation distinct from solvent-accessible area.
+
+### coordination_count
+
+Count distinct contacting partners around the target or configured union. Several atom contacts from the same partner contribute one partner. The selected cutoff and identity resolution control the coordination shell.
+
+### normalized_coordination_count
+
+Divide unique partner counts by eligible target-site counts per frame. Normalization by sites helps compare target groups of different size while preserving changes in partner chemistry and selection.
+
+### coordination_occupancy
+
+Record whether any partner qualifies in each eligible frame. Form target occupancies before averaging across eligible targets where population grouping is requested. The result measures presence frequency.
+
+### shared_entity_bridge_occupancy
+
+An eligible frame is positive when the same partner entity connects both targets under the configured geometric or hydrogen-bond criterion. Simultaneous connections to two distinct partner entities do not form a bridge.
+
+## Hydrogen bonding
+
+```text
+  donor D ── bonded H ··· acceptor A
+  qualify using distance D···A and angle D–H···A
+```
+
+### hydrogen_bond_occupancy
+
+Average whether a qualifying donor–hydrogen–acceptor triplet exists in each eligible frame for the group. Distances and angles apply to explicitly bound chemical roles.
+
+### hydrogen_bond_count
+
+Count distinct qualifying triplets per frame. A partner can participate in several triplets. Compare only like donor, hydrogen and acceptor definitions.
+
+### unique_hbonded_partner_count
+
+Count distinct partner entities connected by at least one qualifying triplet for the target or union. Population grouping uses per-entity averages. Multiplicity within a partner contributes once.
+
+### hbonds_per_reference_entity
+
+Normalize triplet counts by the number of eligible reference entities, including the two-ended convention for identical intermolecular types. Preserve the support and population definitions of the denominator.
+
+### hbonded_neighbors_per_entity
+
+Count distinct H-bonded neighbors per eligible reference entity. This neighbor-level quantity differs from triplet multiplicity when several bonds link the same pair.
+
+## Structure
+
+### radius_of_gyration
+
+Measure the square root of the weighted mean squared distance from the weighted center. Use mass weights by default or equal weights explicitly. Periodic fragmentation can otherwise inflate the extent.
+
+### rmsd
+
+After superposing on the explicit reference with the fit selection, compute the root mean square positional difference for corresponding measured atoms. Alignment removes chosen rigid-body motion and leaves deviations relative to the chosen reference.
+
+### rmsf
+
+Compute the root mean square fluctuation about each aligned site's temporal mean and reduce at the configured residue resolution. This describes fluctuations over the selected window, with sensitivity to fit and atom selection.
+
+### dssp
+
+Classify backbone structure with the configured `mkdssp` version and retain assigned states. Report per-residue occupancy of full states or explicitly grouped codes. Comparisons require compatible backbones, residue identity and state definitions. [Kabsch and Sander](https://doi.org/10.1002/bip.360221211).
+
+### sasa
+
+Estimate atom surface exposed to a solvent probe using the configured algorithm, radii and occluders, then aggregate by residue or bonded molecular type. Report nm² and keep probe and radius settings with the estimate. [Shrake and Rupley](https://doi.org/10.1016/0022-2836(73)90011-9).
+
+### sasa_burial
+
+Subtract matched environment SASA from isolated SASA for the same target and frame. The difference estimates lost exposed area under the chosen occluder definition and requires comparable surface settings.
+
+### shape_anisotropy
+
+Use the weighted gyration tensor eigenvalues $\lambda_i$ to calculate $\kappa^2 = \tfrac32\sum_i\lambda_i^2/(\sum_i\lambda_i)^2 - \tfrac12$. Values near zero indicate similar principal extents, and a nearly linear object approaches one.
+
+## Derived statistics
+
+### restricted_mean_episode_duration
+
+Integrate the replica-averaged Kaplan–Meier survival curve up to the common supported horizon. Report the restricted duration in ps and inspect censoring, time gaps and horizon support before comparison.
+
+### event_survival_function
+
+Estimate the probability an episode persists at least to each duration using within-replica Kaplan–Meier curves and equal replica weights. Use a common duration grid and retain censoring. Sampled frames limit observed timing resolution.
+
+### state_conditioned_mean
+
+Average only matched outcomes observed in the specified state within each replica, then average supported replica means. The supporting population can differ by state. Inspect occupancy alongside the conditional outcome.
+
+### correlations
+
+Calculate within-replica Pearson or Spearman association of temporally matched observations and average supported replica coefficients. Constant inputs or insufficient paired observations can preclude an estimate. Association does not identify a causal mechanism.
