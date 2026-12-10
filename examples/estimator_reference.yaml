@@ -1,5 +1,5 @@
-# Complete estimator template. Paths, labels, counts, selections and group keys
-# are placeholders. Replace them and bind every topology before execution.
+# Complete catalog-validation example. Every estimator is intentionally active.
+# Use starter.yaml for a small run. Names, counts, selections and paths below are placeholders.
 # H-bond-qualified variants share two estimator IDs with geometric contact runs.
 # Generated option comments describe active keys. See docs/reference/configuration.md
 # for omitted settings and allowed values. Changing scientific options changes identity.

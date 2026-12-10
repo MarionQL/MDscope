@@ -1,0 +1,93 @@
+"""Offline regressions for the generated manual and its checked-in gallery."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+
+from mdscope.cli import catalog
+from mdscope.config import resolve_config
+from scripts import docs_figures, generate_docs
+
+
+def test_references_repeat_and_preserve_example_data(monkeypatch):
+    monkeypatch.setenv("COLUMNS", "32")
+    first = generate_docs.references()
+    monkeypatch.setenv("COLUMNS", "140")
+    assert generate_docs.references() == first
+    examples = {path.name: yaml.safe_load(text) for path, text in first.items() if path.suffix == ".yaml"}
+    for name, value in examples.items():
+        assert yaml.safe_load((generate_docs.ROOT / "examples" / name).read_text()) == value
+    complete = resolve_config(examples["estimator_reference.yaml"])
+    assert {request.key.estimator_id for request in complete} == {
+        item["estimator"] for item in catalog()["measurements"]}
+    assert len(resolve_config(examples["starter.yaml"])) == 1
+
+
+def test_reference_check_refuses_stale_and_orphaned_files(tmp_path, capsys):
+    reference = tmp_path / "reference"
+    generated = reference / "current.md"
+    text = generate_docs.generated("Current", "Body")
+    expected = {generated: text}
+    assert generate_docs.sync_references(expected, reference, check=False)
+    assert generate_docs.sync_references(expected, reference, check=True)
+    generated.write_text("stale")
+    orphan = reference / "deleted-family.md"
+    orphan.write_text(generate_docs.generated("Deleted", "Old body"))
+    assert not generate_docs.sync_references(expected, reference, check=True)
+    assert generated.read_text() == "stale"
+    assert orphan.is_file()
+    errors = capsys.readouterr().err
+    assert "stale files" in errors and "orphaned generated files" in errors
+
+
+def test_gallery_checks_inventory_digests_and_decodability(tmp_path):
+    root = generate_docs.ROOT
+    assets = tmp_path / docs_figures.ASSETS
+    shutil.copytree(root / docs_figures.ASSETS, assets)
+    page = Path("docs/science/figures.md")
+    (tmp_path / page).parent.mkdir(parents=True)
+    shutil.copyfile(root / page, tmp_path / page)
+    docs_figures.check_gallery(tmp_path)
+    path = assets / "gallery.json"
+    receipt = json.loads(path.read_bytes())
+
+    image = assets / "scalar_forest.png"
+    image.write_bytes(b"Invalid image")
+    with pytest.raises(ValueError, match="Invalid gallery receipt"):
+        docs_figures.check_gallery(tmp_path)
+
+    from PIL import UnidentifiedImageError
+
+    receipt["figures"]["scalar_forest"]["image_sha256"] = docs_figures.digest(image)
+    path.write_text(json.dumps(receipt))
+    with pytest.raises(UnidentifiedImageError):
+        docs_figures.check_gallery(tmp_path)
+
+    del receipt["figures"]["scalar_forest"]
+    path.write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="cover the current compositions"):
+        docs_figures.check_gallery(tmp_path)
+
+
+def test_gallery_contains_informative_supported_examples():
+    assets = generate_docs.ROOT / docs_figures.ASSETS
+    gallery = json.loads((assets / "gallery.json").read_bytes())["figures"]
+
+    def contrast(name):
+        item = gallery[name]
+        return [row for row in map(json.loads, (assets / item["export"]).read_bytes().splitlines())
+                if row["measurement"]["estimator_id"] == item["estimator"]
+                and row["measurement"]["run_id"] == item["run"] and row["record_kind"] == "contrast"]
+
+    for name in ("scalar_forest", "structural_profile"):
+        rows = contrast(name)
+        assert rows and all(row["confidence_level"] == .95 and row["confidence_interval"][0] <
+                            row["confidence_interval"][1] for row in rows)
+    assert len({row["value"] for row in contrast("structural_profile")}) > 1
+    pairs = contrast("pair_atlas")
+    assert len({row["group"][0] for row in pairs}) == 3
+    assert len({row["group"][1] for row in pairs}) == 4
+    assert any(row["confidence_interval"] is not None for row in pairs)

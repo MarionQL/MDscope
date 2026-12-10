@@ -29,6 +29,26 @@ flowchart LR
     R2 --> F2[Ordered frames]
 ```
 
-Check proposed selections with `mdscope plan CONFIG --bind`. View [worked templates](../../examples) and the [option reference](../reference/configuration.md). Replace all template input paths and verify selections on each topology.
+| Example | Use |
+|---|---|
+| [Starter](../../examples/starter.yaml) | One active Cα RMSD run, with optional analyses commented out |
+| [Complete catalog example](../../examples/estimator_reference.yaml) | Schema and planning coverage for every estimator |
+| [Domain-specific examples](../../examples) | Patterns for soluble proteins, oligomers and membranes |
 
-Generate a JSON Schema with `mdscope schema > mdscope.schema.json` and associate it with your study YAML in a JSON Schema-capable editor. This provides field and choice completion. Use binding validation for molecular correspondence and population counts.
+Replace paths, molecule counts and selectors. Use `mdscope validate study.yaml --bind` to check selections against the configured topologies. Use the [option reference](../reference/configuration.md) for omitted defaults.
+
+### Associate the schema
+
+Generate the schema beside your study YAML.
+
+```bash
+mdscope schema > mdscope.schema.json
+```
+
+With the YAML extension in VS Code, add this comment as the first line of `study.yaml`. The path is relative to that file.
+
+```yaml
+# yaml-language-server: $schema=./mdscope.schema.json
+```
+
+The schema supplies field and choice completion. Bound validation also checks molecular correspondence and population counts.

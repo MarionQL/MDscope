@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 205" role="img" aria-labelledby="title desc">
+  <title id="title">Pointwise contrasts and interval support</title>
+  <desc id="desc">The first confidence interval includes zero, the second excludes zero, and a hollow point has no supported interval.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#263f50"/></marker></defs>
+  <rect width="700" height="205" fill="#fff"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="16" fill="#263f50">
+  <text x="30" y="30" font-weight="bold">Direct contrast = target − reference</text>
+  <path d="M414,46 L414,176" stroke="#263f50" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+  <text x="30" y="70">Interval includes zero</text>
+  <text x="30" y="111">Interval excludes zero</text>
+  <text x="30" y="152">Interval unavailable</text>
+  <path d="M337,65 L502,65" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M337,59 L337,71" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M502,59 L502,71" stroke="#263f50" stroke-width="2" fill="none"/>
+  <circle cx="440" cy="65" r="6" fill="#096b71"/>
+  <path d="M464,106 L605,106" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M464,100 L464,112" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M605,100 L605,112" stroke="#263f50" stroke-width="2" fill="none"/>
+  <circle cx="527" cy="106" r="6" fill="#096b71"/>
+  <circle cx="507" cy="147" r="6" fill="#fff" stroke="#096b71" stroke-width="2"/>
+  <text x="409" y="194">0</text>
+  <text x="575" y="194">difference</text>
+  </g>
+</svg>

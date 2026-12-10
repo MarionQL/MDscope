@@ -1,0 +1,124 @@
+project:
+  name: synthetic-bilayer
+  output: results
+systems:
+  plain:
+    topology: plain.pdb
+    composition:
+      DPPC: 36
+      POPC: 36
+      peptide: 1
+    chemistry: synthetic-lattice-v1
+    condition: plain
+    label: Plain
+    role: without_glycolipids
+    replicas:
+      r1:
+        trajectory: plain_r1.xtc
+      r2:
+        trajectory: plain_r2.xtc
+  enriched:
+    topology: enriched.pdb
+    composition:
+      DPPC: 36
+      POPC: 36
+      peptide: 1
+    chemistry: synthetic-lattice-v1
+    condition: enriched
+    label: Enriched
+    role: with_glycolipids
+    replicas:
+      r1:
+        trajectory: enriched_r1.xtc
+      r2:
+        trajectory: enriched_r2.xtc
+execution:
+  chunk_frames: 8
+populations:
+  DPPC: resname DPPC and name P
+  POPC: resname POPC and name P
+analyses:
+  membrane:
+    headgroup_selection: name P
+    runs:
+      thick:
+        estimator: thickness
+        anchors: name P
+      order:
+        estimator: lipid_order
+        carbons: name C1 C2 C3
+        leaflets: dynamic
+  distributions:
+    runs:
+      heads:
+        estimator: density_1d
+        population: name P
+        edges_A:
+        - - -30
+          - -24
+          - -20
+          - -16
+          - 0
+          - 16
+          - 20
+          - 24
+          - 30
+      peptide_xy:
+        estimator: density_2d
+        population: chainID A and name CA
+        edges_A:
+        - - -6
+          - -4
+          - -2
+          - 0
+          - 2
+          - 4
+          - 6
+        - - -6
+          - -4
+          - -2
+          - 0
+          - 2
+          - 4
+          - 6
+  geometry:
+    runs:
+      span:
+        estimator: endpoint_distance
+        sites:
+        - chainID A and resid 1 and name CA
+        - chainID A and resid 2 and name CA
+  rmsf:
+    runs:
+      backbone:
+        selection: chainID A and name CA
+  contacts:
+    runs:
+      peptide_pairs:
+        estimator: contact_occupancy
+        left: chainID A and name CA
+        right: chainID L and resid 15 16 21 22 and name P
+        cutoff_A: 22.0
+        axis_kinds:
+        - residue
+        - residue
+fit:
+  selection: chainID A and name CA
+  reference: reference.pdb
+statistics:
+  draws: 200
+  min_effective: 4
+  min_blocks: 3
+  contrast:
+  - enriched
+  - plain
+  block_frames: 2
+saved_publication:
+  formats:
+  - png
+  study_label: Synthetic lattice bilayer
+  figures:
+  - measurement:
+      estimator_id: rmsf
+      run_id: backbone
+    composition: sequence_profile

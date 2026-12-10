@@ -159,7 +159,10 @@ def references():
         if any(key in loaded for key in PUBLICATION):
             cli.publication(loaded, requests)
         configs[path.name] = config
-        files[path] = annotate_yaml(content, config)
+        annotated = annotate_yaml(content, config)
+        if yaml.safe_load(annotated) != config:
+            raise ValueError(f"Generated commentary changes YAML values in {path}")
+        files[path] = annotated
 
     part, delimiter, publication = cli.reference().partition("\n## Publication\n")
     if not delimiter:
@@ -176,6 +179,25 @@ def references():
     return files
 
 
+def sync_references(files, reference, *, check):
+    """Report stale files and generated pages left behind by a removed authority."""
+    orphans = [path for path in sorted(reference.rglob("*.md"))
+               if path not in files and MARKER in path.read_text(encoding="utf-8")]
+    if orphans:
+        print("Remove orphaned generated files: " + ", ".join(map(str, orphans)), file=sys.stderr)
+    stale = []
+    for path, content in files.items():
+        if not path.exists() or path.read_bytes() != content.encode("utf-8"):
+            if check:
+                stale.append(str(path))
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8", newline="\n")
+    if stale:
+        print("Regenerate stale files with --write: " + ", ".join(stale), file=sys.stderr)
+    return not (stale or orphans)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
@@ -188,16 +210,7 @@ def main():
         build_gallery(ROOT)
         return 0
 
-    stale = []
-    for path, content in references().items():
-        if not path.exists() or path.read_bytes() != content.encode("utf-8"):
-            if args.check:
-                stale.append(path.relative_to(ROOT).as_posix())
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content, encoding="utf-8", newline="\n")
-    if stale:
-        print("Regenerate stale files with --write: " + ", ".join(stale), file=sys.stderr)
+    current = sync_references(references(), REFERENCE, check=args.check)
     graph_mode = "--check-docs" if args.check else "--write-docs"
     graph_args = [sys.executable, str(ROOT / "scripts/architecture_map.py"), graph_mode]
     if args.check:
@@ -205,7 +218,7 @@ def main():
         check_gallery(ROOT)
         graph_args.append("--check-links")
     result = subprocess.run(graph_args, cwd=ROOT, check=False)
-    return int(bool(stale or result.returncode))
+    return int(bool(not current or result.returncode))
 
 
 if __name__ == "__main__":

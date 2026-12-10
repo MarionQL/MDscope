@@ -2,14 +2,7 @@
 
 For supported observations, evaluate the estimator within each independent simulation. Combine comparable replica estimates with equal weights over the shared physical window. More saved frames in a replica do not give it more system-level weight. Keep missing times and invalid denominators explicit.
 
-```mermaid
-flowchart LR
-    R[Independent replicas] --> S[Sample replicas with replacement]
-    S --> B[Sample contiguous time blocks per occurrence]
-    B --> F[Recompute each replica statistic]
-    F --> M[Equal-replica summary per draw]
-    M --> Q[Pointwise percentile bounds]
-```
+![Replica resampling and contiguous temporal blocks](../assets/diagrams/bootstrap.svg)
 
 Resample jointly observed numerators, denominators and paired observables. Recompute nonlinear statistics such as RMSF and ratios inside the draw. Episode survival and restricted mean duration resample replica curves, preserving censoring and common duration support. Diffusion fits are descriptive. [Estimator reference](../reference/measurements/index.md) lists routes and support policies.
 
@@ -27,15 +20,14 @@ Positive temporal autocorrelation reduces independent information. Statistical i
 
 ### Direct contrasts and intervals
 
-```text
-contrast: [control, treated]      Δ = treated − control
+![Zero inclusion, zero exclusion and unavailable intervals](../assets/diagrams/contrasts.svg)
 
-    includes zero   ├───────●────┼────┤
-    excludes zero                │       ├────●────┤
-                                 0
-```
-
-Use the direct difference on each draw and report it in the original units. Angular contrasts use the shortest signed angular difference, and poorly defined circular centers or arcs can lack support. The reference is zero for differences and one for absolute enrichment. A pointwise interval excluding the reference does not establish multiplicity-adjusted significance. At least two supported replicas are required for a system-level interval. Few replicas limit population-level inference. The default draw budget is 2,000. A larger budget reduces Monte Carlo variation in endpoints.
+Use the direct difference on each draw and report it in the original units. Angular contrasts use the shortest signed angular difference, and poorly defined circular centers or arcs can lack support. The reference is zero for differences and one for absolute enrichment. A pointwise interval excluding the reference does not establish multiplicity-adjusted significance. | Inference setting | Meaning |
+|---|---|
+| 95% pointwise CI | For linear percentile intervals, use the 2.5th and 97.5th percentiles of the bootstrap draws for each estimate or direct contrast. |
+| At least two independent replicas | Minimum for applicable system-level intervals. Each expected replica must also support the estimator. Some estimators have additional eligibility and conditional support rules. |
+| 20 effective observations and 10 temporal blocks | Default minimum support where temporal inference applies. Inadequate support can leave an estimate without a CI. |
+| 2,000 draws | Default Monte Carlo budget. More draws stabilize the computed endpoints. Physical sampling adequacy depends on the trajectories, time dependence and independent replicas. |
 
 | Record status | Interpretation |
 |---|---|
@@ -45,6 +37,6 @@ Use the direct difference on each draw and report it in the original units. Angu
 | Screened | Unfiltered points remain available. The pair misses the inference and figure threshold. |
 | Unsupported uncertainty | Point estimate may exist. Interval bounds are unavailable. |
 
-For compatible interaction-pair products, the union screen retains pairs reaching the occupancy threshold in any compared system. Valid low occupancy and zeros in other systems remain meaningful. Inspect interaction eligibility, window and coverage before interpreting a contrast.
+For applicable interaction-pair shapes, the union screen retains a pair when unrounded system occupancy is at least **20%** in any compared system. It uses complete support and equal replica weights. The same pair remains eligible in the other systems, including valid zeros. The numerical export keeps unscreened point estimates with explicit screening status.
 
 See [sampling and uncertainty guidance](https://doi.org/10.33011/livecoms.1.1.5067) and the [generated inference reference](../reference/configuration.md#saved-inference-availability).

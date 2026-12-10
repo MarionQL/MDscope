@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 205" role="img" aria-labelledby="title desc">
+  <title id="title">Endpoints and ordered axes</title>
+  <desc id="desc">An ordered vector supplies distance and orientation to a reference. Crossing sign uses both ordered molecular axes and their separation.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#263f50"/></marker></defs>
+  <rect width="700" height="205" fill="#fff"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="16" fill="#263f50">
+  <text x="30" y="28" font-weight="bold">Distance and orientation</text>
+  <text x="369" y="28" font-weight="bold">Crossing handedness</text>
+  <path d="M76,150 L260,150" stroke="#263f50" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M76,150 L207,69" stroke="#096b71" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M120,150 Q121,136 114,126" stroke="#263f50" stroke-width="2" fill="none"/>
+  <circle cx="76" cy="150" r="5" fill="#096b71"/>
+  <circle cx="207" cy="69" r="5" fill="#096b71"/>
+  <text x="59" y="174">site a</text>
+  <text x="202" y="58">site b</text>
+  <text x="122" y="132">θ</text>
+  <text x="168" y="174">reference axis</text>
+  <text x="97" y="96">minimum-image Δr</text>
+  <path d="M410,147 L495,89" stroke="#096b71" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M519,125 L623,145" stroke="#a34d2f" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M454,116 L562,134" stroke="#263f50" stroke-width="2" fill="none" marker-end="url(#arrow)" stroke-dasharray="5 5"/>
+  <text x="419" y="97">u</text>
+  <text x="620" y="128">v</text>
+  <text x="482" y="111">separation</text>
+  <text x="373" y="174">sign from (u × v) · separation</text>
+  </g>
+</svg>

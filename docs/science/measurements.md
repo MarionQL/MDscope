@@ -25,7 +25,7 @@ Fit a local plane to nearby anchors and measure its angular deviation from the g
 
 ### thickness
 
-Average the upper-minus-lower leaflet heights from comparable anchors. The anchor chemistry defines the surfaces, so estimates from different anchor classes need separate interpretation.
+Measure $h=\bar{z}_{\mathrm{upper}}-\bar{z}_{\mathrm{lower}}$ along the configured normal, using comparable anchors. The anchor chemistry defines the surfaces, so estimates from different anchor classes need separate interpretation.
 
 ### area_per_lipid
 
@@ -41,6 +41,8 @@ Measure a target's displacement from the configured leaflet surface or midplane 
 
 ## Source geometry
 
+![Minimum-image endpoint displacement, reference angle and ordered molecular crossing](../assets/diagrams/orientation.svg)
+
 ### orientation_relative_to_reference
 
 Measure the angle between a molecular vector and a fixed axis or site-defined vector. Directed angles distinguish opposite orientations. The axial convention identifies opposite directions, and cosine output uses a dimensionless scale.
@@ -51,7 +53,7 @@ Compute a handed angle between ordered molecular axes. Reversing the axes change
 
 ### endpoint_distance
 
-Measure the magnitude of the minimum-image displacement between two specified sites. Site weighting can change both the reference positions and the resulting distance.
+Measure $d=\|\Delta\mathbf r_{\mathrm{MI}}\|$ between two specified sites. Site weighting can change both the reference positions and the resulting distance.
 
 ### projected_endpoint_displacement
 
@@ -79,10 +81,7 @@ Assign each eligible torsion to one configured bin in a complete partition of th
 
 ## Displacement
 
-```text
-  observed origin t ──────────────────────── observed sample t + lag
-                      squared lateral displacement
-```
+![Lateral lag displacement and Cartesian density bins](../assets/diagrams/displacement.svg)
 
 ### single_origin_msd
 
@@ -90,11 +89,11 @@ At each elapsed time, average squared lateral displacement from the initial orig
 
 ### multi_origin_msd
 
-At each lag, average squared lateral displacement over valid origins within a replica. Longer lags have fewer contributing origins. Overlapping origins are temporally dependent.
+At lag $\tau$, average $\|\mathbf r_\parallel(t+\tau)-\mathbf r_\parallel(t)\|^2$ over eligible anchors and valid origins within a replica. Longer lags have fewer contributing origins. Overlapping origins are temporally dependent.
 
 ### diffusion_coefficient
 
-Fit the lateral MSD over the specified physical lag window. For two lateral dimensions the slope is $4D$. Treat the result as a descriptive fit and inspect whether the chosen region supports a linear regime.
+Fit the lateral MSD over the specified physical lag window. For two lateral dimensions $D=\mathrm{slope}/4$, with conversion from Å²/ps to nm²/ns. Treat the result as a descriptive fit and inspect whether the chosen region supports a linear regime.
 
 ## Spatial distributions
 
@@ -116,12 +115,7 @@ Divide radial pair counts by compatible shell-volume exposures and the configure
 
 ## Contacts and coordination
 
-```text
-  target atoms ── distance + chemistry ── partner atoms
-       │                                       │
-       └── bound target entity     bound partner entity
-                  └── distinct physical pair ──┘
-```
+![Distinct contacting partners and a shared-partner bridge](../assets/diagrams/contacts.svg)
 
 ### composition_enrichment
 
@@ -145,7 +139,7 @@ Divide the observed share of contacts by the share expected from eligible possib
 
 ### contact_occupancy
 
-Average the binary any-contact indicator over eligible sampled frames. A qualifying atom pair is sufficient. Increasing the cutoff generally increases the opportunities for a positive frame.
+Average the binary any-contact indicator over eligible sampled frames, $p=\sum_t I_t/N_{\mathrm{eligible}}$. A qualifying atom pair is sufficient. Increasing the cutoff generally increases the opportunities for a positive frame.
 
 ### connected_partner_fraction
 
@@ -173,14 +167,11 @@ An eligible frame is positive when the same partner entity connects both targets
 
 ## Hydrogen bonding
 
-```text
-  donor D ── bonded H ··· acceptor A
-  qualify using distance D···A and angle D–H···A
-```
+![Donor, bonded hydrogen and acceptor with angle at hydrogen](../assets/diagrams/hbond.svg)
 
 ### hydrogen_bond_occupancy
 
-Average whether a qualifying donor–hydrogen–acceptor triplet exists in each eligible frame for the group. Distances and angles apply to explicitly bound chemical roles.
+Average whether a qualifying donor–hydrogen–acceptor triplet exists in each eligible frame for the group. The criteria are donor–acceptor distance $d_{DA}$ and angle $\angle DHA$ at the bonded hydrogen. Both must pass.
 
 ### hydrogen_bond_count
 
@@ -200,13 +191,15 @@ Count distinct H-bonded neighbors per eligible reference entity. This neighbor-l
 
 ## Structure
 
+![Rigid alignment and principal extents of a selected structure](../assets/diagrams/structure.svg)
+
 ### radius_of_gyration
 
 Measure the square root of the weighted mean squared distance from the weighted center. Use mass weights by default or equal weights explicitly. Periodic fragmentation can otherwise inflate the extent.
 
 ### rmsd
 
-After superposing on the explicit reference with the fit selection, compute the root mean square positional difference for corresponding measured atoms. Alignment removes chosen rigid-body motion and leaves deviations relative to the chosen reference.
+After superposing on the explicit reference with the fit selection, compute $\sqrt{N^{-1}\sum_i\|\mathbf r_i^{\mathrm{fit}}-\mathbf r_i^{\mathrm{ref}}\|^2}$ over corresponding measured atoms. Alignment removes chosen rigid-body motion and leaves deviations relative to the chosen reference.
 
 ### rmsf
 
@@ -215,6 +208,8 @@ Compute the root mean square fluctuation about each aligned site's temporal mean
 ### dssp
 
 Classify backbone structure with the configured `mkdssp` version and retain assigned states. Report per-residue occupancy of full states or explicitly grouped codes. Comparisons require compatible backbones, residue identity and state definitions. [Kabsch and Sander](https://doi.org/10.1002/bip.360221211).
+
+![Probe access on isolated and occluded target atoms](../assets/diagrams/sasa.svg)
 
 ### sasa
 

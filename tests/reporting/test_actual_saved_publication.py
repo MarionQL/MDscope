@@ -27,7 +27,9 @@ def _publish(root, systems, rows, selections, *, context=(), labels=None, **opti
                          for (p, s), color, label in zip(systems, ("#AA4B26", "#006971"), labels, strict=True)],
              "formats": ["svg", "png"], "figures": selections,
              "study_label": "Synthetic scientific demonstration", **options}
-    publish_project({"saved_publication": setup}, stats, output, measurement_context=context)
+    config = {"saved_publication": setup}
+    (root / "publication.yaml").write_text(json.dumps(config, indent=2) + "\n")
+    publish_project(config, stats, output, measurement_context=context)
     assert (stats / "records.jsonl").read_bytes() == (output / "records.jsonl").read_bytes()
     return output
 

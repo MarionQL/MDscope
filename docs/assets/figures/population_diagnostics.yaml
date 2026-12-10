@@ -1,0 +1,60 @@
+{
+  "saved_publication": {
+    "systems": [
+      {
+        "project": "project",
+        "system": "X",
+        "label": "Synthetic system X",
+        "color": "#AA4B26"
+      },
+      {
+        "project": "project",
+        "system": "Y",
+        "label": "Synthetic system Y",
+        "color": "#006971"
+      }
+    ],
+    "formats": [
+      "svg",
+      "png"
+    ],
+    "figures": [
+      {
+        "measurement": {
+          "estimator_id": "density_3d",
+          "run_id": "review_density",
+          "scientific_id": "6cd0b1d53ece028b0e3481f386b0f7df143f8f81d286db64211d8dffe27e38fc"
+        },
+        "family": "profile",
+        "slices": [
+          {
+            "axis": "z",
+            "at": -2.0
+          },
+          {
+            "axis": "z",
+            "at": 2.0
+          }
+        ]
+      },
+      {
+        "measurement": {
+          "estimator_id": "multi_origin_msd",
+          "run_id": "review_msd",
+          "scientific_id": "7a2786e974cbfb6c3aa96b45e4db152d0caec47fd6c7bb545450aa989f560e01"
+        },
+        "family": "profile"
+      },
+      {
+        "measurement": {
+          "estimator_id": "single_origin_msd",
+          "run_id": "review_motion",
+          "scientific_id": "efd4c2405f6e5de948ac5ccd5d47207bdd585b67d5f7819117c8d91da70efd97"
+        },
+        "family": "profile",
+        "history": true
+      }
+    ],
+    "study_label": "Synthetic scientific demonstration"
+  }
+}

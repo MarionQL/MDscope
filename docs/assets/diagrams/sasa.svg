@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 205" role="img" aria-labelledby="title desc">
+  <title id="title">Matched solvent-accessible surface</title>
+  <desc id="desc">An added occluder blocks probe access to a portion of the same target. Subtract environment area from isolated area.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#263f50"/></marker></defs>
+  <rect width="700" height="205" fill="#fff"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="16" fill="#263f50">
+  <text x="30" y="30" font-weight="bold">Isolated target</text>
+  <text x="368" y="30" font-weight="bold">Same target with occluder</text>
+  <circle cx="161" cy="104" r="36" fill="#096b71"/>
+  <circle cx="462" cy="104" r="36" fill="#096b71"/>
+  <circle cx="518" cy="101" r="36" fill="#a34d2f"/>
+  <circle cx="161" cy="104" r="53" fill="none" stroke="#263f50" stroke-dasharray="4 4"/>
+  <path d="M486,58 A53,53 0 1,0 486,150" stroke="#263f50" stroke-width="2" fill="none"/>
+  <circle cx="201" cy="68" r="8" fill="#a34d2f"/>
+  <text x="214" y="67">probe</text>
+  <text x="554" y="107">occluder</text>
+  <text x="29" y="182">Burial = isolated area − environment area (nm²)</text>
+  </g>
+</svg>
