@@ -145,6 +145,10 @@ def test_category_and_dssp_preserve_absence_sequence_and_annotations(tmp_path, m
      ("Distance (Å)", "Δ distance (Å)")),
     ("dssp", "Fraction", lambda residue: ("A", f"A:ALA:{residue}", "helix"),
      ("State occupancy (Fraction)", "Δ state occupancy (Fraction)")),
+    ("signed_surface_distance", "Å", lambda residue: (f"A:ALA:{residue}", "midplane"),
+     ("Signed distance (Å)", "Δ signed distance (Å)")),
+    ("residue_occlusion", "Fraction", lambda residue: (f"A:ALA:{residue}",),
+     ("Occlusion (Fraction)", "Δ occlusion (Fraction)")),
 ])
 def test_sequence_profile_quantity_labels_fit_admitted_canvas(tmp_path, monkeypatch, estimator, units, group, labels):
     from mdscope.reporting import spatial
