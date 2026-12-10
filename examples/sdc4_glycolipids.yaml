@@ -117,7 +117,8 @@ analyses:
       helix:
         # @option Atoms measured. Required.
         selection: protein
-        # @option Exact mkdssp version used for assignment. Required.
+        # Illustrative pin; remove the key to detect the installed version with mdscope resolve.
+        # @option Exact mkdssp version; omit to detect and pin with mdscope resolve.
         backend_version: 4.4.0
   contacts:
     runs:

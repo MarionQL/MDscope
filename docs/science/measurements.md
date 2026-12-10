@@ -207,7 +207,7 @@ Compute the root mean square fluctuation about each aligned site's temporal mean
 
 ### dssp
 
-Classify backbone structure with the configured `mkdssp` version and retain assigned states. Report per-residue occupancy of full states or explicitly grouped codes. Comparisons require compatible backbones, residue identity and state definitions. [Kabsch and Sander](https://doi.org/10.1002/bip.360221211).
+Classify backbone structure with the exact resolved or explicitly pinned `mkdssp` version and retain assigned states. Report per-residue occupancy of full states or explicitly grouped codes. Comparisons require compatible backbones, residue identity and state definitions. [Kabsch and Sander](https://doi.org/10.1002/bip.360221211).
 
 ![Probe access on isolated and occluded target atoms](../assets/diagrams/sasa.svg)
 

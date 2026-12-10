@@ -186,12 +186,22 @@ def test_mkdssp_backend_keeps_missing_backbone_explicit(tmp_path):
         pytest.skip("Needs exact full-state mkdssp executable")
     version = subprocess.check_output([backend, "--version"], text=True).split()[-1]
     request, plan, reader = _short_backbone(tmp_path, version)
+    automatic, = measurement_requests({"analyses": {"dssp": {"runs": {"backbone": {
+        "selection": "all",
+    }}}}})
+    assert automatic == request
     manifest = run_replica(plan, build_observers(plan), reader, tmp_path, chunk_frames=1,
                            encoding="npy")[request.key]
     values, states = _read(tmp_path, manifest, ("A", "A:ALA:1"))
     assert states[0] == ObservationState.OBSERVED and DSSP_STATES[int(values[0])] == "C"
     _, states = _read(tmp_path, manifest, ("B", "B:ALA:1"))
     assert states[0] == ObservationState.MISSING_OBSERVATION
+
+    # A changed pin cannot reuse evidence of the same named run.
+    with pytest.raises(ValueError, match="Published evidence is invalid"):
+        _short_backbone(tmp_path, "0.0.0")
+    with pytest.raises(ValueError, match="DSSP backend version differs"):
+        build_observers(_short_backbone(tmp_path / "new", "0.0.0")[1])
 
 
 def _wrapped_reader(topology, frames, box):

@@ -1,18 +1,24 @@
-# Representative conda environment for MDscope (e.g. on an HPC login node).
-# Floors mirror pyproject.toml [project].dependencies; the exact versions CI
-# tested are the `mdscope-tested-env-*` pip-freeze artifacts of each run.
-#   conda env create -f environment.yml && conda activate mdscope
-#   python -m pip install --no-deps -e .      # from the repository checkout
+# Complete runtime environment (including SASA and DSSP).
+# From the repository checkout:
+#   conda env create -f environment.yml
+#   conda activate mdscope
+# Dependency floors mirror pyproject.toml. Record a platform-specific lock
+# for reproducible production runs; this file is not an exact lock.
 name: mdscope
 channels:
   - conda-forge
+  - nodefaults
 dependencies:
-  - python>=3.11,<3.14
+  - python=3.12
   - numpy>=1.26
   - pandas>=2.1
   - pyarrow>=14
   - pyyaml>=6.0
   - mdanalysis>=2.11
   - scipy>=1.11
-  - pytest
+  - matplotlib>=3.8
+  - freesasa-python>=2.2.1
+  - dssp>=4,<5
   - pip
+  - pip:
+      - .

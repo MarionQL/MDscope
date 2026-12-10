@@ -37,46 +37,44 @@ Explore the [scientific measurement guide](docs/science/measurements.md) and [es
 
 ## 1. Install MDscope
 
-### Requirements
+### Recommended: complete Conda environment
 
-| Requirement | Purpose |
-|---|---|
-| Python 3.11–3.13 | Tested Python versions |
-| Git | Download the repository |
-| FreeSASA | Optional SASA backend |
-| mkdssp | External backend for DSSP |
-
-### Download and install
-
-The scientific rebuild is available on `rebuild/scientific-contract`. Production qualification is still in progress.
+Install [Miniforge](https://github.com/conda-forge/miniforge) or use an existing Conda installation. The environment includes Python 3.12, all core dependencies, FreeSASA and DSSP.
 
 ```bash
 git clone --branch rebuild/scientific-contract https://github.com/MarionQL/MDscope.git
 cd MDscope
-
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install .
+conda env create -f environment.yml
+conda activate mdscope
 ```
 
-On Windows PowerShell, use `.venv\Scripts\Activate.ps1` instead of the `source` command.
+The scientific rebuild is undergoing production qualification. Record the installed package versions for reproducible research; the environment specification is not an exact lock.
 
-For SASA, install the optional dependency:
+<details>
+<summary>Alternative: Python virtual environment (Python 3.11–3.13)</summary>
+
+From the cloned repository:
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 python -m pip install '.[sasa]'
 ```
 
-DSSP requires a compatible external `mkdssp` installation and an explicitly configured backend version. See the [measurement reference](docs/reference/measurements/structure.md).
+On Windows PowerShell use `.venv\Scripts\Activate.ps1` instead of `source`. If you need DSSP, install a compatible DSSP 4 executable separately (e.g. `sudo apt install dssp` on supported Debian/Ubuntu systems). Ensure `mkdssp` and its chemical component data are available.
+
+</details>
 
 ### Verify the installation
 
 ```bash
 mdscope --help
 mdscope catalog
+python -c "import freesasa; print('FreeSASA available')"
+mkdssp --version
 ```
 
-The catalog lists the capabilities supported by the installed version.
+The last two checks apply to installations intended to support SASA and DSSP.
 
 ## 2. Configure your study
 
@@ -140,13 +138,21 @@ Add this as the first line of `study.yaml`:
 
 The editor can suggest configuration fields, permitted values and descriptions. Topology-dependent selections still require binding against the actual simulation inputs.
 
-## 3. Validate and plan
+## 3. Resolve, validate and plan
+
+Resolve your configuration into a new YAML beside the original. If you use DSSP, omit `backend_version` (remove illustrative pins from templates) to automatically capture the installed version:
+
+```bash
+mdscope resolve study.yaml --output study.resolved.yaml
+```
+
+Use `study.resolved.yaml` for the remaining steps and keep it with your results. An explicit `backend_version` remains supported; already-pinned or non-DSSP studies can also use the original YAML directly. See [DSSP version resolution](docs/user/configuration.md#dssp-backend-version).
 
 Before processing trajectories:
 
 ```bash
-mdscope validate study.yaml --bind
-mdscope plan study.yaml --bind
+mdscope validate study.resolved.yaml --bind
+mdscope plan study.resolved.yaml --bind
 ```
 
 | Command | Purpose |
@@ -160,7 +166,7 @@ Review the bound populations and planned measurements. Successful validation doe
 ## 4. Execute measurements
 
 ```bash
-mdscope execute study.yaml
+mdscope execute study.resolved.yaml
 ```
 
 Scientific evidence is saved under the configured project output. The command reports retained and newly produced evidence.
@@ -168,7 +174,7 @@ Scientific evidence is saved under the configured project output. The command re
 To process only a configured system, for example `control`:
 
 ```bash
-mdscope execute study.yaml --system control
+mdscope execute study.resolved.yaml --system control
 ```
 
 For local execution, Slurm, supported system-level parallelism and recovery, see the [execution guide](docs/user/execution.md).
@@ -178,7 +184,7 @@ For local execution, Slurm, supported system-level parallelism and recovery, see
 After all required measurement evidence is available:
 
 ```bash
-mdscope statistics study.yaml --output statistics-v1
+mdscope statistics study.resolved.yaml --output statistics-v1
 ```
 
 | Feature | Purpose |
@@ -196,7 +202,7 @@ See the [statistical methods guide](docs/science/statistics.md) for assumptions,
 Configure the publication section of your YAML using the [publication guide](docs/user/publication.md) and [figure compatibility reference](docs/reference/figures.md).
 
 ```bash
-mdscope publish study.yaml --statistics statistics-v1 --output figures-v1
+mdscope publish study.resolved.yaml --statistics statistics-v1 --output figures-v1
 ```
 
 Choose among eight supported compositions: scalar forests, structural profiles, category estimates and contrasts, ordered and sequence profiles, spatial maps and pair atlases. [Browse the figure gallery](docs/science/figures.md).

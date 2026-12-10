@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-import shutil
 import string
 import subprocess
 from tempfile import TemporaryDirectory
@@ -11,6 +10,7 @@ import numpy as np
 
 from ...contracts.measurements import DSSP_STATES
 from ...contracts.outputs import EvidenceBatch, ObservationState
+from ...core.dssp_backend import mkdssp_backend
 from ...core.molecules import residue_keys
 from ...core.periodic import PeriodicCell, SelectionImage
 
@@ -58,12 +58,8 @@ class DSSP:
     def __init__(self, request, binding, bound, table):
         self.keys = (request.key,)
         self.binding = binding
-        self.executable = shutil.which("mkdssp")
-        if self.executable is None:
-            raise ValueError("Full DSSP requires mkdssp on PATH")
+        self.executable, actual = mkdssp_backend()
         expected = json.loads(dict(request.criterion_values)["backend_version"])
-        actual = subprocess.run([self.executable, "--version"], check=True, capture_output=True,
-                                text=True, timeout=10).stdout.split()[-1]
         if actual != expected:
             raise ValueError(f"DSSP backend version differs from the configured receipt {expected}")
         atoms = bound.selections[0].atom_indices
