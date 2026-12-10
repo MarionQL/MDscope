@@ -1,0 +1,30 @@
+{
+  "saved_publication": {
+    "systems": [
+      {
+        "project": "fixture",
+        "system": "A",
+        "role": "without_glycolipids"
+      },
+      {
+        "project": "fixture",
+        "system": "B",
+        "role": "with_glycolipids"
+      }
+    ],
+    "figures": [
+      {
+        "measurement": {
+          "estimator_id": "dssp",
+          "run_id": "joined",
+          "scientific_id": "abfd9ff2e50ad972ac041ed9747289d8146cba3a6d48c3bfa5e50ccbf131d280"
+        },
+        "family": "profile"
+      }
+    ],
+    "formats": [
+      "png",
+      "svg"
+    ]
+  }
+}

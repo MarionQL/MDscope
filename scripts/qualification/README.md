@@ -78,9 +78,4 @@ Use the #338, #341 and #181 accounting handoffs for wall and CPU time, peak RSS,
 
 The owner must approve the production-specific residue mappings, final measurement YAML, trajectories, native environment and stability criteria, ARC resources, and allowed scaling/recovery runs. The #307 topology fixture provides exact pinned-topology checks, not authorization to choose production conditions or inference settings.
 
-
-## Reviewed archive variance
-
-The independent review of `da99e6b1d0111790541e75b8253ec1f47ce760e8` found 58 of 63 consolidated files byte-identical to the accepted archive. All three numerical exports match and all 49 publication receipts verify. The five changed members are three resource reports, the combined scalar SVG and its receipt manifest. The SVG has different clipping IDs and label coordinates differing by approximately 10⁻⁶ point. Its PNG is unchanged. No rendering change was made for this qualification.
-
-The review workflow publishes the six previously computed RMSF seed exports with their configurations, statistics manifests, exact records, and a payload checksum inventory. All six saved-only A:ALA:3 contrasts had supported intervals including zero at 2,000 and 10,000 draws for seeds 0, 1 and 2.
+See [the #401 acceptance record](https://github.com/MarionQL/MDscope/pull/401#issuecomment-7589947896) for synthetic qualification archives and the [open #325 requirements](https://github.com/MarionQL/MDscope/issues/325) for production acceptance.

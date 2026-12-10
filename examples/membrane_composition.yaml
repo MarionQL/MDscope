@@ -1,52 +1,168 @@
 # Lipid-only bilayers of different composition (membrane-composition series).
 # Template: paths, counts and selections are generic placeholders; confirm
 # them against each topology with `mdscope validate --bind`.
-project: {name: membrane-composition, output: results}
+
+project:
+  # @option Path-safe project identity recorded in every replica key. Required.
+  name: membrane-composition
+  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
+  output: results
 systems:
   popc_chol:
+    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/popc_chol.gro
-    composition: {POPC: 160, CHOL: 40}
+    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
+    composition:
+      POPC: 160
+      CHOL: 40
+    # @option Force field and chemistry identifier shared by the system's replicas. Required.
     chemistry: charmm36
+    # @option Experimental condition identifier. Required.
     condition: popc-chol-20
+    # @option Display label in publications (presentation only).
     label: POPC/CHOL
-    color: "#3b6e8f"
+    # @option Display color #RRGGBB when no role is given (presentation only).
+    color: '#3b6e8f'
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
     replicas:
-      r1: {trajectory: inputs/popc_chol_r1.xtc, msd_trajectory: inputs/popc_chol_r1_nojump.xtc}
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/popc_chol_r1.xtc
+        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
+        msd_trajectory: inputs/popc_chol_r1_nojump.xtc
   popc:
+    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/popc.gro
-    composition: {POPC: 200}
+    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
+    composition:
+      POPC: 200
+    # @option Force field and chemistry identifier shared by the system's replicas. Required.
     chemistry: charmm36
+    # @option Experimental condition identifier. Required.
     condition: popc
+    # @option Display label in publications (presentation only).
     label: POPC
-    color: "#8f5a3b"
+    # @option Display color #RRGGBB when no role is given (presentation only).
+    color: '#8f5a3b'
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
     replicas:
-      r1: {trajectory: inputs/popc_r1.xtc, msd_trajectory: inputs/popc_r1_nojump.xtc}
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/popc_r1.xtc
+        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
+        msd_trajectory: inputs/popc_r1_nojump.xtc
 populations:
   POPC: resname POPC and name P
   CHOL: resname CHOL and name O3
-leaflet_cohort: {frame: 0, axis: z}
+leaflet_cohort:
+  # @option Frame whose leaflet membership is held fixed for fixed-cohort runs. Default: 0.
+  frame: 0
+  # @option Membrane normal along which membership is resolved. Default: "z". Choices: x, y, z.
+  axis: z
 analyses:
   membrane:
+    # @option Headgroup atoms; requests whole-leaflet area_per_lipid (run default).
     headgroup_selection: name P O3
     runs:
-      thickness: {estimator: thickness, anchors: name P}
-      tilt: {estimator: bilayer_normal, anchors: name P}
-      order_fixed: {estimator: lipid_order, carbons: resname POPC and name C2* C3*, leaflets: fixed}
+      thickness:
+        estimator: thickness
+        # @option Membrane anchor atoms (one per lipid). Required.
+        anchors: name P
+      tilt:
+        estimator: bilayer_normal
+        # @option Membrane anchor atoms (one per lipid). Required.
+        anchors: name P
+      order_fixed:
+        estimator: lipid_order
+        # @option Tail carbons with bonded hydrogens. Required.
+        carbons: resname POPC and name C2* C3*
+        # @option Leaflet cohort policy. Required. Choices: dynamic, fixed.
+        leaflets: fixed
   displacement:
     runs:
-      diffusion: {estimator: diffusion_coefficient, anchors: name P O3, grouping: molecular_type,
-                  fit_window_ps: [1000, 10000]}
+      diffusion:
+        estimator: diffusion_coefficient
+        # @option One anchor atom per molecule. Required.
+        anchors: name P O3
+        # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
+        grouping: molecular_type
+        # @option Fit interval [start, stop] in ps. Required.
+        fit_window_ps:
+          - 1000
+          - 10000
   distributions:
     runs:
-      profile: {estimator: density_1d, population: all, reference: membrane, membrane: name P,
-                edges_A: [[-40, -30, -20, -10, 0, 10, 20, 30, 40]]}
-      lateral: {estimator: density_2d, population: resname CHOL, edges_A: [[0, 20, 40, 60, 80], [0, 20, 40, 60, 80]]}
-      chol_rdf: {estimator: rdf, reference: bulk, target: resname CHOL and name O3, partner: name P,
-                 edges_A: [[0, 2, 4, 6, 8, 10, 12]]}
+      profile:
+        estimator: density_1d
+        # @option Atoms whose density is measured. Required.
+        population: all
+        # @option Grid origin. Default: "box_center". Choices: box_center, membrane, domain_pair.
+        reference: membrane
+        # @option Membrane atoms for a membrane-centered grid.
+        membrane: name P
+        # @option Ordered bin edges in Å per grid axis. Required.
+        edges_A:
+          - - -40
+            - -30
+            - -20
+            - -10
+            - 0
+            - 10
+            - 20
+            - 30
+            - 40
+      lateral:
+        estimator: density_2d
+        # @option Atoms whose density is measured. Required.
+        population: resname CHOL
+        # @option Ordered bin edges in Å per grid axis. Required.
+        edges_A:
+          - - 0
+            - 20
+            - 40
+            - 60
+            - 80
+          - - 0
+            - 20
+            - 40
+            - 60
+            - 80
+      chol_rdf:
+        estimator: rdf
+        # @option Normalization reference. Required. Choices: bulk, aqueous.
+        reference: bulk
+        # @option Reference atoms. Required.
+        target: resname CHOL and name O3
+        # @option Partner atoms. Required.
+        partner: name P
+        # @option Ordered bin edges in Å per grid axis. Required.
+        edges_A:
+          - - 0
+            - 2
+            - 4
+            - 6
+            - 8
+            - 10
+            - 12
   contacts:
     runs:
-      mixing: {estimator: composition_enrichment, left: resname CHOL and name O3, right: name P O3, cutoff_A: 10.0}
-statistics: {contrast: [popc_chol, popc]}
+      mixing:
+        estimator: composition_enrichment
+        # @option Reference or target atoms. Required.
+        left: resname CHOL and name O3
+        # @option Partner atoms. Required.
+        right: name P O3
+        # @option Contact distance in Å. Required.
+        cutoff_A: 10.0
+statistics:
+  # @option Two systems [reference, target] (target minus reference), or null for no contrast.
+  contrast:
+    - popc_chol
+    - popc
 scalar_publication:
+  # @option Combined or one figure per scalar. Default: "combined". Choices: combined, separate.
   mode: combined
-  formats: [pdf, svg]
+  # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
+  formats:
+    - pdf
+    - svg

@@ -24,7 +24,7 @@ def validate_policy(policy):
         raise ValueError("Invalid inference resampling policy")
 
 
-# Saved manifests, from their JSON file sizes (ARCHITECTURE.md gives the measurements):
+# Saved manifests, from JSON file sizes (qualification measurements at c62516a1581c1a98072248044d09f986891f1ec4):
 # - persistent: a retained manifest (receipts and part inventory) and the inventory iter_evidence
 #   holds while its column decodes, measured at most 0.75 of 16 KiB + 5 bytes per file byte;
 # - transient: one whole decode (admit_replicas' load or iter_evidence's per-column staleness

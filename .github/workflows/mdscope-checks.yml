@@ -37,7 +37,7 @@ jobs:
           python -m pip install -e ".[test,sasa]" build twine
       - name: Check generated architecture diagram and documentation links
         if: matrix.python-version == '3.11'
-        run: python scripts/architecture_map.py --check-docs --check-links
+        run: python scripts/generate_docs.py --check
       - name: Record tested environment
         run: |
           mkdir -p /tmp/mdscope-env
@@ -94,7 +94,6 @@ jobs:
             publication-review-373/publication publication-review-373/scalar-publication \
             publication-review-373-dssp/figures \
             --index publication-review-373-index
-          cp docs/INTEGRATED_ACCEPTANCE.md /tmp/mdscope-ci-tests/publication-review-373-index/
       - name: Record numeric and memory receipts for the review archive
         if: matrix.python-version == '3.11'
         id: scientific-receipt

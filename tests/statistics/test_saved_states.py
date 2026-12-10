@@ -139,11 +139,13 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_f
     monkeypatch.setattr(spatial, "save_figure", capture)
     from dataclasses import asdict
 
-    publish_project({"saved_publication": {
+    setup = {"saved_publication": {
         "systems": [{"project": s[0], "system": s[1], "role": role} for s, role in
                     zip(SYSTEMS, ("without_glycolipids", "with_glycolipids"))],
         "figures": [{"measurement": asdict(request.key), "family": "profile"}], "formats": ["png", "svg"],
-    }}, stats, output)
+    }}
+    (tmp_path / "publication.yaml").write_text(json.dumps(setup, indent=2) + "\n")
+    publish_project(setup, stats, output)
     assert ("Chain A · helix · direct contrast", 1) in bands
     assert ("Chain B · helix · direct contrast", 0) in bands
     assert (stats / "records.jsonl").read_bytes() == (output / "records.jsonl").read_bytes()

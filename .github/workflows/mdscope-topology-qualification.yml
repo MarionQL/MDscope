@@ -21,6 +21,31 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
+      - name: Stage the controlled documentation parity evidence
+        if: github.event.pull_request.number == 403
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/mdscope-403-parity"
+          mkdir -p "$evidence"
+          git fetch --no-tags --depth=1 origin refs/heads/codex/403-controlled-parity-evidence
+          test "$(git rev-parse FETCH_HEAD)" = 0fc325af64bf2afeed067da259a50b2bea131a31
+          git show FETCH_HEAD:mdscope-403-parity-evidence.zip > "$evidence/mdscope-403-parity-evidence.zip"
+          git show FETCH_HEAD:payload.sha256 > "$evidence/payload.sha256"
+          cd "$evidence"
+          echo 'cfd1705d8df003ef578cbe1464890c865b923efa80048ccff72323e2637569ad  mdscope-403-parity-evidence.zip' |
+            sha256sum --strict --check
+          unzip -q mdscope-403-parity-evidence.zip
+          sha256sum --strict --check payload.sha256
+      - name: Publish the controlled documentation parity evidence
+        if: github.event.pull_request.number == 403
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mdscope-403-controlled-parity
+          path: |
+            ${{ runner.temp }}/mdscope-403-parity/mdscope-403-parity-evidence.zip
+            ${{ runner.temp }}/mdscope-403-parity/payload.sha256
+          if-no-files-found: error
+          retention-days: 30
       - name: Verify the reviewed synthetic evidence
         run: |
           mkdir -p /tmp/mdscope-325-preliminary

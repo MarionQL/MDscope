@@ -14,7 +14,7 @@ growth of one FastNS search over a dense cluster per candidate pair, beyond
 the pair array it returns: the native result buffers the ledger can only
 estimate, never trace or enforce.
 
-The result is recorded in docs/ARCHITECTURE.md.
+The qualification measurements are preserved at revision c62516a1581c1a98072248044d09f986891f1ec4.
 """
 
 import json

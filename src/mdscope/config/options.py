@@ -5,7 +5,7 @@ to compute (``analyses``), saved-only inference (``statistics``) and at most
 one publication section. Loading rejects any key these tables do not declare,
 request expansion (``config.runs``) checks each named run against the options
 of its estimator, and ``mdscope schema``, ``mdscope catalog`` and
-docs/CONFIGURATION.md are generated from the same tables. Semantic checks
+docs/reference/configuration.md are generated from the same tables. Semantic checks
 (selection syntax, partitions, physical ranges) stay with the expander that
 uses the value; these tables say which keys exist, what they mean, which
 values are offered and what an omitted key means.
@@ -76,7 +76,7 @@ PROJECT = {
 SYSTEM = {
     "topology": Option("Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default "
                        "of every replica without its own topology", "path"),
-    "composition": _required("Molecular species and their positive counts, e.g. {SDC4: 2, POPC: 200}", "mapping"),
+    "composition": _required("Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}", "mapping"),
     "chemistry": _required("Force field and chemistry identifier shared by the system's replicas", "text"),
     "condition": _required("Experimental condition identifier", "text"),
     "label": Option("Display label in publications (presentation only)", "text"),
@@ -121,7 +121,7 @@ STATISTICS = {
     "block_frames": _count("Block length in frames; null chooses it from the autocorrelation", nullable=True),
     "min_effective": _count("Minimum effective samples for an interval", 20),
     "min_blocks": _count("Minimum blocks for an interval", 10),
-    "contrast": Option("Two system names whose direct contrast is inferred and saved; null infers none", "list",
+    "contrast": Option("Two systems [reference, target] (target minus reference), or null for no contrast", "list",
                        nullable=True, items=Option("A configured system name", "text")),
     "budget_bytes": _count("Inference scratch bound per measurement (resources only)", 64 * MiB, minimum=4096),
 }
@@ -586,7 +586,7 @@ def json_schema():
     It is generated from the same declarations ``check_document`` and
     ``run_options`` enforce: kinds, choices, nullability, ranges, nested
     fields and required keys. Cross-field rules are documented in
-    docs/CONFIGURATION.md and checked when the document is loaded.
+    docs/reference/configuration.md and checked when the document is loaded.
     """
     kinds = {"integer": "integer", "number": "number", "boolean": "boolean", "list": "array", "mapping": "object"}
 

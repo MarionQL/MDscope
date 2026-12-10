@@ -1,0 +1,26 @@
+# Testing
+
+```bash
+python -m pip install -e '.[test,sasa]'
+python -m pytest
+ruff check src tests scripts
+python scripts/generate_docs.py --check
+python -m build
+```
+
+```mermaid
+flowchart TD
+    O[Independent mathematical or numerical oracle] --> K[Kernel tests]
+    B[Bound synthetic topology and trajectory] --> C[CLI study tests]
+    C --> R[Recovery and metadata admission]
+    C --> P[Saved inference and publication receipts]
+    K --> M[Supported Python CI matrix]
+    R --> M
+    P --> M
+```
+
+Use small deterministic systems and compare exact support, keys and provenance as well as numeric values. Resource tests should exercise refusal before guarded allocations and verify accepted minimum allowances. CI also checks packaging, the installed entry point, dependency layering and generated references. See [scientific validation](../science/validation.md).
+
+### Documentation figures
+
+Run `python scripts/generate_docs.py --figures` with the test and SASA extras. The command uses the synthetic fixtures, the Agg backend, and single-threaded numerical libraries. It checks source PNG receipts and that CLI publication preserves the exact statistics export. The gallery and montage contain raster images. Inspect each original at full size for layout, annotations, support and scientific meaning. Compare decoded images within the same Python, numerical and rendering environment. Across environments, review figures visually and compare numerical records under the validation policy. The inexpensive `--check` verifies the page, composition inventory, image decodability and receipt digests without rendering.

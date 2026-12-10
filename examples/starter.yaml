@@ -1,0 +1,70 @@
+# Starter study. Copy this file and replace paths and molecular identities.
+# This workload measures Cα RMSD over at most 100 source frames per replica.
+# Run mdscope validate study.yaml --bind before executing it.
+
+# Inputs and output
+project:
+  # @option Path-safe project identity recorded in every replica key. Required.
+  name: example-study
+  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
+  output: starter-results
+
+systems:
+  control:
+    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
+    topology: inputs/control.pdb
+    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
+    composition:
+      protein: 1
+    # @option Force field and chemistry identifier shared by the system's replicas. Required.
+    chemistry: replace-with-force-field
+    # @option Experimental condition identifier. Required.
+    condition: control
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
+    replicas:
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/control-r1.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/control-r2.xtc
+
+# Sampling and alignment
+# stop is a source-frame index, exclusive. Remove it to use all frames.
+frames:
+  # @option Exclusive last frame, after start; null reads to the end.
+  stop: 100
+fit:
+  # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.
+  selection: chainID A and name CA
+  # Omit reference to use the topology coordinates in matching atom order.
+
+# Active analysis
+analyses:
+  rmsd:
+    runs:
+      backbone:
+        # @option Atoms measured. Required.
+        selection: chainID A and name CA
+
+  # Optional analyses (uncomment the desired block under analyses):
+  # rmsf:
+  #   runs:
+  #     backbone:
+  #       selection: chainID A and name CA
+  # radius_of_gyration:
+  #   runs:
+  #     whole_chain:
+  #       selection: chainID A
+  #       weights: mass
+  #       periodic: true
+
+# Inference defaults: 2,000 bootstrap draws, common physical window,
+# automatic block size, at least 20 effective samples and 10 temporal blocks.
+# Set statistics.contrast to [reference, target] after adding a second system.
+# Missing support can limit intervals, especially in this short starter run.
+
+# Optional publication from saved statistics (choose only one section).
+# scalar_publication:
+#   formats:
+#     - svg

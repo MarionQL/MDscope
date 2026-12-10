@@ -1,0 +1,64 @@
+{
+  "saved_publication": {
+    "systems": [
+      {
+        "project": "project",
+        "system": "X",
+        "label": "Synthetic system X",
+        "color": "#AA4B26"
+      },
+      {
+        "project": "project",
+        "system": "Y",
+        "label": "Synthetic system Y",
+        "color": "#006971"
+      }
+    ],
+    "formats": [
+      "svg",
+      "png"
+    ],
+    "figures": [
+      {
+        "measurement": {
+          "estimator_id": "contact_occupancy",
+          "run_id": "ordered_demo",
+          "scientific_id": "d5d92367699625b385246bde3b56b945a8d1d60290c19e1baca774e45a677568"
+        },
+        "family": "pairwise",
+        "connectivity": {
+          "local_separation": 2,
+          "tracks": [
+            {
+              "label": "Chain A",
+              "nodes": [
+                {
+                  "id": "A:ALA:1",
+                  "position": 1
+                },
+                {
+                  "id": "A:SER:2",
+                  "position": 2
+                },
+                {
+                  "id": "A:LEU:8",
+                  "position": 8
+                }
+              ]
+            },
+            {
+              "label": "Chain B",
+              "nodes": [
+                {
+                  "id": "B:TYR:4",
+                  "position": 4
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "study_label": "Synthetic scientific demonstration"
+  }
+}

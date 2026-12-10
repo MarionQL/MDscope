@@ -1,0 +1,138 @@
+{
+  "figures": {
+    "scalar_forest": {
+      "fixture": "tests/study_fixture.py::write_study",
+      "estimator": "endpoint_distance",
+      "run": "span",
+      "composition": "scalar_forest",
+      "figure_id": "scalar_aa549d00ded62baa",
+      "image_sha256": "6ebc4cc2e22edd27b4c9d60b1c27286b2baac5a963cdfd2ae2d6a84ae306ba7d",
+      "export": "bilayer.jsonl",
+      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "configuration": "scalar_forest.yaml",
+      "configuration_sha256": "27e73873f3dc7f9ecf00441b8ba917aea57833b8034db427fd84fe0e63dd4353"
+    },
+    "structural_profile": {
+      "fixture": "tests/study_fixture.py::write_study",
+      "estimator": "rmsf",
+      "run": "backbone",
+      "composition": "structural_profile",
+      "figure_id": "profile_10ffee1f2302809d",
+      "image_sha256": "3b283a865145d45467919aa27a041b1c82e26e7567c95a79b042d7f7ad66346e",
+      "export": "bilayer.jsonl",
+      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "configuration": "structural_profile.yaml",
+      "configuration_sha256": "c10d1c83ffc559cc977a4d56c7c3c4df28a05e0a74a98027573e82e6fa603330"
+    },
+    "category_estimates": {
+      "fixture": "tests/study_fixture.py::write_study",
+      "estimator": "lipid_order",
+      "run": "order",
+      "composition": "category_estimates",
+      "figure_id": "saved_2f5737e51b7ce38a",
+      "image_sha256": "d1ad2570524a05c19122b665a3da3365d34f39be7f4db825e399a9057ff2f452",
+      "export": "bilayer.jsonl",
+      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "configuration": "category_estimates.yaml",
+      "configuration_sha256": "816cc68167214a32c266cde4c9897ee0e2fb3138d4c1e63abe02d26379ea83d7"
+    },
+    "category_contrasts": {
+      "fixture": "tests/study_fixture.py::write_study",
+      "estimator": "lipid_order",
+      "run": "order",
+      "composition": "category_contrasts",
+      "figure_id": "saved_e5616bb72ca12ee8",
+      "image_sha256": "3e305c89e46e3ff9512d7cb0cd2d288c62e406e3019c8507c5d08ed3960a0b0f",
+      "export": "bilayer.jsonl",
+      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "configuration": "category_contrasts.yaml",
+      "configuration_sha256": "ac899b20fd86559316fc084daefe030128a47652fea57903f2c6bf42846db93e"
+    },
+    "ordered_profile": {
+      "fixture": "tests/study_fixture.py::write_study",
+      "estimator": "density_1d",
+      "run": "heads",
+      "composition": "ordered_profile",
+      "figure_id": "saved_a87040a04407664f",
+      "image_sha256": "d6705b06521ae837df7151be72e1df6bf2ebfa5c554fef1678b47c674c79e405",
+      "export": "bilayer.jsonl",
+      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "configuration": "ordered_profile.yaml",
+      "configuration_sha256": "88bfedac26fafdad1ada89c475a4f4af973f30b48f30dde6e4ff1afefbcf20a7"
+    },
+    "sequence_profile": {
+      "fixture": "tests/study_fixture.py::write_study",
+      "estimator": "rmsf",
+      "run": "backbone",
+      "composition": "sequence_profile",
+      "figure_id": "saved_16fb8b875bbc50ca",
+      "image_sha256": "14eae213863a85026d59eb5fb62e2708b58cc69f25c892420376187083ace0e3",
+      "export": "bilayer.jsonl",
+      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "configuration": "sequence_profile.yaml",
+      "configuration_sha256": "5caeaa879865e66ed50270e2b4efa9d6e06570b443c1275363903f44bb7e92e5"
+    },
+    "spatial_map": {
+      "fixture": "tests/study_fixture.py::write_study",
+      "estimator": "density_2d",
+      "run": "peptide_xy",
+      "composition": "spatial_map",
+      "figure_id": "saved_bba51b6880dc7531",
+      "image_sha256": "c076820062e9afc29f6a08a3031325331b437b155c15d89c15d1108c0b6cb864",
+      "export": "bilayer.jsonl",
+      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "configuration": "spatial_map.yaml",
+      "configuration_sha256": "34aad5585a60ebc3e530f45ee5250eef74ad8ab5314de8060f472de43f9b17b3"
+    },
+    "pair_atlas": {
+      "fixture": "tests/study_fixture.py::write_study",
+      "estimator": "contact_occupancy",
+      "run": "peptide_pairs",
+      "composition": "pair_atlas",
+      "figure_id": "saved_8ab46a3f359bfd88",
+      "image_sha256": "b0c100792079ff1f7e7a11a2ec86e1b0005ffcba02057a7d0d0620b5eeafd863",
+      "export": "bilayer.jsonl",
+      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "configuration": "pair_atlas.yaml",
+      "configuration_sha256": "e3f25af3ed572c6a2820f2cc1bf4eb0e24979f06ca3347a445e19f8674ecf404"
+    },
+    "dssp_sequence": {
+      "fixture": "tests/statistics/test_saved_states.py::test_dssp_saved_codes_profiles_and_supported_sequence_differences",
+      "estimator": "dssp",
+      "run": "joined",
+      "composition": "sequence_profile",
+      "figure_id": "saved_1ee45e5e14e30ae6",
+      "image_sha256": "a16ad4f66a80964e7ebc82b1884e7f45049e33a70d8a73cf51521cb78e02a758",
+      "export": "dssp_sequence.jsonl",
+      "export_sha256": "e7d7808d0ce0addb1239b099cb2a8b7717f04e96da94e68c889eb88729c1e4d8",
+      "configuration": "dssp_sequence.yaml",
+      "configuration_sha256": "aa44d88e6985a6ce3a4d8038e1c342a4ef926ab72f581110192b200044d35056"
+    },
+    "pair_connectivity": {
+      "fixture": "tests/reporting/test_actual_saved_publication.py::test_ordered_connectivity_from_saved_local_long_and_cross_chain_contacts",
+      "estimator": "contact_occupancy",
+      "run": "ordered_demo",
+      "composition": "pair_atlas",
+      "figure_id": "saved_0333a3f53199934c",
+      "image_sha256": "0299b9269db08e90ace2592a9af913270a55be2891a83c873b42d941289d6941",
+      "export": "pair_connectivity.jsonl",
+      "export_sha256": "da5910181c43213c045c5c6726e8f38431286af43f31ef0f6a0e41ba52205bac",
+      "configuration": "pair_connectivity.yaml",
+      "configuration_sha256": "26d7e77767a3f0004aa1bedcf7ea5409daa6da498d93e09827d354c49cdd42d1",
+      "connectivity": "local_separation: 2\ntracks:\n- label: Chain A\n  nodes:\n  - id: A:ALA:1\n    position: 1\n  - id: A:SER:2\n    position: 2\n  - id: A:LEU:8\n    position: 8\n- label: Chain B\n  nodes:\n  - id: B:TYR:4\n    position: 4\n"
+    },
+    "population_diagnostics": {
+      "fixture": "tests/reporting/test_actual_saved_publication.py::test_actual_distribution_and_displacement_publication",
+      "estimator": "multi_origin_msd",
+      "run": "review_msd",
+      "composition": "ordered_profile",
+      "figure_id": "saved_5358c2761a0967c1",
+      "image_sha256": "36490ad2af31fd71d4172a0cc08e60f5e156cdc770b81d066902f0bde72b0efe",
+      "export": "population_diagnostics.jsonl",
+      "export_sha256": "f55bbf32f35350ef3338035ade9318d3b34d43e0252a19ff7784cc9344d322aa",
+      "configuration": "population_diagnostics.yaml",
+      "configuration_sha256": "2fe5e61ad13c3eac4a047aa03b2bd46c34111dc782acbebd70b3230ade74e241"
+    }
+  },
+  "montage_sha256": "4bf948a3d1b09d8be684727fbf836cc920976fd4b94593902f7fd72e7d5fa45d"
+}

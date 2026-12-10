@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 205" role="img" aria-labelledby="title desc">
+  <title id="title">Fit, then measure</title>
+  <desc id="desc">Rigid superposition aligns a frame to corresponding reference sites. Deviations describe RMSD and fluctuations, while the gyration tensor describes shape.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#263f50"/></marker></defs>
+  <rect width="700" height="205" fill="#fff"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="16" fill="#263f50">
+  <text x="30" y="28" font-weight="bold">Corresponding fit sites</text>
+  <text x="358" y="28" font-weight="bold">Aligned positions and shape</text>
+  <path d="M68,125 L122,67 L182,126" stroke="#096b71" stroke-width="2" fill="none"/>
+  <path d="M81,157 L151,121 L191,189" stroke="#a34d2f" stroke-width="2" fill="none"/>
+  <path d="M212,110 L329,110" stroke="#263f50" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="224" y="94">rigid fit</text>
+  <path d="M389,131 L460,62 L539,120" stroke="#096b71" stroke-width="2" fill="none"/>
+  <path d="M389,131 L467,74 L539,120" stroke="#a34d2f" stroke-width="2" fill="none"/>
+  <path d="M460,62 L467,74" stroke="#263f50" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+  <ellipse cx="467" cy="111" rx="101" ry="55" fill="none" stroke="#263f50" stroke-dasharray="5 5"/>
+  <text x="504" y="65">displacement</text>
+  <text x="350" y="177">Ellipse shows principal extents around the center</text>
+  </g>
+</svg>
