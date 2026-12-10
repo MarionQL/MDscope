@@ -35,7 +35,7 @@ jobs:
           name: mdscope-325-preliminary-verified
           if-no-files-found: error
       - name: Install the candidate and test dependencies
-        run: python -m pip install -e '.[test]'
+        run: python -m pip install -e '.[test,sasa]'
       - name: Stage the two pinned topologies only
         env:
           GH_TOKEN: ${{ github.token }}
