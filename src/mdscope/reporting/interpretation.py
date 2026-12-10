@@ -183,6 +183,12 @@ def interpret(plan, context, study):
 
 def quantity_axis(plan, description, units, *, contrast=False):
     estimator = plan.measurement.estimator_id
+    if plan.geometry == "sequence":
+        # The figure heading identifies the estimator and the panel identifies the contrast.
+        name = {"minimum_distance_proximity": "Distance", "dssp": "State occupancy",
+                "signed_surface_distance": "Signed distance", "residue_occlusion": "Occlusion"}.get(estimator)
+        if name:
+            return f"Δ {name.lower()} ({units})" if contrast else f"{name} ({units})"
     if estimator == "composition_enrichment":
         return "Difference in enrichment ratios" if contrast else "Local / reference mole fraction (ratio)"
     if estimator == "event_survival_function" or plan.axes == ("state_occupancy",):

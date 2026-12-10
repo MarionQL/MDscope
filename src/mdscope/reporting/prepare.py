@@ -114,14 +114,19 @@ def prepare_figure(plan, records):
     rank = {system: index for index, system in enumerate(plan.system_order)}
     seen = set()
     for row in records:
-        if row.circular_period is not None:
-            raise ValueError("Circular confidence arcs require a circular publication plan")
+        if row.circular_period is not None and (
+                plan.family != "scalar" or row.circular_period != 360.
+                or estimator_definition(row.measurement.estimator_id).required_evidence_roles != ("circular_angle",)
+                or row.value is not None and not -180 <= row.value < 180):
+            raise ValueError("Invalid circular scalar publication record")
         if ((row.value is None) == (row.observation_status == ObservationState.OBSERVED)
                 or (row.value is not None and not isfinite(row.value))):
             raise ValueError("Invalid observed scalar value")
         bounds = row.confidence_interval
         if bounds is not None and (len(bounds) != 2 or row.value is None
-                                   or not all(map(isfinite, bounds)) or bounds[0] > bounds[1]):
+                                   or not all(map(isfinite, bounds)) or bounds[0] > bounds[1]
+                                   or row.circular_period is not None and (
+                                       min(bounds) <= -180 or max(bounds) >= 180 or bounds[1] - bounds[0] >= 180)):
             raise ValueError("Invalid saved confidence interval")
         if (row.uncertainty_status == "supported") != (bounds is not None):
             raise ValueError("Confidence interval disagrees with uncertainty status")
@@ -224,6 +229,11 @@ def _saved_plans(request, keys, inventory, systems):
         known_groups = {key[1] for key in keys}
         if any(group not in known_groups for group in request.category_order):
             raise ValueError("Category order contains an unknown saved group")
+        if definition.id == "minimum_distance_proximity":
+            if len(known_groups) != len(keys):
+                raise ValueError("Minimum-distance categories need one saved coordinate per exact group")
+            yield make("categories", sorted(keys, key=lambda key: key[1]), axes=("category",))
+            return
         for coordinate, members in groupby(sorted(keys, key=lambda k: (repr(k[2]), k[1])), key=lambda k: k[2]):
             if any(not isinstance(value, str) for value in coordinate):
                 yield make("unavailable", reason="A categorical figure needs discrete saved identities")
@@ -397,6 +407,9 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
     panel_bound = len(systems)**2
     if plan.geometry in {"map", "ordered", "step", "categories"}:
         count = max(count, panel_bound * len(plan.record_keys))
+    if plan.geometry == "sequence" and plan.measurement.estimator_id == "dssp":
+        # Each run of four supported same-sign contrasts can add one shaded band.
+        count += count // 4
     if plan.geometry == "categories":
         count += panel_bound * (len(plan.category_order) + 2)
     elif plan.geometry == "sequence" and annotations:

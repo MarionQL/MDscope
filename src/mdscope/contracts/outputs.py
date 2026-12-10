@@ -73,6 +73,9 @@ class EvidenceRequest(Protocol):
     def scientific_fingerprint(self) -> str: ...
 
 
+RMSD_CORRESPONDENCE_PREFIX = "rmsd-fit-and-measurement:"
+
+
 @dataclass(frozen=True)
 class EvidenceBinding:
     """Exact configured request and topology-bound scientific membership receipt."""
@@ -87,6 +90,7 @@ class EvidenceBinding:
     eligible_population: tuple[tuple[str, int], ...] = ()
     # Fitted measurements: the canonical, topology-independent identity of the
     # fit sites and their reference coordinates ("" when it is undefined).
+    # RMSD tags a combined fit and measurement-site correspondence.
     fit_correspondence: str = ""
     # Replica-local profile membership. Kept apart from system composition.
     profile_population: tuple[tuple[str, int, float], ...] = ()

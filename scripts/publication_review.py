@@ -8,8 +8,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 
-def build_review(root, generations):
-    destination = root / "publication-review-index"
+def build_review(root, generations, *, index="publication-review-index"):
+    destination = root / index
     destination.mkdir()
     thumbnails = []
     blocks = [
@@ -30,10 +30,12 @@ def build_review(root, generations):
                        "| Figure | Exact measurement and figure ID | Data and provenance | Original files |",
                        "| --- | --- | --- | --- |"))
         for entry in receipt["figures"]:
-            title = entry["title"].split(" · ", 1)[-1]
             plan = entry["plan"]
-            measurement = plan["measurement"]
-            identifier = f"`{measurement['estimator_id']}/{measurement['run_id']}` · `{plan['id']}`"
+            measurements = ([plan["measurement"]] if "measurement" in plan
+                            else [key[0] for key in plan["record_keys"]])
+            names = list(dict.fromkeys(f"{m['estimator_id']}/{m['run_id']}" for m in measurements))
+            title = entry.get("title", ", ".join(names)).split(" · ", 1)[-1]
+            identifier = " · ".join(f"`{name}`" for name in (*names, plan["id"]))
             figure_files = ", ".join(f"[{Path(file).suffix[1:].upper()} {i + 1}]({path}/{file})"
                                      for i, file in enumerate(entry["artifacts"]))
             if not figure_files:
@@ -65,5 +67,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("generations", nargs="+")
+    parser.add_argument("--index", default="publication-review-index")
     arguments = parser.parse_args()
-    build_review(arguments.root, arguments.generations)
+    build_review(arguments.root, arguments.generations, index=arguments.index)

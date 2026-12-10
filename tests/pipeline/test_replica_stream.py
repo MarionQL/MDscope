@@ -27,7 +27,7 @@ FRAMES, CHUNK, INVALID, FLIP = 10, 4, 5, 7
 REPLICA = ("synthetic", "condition", "replica-1")
 TRAJECTORY = "synthetic-trajectory-v1"
 CA = np.array([[0., 0., 0.], [3.8, 0., 0.], [3.8, 3.8, 0.], [0., 3.8, 3.8]])
-FIT = FitReference(np.arange(10, 13), CA[:3])
+FIT = FitReference(np.arange(10, 13), CA[:3], np.vstack((np.zeros((10, 3)), CA)))
 ENCODING = "npy"
 
 APL, = measurement_requests({"analyses": {"membrane": {"enabled": True, "headgroup_selection": "name P"}}})
@@ -430,9 +430,10 @@ def test_preflight_refuses_unschedulable_measurements_before_writing(tmp_path):
         plan_for(tmp_path, requests=surface)
     with pytest.raises(ValueError, match="need a fit reference"):
         plan_replica((RMSD,), topology(), tmp_path, replica=REPLICA, trajectory_id=TRAJECTORY)
-    plan = plan_for(tmp_path)
     with pytest.raises(ValueError, match="RMSD needs explicit reference coordinates"):
-        build_observers(plan)
+        plan_replica((RMSD,), topology(), tmp_path, replica=REPLICA, trajectory_id=TRAJECTORY,
+                     fit=FitReference(FIT.atom_indices, FIT.positions))
+    plan = plan_for(tmp_path)
     log = []
     source, fitted = observers_for(plan, log)
     for observers, reason in (((source,), "missing.*rmsd"), ((source, fitted, fitted), "repeated.*rmsd")):
@@ -543,7 +544,9 @@ def test_independent_replica_topology_files_atom_counts_order_and_stride(tmp_pat
             f"{0.:8.3f}{0.:8.3f}{0.:8.3f}{1.:6.2f}{0.:6.2f}          {'C' if name == 'CA' else name:>2}  \n"
             for i, name in enumerate(layout, 1)) + "END\n")
         atoms = np.flatnonzero(np.array(layout) == "CA")
-        fit = FitReference(atoms[:3], CA[:3])
+        reference = np.zeros((len(layout), 3))
+        reference[atoms] = CA
+        fit = FitReference(atoms[:3], CA[:3], reference)
         repout = tmp_path / replica[-1]
         plan = plan_replica((RMSD,), mda.Universe(file), repout, replica=replica,
                             trajectory_id=replica[-1], frames=slice(1, 9, 2), fit=fit)

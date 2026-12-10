@@ -13,7 +13,7 @@ import json
 import numpy as np
 
 from ..contracts.outputs import PhysicalWindow
-from ..core.evidence_io import load_evidence_manifest, verify_evidence
+from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes, verify_evidence
 
 
 def validate_policy(policy):
@@ -22,6 +22,32 @@ def validate_policy(policy):
             or (policy.block_frames is not None and (type(policy.block_frames) is not int or policy.block_frames < 1))
             or type(policy.seed) is not int or policy.seed < 0):
         raise ValueError("Invalid inference resampling policy")
+
+
+# Saved manifests, from their JSON file sizes (ARCHITECTURE.md gives the measurements):
+# - persistent: a retained manifest (receipts and part inventory) and the inventory iter_evidence
+#   holds while its column decodes, measured at most 0.75 of 16 KiB + 5 bytes per file byte;
+# - transient: one whole decode (admit_replicas' load or iter_evidence's per-column staleness
+#   reload, with its own inventory and digest scratch), measured at most 0.81 of 16 KiB + 10
+#   bytes per file byte (Python 3.11; 0.47 on 3.12 and 3.13). It overlaps no decoded stripe.
+def admit_manifest_metadata(kind, sources, budget_bytes):
+    """Split the budget and charge saved manifests from their file sizes before any is loaded.
+
+    The decoder lease is half the budget, or the largest manifest's reload allowance if that is
+    larger: every whole decode of a manifest runs in the idle lease, before any stripe of its
+    column. The rest must hold every retained manifest (its persistent charge) before the
+    numerical working set is charged. Uses the evidence preflight from file size
+    (``manifest_retained_bytes``), so an inadmissible manifest set is refused before
+    ``admit_replicas`` decodes any of it. Returns the lease, the rest and the persistent charge.
+    """
+    persistent = sum(manifest_retained_bytes(source.root) for source in sources)
+    reload = max((manifest_decode_bytes(source.root, source.binding.key) for source in sources), default=0)
+    lease = max(budget_bytes // 2, reload)
+    if persistent > budget_bytes - lease:
+        raise ValueError(f"{kind} inference exceeds its byte budget before its parent manifests are loaded "
+                         f"(needs {persistent} bytes of retained manifests beside a {lease}-byte decoder lease "
+                         f"that holds a {reload}-byte manifest reload, of {budget_bytes}); raise budget_bytes")
+    return lease, budget_bytes - lease, persistent
 
 
 def admit_replicas(request, sources, *, budget_bytes):

@@ -201,13 +201,17 @@ def _wrapped_reader(topology, frames, box):
 
 def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
     # RMSD and gyration see the same bonded molecule split across the boundary.
-    topology = mda.Universe.empty(5, trajectory=True)
+    topology = mda.Universe.empty(5, n_residues=5, atom_resindex=np.arange(5), trajectory=True)
+    topology.add_TopologyAttr("resids", np.arange(1, 6))
+    topology.add_TopologyAttr("resnames", ["ALA"] * 5)
+    topology.add_TopologyAttr("chainIDs", ["A"] * 5)
     topology.add_TopologyAttr("names", ["F", "F", "F", "M", "M"])
     topology.add_TopologyAttr("masses", [1.] * 5)
     topology.add_TopologyAttr("bonds", [(0, 1), (0, 2), (0, 3), (3, 4)])
     requests = measurement_requests({"analyses": {
         "rmsd": {"runs": {"domain": {"selection": "name M"}}},
         "radius_of_gyration": {"runs": {"whole": {"selection": "all", "weights": "equal"}}},
+        "shape_anisotropy": {"runs": {"shape": {"selection": "all", "weights": "equal"}}},
     }})
     fit = FitReference(np.arange(3), REFERENCE[:3], REFERENCE)
     split = ROTATED + [[0, 0, 0], [-20, 0, 0], [0, 20, 0], [0, 0, -20], [20, 20, 20]]
@@ -222,6 +226,24 @@ def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
     rg, states = _read(tmp_path, result[requests[1].key], ("whole",))
     assert float(rg[1]) == pytest.approx(float(rg[0]))
     assert states[2] == ObservationState.MISSING_OBSERVATION
+
+    from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+    from mdscope.statistics.dispatch import infer_configured
+
+    system = SystemDefinition((("molecule", 1),), "fixture", "reference")
+    distances = np.linalg.norm(ROTATED[:, None] - ROTATED[None, :], axis=2)
+    trace = np.mean(distances ** 2) / 2
+    covariance = np.cov(ROTATED, rowvar=False, bias=True)
+    eigenvalues = np.linalg.eigvalsh(covariance)
+    expected = {"rmsd": np.sqrt(2), "radius_of_gyration": np.sqrt(trace),
+                "shape_anisotropy": 1.5 * np.sum((eigenvalues / trace) ** 2) - .5}
+    for request in requests:
+        key = request.key
+        source = ReplicaSource(evidence_root(tmp_path, key), result[key].binding, system)
+        replica = result[key].replica
+        record, _ = infer_configured(request, {key: {replica: source}})
+        assert record.value == pytest.approx(expected[key.estimator_id], abs=1e-6)
+        assert record.eligible_count == 2 and record.confidence_interval is None
 
 
 def test_fitted_measurement_is_independent_of_unrelated_fitted_measurements(tmp_path):
@@ -360,3 +382,63 @@ def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path)
         unwrapped, image = zip(*rows)
         assert unwrapped == image
         assert unwrapped.count("E") >= 3, f"chain {chain} must pair across chains: {unwrapped}"
+
+    from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+    from mdscope.statistics.dispatch import infer_configured
+
+    system = SystemDefinition((("chain", 2),), "fixture", "sheet")
+    source = ReplicaSource(evidence_root(tmp_path, request.key), manifest.binding, system)
+    with pytest.MonkeyPatch.context() as patch:
+        def forbid_backend(*args, **kwargs):
+            pytest.fail("Saved DSSP inference must not run mkdssp")
+        patch.setattr(subprocess, "run", forbid_backend)
+        rows = list(infer_configured(request, {request.key: {manifest.replica: source}}, InferencePolicy(draws=16)))
+    for chain in ("A", "B"):
+        sheet = [row.value for row in rows if row.record_kind == "system"
+                 and row.group[0] == chain and row.group[2] == "E"]
+        assert sum(value == 1 for value in sheet) >= 3
+
+
+@pytest.mark.parametrize("variant", ["equivalent", "fit", "measurement", "ambiguous"])
+def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path, monkeypatch, variant):
+    from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+    from mdscope.core.provenance import file_digest
+    from mdscope.statistics.dispatch import infer_configured
+
+    request, = measurement_requests({"analyses": {"rmsd": {"runs": {"domain": {"selection": "name M"}}}}})
+    sources = {}
+    specs = ((np.arange(5), 0), (np.array([4, 2, 3, 0, 1]), 2))
+    for index, (order, solvent) in enumerate(specs):
+        topology = mda.Universe.empty(5 + solvent, n_residues=5 + solvent,
+                                      atom_resindex=np.arange(5 + solvent), trajectory=True)
+        topology.add_TopologyAttr("names", list(np.array(["F"] * 3 + ["M"] * 2)[order]) + ["OW"] * solvent)
+        topology.add_TopologyAttr("resnames", ["ALA"] * 5 + ["SOL"] * solvent)
+        resids = order + 1
+        if index and variant == "ambiguous":
+            resids[resids == 5] = 4
+        topology.add_TopologyAttr("resids", list(resids) + [100, 101][:solvent])
+        topology.add_TopologyAttr("chainIDs", ["A"] * 5 + ["W"] * solvent)
+        coords = np.vstack((REFERENCE[order], np.full((solvent, 3), 12.)))
+        if index and variant in {"fit", "measurement"}:
+            changed, = np.flatnonzero(order == (1 if variant == "fit" else 4))
+            coords[changed, 2] += .25
+        fit_atoms = np.flatnonzero(order < 3)
+        fit = FitReference(fit_atoms, coords[fit_atoms], coords)
+        root = tmp_path / str(index)
+        replica = ("fixture", str(index), "r1")
+        plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fit=fit)
+        xyz = np.vstack((ROTATED[order], np.full((solvent, 3), 14.))).astype(np.float32)
+        manifests = run_replica(plan, build_observers(plan),
+                                lambda: topology.copy().load_new(xyz[None], format=MemoryReader),
+                                root, chunk_frames=1, encoding="npy")
+        sources[replica] = ReplicaSource(evidence_root(root, request.key), manifests[request.key].binding,
+                                         SystemDefinition((("peptide", 1),), "fixture", str(index)))
+    before = {path: file_digest(path) for path in tmp_path.rglob("*") if path.is_file()}
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved RMSD opened raw inputs"))
+    if variant == "equivalent":
+        rows = list(infer_configured(request, {request.key: sources}))
+        assert [row.value for row in rows] == pytest.approx([np.sqrt(2)] * 4, abs=1e-6)
+    else:
+        with pytest.raises(ValueError, match="canonical fit and measurement reference"):
+            list(infer_configured(request, {request.key: sources}))
+    assert before == {path: file_digest(path) for path in tmp_path.rglob("*") if path.is_file()}

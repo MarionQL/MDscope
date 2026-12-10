@@ -36,7 +36,8 @@ def drawable_inventory(section, inventory, *, context=None):
         measurement, group, coordinate = key
         estimator = measurement.estimator_id
         # A scalar forest draws one value per exact group, never a coordinate axis or a pair range.
-        shaped = section != "scalar_publication" or (not coordinate and "pair_features" not in item)
+        shaped = section != "scalar_publication" or ((not coordinate or estimator == "minimum_distance_proximity")
+                                                     and "pair_features" not in item)
         if not shaped or not section_draws(section, estimator):
             reason = f"{section} does not draw {estimator}"
         elif context is not None and measurement not in context:

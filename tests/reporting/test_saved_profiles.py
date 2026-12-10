@@ -140,6 +140,45 @@ def test_category_and_dssp_preserve_absence_sequence_and_annotations(tmp_path, m
     assert Path(out / "manifest.json").is_file()
 
 
+@pytest.mark.parametrize(("estimator", "units", "group", "labels"), [
+    ("minimum_distance_proximity", "Å", lambda residue: (f"A:ALA:{residue}", "nearest"),
+     ("Distance (Å)", "Δ distance (Å)")),
+    ("dssp", "Fraction", lambda residue: ("A", f"A:ALA:{residue}", "helix"),
+     ("State occupancy (Fraction)", "Δ state occupancy (Fraction)")),
+    ("signed_surface_distance", "Å", lambda residue: (f"A:ALA:{residue}", "midplane"),
+     ("Signed distance (Å)", "Δ signed distance (Å)")),
+    ("residue_occlusion", "Fraction", lambda residue: (f"A:ALA:{residue}",),
+     ("Occlusion (Fraction)", "Δ occlusion (Fraction)")),
+])
+def test_sequence_profile_quantity_labels_fit_admitted_canvas(tmp_path, monkeypatch, estimator, units, group, labels):
+    from mdscope.reporting import spatial
+
+    key = MeasurementKey(estimator, "short", "sequence-id")
+    rows = [record(key, group(residue), (residue,), value, system=system, reference=reference, units=units)
+            for residue in (1, 2, 3) for system, reference, value in ((A, None, .4), (B, None, .6), (B, A, .2))]
+    stats, out = tmp_path / "statistics", tmp_path / "figures"
+    write_statistics(stats, rows)
+    save = spatial.save_figure
+
+    def check_layout(fig, identifier, destination, formats, style):
+        fig.set_dpi(style.dpi)
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        footer, heading = sorted((text.get_window_extent(renderer) for text in fig.texts), key=lambda box: box.y0)
+        for axis in fig.axes:
+            label = axis.yaxis.label.get_window_extent(renderer)
+            assert 0 <= label.x0 < label.x1 <= fig.bbox.width
+            assert 0 <= footer.y1 < label.y0 < label.y1 < heading.y0 <= fig.bbox.height
+        assert tuple(axis.get_ylabel() for axis in fig.axes) == labels
+        return save(fig, identifier, destination, formats, style)
+
+    monkeypatch.setattr(spatial, "save_figure", check_layout)
+    publish_project(config(figure(key, "profile"), study_label="Synthetic lattice bilayer", formats=["png"]), stats, out)
+    entry, = manifest(out)["figures"]
+    assert entry["plan"]["eligible"] and len(entry["artifacts"]) == 1
+    assert (out / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+
+
 def test_saved_history_requires_opt_in_and_does_not_publish_replica_records_by_default(tmp_path):
     key = MeasurementKey("single_origin_msd", "history", "msd-id")
     stats = tmp_path / "stats"
@@ -418,3 +457,39 @@ def test_publication_context_requires_matching_canonical_fingerprint(tmp_path):
     with pytest.raises(ValueError, match="fingerprint"):
         publish_project(config(figure(record_key, "categorical")), stats, output, measurement_context=(wrong,))
     assert not output.exists()
+
+
+def test_scalar_publication_splits_circular_confidence_arc_at_seam(tmp_path, monkeypatch):
+    from matplotlib.collections import LineCollection
+
+    from mdscope.reporting import render
+
+    key = MeasurementKey("dihedral_angle", "torsion", "torsion-id")
+    support = dict(circular_period=360., confidence_interval=(-2., 3.), confidence_level=.95,
+                   interval_method="direct_hierarchical_moving_block", uncertainty_status="supported",
+                   bootstrap_draws=32, resampling_algorithm=RESAMPLING_ALGORITHM)
+    rows = [replace(record(key, ("torsion",), (), value, system=system, reference=reference,
+                           units="°"), **support)
+            for value, system, reference in ((179., A, None), (0., B, None), (-179., B, A))]
+    stats = tmp_path / "stats"
+    write_statistics(stats, rows)
+    segments = []
+    save = render.save_figure
+
+    def capture(fig, *args):
+        for axis in fig.axes:
+            for collection in axis.collections:
+                if isinstance(collection, LineCollection):
+                    segments.extend(segment.tolist() for segment in collection.get_segments())
+        return save(fig, *args)
+
+    monkeypatch.setattr(render, "save_figure", capture)
+    config_scalar = {"scalar_publication": {key: value for key, value in config()["saved_publication"].items()
+                                             if key != "figures"}}
+    out = tmp_path / "figures"
+    publish_project(config_scalar, stats, out)
+    assert [[0., 177.], [0., 180.]] in segments
+    assert [[0., -180.], [0., -178.]] in segments
+    assert [[179., 0.], [180., 0.]] in segments
+    assert [[-180., 0.], [-176., 0.]] in segments
+    assert (stats / "records.jsonl").read_bytes() == (out / "records.jsonl").read_bytes()

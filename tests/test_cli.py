@@ -58,13 +58,13 @@ def test_plan_reads_back_exact_named_runs_and_execution_replays_nothing(study, c
     requests = resolve_config(load_config(config))
     assert [(row["estimator_id"], row["run_id"], row["scientific_id"]) for row in rows] == [
         (r.key.estimator_id, r.key.run_id, r.key.scientific_id) for r in requests]
-    assert {row["run_id"]: row["inference"] for row in rows}["span"].startswith("unavailable")
+    assert {row["run_id"]: row["inference"] for row in rows}["span"] == "framewise"
     # Missing-only replay: every replica keeps its published evidence.
     assert run("execute", config) == 0
     assert capsys.readouterr().out.count("produced 0") == 4
     records = [json.loads(line) for line in (statistics / "records.jsonl").read_text().splitlines()]
     assert {row["measurement"]["estimator_id"] for row in records} == {
-        "area_per_lipid", "thickness", "lipid_order", "density_1d", "sasa", "sasa_burial", "rmsf"}
+        "area_per_lipid", "thickness", "lipid_order", "density_1d", "sasa", "sasa_burial", "rmsf", "endpoint_distance"}
 
 
 def section(study, tmp_path, name, spec):
@@ -95,7 +95,7 @@ def test_mixed_family_generation_publishes_through_every_compatible_section(stud
         assert drawn[name].isdisjoint(skipped) and drawn[name] | skipped.keys() == measured
         assert all(sections and name not in sections for sections in skipped.values())
         assert all(figure["artifacts"] for figure in manifest["figures"])
-    assert drawn == {"scalar_publication": {"area_per_lipid", "thickness"},
+    assert drawn == {"scalar_publication": {"area_per_lipid", "thickness", "endpoint_distance"},
                      "structural_publication": {"sasa", "sasa_burial", "rmsf"}}
     saved = publish(study, tmp_path, "saved", figures=[
         {"measurement": {"estimator_id": "lipid_order", "run_id": "order"}, "composition": "category_estimates"},
@@ -253,17 +253,14 @@ def test_unsupported_figure_requests_fail_before_publication(study, tmp_path, ca
     assert not (tmp_path / "out").exists()
 
 
-def test_statistics_reports_unavailable_inference_explicitly(study, tmp_path, capsys):
+def test_statistics_reuses_saved_inference_deterministically(study, tmp_path, capsys):
     config, _ = study
     assert run("statistics", config, "--output", tmp_path / "again") == 0
     output = capsys.readouterr().out
-    assert "skipped endpoint_distance/span: required baseline product" in output
+    assert "inferring endpoint_distance/span" in output
     assert (tmp_path / "again" / "records.jsonl").read_bytes() == (study[1] / "records.jsonl").read_bytes()
-    # The omission is part of the generation's receipt, never only a log line.
     receipt = json.loads((tmp_path / "again" / "manifest.json").read_text())
-    assert [(item["measurement"]["estimator_id"], item["measurement"]["run_id"])
-            for item in receipt["unavailable"]] == [("endpoint_distance", "span")]
-    assert "no saved inference adapter exists" in receipt["unavailable"][0]["reason"]
+    assert not receipt.get("unavailable")
     assert run("statistics", config, "--output", tmp_path / "again") == 2
 
 
@@ -286,7 +283,7 @@ def test_generated_reference_schema_and_catalog_advertise_only_supported_capabil
         estimator, _, availability = (cell.strip() for cell in line.strip("|").split("|"))
         adapter, _ = inference_availability(estimator.strip("`"))
         assert (adapter is not None) == availability.startswith("`"), line
-    assert "dssp" in table and "mandatory #373 deliverable" in table
+    assert "| `dssp` | `dssp` | `framewise` |" in table
     catalog = cli.catalog()
     configurable = {name for entry in ANALYSES.values() for name in entry.estimators} | {
         "area_per_lipid", "sasa_burial"}

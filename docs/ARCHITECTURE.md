@@ -166,22 +166,33 @@ statistics generation.
 
 ### Saved inference coverage
 
-MEASUREMENTS.md section 3 approves an uncertainty for each of the thirteen
-estimators below, so none is a descriptive-only product (the documented
-descriptive or diagnostic reductions, the diffusion coefficient and
-single-origin MSD, already have routes). They have saved evidence but no
-saved inference adapter:
+Framewise geometry and structure use the same saved-role projection and scalar
+inference. Each group keeps its exact unit, physical window and observation
+states. Nearest-distance profiles require complete matching residue groups.
+RMSD attests canonical fit and measurement sites and their reference
+coordinates separately, then tags their combined identity in the existing
+fit correspondence receipt. Local atom ordering and unrelated populations
+can differ. Both exact selected references must agree and the selected
+identities must be unambiguous. The replica-local frame provenance still
+records the full ordered reference and reconstruction policy. A fit-only
+RMSD receipt requires a fresh compatible RMSD generation. Nearest-distance
+scalar and categorical views use exact saved groups, and residue profiles
+use the same records with their saved numerical coordinates. Signed crossing and dihedral estimates use circular
+replica means and direct wrapped contrasts. The exact export stores percentile
+offsets around the point. Scalar plots split arcs at the ±180° seam.
+Conformational bins are checked against their joint frame grid and partition
+each eligible frame. DSSP uses its saved full assignments and exact chain
+and residue groups, with one denominator per assigned residue/frame. A
+`dssp` run may declare `state_groups` as names mapped to distinct full
+codes (for example `{helix: HGI, strand: EB}`); omission reports every full
+state. The named state definition is part of the scientific request.
+Occupancies from the same observation share draw indices and use the
+most conservative temporal support of their joint indicators. Missing
+or irregular coverage keeps supported points but disables affected intervals.
+DSSP sequence panels separate chains and shade runs of at least four
+adjacent pointwise contrast intervals excluding zero in the same direction.
+Sequence profiles require unique numeric residue positions within each chain.
 
-| Estimators | Status |
-|---|---|
-| `dssp` | Comparable per-residue occupancy, intervals, contrasts and chain profiles are a mandatory #373 deliverable |
-| `endpoint_distance`, `projected_endpoint_displacement`, `relative_position`, `orientation_relative_to_reference`, `signed_axis_crossing_angle`, `spatial_span`, `dihedral_angle`, `conformational_categories`, `minimum_distance_proximity` | Required baseline products; evidence is saved, inference and publication are mandatory #373 deliverables |
-| `rmsd`, `radius_of_gyration`, `shape_anisotropy` | Required baseline products; evidence is saved (#362), inference and publication are mandatory #373 deliverables |
-
-#373 must account for all 49 rows and deliver these thirteen saved-only
-routes for production qualification. `mdscope catalog`, `plan`,
-`statistics` and the generated reference report their current unavailability
-from the same table.
 Presentation (`style`, `formats`, labels, colors, compositions) never enters
 a request, so `plan` identities, statistics and exact exports are unchanged
 by it. Extension steps are in [EXTENDING.md](EXTENDING.md).

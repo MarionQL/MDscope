@@ -704,6 +704,16 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             elif estimator == "dssp":
                 if not isinstance(criteria.get("backend_version"), str):
                     raise ValueError(f"{name}: DSSP needs its exact mkdssp backend_version")
+                if "state_groups" in criteria:
+                    states = criteria["state_groups"]
+                    if not isinstance(states, dict) or not states or any(
+                            not isinstance(label, str) or not label.strip() or not isinstance(codes, str)
+                            or not codes or set(codes) - set(DSSP_STATES) or len(set(codes)) != len(codes)
+                            for label, codes in states.items()):
+                        raise ValueError(f"{name}: DSSP state_groups need named groups of distinct codes from {DSSP_STATES}")
+                    criteria["state_groups"] = {
+                        label: "".join(sorted(codes, key=DSSP_STATES.index)) for label, codes in states.items()
+                    }
                 criteria["reconstruction"] = RECONSTRUCTION
             selections = (SelectionInput("measurement", options["selection"], definition.coordinate_role),)
             grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes

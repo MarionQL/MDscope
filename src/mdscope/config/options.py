@@ -355,9 +355,11 @@ ANALYSES = {
         "selection": _STRUCTURE,
         "sites": Option("CA atoms or every selected atom per residue", "choice", "ca", ("ca", "selected"))}},
         {"enabled": _ENABLED}, implicit=True),
-    "dssp": Owner(f"Per-residue DSSP states ({DSSP_STATES}); saved inference awaits #373", {"dssp": {
+    "dssp": Owner(f"Per-residue DSSP occupancy from full assignments ({DSSP_STATES})", {"dssp": {
         "selection": _STRUCTURE,
-        "backend_version": _required("Exact mkdssp version used for assignment", "text")}},
+        "backend_version": _required("Exact mkdssp version used for assignment", "text"),
+        "state_groups": Option("Occupancy labels mapped to distinct DSSP codes, e.g. {helix: HGI}; "
+                               "omission reports every full state", "mapping")}},
         {"enabled": _ENABLED}, implicit=True),
     "displacement": Owner("Lateral mean-squared displacement and diffusion", {
         "single_origin_msd": _DISPLACEMENT, "multi_origin_msd": _DISPLACEMENT,

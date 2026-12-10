@@ -87,6 +87,51 @@ jobs:
             /tmp/mdscope-ci-tests/test_absent_lipid_type_categor0/publication/
           if-no-files-found: error
           retention-days: 30
+      - name: Build consolidated scientific review index
+        if: matrix.python-version == '3.11'
+        run: |
+          python scripts/publication_review.py /tmp/mdscope-ci-tests \
+            publication-review-373/publication publication-review-373/scalar-publication \
+            publication-review-373-dssp/figures \
+            --index publication-review-373-index
+          cp docs/INTEGRATED_ACCEPTANCE.md /tmp/mdscope-ci-tests/publication-review-373-index/
+      - name: Record numeric and memory receipts for the review archive
+        if: matrix.python-version == '3.11'
+        id: scientific-receipt
+        run: |
+          python - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path("/tmp/mdscope-ci-tests/publication-review-373")
+          study = json.loads((root / "recovery-and-resources.json").read_text())
+          peaks = [
+              json.loads(path.read_text())["python_tracemalloc_peak_bytes"]
+              for path in sorted(root.glob("framewise-budget-*.json"), key=lambda item: int(item.stem.rsplit("-", 1)[-1]))
+          ]
+          assert len(peaks) == 2
+          name = (f"mdscope-373-scientific-review-{study['numerical_export_sha256']}"
+                  f"-rss-kib-{study['process_max_rss_kib_linux']}-alloc-bytes-{peaks[0]}-{peaks[1]}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"name={name}", file=output)
+          PYTHON
+      - name: Archive consolidated scientific review evidence
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.scientific-receipt.outputs.name }}
+          path: |
+            /tmp/mdscope-ci-tests/publication-review-373-index/
+            /tmp/mdscope-ci-tests/publication-review-373/publication/
+            /tmp/mdscope-ci-tests/publication-review-373/scalar-publication/
+            /tmp/mdscope-ci-tests/publication-review-373/statistics/
+            /tmp/mdscope-ci-tests/publication-review-373/recovery-and-resources.json
+            /tmp/mdscope-ci-tests/publication-review-373/framewise-budget-*.json
+            /tmp/mdscope-ci-tests/publication-review-373-dssp/figures/
+            /tmp/mdscope-ci-tests/publication-review-373-dssp/statistics/
+          if-no-files-found: error
+          retention-days: 30
       - name: Build figure review index and contact sheets
         if: matrix.python-version == '3.11'
         run: |

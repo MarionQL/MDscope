@@ -1,6 +1,7 @@
 """Scalar point estimates and direct contrast forest panels."""
 
 from collections import defaultdict
+from textwrap import fill as wrap_label
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
@@ -21,6 +22,26 @@ def interval_color(bounds, target_color, reference_color):
     return color, color
 
 
+def interval_segments(row):
+    """Project a canonical confidence arc onto the closed display range at the seam."""
+    bounds = row.confidence_interval
+    if bounds is None:
+        return ()
+    if row.circular_period is None:
+        return (bounds,)
+    half = row.circular_period / 2
+    low, high = (row.value + offset for offset in bounds)
+    if high < -half:
+        low, high = low + row.circular_period, high + row.circular_period
+    elif low >= half:
+        low, high = low - row.circular_period, high - row.circular_period
+    if low < -half:
+        return ((low + row.circular_period, half), (-half, high))
+    if high > half:
+        return ((low, half), (-half, high - row.circular_period))
+    return ((low, high),)
+
+
 def scalar_artists(rows, columns, forests):
     """Artists of one scalar page: three marks per record and a fixed set per panel."""
     return 3 * rows + 24 * (columns + forests)
@@ -39,10 +60,14 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
         if row.record_kind == "system":
             by_metric[key].append(row)
         else:
-            forests[row.units].append(row)
+            forests[row.units, row.circular_period].append(row)
     columns = len(plan.record_keys)
     size, heights = scalar_page(columns, [len(values) for values in forests.values()], style)
-    admit_page(*size, scalar_artists(len(rows), columns, len(forests)), budget_bytes, style)
+    # Leave room for ticks beside estimate titles and for the data area beside forest labels.
+    title_width = max(12, int(95 * size[0] / (columns * style.font_size)))
+    forest_width = max(12, int(60 * size[0] / style.font_size))
+    admit_page(*size, scalar_artists(len(rows), columns, len(forests))
+               + sum(row.circular_period is not None for row in rows), budget_bytes, style)
     # Axes take their tick and label sizes from the style when they are created.
     with rc_context(style.rc()):
         figure = Figure(figsize=size, layout="constrained")
@@ -63,19 +88,22 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
                 bounds = row.confidence_interval
                 if bounds is None:
                     color = NEUTRAL_INTERVAL_COLOR
-                else:
-                    ax.vlines(position, *bounds, color=color, lw=1.5 * style.line_scale)
+                for segment in interval_segments(row):
+                    ax.vlines(position, *segment, color=color, lw=1.5 * style.line_scale)
                 ax.scatter(position, row.value, s=marker, edgecolors=color,
                            facecolors="white" if bounds is None else color)
             ax.set_xticks(range(len(records)), [systems[row.system][0] for row in records])
             ax.set_ylabel(records[0].units)
+            if records[0].circular_period:
+                ax.set_ylim(-180, 180)
             title = _label(records[0])
-            ax.set_title(f"A  {title}" if index == 0 else title, fontsize=style.font_size)
+            ax.set_title(wrap_label(f"A  {title}" if index == 0 else title, width=title_width),
+                         fontsize=style.font_size)
             ax.margins(x=.25)
             ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
             ax.grid(axis="y", alpha=.2)
             ax.set_axisbelow(True)
-        for index, (unit, records) in enumerate(forests.items(), 1):
+        for index, ((unit, period), records) in enumerate(forests.items(), 1):
             ax = sections[index, 0].subplots()
             ax.axvline(0, color=".55", lw=.8 * style.line_scale, linestyle="--")
             labels = []
@@ -88,18 +116,23 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
                     ax.text(.98, position, "Missing", transform=ax.get_yaxis_transform(),
                             ha="right", va="center", fontsize=style.small_font_size)
                     continue
-                bounds = row.confidence_interval
-                color, fill = interval_color(bounds, target_color, reference_color)
-                if bounds is not None:
-                    ax.hlines(position, *bounds, color=color, lw=1.5 * style.line_scale)
+                segments = interval_segments(row)
+                color, fill = interval_color(segments[0] if len(segments) == 1 else None,
+                                             target_color, reference_color)
+                if len(segments) == 2:
+                    fill = color
+                for segment in segments:
+                    ax.hlines(position, *segment, color=color, lw=1.5 * style.line_scale)
                 ax.scatter(row.value, position, s=marker, edgecolors=color, facecolors=fill)
-            ax.set_yticks(range(len(records)), labels)
+            ax.set_yticks(range(len(records)), [wrap_label(label, width=forest_width) for label in labels])
             ax.set_ylim(len(records) - .5, -.5)
             direction = ""
             if len(pairs) == 1:
                 target, reference = next(iter(pairs))
                 direction = f"\n{systems[target][0]} − {systems[reference][0]}"
             ax.set_xlabel(f"Direct contrast ({unit}){direction}")
+            if period:
+                ax.set_xlim(-180, 180)
             ax.xaxis.set_major_locator(MaxNLocator(nbins=6))
             if index == 1:
                 ax.set_title("B", loc="left", fontweight="bold", fontsize=style.font_size)
