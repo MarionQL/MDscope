@@ -1,0 +1,65 @@
+name: MDscope topology-only qualification
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mdscope-topology-qualification.yml
+      - scripts/qualification/**
+      - tests/test_qualification.py
+
+permissions:
+  contents: read
+
+jobs:
+  topology-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Verify the reviewed synthetic evidence
+        run: |
+          mkdir -p /tmp/mdscope-325-preliminary
+          git fetch --no-tags --depth=1 origin refs/heads/codex/325-preliminary-evidence
+          test "$(git rev-parse FETCH_HEAD)" = ce076c2c098b7dc7958dde0a19dfd15d601fecb9
+          git show FETCH_HEAD:mdscope-325-preliminary.zip > /tmp/mdscope-325-preliminary/mdscope-325-preliminary.zip
+          python scripts/qualification/verify_preliminary.py /tmp/mdscope-325-preliminary/mdscope-325-preliminary.zip             | tee /tmp/mdscope-325-preliminary/verification.txt
+      - name: Archive reviewed preliminary evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: /tmp/mdscope-325-preliminary/
+          name: mdscope-325-preliminary-verified
+          if-no-files-found: error
+      - name: Install the candidate and test dependencies
+        run: python -m pip install -e '.[test]'
+      - name: Stage the two pinned topologies only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/mdscope-325-inputs /tmp/mdscope-325-receipts
+          (cd /tmp/mdscope-325-inputs &&
+            gh release download v0.1.0 --repo MarionQL/MDscope --pattern '*.tpr' &&
+            sha256sum --strict --check "$GITHUB_WORKSPACE/scripts/qualification/topology-pins.sha256")             | tee /tmp/mdscope-325-receipts/topology-checksums.log
+          test "$(find /tmp/mdscope-325-inputs -type f | wc -l)" -eq 2
+          git rev-parse HEAD > /tmp/mdscope-325-receipts/revision.txt
+          python -m pip freeze --exclude-editable > /tmp/mdscope-325-receipts/packages.txt
+      - name: Run focused synthetic checks
+        run: python -m pytest -q tests/test_qualification.py
+      - name: Run canonical topology-only assertions for both systems
+        run: |
+          status=0
+          for system in carb nocarb; do
+            python -u -m scripts.qualification.topology_audit               "/tmp/mdscope-325-inputs/$system-sdc4-step7_production.tpr" "$system"               "/tmp/mdscope-325-receipts/$system" 2>&1               | tee "/tmp/mdscope-325-receipts/$system.log" || status=1
+          done
+          exit "$status"
+      - name: Archive both topology-only reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: /tmp/mdscope-325-receipts/
+          name: mdscope-325-topology-only
+          if-no-files-found: error
