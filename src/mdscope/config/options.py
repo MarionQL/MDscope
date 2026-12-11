@@ -17,7 +17,9 @@ annotations) never enter a measurement or inference request. Execution keys
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+
+from dataclasses import dataclass
 from difflib import get_close_matches
 from math import isfinite
 
@@ -31,6 +33,7 @@ class Option:
     """One YAML key: its meaning, value kind, default (``None``: none) and the values it accepts.
 
     ``kind`` is ``text``, ``selection`` or ``path`` (a nonblank string),
+    ``measurement`` (a measurement path ``family.estimator.run``),
     ``choice`` (one of ``choices``), ``integer``, ``number`` (finite),
     ``boolean``, ``list`` (each item one of ``choices`` when given, or an
     ``items`` option) or ``mapping`` (``fields`` when its keys are fixed).
@@ -66,6 +69,13 @@ def _positive(help, default=None, **extra):
 
 
 AXIS = ("x", "y", "z")
+# Names of runs, named selections and fits: delimiter-safe in a measurement
+# path family.estimator.run and in a "@name" reference.
+NAME_PATTERN = r"^[A-Za-z0-9_-]+$"
+RESERVED_RUN_NAMES = ("enabled", "defaults")
+RUN_NAME_SCHEMA = {"pattern": NAME_PATTERN, "not": {"enum": list(RESERVED_RUN_NAMES)}}
+# A measurement path family.estimator.run of three such names.
+MEASUREMENT_PATTERN = r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$"
 MiB = 1 << 20
 
 DEFAULT_OUTPUT = "mdscope_results"
@@ -116,9 +126,6 @@ LEAFLET_COHORT = {
     "frame": _count("Frame whose leaflet membership is held fixed for fixed-cohort runs", 0, minimum=0),
     "axis": Option("Membrane normal along which membership is resolved", "choice", "z", AXIS),
 }
-SELECTIONS = {
-    "protein": Option("Default SASA target when a run names none", "selection"),
-}
 STATISTICS = {
     "seed": _count("Resampling seed", 0, minimum=0),
     "draws": _count("Bootstrap draws", 2000),
@@ -143,11 +150,6 @@ _COMMON_PUBLICATION = {
     "budget_bytes": _count("Publication read and page bound (resources only); null uses 128 MiB", nullable=True,
                            minimum=16),
 }
-_MEASUREMENT = {
-    "estimator_id": _required("Configured estimator", "text"),
-    "run_id": _required("Configured run name", "text"),
-    "scientific_id": Option("Exact identity printed by mdscope plan; refused when stale", "text"),
-}
 _SLICE = {"axis": _required("Map axis held fixed", "choice", AXIS), "at": _required("Physical coordinate in Å",
                                                                                      "number")}
 _CONNECTIVITY = {
@@ -157,7 +159,8 @@ _CONNECTIVITY = {
                                  minimum=0),
 }
 FIGURE = {
-    "measurement": _required("The configured measurement {estimator_id, run_id}", "mapping", fields=_MEASUREMENT),
+    "measurement": _required("The configured measurement path family.estimator.run", "measurement"),
+    "scientific_id": Option("The measurement's exact identity printed by mdscope plan; refused when stale", "text"),
     "composition": Option("Visual composition; defaults to the result shape's default", "choice", None,
                           tuple(name for name, item in COMPOSITIONS.items() if item.section == "saved_publication")),
     "family": Option("Figure family when no composition is named", "choice", None, tuple(FAMILY_OPTIONS)),
@@ -181,7 +184,7 @@ PUBLICATION = {
     },
     "saved_publication": {
         **_COMMON_PUBLICATION,
-        "figures": _required("Figures: {measurement: {estimator_id, run_id}, composition | family, …}", "list",
+        "figures": _required("Figures: {measurement: family.estimator.run, composition | family, …}", "list",
                              items=Option("One figure", "mapping", fields=FIGURE)),
         "annotations": Option("Sequence annotations: {sequence: [{kind, chain, label, …}]}", "mapping"),
         "study_label": Option("One short display line naming the study", "text"),
@@ -190,18 +193,18 @@ PUBLICATION = {
 
 
 @dataclass(frozen=True)
-class Owner:
-    """One ``analyses`` section: owner-level keys and each estimator's run options.
+class Family:
+    """One scientific family of ``analyses``: each estimator's run options.
 
-    ``implicit`` owners name a single estimator; their runs carry no
-    ``estimator`` key. Owner-level ``options`` of SASA are defaults inherited
-    by its runs; those of membrane configure APL and the runs' default axis.
+    Families and their estimators are those of the measurement catalog
+    (``contracts.measurements``); ``hydrogen_bonds`` also offers the two
+    contact estimators whose partners are qualified by hydrogen bonds
+    (``SHARED_ESTIMATORS``). A family mapping holds ``enabled``, optional
+    ``defaults`` and ``estimator → run name → options``.
     """
 
     help: str
     estimators: dict[str, dict[str, Option]]
-    options: dict[str, Option] = field(default_factory=dict)
-    implicit: bool = False
 
 
 _ENABLED = Option("Set false to keep the entry without computing it", "boolean", True)
@@ -212,12 +215,11 @@ _ENDPOINTS = Option("Site weighting per site: atom, cog or com (torsions: atom);
 _AXIS_VECTOR = Option("Fixed source-frame axis [x, y, z]", "list", [0, 0, 1], items=Option("Component", "number"))
 _VECTOR = Option("Molecular vector from two endpoints or one selection's principal axis", "choice", "endpoints",
                  ("endpoints", "principal"))
-_MEMBRANE_RUN = {"axis": Option("Membrane normal; defaults to analyses.membrane.axis", "choice", None, AXIS),
-                 "budget_bytes": _BUDGET}
+_MEMBRANE_AXIS = Option("Membrane normal", "choice", "z", AXIS)
+_MEMBRANE_RUN = {"axis": _MEMBRANE_AXIS, "budget_bytes": _BUDGET}
 _ANCHORS = _required("Membrane anchor atoms (one per lipid)")
 _SASA = {
-    "target_selection": Option("Atoms whose surface is measured; defaults to the owner's target_selection, "
-                               "then selections.protein", "selection"),
+    "target_selection": _required("Atoms whose surface is measured"),
     "occluder_selection": Option("Atoms that occlude the target; defaults to the target", "selection"),
     "algorithm": Option("Surface algorithm", "choice", "shrake_rupley", ("shrake_rupley", "lee_richards")),
     "periodic": Option("Use periodic images", "boolean", False),
@@ -230,7 +232,6 @@ _SASA = {
     "grouping": Option("Report per residue or per bonded molecular type", "choice", "residue",
                        ("residue", "molecular_type")),
     "eligible_atoms": Option("Atoms required for a complete group", "choice", "all", ("all", "heavy")),
-    "reference_run": Option("Isolated SASA run; adds the matched burial (sasa_burial) of this run", "text"),
 }
 _AXIS_KINDS = Option("Reference and partner axes: residue, molecular_type or union; the default depends on the "
                      "estimator", "list", choices=("residue", "molecular_type", "union"))
@@ -268,9 +269,18 @@ _DISPLACEMENT = {
     "grouping": Option("Whole leaflets or per molecular type", "choice", "leaflet", ("leaflet", "molecular_type")),
     "budget_bytes": _BUDGET,
 }
-_EDGES = _required("Ordered bin edges in Å per grid axis", "list", items=Option("Edges of one axis", "list"))
+# One regular axis {start, stop, width} in Å: stop - start is an exact whole
+# number of widths (``config.normalize.regular_edges``).
+REGULAR_AXIS = {"start": _required("First edge in Å", "number"), "stop": _required("Last edge in Å", "number"),
+            "width": _required("Bin width in Å", "number", minimum=0, exclusive=True)}
+_EDGES = Option("Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins", "list",
+                items=Option("Edges of one axis", "list"))
 _DENSITY = {
     "edges_A": _EDGES,
+    "bins": Option("Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the "
+                   "density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A", "mapping",
+                   fields={axis: Option(f"Regular {axis} bins in Å {{start, stop, width}}", "mapping",
+                                        fields=REGULAR_AXIS) for axis in AXIS}),
     "population": _required("Atoms whose density is measured"),
     "reference": Option("Grid origin", "choice", "box_center", ("box_center", "membrane", "domain_pair")),
     "membrane": Option("Membrane atoms for a membrane-centered grid", "selection"),
@@ -284,9 +294,11 @@ _PLANAR = {"domain_pair": Option("Two ordered domain selections defining the 2D 
                                  items=Option("Domain selection", "selection")),
            "direction_xy": Option("Fixed in-plane direction [x, y]", "list", items=Option("Component", "number"))}
 _STRUCTURE = _required("Atoms measured")
-_EVENTS = {"estimator": _required("Parent estimator", "text"), "run": _required("Parent run name", "text")}
-_OBSERVABLE = {**_EVENTS, "group": _required("The parent's exact canonical group identity", "list",
-                                            items=Option("Identity label", "text"))}
+_PATH = "a configured measurement path family.estimator.run"
+_EVENTS = _required(f"Residue × residue occupancy parent: {_PATH}", "measurement")
+_OBSERVABLE = {"measurement": _required(f"Parent: {_PATH}", "measurement"),
+               "group": _required("The parent's exact canonical group identity", "list",
+                                  items=Option("Identity label", "text"))}
 _STATE = {**_OBSERVABLE,
           "codes": Option(f"DSSP state codes from {DSSP_STATES} (DSSP parents)", "text"),
           "label": Option("Display name of the DSSP state (DSSP parents)", "text"),
@@ -300,32 +312,33 @@ def _parent(help, fields):
 
 _HORIZON = _required("Common restriction horizon in ps", "number", minimum=0, exclusive=True)
 _GAP = Option("Largest merged gap in ps", "number", 0.0, minimum=0)
-_EVENT_PARENT = _parent("A residue × residue occupancy parent {estimator, run}", _EVENTS)
+_GYRATION = {"selection": _STRUCTURE, "weights": Option("Atom weights", "choice", "mass", ("mass", "equal")),
+             "periodic": Option("Reconstruct molecules across periodic boundaries", "boolean", True)}
+_CONTACT_NAMES = ("contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
+                  "contact_pair_enrichment", "contact_occupancy", "connected_partner_fraction",
+                  "residue_occlusion", "coordination_count", "normalized_coordination_count",
+                  "coordination_occupancy", "shared_entity_bridge_occupancy")
+# Contact estimators also configured under hydrogen_bonds, where hydrogen-bond
+# triplets qualify the partners: one estimator contract, two chemistries.
+SHARED_ESTIMATORS = ("connected_partner_fraction", "shared_entity_bridge_occupancy")
 
 ANALYSES = {
-    "membrane": Owner(
-        "Membrane geometry, order and area per lipid", {
-            "thickness": {**_MEMBRANE_RUN, "anchors": _ANCHORS},
-            "bilayer_normal": {**_MEMBRANE_RUN, "anchors": _ANCHORS,
-                               "radius_A": _positive("Local plane radius in Å", 15.0),
-                               "min_neighbors": _count("Minimum anchors per local plane", 5, minimum=3)},
-            "lipid_order": {**_MEMBRANE_RUN, "carbons": _required("Tail carbons with bonded hydrogens"),
-                            "leaflets": _required("Leaflet cohort policy", "choice", ("dynamic", "fixed"))},
-            "signed_surface_distance": {
-                **_MEMBRANE_RUN, "anchors": _ANCHORS, "target": _required("Atoms whose distance is measured"),
-                "surface": _required("Reference surface", "choice", ("lower", "upper", "midplane")),
-                "sign": _required("Sign convention", "choice", ("axis", "outward")),
-                "grouping": Option("Per residue or the whole selection", "choice", "residue",
-                                   ("residue", "selection"))},
-        }, {
-            "enabled": _ENABLED,
-            "axis": Option("Membrane normal for APL and the runs' default", "choice", "z", AXIS),
-            "headgroup_selection": Option("Headgroup atoms; requests whole-leaflet area_per_lipid (run default)",
-                                          "selection"),
-        }),
-    "sasa": Owner("Solvent-accessible surface area per residue or lipid type; burial with reference_run",
-                  {"sasa": _SASA}, {"enabled": _ENABLED, **_SASA}, implicit=True),
-    "geometry": Owner("Source-frame molecular geometry", {
+    "membrane": Family("Membrane geometry, order and area per lipid", {
+        "area_per_lipid": {"anchors": _required("Headgroup anchor atoms (one per lipid) whose projected leaflet "
+                                                "area is measured"), "axis": _MEMBRANE_AXIS},
+        "thickness": {**_MEMBRANE_RUN, "anchors": _ANCHORS},
+        "bilayer_normal": {**_MEMBRANE_RUN, "anchors": _ANCHORS,
+                           "radius_A": _positive("Local plane radius in Å", 15.0),
+                           "min_neighbors": _count("Minimum anchors per local plane", 5, minimum=3)},
+        "lipid_order": {**_MEMBRANE_RUN, "carbons": _required("Tail carbons with bonded hydrogens"),
+                        "leaflets": _required("Leaflet cohort policy", "choice", ("dynamic", "fixed"))},
+        "signed_surface_distance": {
+            **_MEMBRANE_RUN, "anchors": _ANCHORS, "target": _required("Atoms whose distance is measured"),
+            "surface": _required("Reference surface", "choice", ("lower", "upper", "midplane")),
+            "sign": _required("Sign convention", "choice", ("axis", "outward")),
+            "grouping": Option("Per residue or the whole selection", "choice", "residue", ("residue", "selection"))},
+    }),
+    "geometry": Family("Source-frame molecular geometry", {
         "endpoint_distance": {"sites": _SITES, "endpoints": _ENDPOINTS},
         "projected_endpoint_displacement": {"sites": _SITES, "endpoints": _ENDPOINTS, "axis": _AXIS_VECTOR,
                                             "planar": Option("Project onto the plane normal to axis", "boolean",
@@ -346,35 +359,34 @@ ANALYSES = {
                                                         "[-180, 180)", "list")},
         "minimum_distance_proximity": {"sites": _SITES, "budget_bytes": _count(
             "Nearest-distance scratch bound in bytes (resources only)", MiB, minimum=256)},
-    }, {"enabled": _ENABLED}),
-    "rmsd": Owner("Fitted root-mean-square deviation from the fit reference",
-                  {"rmsd": {"selection": _STRUCTURE}}, {"enabled": _ENABLED}, implicit=True),
-    "radius_of_gyration": Owner("Radius of gyration", {"radius_of_gyration": {
-        "selection": _STRUCTURE, "weights": Option("Atom weights", "choice", "mass", ("mass", "equal")),
-        "periodic": Option("Reconstruct molecules across periodic boundaries", "boolean", True)}},
-        {"enabled": _ENABLED}, implicit=True),
-    "shape_anisotropy": Owner("Relative shape anisotropy of the gyration tensor", {"shape_anisotropy": {
-        "selection": _STRUCTURE, "weights": Option("Atom weights", "choice", "mass", ("mass", "equal")),
-        "periodic": Option("Reconstruct molecules across periodic boundaries", "boolean", True)}},
-        {"enabled": _ENABLED}, implicit=True),
-    "rmsf": Owner("Fitted per-residue fluctuation", {"rmsf": {
-        "selection": _STRUCTURE,
-        "sites": Option("CA atoms or every selected atom per residue", "choice", "ca", ("ca", "selected"))}},
-        {"enabled": _ENABLED}, implicit=True),
-    "dssp": Owner(f"Per-residue DSSP occupancy from full assignments ({DSSP_STATES})", {"dssp": {
-        "selection": _STRUCTURE,
-        "backend_version": Option("Exact mkdssp version; omit to detect and pin with mdscope resolve", "text"),
-        "state_groups": Option("Occupancy labels mapped to distinct DSSP codes, e.g. {helix: HGI}; "
-                               "omission reports every full state", "mapping")}},
-        {"enabled": _ENABLED}, implicit=True),
-    "displacement": Owner("Lateral mean-squared displacement and diffusion", {
+    }),
+    "structure": Family("Protein structure, fluctuation, secondary structure and surface area", {
+        "rmsd": {"selection": _STRUCTURE},
+        "rmsf": {"selection": _STRUCTURE,
+                 "sites": Option("CA atoms or every selected atom per residue", "choice", "ca", ("ca", "selected"))},
+        "radius_of_gyration": _GYRATION,
+        "shape_anisotropy": _GYRATION,
+        "dssp": {"selection": _STRUCTURE,
+                 "backend_version": Option("Exact mkdssp version; omit to detect and pin with mdscope resolve",
+                                           "text"),
+                 "state_groups": Option("Occupancy labels mapped to distinct DSSP codes, e.g. {helix: HGI}; "
+                                        f"omission reports every full state of {DSSP_STATES}", "mapping")},
+        "sasa": _SASA,
+        "sasa_burial": {
+            "isolated": _required("The isolated-target SASA run: a path structure.sasa.<run>", "measurement"),
+            "environment": _required("The SASA run of the same target in its environment: a path "
+                                     "structure.sasa.<run>", "measurement")},
+    }),
+    "displacement": Family("Lateral mean-squared displacement and diffusion", {
         "single_origin_msd": _DISPLACEMENT, "multi_origin_msd": _DISPLACEMENT,
         "diffusion_coefficient": {**_DISPLACEMENT, "fit_window_ps": _required(
             "Fit interval [start, stop] in ps", "list", items=Option("Time in ps", "number"))},
-    }, {"enabled": _ENABLED}),
-    "distributions": Owner("Cartesian densities and radial distributions", {
+    }),
+    "distributions": Family("Cartesian densities and radial distributions", {
         "density_1d": _DENSITY, "density_2d": {**_DENSITY, **_PLANAR}, "density_3d": _DENSITY,
         "rdf": {"edges_A": _EDGES,
+                "bins": Option("Regular radial bins in Å {start, stop, width}; exclusive with edges_A", "mapping",
+                               fields=REGULAR_AXIS),
                 "reference": _required("Normalization reference", "choice", ("bulk", "aqueous")),
                 "target": _required("Reference atoms"), "partner": _required("Partner atoms"),
                 "partner_name": Option("Scientific partner label", "text", "partner"),
@@ -382,46 +394,69 @@ ANALYSES = {
                 "half_width_A": _positive("Aqueous exclusion half-width in Å"),
                 "axis": Option("Membrane normal for the aqueous reference", "choice", "z", AXIS),
                 "budget_bytes": _BUDGET},
-    }, {"enabled": _ENABLED}),
-    "contacts": Owner("Geometric contacts, coordination and enrichment", {
-        **{name: _CONTACT for name in (
-            "contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity", "contact_pair_enrichment",
-            "contact_occupancy", "connected_partner_fraction", "residue_occlusion", "coordination_count",
-            "normalized_coordination_count", "coordination_occupancy", "shared_entity_bridge_occupancy")},
+    }),
+    "contacts": Family("Geometric contacts, coordination and enrichment", {
+        **{name: _CONTACT for name in _CONTACT_NAMES},
         "composition_enrichment": {**_CONTACT, "reference": Option("Matched local reference region atoms",
                                                                    "selection")},
-    }, {"enabled": _ENABLED}),
-    "hydrogen_bonds": Owner("Hydrogen bonds and H-bond-qualified partners", {
+    }),
+    "hydrogen_bonds": Family("Hydrogen bonds and H-bond-qualified partners", {
         name: _HBOND for name in (
             "hydrogen_bond_occupancy", "hydrogen_bond_count", "hbonds_per_reference_entity",
-            "hbonded_neighbors_per_entity", "unique_hbonded_partner_count", "shared_entity_bridge_occupancy",
-            "connected_partner_fraction")
-    }, {"enabled": _ENABLED}),
-    "derived": Owner("Saved-only reductions of configured parents", {
-        "restricted_mean_episode_duration": {"events": _EVENT_PARENT, "horizon_ps": _HORIZON, "gap_ps": _GAP},
+            "hbonded_neighbors_per_entity", "unique_hbonded_partner_count", *SHARED_ESTIMATORS)
+    }),
+    "derived": Family("Saved-only reductions of configured parents", {
+        "restricted_mean_episode_duration": {"events": _EVENTS, "horizon_ps": _HORIZON, "gap_ps": _GAP},
         "event_survival_function": {
-            "events": _EVENT_PARENT, "horizon_ps": _HORIZON, "gap_ps": _GAP,
+            "events": _EVENTS, "horizon_ps": _HORIZON, "gap_ps": _GAP,
             "duration_step_ps": _positive("Regular evaluation step dividing horizon_ps")},
         "state_conditioned_mean": {
-            "state": _parent("A configured parent {estimator, run, group} with codes and label (DSSP) or present "
+            "state": _parent("A configured parent {measurement, group} with codes and label (DSSP) or present "
                              "(events)", _STATE),
-            "outcome": _parent("A configured observable {estimator, run, group}", _OBSERVABLE)},
-        "correlations": {"x": _parent("A configured observable {estimator, run, group}", _OBSERVABLE),
-                         "y": _parent("A configured observable {estimator, run, group}", _OBSERVABLE),
+            "outcome": _parent("A configured observable {measurement, group}", _OBSERVABLE)},
+        "correlations": {"x": _parent("A configured observable {measurement, group}", _OBSERVABLE),
+                         "y": _parent("A configured observable {measurement, group}", _OBSERVABLE),
                          "method": Option("Correlation", "choice", "pearson", ("pearson", "spearman"))},
-    }, {"enabled": _ENABLED}),
+    }),
 }
+# Keys of a family mapping besides its estimators.
+FAMILY_KEYS = {
+    "enabled": _ENABLED,
+    "defaults": Option("Shared run options of this family: run > family default > estimator default; each key "
+                       "must be an option some configured run of the family takes from it", "mapping"),
+}
+
+
+def _check_catalog():
+    """Refuse an authority whose families drift from the measurement catalog."""
+    from ..contracts.measurements import estimator_definitions
+
+    catalog = {}
+    for definition in estimator_definitions():
+        catalog.setdefault(definition.family, set()).add(definition.id)
+    for family, entry in ANALYSES.items():
+        expected = catalog.get(family, set()) | (set(SHARED_ESTIMATORS) if family == "hydrogen_bonds" else set())
+        if set(entry.estimators) != expected:
+            raise RuntimeError(f"analyses.{family} declares {sorted(entry.estimators)}, but the measurement catalog "
+                               f"has {sorted(expected)}")
+    if set(catalog) != set(ANALYSES):
+        raise RuntimeError("The analyses families differ from the measurement catalog families")
+
+
+_check_catalog()
 # Each top-level mapping section and the keys it accepts.
 SECTIONS = {
     "frames": FRAMES, "execution": EXECUTION, "fit": FIT, "leaflet_cohort": LEAFLET_COHORT,
-    "selections": SELECTIONS, "statistics": STATISTICS,
+    "statistics": STATISTICS,
 }
 # Sections whose keys are user names: systems, populations (species → anchor
-# selection) and analyses (owners above).
+# selection), selections (name → atom selection) and analyses (families above).
 NAMED_SECTIONS = {
     "systems": "Independent systems: name → topology, replicas and optional composition, label and color",
     "populations": "Molecular species → one anchor atom per molecule, e.g. {POPC: 'resname POPC and name P'}",
-    "analyses": "Measurements: owner → named runs",
+    "selections": "Named atom selections: name → MDAnalysis expression, or \"@other\" for another name; any atom "
+                  "selection option, fit or population anchor may be the quoted reference \"@name\"",
+    "analyses": "Measurements: family → estimator → run name → options",
 }
 TOP_LEVEL = (*SCALARS, *SECTIONS, *NAMED_SECTIONS, *PUBLICATION)
 
@@ -446,7 +481,8 @@ def describe(option):
         text = "a list of " + ", ".join(map(str, option.choices))
     else:
         text = {"integer": "an integer", "number": "a finite number", "boolean": "true or false",
-                "list": "a list", "mapping": "a mapping"}.get(option.kind, "a nonblank string")
+                "list": "a list", "mapping": "a mapping",
+                "measurement": "a measurement path family.estimator.run"}.get(option.kind, "a nonblank string")
     if option.minimum is not None or option.maximum is not None:
         low = "" if option.minimum is None else f"{'>' if option.exclusive else '≥'} {option.minimum:g}"
         high = "" if option.maximum is None else f"{'<' if option.exclusive else '≤'} {option.maximum:g}"
@@ -462,6 +498,8 @@ def check_value(option, value, where):
         valid = False
     elif option.kind in ("text", "selection", "path"):
         valid = isinstance(value, str) and bool(value.strip())
+    elif option.kind == "measurement":
+        valid = isinstance(value, str) and re.fullmatch(MEASUREMENT_PATTERN, value) is not None
     elif option.kind == "choice":
         valid = isinstance(value, str) and value in option.choices
     elif option.kind == "integer":
@@ -501,50 +539,29 @@ def check_mapping(options, value, where, *, exempt=()):
     return value
 
 
-def owner(name):
-    """The ``analyses`` owner of ``name``, with an actionable refusal."""
+def family(name):
+    """The ``analyses`` family ``name``, with an actionable refusal."""
     if name not in ANALYSES:
         unknown((name,), ANALYSES, "analyses")
     return ANALYSES[name]
 
 
-def run_options(owner_name, run_name, run, *, inherited=False):
-    """Check one named run against its estimator's declared options; returns the estimator id.
-
-    ``inherited`` (SASA) exempts ``target_selection``, which an owner-level
-    key or ``selections.protein`` may supply; the expander refuses a run
-    left without any.
-    """
-    entry = owner(owner_name)
-    where = f"analyses.{owner_name}.runs.{run_name}"
+def run_options(family_name, estimator, run, where):
+    """Check one named run, family defaults applied, against its estimator's declared options."""
     if not isinstance(run, dict):
-        raise ValueError(f"{where} must be a mapping, or false to reserve the name")
-    if entry.implicit:
-        estimator, = entry.estimators
-    else:
-        estimator = run.get("estimator")
-        if estimator not in entry.estimators:
-            close = get_close_matches(str(estimator), list(entry.estimators), n=1)
-            raise ValueError(f"{where}: estimator must be one of {', '.join(entry.estimators)}"
-                             + (f" (did you mean {close[0]!r}?)" if close else ""))
-    options = {**({} if entry.implicit else {"estimator": Option("Estimator", "choice", None, (estimator,))}),
-               "enabled": _ENABLED, **entry.estimators[estimator]}
-    check_mapping(options, run, f"{where} ({estimator})", exempt=("target_selection",) if inherited else ())
-    return estimator
+        raise ValueError(f"{where} must be a mapping of options ({{}} when every required option has a default)")
+    return check_mapping({"enabled": _ENABLED, **family(family_name).estimators[estimator]}, run,
+                         f"{where} ({estimator})")
 
 
-def declared(owner_name, estimator, key):
-    """The declared default of one run option: request expansion's only source of defaults."""
-    return ANALYSES[owner_name].estimators[estimator][key].default
+def declared(family_name, estimator, key):
+    """The declared default of one run option: request expansion's only source of estimator defaults."""
+    return ANALYSES[family_name].estimators[estimator][key].default
 
 
-def owner_of(estimator):
-    """The analyses owner that configures ``estimator`` (``area_per_lipid``: membrane)."""
-    if estimator == "area_per_lipid":
-        return "membrane"
-    if estimator == "sasa_burial":
-        return "sasa"
-    return next((name for name, entry in ANALYSES.items() if estimator in entry.estimators), None)
+def families_of(estimator):
+    """The families configuring ``estimator``: its catalog family, and hydrogen_bonds for a shared estimator."""
+    return [name for name, entry in ANALYSES.items() if estimator in entry.estimators]
 
 
 def check_document(raw):
@@ -577,9 +594,10 @@ def check_document(raw):
             check_mapping(REPLICA, item, f"{where}.replicas.{replica}")
     for species, expression in _mapping(raw.get("populations", {}), "populations").items():
         check_value(Option("Anchor atom selection", "selection"), expression, f"populations.{species}")
-    for name, spec in _mapping(raw.get("analyses", {}), "analyses").items():
-        entry = owner(name)
-        check_mapping({**entry.options, "runs": Option("Named runs", "mapping")}, spec, f"analyses.{name}")
+    from .normalize import analysis_runs, population_anchors
+
+    population_anchors(raw)
+    analysis_runs(raw)
     publications = [name for name in PUBLICATION if name in raw]
     if len(publications) > 1:
         raise ValueError(f"Choose at most one of {', '.join(PUBLICATION)} per configuration")
@@ -611,7 +629,7 @@ def json_schema():
             kind = kinds.get(option.kind, "string")
             schema["type"] = [kind, "null"] if option.nullable else kind
             if kind == "string":
-                schema["pattern"] = r"\S"
+                schema["pattern"] = MEASUREMENT_PATTERN if option.kind == "measurement" else r"\S"
             if kind == "array" and option.choices:
                 schema["items"] = {"enum": list(option.choices)}
             if option.items is not None:
@@ -634,23 +652,30 @@ def json_schema():
             result["required"] = required
         return result
 
-    def runs(name, entry):
-        variants = []
-        for estimator, options in entry.estimators.items():
-            extra = {"enabled": leaf(_ENABLED)}
-            if not entry.implicit:
-                extra["estimator"] = {"const": estimator}
-            variant = mapping(options, extra, ("target_selection",))
-            if not entry.implicit:
-                variant.setdefault("required", []).insert(0, "estimator")
-            variants.append(variant)
-        reserved = {"const": False, "description": "Reserve the run name without configuring it"}
-        return {"type": "object", "minProperties": 1,
-                "description": "Named runs; each name is part of the measurement key",
-                "additionalProperties": {"oneOf": [*variants, reserved]}}
+    def runs(entry, options):
+        # Required options may come from the family defaults, so a run schema requires none.
+        run = mapping(options, {"enabled": leaf(_ENABLED)}, tuple(options))
+        if {"bins", "edges_A"} <= set(options):
+            run["not"] = {"required": ["bins", "edges_A"]}
+        return {"type": "object", "minProperties": 1, "description": "Named runs; each name is part of the "
+                "measurement path family.estimator.run", "propertyNames": RUN_NAME_SCHEMA,
+                "additionalProperties": run}
 
-    analyses = {name: {**mapping(entry.options, {"runs": runs(name, entry)}), "description": entry.help}
-                for name, entry in ANALYSES.items()}
+    def defaults(entry):
+        shared = {}
+        for options in entry.estimators.values():
+            for key, option in options.items():
+                variants = shared.setdefault(key, [])
+                if leaf(option) not in variants:
+                    variants.append(leaf(option))
+        return {"type": "object", "additionalProperties": False, "description": FAMILY_KEYS["defaults"].help,
+                "properties": {key: items[0] if len(items) == 1 else {"anyOf": items}
+                               for key, items in shared.items()}}
+
+    analyses = {name: {"type": "object", "additionalProperties": False, "description": entry.help, "properties": {
+        "enabled": leaf(_ENABLED), "defaults": defaults(entry),
+        **{estimator: runs(entry, options) for estimator, options in entry.estimators.items()}}}
+        for name, entry in ANALYSES.items()}
     replica = mapping(REPLICA)
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "MDscope configuration",
@@ -662,6 +687,9 @@ def json_schema():
                 SYSTEM, {"replicas": {"type": "object", "minProperties": 1, "additionalProperties": replica}})},
             "populations": {"type": "object", "description": NAMED_SECTIONS["populations"],
                             "additionalProperties": {"type": "string", "pattern": r"\S"}},
+            "selections": {"type": "object", "description": NAMED_SECTIONS["selections"],
+                           "propertyNames": {"pattern": NAME_PATTERN},
+                           "additionalProperties": {"type": "string", "pattern": r"\S"}},
             "analyses": {"type": "object", "description": NAMED_SECTIONS["analyses"], "additionalProperties": False,
                          "properties": analyses},
             **{name: mapping(options) for name, options in PUBLICATION.items()},

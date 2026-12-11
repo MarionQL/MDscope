@@ -29,8 +29,8 @@ def saved_states(root, request, role, unit, replica, groups, values, observed):
 
 
 def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
-    request, = measurement_requests({"analyses": {"geometry": {"runs": {"angle": {
-        "estimator": "conformational_categories", "sites": [f"index {i}" for i in range(4)],
+    request, = measurement_requests({"analyses": {"geometry": {"conformational_categories": {"angle": {
+        "sites": [f"index {i}" for i in range(4)],
         "bins": [["negative", -180, 0], ["positive", 0, 90], ["never", 90, 180]],
     }}}}})
     groups = tuple(("angle", category) for category in ("negative", "positive", "never"))
@@ -89,7 +89,7 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_f
     from mdscope.statistics.manifest import write_statistics
 
     def request_for(groups):
-        request, = measurement_requests({"analyses": {"dssp": {"runs": {"joined": {
+        request, = measurement_requests({"analyses": {"structure": {"dssp": {"joined": {
             "selection": "protein", "backend_version": "fixture", "state_groups": groups,
         }}}}})
         return request
@@ -155,7 +155,7 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_f
 
 @pytest.mark.parametrize("mismatch", ["missing residue", "ambiguous axis"])
 def test_dssp_refuses_inexact_chain_correspondence(tmp_path, mismatch):
-    request, = measurement_requests({"analyses": {"dssp": {"runs": {"full": {
+    request, = measurement_requests({"analyses": {"structure": {"dssp": {"full": {
         "selection": "protein", "backend_version": "fixture",
     }}}}})
     groups = (("A", "A:ALA:1"), ("A", "A:ALA:1A"))
@@ -177,7 +177,7 @@ def test_framewise_manifest_budget_refuses_before_decode(tmp_path, monkeypatch):
     from mdscope.core.evidence_io import manifest_retained_bytes, manifest_decode_bytes
     from mdscope.statistics import common
 
-    request, = measurement_requests({"analyses": {"dssp": {"runs": {"full": {
+    request, = measurement_requests({"analyses": {"structure": {"dssp": {"full": {
         "selection": "protein", "backend_version": "fixture",
     }}}}})
     replica = (SYSTEMS[0], "r1")
@@ -206,8 +206,8 @@ def test_framewise_indicator_working_set_budget(tmp_path_factory, monkeypatch, f
     root = tmp_path_factory.mktemp("framewise-budget")
     edges = np.linspace(-180, 180, indicators + 1)
     bins = [[f"s{i}", float(low), float(high)] for i, (low, high) in enumerate(zip(edges, edges[1:]))]
-    request, = measurement_requests({"analyses": {"geometry": {"runs": {"turn": {
-        "estimator": "conformational_categories", "sites": [f"index {i}" for i in range(4)], "bins": bins,
+    request, = measurement_requests({"analyses": {"geometry": {"conformational_categories": {"turn": {
+        "sites": [f"index {i}" for i in range(4)], "bins": bins,
     }}}}})
     groups = tuple(("turn", item[0]) for item in bins)
     sources = {}

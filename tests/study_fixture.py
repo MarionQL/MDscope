@@ -37,26 +37,34 @@ execution: {{chunk_frames: 8}}
 populations:
   DPPC: resname DPPC and name P
   POPC: resname POPC and name P
+selections:
+  heads: name P
+  peptide_ca: "@peptide"
+  peptide: chainID A and name CA
 analyses:
   membrane:
-    headgroup_selection: name P
-    runs:
-      thick: {{estimator: thickness, anchors: name P}}
-      order: {{estimator: lipid_order, carbons: name C1 C2 C3, leaflets: dynamic}}
+    defaults: {{anchors: "@heads"}}
+    area_per_lipid:
+      default: {{}}
+    thickness:
+      thick: {{}}
+    lipid_order:
+      order: {{carbons: name C1 C2 C3, leaflets: dynamic}}
   distributions:
-    runs:
-      heads: {{estimator: density_1d, population: name P, edges_A: [[-40, -20, 0, 20, 40]]}}
+    density_1d:
+      heads: {{population: "@heads", edges_A: [[-40, -20, 0, 20, 40]]}}
   geometry:
-    runs:
-      span: {{estimator: endpoint_distance, sites: [chainID A and resid 1 and name CA, chainID A and resid 2 and name CA]}}
-  sasa:
-    n_points: 100
-    runs:
-      isolated: {{target_selection: resname ALA}}
-      environment: {{target_selection: resname ALA, occluder_selection: resname ALA or name P, reference_run: isolated}}
-  rmsf:
-    runs:
-      backbone: {{selection: chainID A and name CA}}
+    endpoint_distance:
+      span: {{sites: [chainID A and resid 1 and name CA, chainID A and resid 2 and name CA]}}
+  structure:
+    defaults: {{n_points: 100, target_selection: resname ALA}}
+    sasa:
+      isolated: {{}}
+      environment: {{occluder_selection: resname ALA or name P}}
+    sasa_burial:
+      environment: {{isolated: structure.sasa.isolated, environment: structure.sasa.environment}}
+    rmsf:
+      backbone: {{selection: "@peptide_ca"}}
 fit: {{selection: chainID A and name CA, reference: reference.pdb}}
 statistics: {{draws: 200, min_effective: 4, min_blocks: 2, contrast: [enriched, plain]}}
 saved_publication:
@@ -64,8 +72,8 @@ saved_publication:
   formats: [svg]
   style: {style}
   figures:
-    - {{measurement: {{estimator_id: lipid_order, run_id: order}}, composition: {composition}}}
-    - {{measurement: {{estimator_id: density_1d, run_id: heads}}, family: profile}}
+    - {{measurement: membrane.lipid_order.order, composition: {composition}}}
+    - {{measurement: distributions.density_1d.heads, family: profile}}
 """
 
 

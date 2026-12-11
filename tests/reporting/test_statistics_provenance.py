@@ -15,7 +15,7 @@ from mdscope.reporting.saved_products import iter_statistical_records, read_stat
 from mdscope.statistics.manifest import write_statistics
 from mdscope.statistics.scalar import infer_scalar
 
-REQUEST, = measurement_requests({"analyses": {"membrane": {"enabled": True, "headgroup_selection": "name P"}}})
+REQUEST, = measurement_requests({"analyses": {"membrane": {"area_per_lipid": {"default": {"anchors": "name P"}}}}})
 POLICY = InferencePolicy(seed=4, draws=50, block_frames=2, min_effective=2, min_blocks=2)
 
 

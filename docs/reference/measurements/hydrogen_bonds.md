@@ -8,7 +8,7 @@
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.hydrogen_bonds` |
+| YAML | `analyses.hydrogen_bonds.hydrogen_bond_occupancy.<run>` |
 | Units | Fraction |
 | Grouping | reference, partner |
 | Intrinsic axes | — |
@@ -24,9 +24,8 @@
 ```yaml
 analyses:
   hydrogen_bonds:
-    runs:
+    hydrogen_bond_occupancy:
       hydrogen_bond_occupancy:
-        estimator: hydrogen_bond_occupancy
         left: chainID A and name N
         right: resname SOL
         hydrogens: chainID A and name H
@@ -39,7 +38,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.hydrogen_bonds` |
+| YAML | `analyses.hydrogen_bonds.hydrogen_bond_count.<run>` |
 | Units | Bonds |
 | Grouping | reference, partner |
 | Intrinsic axes | — |
@@ -55,9 +54,8 @@ analyses:
 ```yaml
 analyses:
   hydrogen_bonds:
-    runs:
+    hydrogen_bond_count:
       hydrogen_bond_count:
-        estimator: hydrogen_bond_count
         left: chainID A and name N
         right: resname SOL
         hydrogens: chainID A and name H
@@ -70,7 +68,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.hydrogen_bonds` |
+| YAML | `analyses.hydrogen_bonds.unique_hbonded_partner_count.<run>` |
 | Units | Entities |
 | Grouping | reference, partner |
 | Intrinsic axes | — |
@@ -86,9 +84,8 @@ analyses:
 ```yaml
 analyses:
   hydrogen_bonds:
-    runs:
+    unique_hbonded_partner_count:
       unique_hbonded_partner_count:
-        estimator: unique_hbonded_partner_count
         left: chainID A and name N
         right: resname SOL
         hydrogens: chainID A and name H
@@ -101,7 +98,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.hydrogen_bonds` |
+| YAML | `analyses.hydrogen_bonds.hbonds_per_reference_entity.<run>` |
 | Units | Bonds/entity |
 | Grouping | reference_type, partner_type |
 | Intrinsic axes | — |
@@ -117,9 +114,8 @@ analyses:
 ```yaml
 analyses:
   hydrogen_bonds:
-    runs:
+    hbonds_per_reference_entity:
       hbonds_per_reference_entity:
-        estimator: hbonds_per_reference_entity
         left: chainID A and name N
         right: resname SOL
         hydrogens: chainID A and name H
@@ -135,7 +131,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.hydrogen_bonds` |
+| YAML | `analyses.hydrogen_bonds.hbonded_neighbors_per_entity.<run>` |
 | Units | Entities/entity |
 | Grouping | reference_type, partner_type |
 | Intrinsic axes | — |
@@ -151,9 +147,8 @@ analyses:
 ```yaml
 analyses:
   hydrogen_bonds:
-    runs:
+    hbonded_neighbors_per_entity:
       hbonded_neighbors_per_entity:
-        estimator: hbonded_neighbors_per_entity
         left: chainID A and name N
         right: resname SOL
         hydrogens: chainID A and name H

@@ -21,6 +21,7 @@ from mdscope.statistics.circular import circular_mean, circular_offsets
 from mdscope.statistics.dispatch import infer_configured
 from tests.system_definitions import census_definition
 from mdscope.statistics.scalar import infer_scalar, ordered_contrast
+from analysis_runs import nested
 
 
 def test_exact_periodic_geometry_and_degeneracy():
@@ -59,8 +60,8 @@ def test_skew_minimum_image_against_exhaustive_images():
 def test_circular_scalar_canonical_draws_and_reversal():
     assert circular_mean(np.array([179., -179.])) == -180
     assert np.isnan(circular_mean(np.array([0., 180.])))
-    request, = measurement_requests({"analyses": {"geometry": {"runs": {"turn": {
-        "estimator": "dihedral_angle", "sites": [f"index {i}" for i in range(4)],
+    request, = measurement_requests({"analyses": {"geometry": {"dihedral_angle": {"turn": {
+        "sites": [f"index {i}" for i in range(4)],
     }}}}})
     systems = ("left", "right")
     times = np.arange(48, dtype=float)
@@ -88,8 +89,8 @@ def _series(systems, replica_values, times=np.arange(48, dtype=float)):
 
 
 def _circular_rows(series, systems, contrast=None):
-    request, = measurement_requests({"analyses": {"geometry": {"runs": {"turn": {
-        "estimator": "dihedral_angle", "sites": [f"index {i}" for i in range(4)],
+    request, = measurement_requests({"analyses": {"geometry": {"dihedral_angle": {"turn": {
+        "sites": [f"index {i}" for i in range(4)],
     }}}}})
     return list(infer_scalar(request.key, ("turn",), "°", PhysicalWindow(0, 47), series,
                              InferencePolicy(draws=64, block_frames=2), "circular-oracle", contrast, circular=True))
@@ -207,7 +208,7 @@ def test_geometry_reconstructs_wrapped_bonded_selection(tmp_path):
         "center": {"estimator": "endpoint_distance", "sites": ["index 0:8", "index 9"]},
         "stretched": {"estimator": "endpoint_distance", "sites": ["index 10 11", "index 9"]},
     }
-    requests = measurement_requests({"analyses": {"geometry": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("geometry", runs)})
     assert all(dict(request.criterion_values)["reconstruction"] == f'"{RECONSTRUCTION}"' for request in requests)
     replica = ("system", "replica")
     plan = plan_replica(requests, topology, tmp_path, replica=replica, trajectory_id="bonded")
@@ -253,9 +254,9 @@ def test_geometry_options_follow_the_approved_scope():
                        ({"estimator": "projected_endpoint_displacement", "sites": ["index 0", "index 1"],
                          "planar": 1}, "planar must be true or false")):
         with pytest.raises(ValueError, match=match):
-            measurement_requests({"analyses": {"geometry": {"runs": {"bad": run}}}})
-    atom, = measurement_requests({"analyses": {"geometry": {"runs": {"ok": {
-        "estimator": "endpoint_distance", "sites": ["index 0", "index 1"], "endpoints": ["atom", "atom"]}}}}})
+            measurement_requests({"analyses": nested("geometry", {"bad": run})})
+    atom, = measurement_requests({"analyses": {"geometry": {"endpoint_distance": {"ok": {
+        "sites": ["index 0", "index 1"], "endpoints": ["atom", "atom"]}}}}})
     assert "reconstruction" not in dict(atom.criterion_values)
 
 
@@ -277,10 +278,10 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
                  "budget_bytes": 256},
         "absent": {"estimator": "minimum_distance_proximity", "sites": ["index 99", "index 9"]},
     }
-    requests = measurement_requests({"analyses": {"geometry": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("geometry", runs)})
     bad = {**runs["state"], "bins": [["gap", -179, 180]]}
     with pytest.raises(ValueError, match="bins must partition"):
-        measurement_requests({"analyses": {"geometry": {"runs": {"bad": bad}}}})
+        measurement_requests({"analyses": nested("geometry", {"bad": bad})})
     topology = mda.Universe.empty(11, n_residues=11, atom_resindex=np.arange(11), trajectory=True)
     topology.add_TopologyAttr("names", ["X"] * 11)
     topology.add_TopologyAttr("resnames", ["RES"] * 11)
@@ -382,7 +383,7 @@ def test_orientation_and_crossing_from_principal_axes_and_site_references(tmp_pa
                       "vector": "principal", "endpoints": ["cog", "cog"]},
             "frame": {"estimator": "relative_position", "sites": ["index 6:11", "index 0:5"],
                       "frame": [["normal", [0, 0, 2]], ["along", [1, 0, 0]]]}}
-    requests = measurement_requests({"analyses": {"geometry": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("geometry", runs)})
     replica = ("system", "replica")
     plan = plan_replica(requests, topology, tmp_path, replica=replica, trajectory_id="axes")
 
@@ -421,8 +422,8 @@ def _labelled_topology(prefix):
 
 def test_resources_stay_outside_identity_and_groups_use_canonical_residues(tmp_path):
     def request(budget):
-        return measurement_requests({"analyses": {"geometry": {"runs": {"near": {
-            "estimator": "minimum_distance_proximity", "sites": ["resname RES and resid 5", "resname RES and resid 6"],
+        return measurement_requests({"analyses": {"geometry": {"minimum_distance_proximity": {"near": {
+            "sites": ["resname RES and resid 5", "resname RES and resid 6"],
             "budget_bytes": budget}}}}})
 
     small, = request(256)

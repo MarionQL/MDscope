@@ -13,7 +13,9 @@ from jsonschema import Draft202012Validator
 
 from mdscope import cli
 from mdscope.config import load_config, resolve_config
-from mdscope.config.options import ANALYSES, FIGURE, PUBLICATION, REPLICA, SCALARS, SECTIONS, SYSTEM, json_schema
+from mdscope.config.options import (ANALYSES, FAMILY_KEYS, FIGURE, PUBLICATION, REPLICA, SCALARS, SECTIONS, SYSTEM,
+                                   json_schema)
+from mdscope.config.runs import measurement_path
 from mdscope.contracts.measurements import estimator_definitions
 
 
@@ -48,17 +50,17 @@ def measurement_pages(catalog, configs):
                          f"unknown headings: {sorted(set(headings) - ids)}")
     examples = configs["estimator_reference.yaml"]
     requests = resolve_config(examples)
-    runs = {}
+    paths = {}
     for request in requests:
-        runs.setdefault(request.key.estimator_id, request.key.run_id)
-    if ids != set(runs):
+        paths.setdefault(request.key.estimator_id, []).append(measurement_path(request))
+    if ids != set(paths):
         raise ValueError("The comprehensive YAML must expand to the complete estimator catalog")
     catalog = {row["estimator"]: row for row in catalog}
     families = {}
     for item in definitions:
         row = catalog[item.id]
         table = {
-            "YAML owner": f"`analyses.{row['owner']}`",
+            "YAML": ", ".join(f"`analyses.{family}.{item.id}.<run>`" for family in row["configured_in"]),
             "Units": item.units,
             "Grouping": ", ".join(item.group_axes) or "—",
             "Intrinsic axes": ", ".join(item.intrinsic_axes) or "—",
@@ -73,13 +75,15 @@ def measurement_pages(catalog, configs):
         }
         explanation = f"[Meaning and limitations](../../science/measurements.md#{item.id})"
         example = "[Complete YAML example](../../../examples/estimator_reference.yaml)"
-        owner = examples["analyses"][row["owner"]]
-        run = runs[item.id]
-        if run in owner.get("runs", {}):
-            snippet = {"runs": {run: owner["runs"][run]}}
-        else:
-            snippet = {key: value for key, value in owner.items() if key != "runs"}
-        config = yaml.safe_dump({"analyses": {row["owner"]: snippet}}, sort_keys=False, allow_unicode=True)
+        snippet = {}
+        for path in paths[item.id]:
+            family, _, run = path.split(".")
+            spec = examples["analyses"][family]
+            options = spec[item.id][run]
+            taken = {key: value for key, value in spec.get("defaults", {}).items()
+                     if key in ANALYSES[family].estimators[item.id] and key not in options}
+            snippet.setdefault(family, {}).update({**({"defaults": taken} if taken else {}), item.id: {run: options}})
+        config = yaml.safe_dump({"analyses": snippet}, sort_keys=False, allow_unicode=True)
         blocks = [f"## {item.id}", "", f"{explanation} · {example}", "", "| Contract | Value |", "|---|---|"]
         blocks.extend(f"| {key} | {str(value).replace('|', '&#124;')} |" for key, value in table.items())
         blocks.extend(("", "```yaml", config.rstrip(), "```"))
@@ -102,13 +106,17 @@ def option_paths(config):
         yield parent, SYSTEM
         for replica in definition["replicas"]:
             yield (*parent, "replicas", replica), REPLICA
-    for owner, definition in config.get("analyses", {}).items():
-        entry = ANALYSES[owner]
-        parent = ("analyses", owner)
-        yield parent, entry.options
-        for name, run in definition.get("runs", {}).items():
-            estimator = next(iter(entry.estimators)) if entry.implicit else run["estimator"]
-            yield (*parent, "runs", name), entry.estimators[estimator]
+    for family, definition in config.get("analyses", {}).items():
+        entry = ANALYSES[family]
+        parent = ("analyses", family)
+        yield parent, FAMILY_KEYS
+        if "defaults" in definition:
+            yield (*parent, "defaults"), {key: option for options in entry.estimators.values()
+                                          for key, option in options.items()}
+        for estimator, runs in definition.items():
+            if estimator in entry.estimators:
+                for name in runs:
+                    yield (*parent, estimator, name), entry.estimators[estimator]
     for index, _ in enumerate(config.get("saved_publication", {}).get("figures", [])):
         yield ("saved_publication", "figures", index), FIGURE
 

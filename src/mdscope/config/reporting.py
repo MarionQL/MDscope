@@ -267,26 +267,28 @@ def publication_config(cfg, requests):
     systems = [{"system": system, "label": presentation[system][0], "color": presentation[system][1]}
                for system in spec.get("systems") or list(cfg["systems"])]
     spec["replica_labels"] = [[*replica, label] for replica, label in presentation.replicas.items()]
-    keys = {(request.key.estimator_id, request.key.run_id): request.key for request in requests}
+    from .normalize import parse_path
+    from .runs import measurement_path
+
+    keys = {measurement_path(request): request.key for request in requests}
     figures = []
     for index, figure in enumerate(spec.get("figures", ())):
-        measurement = figure.get("measurement")
-        if not isinstance(measurement, dict) or not {"estimator_id", "run_id"} <= set(measurement) or set(
-                measurement) - {"estimator_id", "run_id", "scientific_id"}:
-            raise ValueError(f"{name}.figures[{index}].measurement names estimator_id and run_id")
-        key = keys.get((measurement["estimator_id"], measurement["run_id"]))
+        where = f"{name}.figures[{index}]"
+        path = figure.get("measurement")
+        parse_path(path, f"{where}.measurement")
+        key = keys.get(path)
         if key is None:
-            raise ValueError(f"{name}.figures[{index}]: {measurement['estimator_id']}/{measurement['run_id']} is "
-                             "not a configured run (mdscope plan lists them)")
-        if measurement.get("scientific_id", key.scientific_id) != key.scientific_id:
-            raise ValueError(f"{name}.figures[{index}]: the scientific_id is stale for the configured run")
+            raise ValueError(f"{where}: {path} is not a configured, enabled measurement (mdscope plan lists them)")
+        if figure.get("scientific_id", key.scientific_id) != key.scientific_id:
+            raise ValueError(f"{where}: the scientific_id is stale for {path}")
+        figure = {item: value for item, value in figure.items() if item != "scientific_id"}
         families = estimator_definition(key.estimator_id).allowed_figure_families
         chosen = figure.get("family") or (COMPOSITIONS[figure["composition"]].family
                                           if figure.get("composition") in COMPOSITIONS else None)
         if chosen is not None and chosen not in families:
             offered = [item.id for item in COMPOSITIONS.values()
                        if item.section == name and item.family in families]
-            raise ValueError(f"{name}.figures[{index}]: {key.estimator_id} results draw as "
+            raise ValueError(f"{where}: {key.estimator_id} results draw as "
                              f"{', '.join(families)} figures, not {chosen}; choose "
                              f"{', '.join(offered) or 'another publication section'}")
         figures.append({**figure, "measurement": asdict(key)})

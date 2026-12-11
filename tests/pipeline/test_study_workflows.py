@@ -72,8 +72,8 @@ def test_replay_hashes_nothing_and_reopens_no_trajectory(study, monkeypatch, cap
     from mdscope.core import provenance
     from mdscope.pipeline import runner
 
-    edit(study, lambda cfg: cfg["analyses"]["membrane"]["runs"].update(
-        fixed={"estimator": "lipid_order", "carbons": "name C1 C2 C3", "leaflets": "fixed"}))
+    edit(study, lambda cfg: cfg["analyses"]["membrane"]["lipid_order"].update(
+        fixed={"carbons": "name C1 C2 C3", "leaflets": "fixed"}))
     opened = []
     universe = runner._universe
 
@@ -344,8 +344,8 @@ def test_saved_generation_checks_source_and_population_declarations_after_reloca
 
 
 def test_saved_fixed_cohort_requires_original_frame_and_axis(study, tmp_path, monkeypatch, capsys):
-    edit(study, lambda cfg: cfg["analyses"]["membrane"]["runs"].update(
-        fixed={"estimator": "lipid_order", "carbons": "name C1 C2 C3", "leaflets": "fixed"}))
+    edit(study, lambda cfg: cfg["analyses"]["membrane"]["lipid_order"].update(
+        fixed={"carbons": "name C1 C2 C3", "leaflets": "fixed"}))
     assert run("execute", study) == 0
     original = study.read_text()
     before = digests(study.parent)
@@ -463,7 +463,7 @@ def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path,
         cfg["systems"]["plain"]["composition"] = {"DSPC": 36, "DPPC": 0, "POPC": 36}
         cfg["systems"]["enriched"]["composition"] = {"DSPC": 0}
         cfg["populations"]["DSPC"] = "resname DSPC and name P"
-        cfg["analyses"] = {"membrane": {"headgroup_selection": "name P"}}
+        cfg["analyses"] = {"membrane": {"area_per_lipid": {"default": {"anchors": "name P"}}}}
         cfg.pop("fit")
         cfg.pop("saved_publication")
 

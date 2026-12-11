@@ -30,7 +30,7 @@ def _read(root, manifest, group):
 
 
 def test_fitted_rmsd_in_two_local_topology_orders(tmp_path):
-    request, = measurement_requests({"analyses": {"rmsd": {"runs": {"domain": {"selection": "name M"}}}}})
+    request, = measurement_requests({"analyses": {"structure": {"rmsd": {"domain": {"selection": "name M"}}}}})
     for index, order in enumerate((np.arange(5), np.array([4, 2, 3, 0, 1]))):
         topology = mda.Universe.empty(5, trajectory=True)
         topology.add_TopologyAttr("names", np.array(["F", "F", "F", "M", "M"])[order])
@@ -58,10 +58,7 @@ def test_periodic_gyration_weights_and_collapsed_tensor(tmp_path):
     topo = mda.Universe.empty(3, trajectory=True)
     topo.add_TopologyAttr("masses", [2, 1, 1])
     opts = {"selection": "all"}
-    requests = measurement_requests({"analyses": {
-        "radius_of_gyration": {"runs": {"mass": opts, "equal": {**opts, "weights": "equal"}}},
-        "shape_anisotropy": {"runs": {"shape": opts}},
-    }})
+    requests = measurement_requests({"analyses": {"structure": {"radius_of_gyration": {"mass": opts, "equal": {**opts, "weights": "equal"}}, "shape_anisotropy": {"shape": opts}}}})
     plan = plan_replica(requests, topo, tmp_path, replica=("s", "r"), trajectory_id="gyration")
 
     def reader():
@@ -118,7 +115,7 @@ def _backbone_bonds(chains):
 
 def _short_backbone(root, version, *, bonds=None, resids=(1, 2, 3, 4)):
     """Four ALA backbone residues of chain A and one incomplete residue of chain B."""
-    request, = measurement_requests({"analyses": {"dssp": {"runs": {"backbone": {
+    request, = measurement_requests({"analyses": {"structure": {"dssp": {"backbone": {
         "selection": "all", "backend_version": version,
     }}}}})
     topology = mda.Universe.empty(17, n_residues=5, atom_resindex=np.r_[np.repeat(np.arange(4), 4), 4],
@@ -187,7 +184,7 @@ def test_mkdssp_backend_keeps_missing_backbone_explicit(tmp_path):
         pytest.skip("Needs exact full-state mkdssp executable")
     version = subprocess.check_output([backend, "--version"], text=True).split()[-1]
     request, plan, reader = _short_backbone(tmp_path, version)
-    automatic, = measurement_requests({"analyses": {"dssp": {"runs": {"backbone": {
+    automatic, = measurement_requests({"analyses": {"structure": {"dssp": {"backbone": {
         "selection": "all",
     }}}}})
     assert automatic == request
@@ -219,11 +216,7 @@ def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
     topology.add_TopologyAttr("names", ["F", "F", "F", "M", "M"])
     topology.add_TopologyAttr("masses", [1.] * 5)
     topology.add_TopologyAttr("bonds", [(0, 1), (0, 2), (0, 3), (3, 4)])
-    requests = measurement_requests({"analyses": {
-        "rmsd": {"runs": {"domain": {"selection": "name M"}}},
-        "radius_of_gyration": {"runs": {"whole": {"selection": "all", "weights": "equal"}}},
-        "shape_anisotropy": {"runs": {"shape": {"selection": "all", "weights": "equal"}}},
-    }})
+    requests = measurement_requests({"analyses": {"structure": {"rmsd": {"domain": {"selection": "name M"}}, "radius_of_gyration": {"whole": {"selection": "all", "weights": "equal"}}, "shape_anisotropy": {"shape": {"selection": "all", "weights": "equal"}}}}})
     fit = FitReference(np.arange(3), REFERENCE[:3], REFERENCE)
     split = ROTATED + [[0, 0, 0], [-20, 0, 0], [0, 20, 0], [0, 0, -20], [20, 20, 20]]
     stretched = ROTATED.copy()
@@ -276,7 +269,7 @@ def test_fitted_measurement_is_independent_of_unrelated_fitted_measurements(tmp_
     config = {"domain": {"selection": "name M"}, "other": {"selection": "name U"}}
 
     def measure(root, runs):
-        requests = measurement_requests({"analyses": {"rmsd": {"runs": {run: config[run] for run in runs}}}})
+        requests = measurement_requests({"analyses": {"structure": {"rmsd": {run: config[run] for run in runs}}}})
         plan = plan_replica(requests, topology, root, replica=("s", "r"), trajectory_id="isolation", fit=fit)
         result = run_replica(plan, build_observers(plan), _wrapped_reader(topology, frames, 20), root,
                              chunk_frames=3, encoding="npy")
@@ -309,7 +302,7 @@ def test_fitted_views_are_released_before_the_next_site_set_is_fitted(tmp_path):
     topology.add_TopologyAttr("names", ["F", "F", "F", "A", "A", "B", "B", "C", "C", "D", "D"])
     fit = FitReference(np.arange(3), REFERENCE[:3], np.r_[REFERENCE[:3], np.arange(24.).reshape(8, 3)])
     runs = {name: {"selection": f"name {name}"} for name in "ABCD"} | {"again": {"selection": "name A"}}
-    requests = measurement_requests({"analyses": {"rmsd": {"runs": runs}}})
+    requests = measurement_requests({"analyses": {"structure": {"rmsd": runs}}})
     plan = plan_replica(requests, topology, tmp_path, replica=("s", "r"), trajectory_id="lifetime", fit=fit)
     observers = build_observers(plan)
     alive, shared = [], {}
@@ -375,7 +368,7 @@ def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path)
     topology.add_TopologyAttr("chainIDs", ["A"] * 24 + ["B"] * 24)
     topology.add_TopologyAttr("resids", [*range(1, 7)] * 2)
     topology.add_TopologyAttr("bonds", _backbone_bonds([6, 6]))
-    request, = measurement_requests({"analyses": {"dssp": {"runs": {"sheet": {
+    request, = measurement_requests({"analyses": {"structure": {"dssp": {"sheet": {
         "selection": "all", "backend_version": version}}}}})
     # The second chain lies one cell away and the first is split across a face.
     wrapped = whole + np.r_[np.zeros((10, 3)), np.tile([[0, 0, -30.]], (14, 1)), np.tile([[30., 0, 0]], (24, 1))]
@@ -416,7 +409,7 @@ def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path
     from mdscope.core.provenance import file_digest
     from mdscope.statistics.dispatch import infer_configured
 
-    request, = measurement_requests({"analyses": {"rmsd": {"runs": {"domain": {"selection": "name M"}}}}})
+    request, = measurement_requests({"analyses": {"structure": {"rmsd": {"domain": {"selection": "name M"}}}}})
     sources = {}
     specs = ((np.arange(5), 0), (np.array([4, 2, 3, 0, 1]), 2))
     for index, (order, solvent) in enumerate(specs):

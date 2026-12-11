@@ -12,7 +12,7 @@ from mdscope.core.evidence_io import write_evidence
 from tests.system_definitions import census_definition
 from mdscope.statistics.dispatch import infer_measurement
 
-REQUEST, = measurement_requests({"analyses": {"membrane": {"enabled": True, "headgroup_selection": "name P"}}})
+REQUEST, = measurement_requests({"analyses": {"membrane": {"area_per_lipid": {"default": {"anchors": "name P"}}}}})
 SYSTEMS = ("A", "B")
 # time ps, area Å², upper count
 ROWS = (

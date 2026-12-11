@@ -39,6 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..config.normalize import population_anchors
 from ..config.options import DEFAULT_OUTPUT, setting
 from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
 from .streaming import run_replica
@@ -163,7 +164,7 @@ def species_anchors(cfg, topology, where=""):
     """Bound anchor atoms of each configured population on one topology; ``None`` without populations."""
     from ..core.census import resolve_anchors
 
-    return resolve_anchors(topology, cfg.get("populations") or {}, where) or None
+    return resolve_anchors(topology, population_anchors(cfg), where) or None
 
 
 def topology_census(cfg, system, topology, where):
@@ -221,7 +222,7 @@ def census_preflight(cfg, base, systems=None, *, log=None):
         except FileNotFoundError:
             raise ValueError(f"{label}: topology {inputs.topology} does not exist") from None
         saved = previous.get("sources", {}).get("topology") or {}
-        if (saved.get("receipt") == current and previous.get("populations") == (cfg.get("populations") or {})
+        if (saved.get("receipt") == current and previous.get("populations") == population_anchors(cfg)
                 and "census" in previous):
             census = previous["census"]
             from ..core.census import check_census
@@ -357,7 +358,7 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
     receipt = {
         "version": RECEIPT_VERSION, "replica": list(inputs.key), "topology_id": plan.table.topology_id,
         "sources": attested, "source_declarations": inputs.source_declarations,
-        "populations": cfg.get("populations") or {}, "grouping_id": plan.table.grouping_id, "census": census,
+        "populations": population_anchors(cfg), "grouping_id": plan.table.grouping_id, "census": census,
         "frames": list(plan.frames), "source_id": plan.source_id,
         "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
         "fit": ({**fit_definition(cfg, inputs.key), "fit_reference_id": plan.fit_reference_id,
@@ -476,7 +477,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
     burials = burial_requests(requests)
     measured = tuple(request for request in frame_requests(requests) + burials if request.key in keys)
     frames = configured_frames(cfg)
-    populations = cfg.get("populations") or {}
+    populations = population_anchors(cfg)
     sources, remaining, saved_censuses = {}, budget_bytes, {}
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)

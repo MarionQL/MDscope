@@ -14,8 +14,8 @@ from mdscope.statistics import common
 from tests.system_definitions import census_definition
 from mdscope.statistics.composition import infer_composition
 
-REQUEST, = measurement_requests({"analyses": {"contacts": {"runs": {"shell": {
-    "estimator": "composition_enrichment", "left": "name CA", "right": "resname SOL SOD CHL",
+REQUEST, = measurement_requests({"analyses": {"contacts": {"composition_enrichment": {"shell": {
+    "left": "name CA", "right": "resname SOL SOD CHL",
     "reference": "name CB", "cutoff_A": 4.}}}}})
 TYPES = ("CHL", "SOD", "SOL")
 SYSTEMS = ("apo", "holo")
@@ -162,7 +162,7 @@ def test_empty_compositions_and_absent_references_are_undefined_and_draws_are_ne
 
 
 def test_composition_inference_refuses_other_requests(tmp_path):
-    other, = measurement_requests({"analyses": {"contacts": {"runs": {"count": {
-        "estimator": "coordination_count", "left": "name CA", "right": "resname SOL", "cutoff_A": 4.}}}}})
+    other, = measurement_requests({"analyses": {"contacts": {"coordination_count": {"count": {
+        "left": "name CA", "right": "resname SOL", "cutoff_A": 4.}}}}})
     with pytest.raises(ValueError, match="composition-enrichment"):
         list(infer_composition(other, {}))

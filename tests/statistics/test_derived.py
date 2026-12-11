@@ -28,6 +28,8 @@ from tests.system_definitions import census_definition
 
 OBSERVED, ABSENT, MISSING, INVALID = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                                       ObservationState.MISSING_OBSERVATION, ObservationState.INVALID_DENOMINATOR)
+from analysis_runs import nested
+
 X, Y = "X", "Y"
 POLICY = InferencePolicy(seed=11, draws=200, block_frames=2, min_effective=2, min_blocks=2)
 TYPED = {"left": "chainID A", "right": "resname SOL", "cutoff_A": 3., "axis_kinds": ["residue", "molecular_type"]}
@@ -35,22 +37,22 @@ RESIDUES = {"left": "chainID A", "right": "resname SOL", "cutoff_A": 3.}  # Resi
 RUNS = {"bridge": {"estimator": "shared_entity_bridge_occupancy", **TYPED},
         "coordination": {"estimator": "coordination_count", **TYPED},
         "pairs": {"estimator": "contact_occupancy", **RESIDUES}}
-BRIDGE = {"estimator": "shared_entity_bridge_occupancy", "run": "bridge"}
-EVENTS = {"estimator": "contact_occupancy", "run": "pairs"}
+BRIDGE = "contacts.shared_entity_bridge_occupancy.bridge"
+EVENTS = "contacts.contact_occupancy.pairs"
 PAIR = ("A:GLY:1", "A:GLY:2", "SOL")
 # Water 1 resides at residue 1 whenever it bridges residues 1 and 2; water 2 never reaches residue 1.
 RESIDENT, VACANT = ("A:GLY:1", "W:SOL:1"), ("A:GLY:1", "W:SOL:2")
 DERIVED = {
     "rmst": {"estimator": "restricted_mean_episode_duration", "events": EVENTS, "horizon_ps": 2},
     "survival": {"estimator": "event_survival_function", "events": EVENTS, "horizon_ps": 2, "duration_step_ps": 1},
-    "conditional": {"estimator": "state_conditioned_mean", "state": {**BRIDGE, "group": list(PAIR), "present": True},
-                    "outcome": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+    "conditional": {"estimator": "state_conditioned_mean", "state": {"measurement": BRIDGE, "group": list(PAIR), "present": True},
+                    "outcome": {"measurement": "contacts.coordination_count.coordination", "group": ["A:GLY:3", "SOL"]}},
     "correlation": {"estimator": "correlations", "method": "spearman",
-                    "x": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:1", "SOL"]},
-                    "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+                    "x": {"measurement": "contacts.coordination_count.coordination", "group": ["A:GLY:1", "SOL"]},
+                    "y": {"measurement": "contacts.coordination_count.coordination", "group": ["A:GLY:3", "SOL"]}},
 }
 REQUESTS = {request.key.run_id: request for request in measurement_requests(
-    {"analyses": {"contacts": {"runs": RUNS}, "derived": {"runs": DERIVED}}})}
+    {"analyses": {**nested("contacts", RUNS), **nested("derived", DERIVED)}})}
 # W1 bridges residues 1 and 2 (it is also residue 1's partner); W2 is residue 3's partner.
 # One-frame episodes, ties and an episode cut by the window end. None is an invalid frame.
 W1 = {(X, "1"): [0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1],
@@ -418,15 +420,14 @@ def _synthetic(tmp_path, request, replica, role, unit, groups, values, state, id
     return ReplicaSource(root, binding, census_definition(binding.marker_population))
 
 
-DSSP_RUNS = {"dssp": {"runs": {"backbone": {"selection": "all", "backend_version": "4.4.0"}}},
-             "sasa": {"enabled": True, "target_selection": "protein"}}
+DSSP_RUNS = {"structure": {"dssp": {"backbone": {"selection": "all", "backend_version": "4.4.0"}},
+                           "sasa": {"default": {"target_selection": "protein"}}}}
 
 
 def _dssp_requests(codes="HG", label="helix", outcome_group=None):
-    requests = measurement_requests({"analyses": {**DSSP_RUNS, "derived": {"runs": {"helix": {
-        "estimator": "state_conditioned_mean",
-        "state": {"estimator": "dssp", "run": "backbone", "group": ["A", "A:ALA:2"], "codes": codes, "label": label},
-        "outcome": {"estimator": "sasa", "run": "default", "group": outcome_group or ["A", "A:ALA:2"]}}}}}})
+    requests = measurement_requests({"analyses": {**DSSP_RUNS, "derived": {"state_conditioned_mean": {"helix": {
+        "state": {"measurement": "structure.dssp.backbone", "group": ["A", "A:ALA:2"], "codes": codes, "label": label},
+        "outcome": {"measurement": "structure.sasa.default", "group": outcome_group or ["A", "A:ALA:2"]}}}}}})
     return {request.key.estimator_id: request for request in requests}
 
 
@@ -753,17 +754,13 @@ def _peak(run, budget, root):
     return peak, records
 
 
-CONTACT_CONFIG = {"contacts": {"runs": {"pairs": {"estimator": "contact_occupancy", "left": "name CA",
-                                                  "right": "name CA", "cutoff_A": 4.}}},
-                  "derived": {"runs": {
-                      "rmst": {"estimator": "restricted_mean_episode_duration", "events": {
-                          "estimator": "contact_occupancy", "run": "pairs"}, "horizon_ps": 3},
-                      "survival": {"estimator": "event_survival_function", "events": {
-                          "estimator": "contact_occupancy", "run": "pairs"}, "horizon_ps": 20,
-                          "duration_step_ps": 1},
-                      "correlation": {"estimator": "correlations", "x": {
-                          "estimator": "contact_occupancy", "run": "pairs", "group": ["A", "B"]}, "y": {
-                          "estimator": "contact_occupancy", "run": "pairs", "group": ["A", "C"]}}}}}
+PAIRS = "contacts.contact_occupancy.pairs"
+CONTACT_CONFIG = {
+    "contacts": {"contact_occupancy": {"pairs": {"left": "name CA", "right": "name CA", "cutoff_A": 4.}}},
+    "derived": {"restricted_mean_episode_duration": {"rmst": {"events": PAIRS, "horizon_ps": 3}},
+                "event_survival_function": {"survival": {"events": PAIRS, "horizon_ps": 20, "duration_step_ps": 1}},
+                "correlations": {"correlation": {"x": {"measurement": PAIRS, "group": ["A", "B"]},
+                                                 "y": {"measurement": PAIRS, "group": ["A", "C"]}}}}}
 CONTACTS, CONTACT_RMST, CONTACT_SURVIVAL, CONTACT_CORRELATION = measurement_requests({"analyses": CONTACT_CONFIG})
 
 
@@ -826,9 +823,9 @@ def test_system_intervals_resample_replica_clusters_on_canonical_streams(tmp_pat
 
 def _episode_requests(**runs):
     """Derived episode requests on the synthetic residue × residue contact parent."""
-    events = {"estimator": "contact_occupancy", "run": "pairs"}
-    requests = measurement_requests({"analyses": {"contacts": CONTACT_CONFIG["contacts"], "derived": {"runs": {
-        name: {**run, "events": events} for name, run in runs.items()}}}})
+    events = "contacts.contact_occupancy.pairs"
+    requests = measurement_requests({"analyses": {"contacts": CONTACT_CONFIG["contacts"], **nested("derived", {
+        name: {**run, "events": events} for name, run in runs.items()})}})
     assert requests[0] == CONTACTS
     return {request.key.run_id: request for request in requests[1:]}
 
@@ -1475,41 +1472,39 @@ def test_identity_curves_and_evaluations_are_released_before_the_next_identity_i
      "does not use 'hysteresis_A'"),
     ({"estimator": "event_survival_function", "events": EVENTS, "horizon_ps": 2, "duration_step_ps": .3},
      "divide horizon_ps"),
-    ({"estimator": "restricted_mean_episode_duration", "events": {"estimator": "coordination_count",
-                                                                  "run": "coordination"}, "horizon_ps": 2},
+    ({"estimator": "restricted_mean_episode_duration", "events": "contacts.coordination_count.coordination", "horizon_ps": 2},
      "cannot use coordination_count"),
-    ({"estimator": "restricted_mean_episode_duration", "events": {"estimator": "contact_occupancy", "run": "x"},
+    ({"estimator": "restricted_mean_episode_duration", "events": "contacts.contact_occupancy.x",
       "horizon_ps": 2}, "is not configured"),
     # Grouped presence persists over exchangeable partners: not one physical residence.
     ({"estimator": "restricted_mean_episode_duration", "events": BRIDGE, "horizon_ps": 2},
      "cannot define physical episodes: the shared bridge partner entity may change"),
-    ({"estimator": "event_survival_function", "events": {"estimator": "contact_occupancy", "run": "typed"},
+    ({"estimator": "event_survival_function", "events": "contacts.contact_occupancy.typed",
       "horizon_ps": 2}, "cannot define physical episodes: a molecular-type or union axis"),
-    ({"estimator": "restricted_mean_episode_duration", "events": {"estimator": "coordination_occupancy",
-                                                                  "run": "occupied"}, "horizon_ps": 2},
+    ({"estimator": "restricted_mean_episode_duration", "events": "contacts.coordination_occupancy.occupied", "horizon_ps": 2},
      "cannot define physical episodes: coordination occupancy"),
-    ({"estimator": "state_conditioned_mean", "state": {**BRIDGE, "group": list(PAIR)},
-      "outcome": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+    ({"estimator": "state_conditioned_mean", "state": {"measurement": BRIDGE, "group": list(PAIR)},
+      "outcome": {"measurement": "contacts.coordination_count.coordination", "group": ["A:GLY:3", "SOL"]}},
      "present: true or false"),
-    ({"estimator": "state_conditioned_mean", "state": {**BRIDGE, "group": list(PAIR), "present": True},
-      "outcome": {"estimator": "coordination_count", "run": "coordination"}}, "exact canonical group"),
-    ({"estimator": "correlations", "x": {"estimator": "coordination_count", "run": "coordination",
-                                         "group": ["A:GLY:1", "SOL"]},
-      "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:1", "SOL"]}},
+    ({"estimator": "state_conditioned_mean", "state": {"measurement": BRIDGE, "group": list(PAIR), "present": True},
+      "outcome": {"measurement": "contacts.coordination_count.coordination", "group": []}},
+     "exact canonical group"),
+    ({"estimator": "correlations", "x": {"measurement": "contacts.coordination_count.coordination", "group": ["A:GLY:1", "SOL"]},
+      "y": {"measurement": "contacts.coordination_count.coordination", "group": ["A:GLY:1", "SOL"]}},
      "two different observables"),
     ({"estimator": "correlations", "method": "kendall",
-      "x": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:1", "SOL"]},
-      "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+      "x": {"measurement": "contacts.coordination_count.coordination", "group": ["A:GLY:1", "SOL"]},
+      "y": {"measurement": "contacts.coordination_count.coordination", "group": ["A:GLY:3", "SOL"]}},
      "method must be one of pearson, spearman"),
-    ({"estimator": "correlations", "x": {"estimator": "dihedral", "run": "phi", "group": ["a"]},
-      "y": {"estimator": "coordination_count", "run": "coordination", "group": ["A:GLY:3", "SOL"]}},
+    ({"estimator": "correlations", "x": {"measurement": "geometry.dihedral.phi", "group": ["a"]},
+      "y": {"measurement": "contacts.coordination_count.coordination", "group": ["A:GLY:3", "SOL"]}},
      "cannot use dihedral"),
 ])
 def test_derived_configuration_refusals(run, message):
     runs = {**RUNS, "typed": {"estimator": "contact_occupancy", **TYPED},
             "occupied": {"estimator": "coordination_occupancy", **TYPED, "axis_kinds": ["residue", "molecular_type"]}}
     with pytest.raises(ValueError, match=message):
-        measurement_requests({"analyses": {"contacts": {"runs": runs}, "derived": {"runs": {"bad": run}}}})
+        measurement_requests({"analyses": {**nested("contacts", runs), **nested("derived", {"bad": run})}})
 
 
 def test_dssp_states_need_canonical_codes_and_population_targets_are_not_residences():
@@ -1523,9 +1518,9 @@ def test_dssp_states_need_canonical_codes_and_population_targets_are_not_residen
     population = {"occupied": {"estimator": "coordination_occupancy", "left": "resname SOL", "right": "chainID A",
                                "cutoff_A": 3., "axis_kinds": ["molecular_type", "union"]}}
     with pytest.raises(ValueError, match="cannot define physical episodes: coordination occupancy"):
-        measurement_requests({"analyses": {"contacts": {"runs": population}, "derived": {"runs": {"rmst": {
-            "estimator": "restricted_mean_episode_duration", "horizon_ps": 2,
-            "events": {"estimator": "coordination_occupancy", "run": "occupied"}}}}}})
+        measurement_requests({"analyses": {**nested("contacts", population), "derived": {
+            "restricted_mean_episode_duration": {"rmst": {
+                "horizon_ps": 2, "events": "contacts.coordination_occupancy.occupied"}}}}})
     # Derived requests depend only on their exact parents and are saved-only.
     for request in (REQUESTS[name] for name in DERIVED):
         assert request.coordinate_role == "saved" and not request.selections

@@ -177,8 +177,8 @@ def test_ordered_connectivity_from_saved_local_long_and_cross_chain_contacts(tmp
     from mdscope.pipeline.streaming import run_replica
 
     root = tmp_path_factory.getbasetemp() / "publication-review-connectivity"
-    request, = measurement_requests({"analyses": {"contacts": {"runs": {"ordered_demo": {
-        "estimator": "contact_occupancy", "left": "name CA", "right": "name CB", "cutoff_A": 3.,
+    request, = measurement_requests({"analyses": {"contacts": {"contact_occupancy": {"ordered_demo": {
+        "left": "name CA", "right": "name CB", "cutoff_A": 3.,
     }}}}})
     sources = {}
     for side, system in enumerate((X, Y)):

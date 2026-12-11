@@ -55,9 +55,7 @@ Compare signed C–H order by lipid type and leaflet.
 ```yaml
 saved_publication:
   figures:
-  - measurement:
-      estimator_id: lipid_order
-      run_id: order
+  - measurement: membrane.lipid_order.order
     composition: category_estimates
 ```
 
@@ -72,9 +70,7 @@ The compact view shows only direct differences.
 ```yaml
 saved_publication:
   figures:
-  - measurement:
-      estimator_id: lipid_order
-      run_id: order
+  - measurement: membrane.lipid_order.order
     composition: category_contrasts
 ```
 
@@ -89,9 +85,7 @@ The peaks locate headgroups along the box normal.
 ```yaml
 saved_publication:
   figures:
-  - measurement:
-      estimator_id: density_1d
-      run_id: heads
+  - measurement: distributions.density_1d.heads
     composition: ordered_profile
 ```
 
@@ -106,9 +100,7 @@ Each residue has its own pointwise interval. The displayed direct contrast inter
 ```yaml
 saved_publication:
   figures:
-  - measurement:
-      estimator_id: rmsf
-      run_id: backbone
+  - measurement: structure.rmsf.backbone
     composition: sequence_profile
 ```
 
@@ -123,9 +115,7 @@ The occupied bins locate the peptide in the projected xy plane.
 ```yaml
 saved_publication:
   figures:
-  - measurement:
-      estimator_id: density_2d
-      run_id: peptide_xy
+  - measurement: distributions.density_2d.peptide_xy
     composition: spatial_map
 ```
 
@@ -140,9 +130,7 @@ Peptide residues are compared with four nearby lower-leaflet anchors. Color in t
 ```yaml
 saved_publication:
   figures:
-  - measurement:
-      estimator_id: contact_occupancy
-      run_id: peptide_pairs
+  - measurement: contacts.contact_occupancy.peptide_pairs
     composition: pair_atlas
 ```
 
@@ -157,9 +145,7 @@ Shading marks runs of adjacent pointwise intervals excluding zero. Hollow points
 ```yaml
 saved_publication:
   figures:
-  - measurement:
-      estimator_id: dssp
-      run_id: joined
+  - measurement: structure.dssp.joined
     composition: sequence_profile
 ```
 
@@ -174,9 +160,7 @@ Arrowheads retain pair direction. Dashed links mark unavailable intervals.
 ```yaml
 saved_publication:
   figures:
-  - measurement:
-      estimator_id: contact_occupancy
-      run_id: ordered_demo
+  - measurement: contacts.contact_occupancy.ordered_demo
     composition: pair_atlas
     connectivity:
       local_separation: 2
@@ -206,9 +190,7 @@ Absent lipid populations appear as labeled panels. Hollow points show observed M
 ```yaml
 saved_publication:
   figures:
-  - measurement:
-      estimator_id: multi_origin_msd
-      run_id: review_msd
+  - measurement: displacement.multi_origin_msd.review_msd
     composition: ordered_profile
 ```
 

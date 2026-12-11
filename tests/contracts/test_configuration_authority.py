@@ -23,8 +23,19 @@ def _set(path, value):
     return change
 
 
+def _regular_heads(axis):
+    def change(cfg):
+        run = cfg["analyses"]["distributions"]["density_1d"]["heads"]
+        run.pop("edges_A")
+        run["bins"] = {"z": axis}
+    return change
+
+
 CASES = [
     # (change, accepted)
+    (_regular_heads({"start": 0, "stop": 2, "width": 1}), True),
+    (_regular_heads({"start": 0, "stop": 2, "width": "a"}), False),
+    (_regular_heads({"start": 0, "stop": 2, "width": 1, "count": 2}), False),
     (_set(("frames", "stop"), None), True),          # documented nullable setting
     (_set(("frames", "stride"), 0), False),
     (_set(("execution", "chunk_frames"), 0), False),
@@ -36,14 +47,28 @@ CASES = [
     (_set(("saved_publication", "style"), {"dpi": 100_000}), False),  # within its range
     (_set(("saved_publication", "style"), {"line_scale": "wide"}), False),
     (_set(("saved_publication", "budget_bytes"), None), True),
-    (_set(("analyses", "membrane", "runs", "order"), False), True),   # reserved disabled run
-    (_set(("analyses", "membrane", "runs", "order"), True), False),
-    (_set(("analyses", "sasa", "n_points"), None), True),
-    (_set(("analyses", "sasa", "n_points"), 0), False),
-    (_set(("analyses", "sasa", "probe_radius_A"), -1), False),
+    (_set(("analyses", "membrane", "lipid_order", "order", "enabled"), False), True),   # disabled run
+    (_set(("analyses", "membrane", "enabled"), False), True),   # disabled family
+    (_set(("analyses", "membrane", "lipid_order", "order"), True), False),
+    (_set(("analyses", "membrane", "lipid_order", "order.x"), {}), False),   # run-name grammar
+    (_set(("analyses", "structure", "defaults", "n_points"), None), True),
+    (_set(("analyses", "structure", "defaults", "n_points"), 0), False),
+    (_set(("analyses", "structure", "sasa", "isolated", "probe_radius_A"), -1), False),
+    (_set(("analyses", "structure", "estimator"), "sasa"), False),
+    (_set(("analyses", "sasa"), {"isolated": {}}), False),
     (_set(("saved_publication", "figures", 0, "measurement"), {"estimator_id": "lipid_order"}), False),
     (_set(("saved_publication", "figures", 1, "slices"), [{"axis": "w", "at": 0}]), False),
-    (_set(("analyses", "distributions", "runs", "heads", "edges_A"), "wide"), False),
+    (_set(("analyses", "distributions", "density_1d", "heads", "edges_A"), "wide"), False),
+    (_set(("analyses", "distributions", "density_1d", "heads", "bins"),
+          {"z": {"start": 0, "stop": 2, "width": 1}}), False),     # bins and edges_A are exclusive
+    (_set(("analyses", "structure", "defaults", "probe"), 1), False),   # undeclared default
+    (_set(("analyses", "structure", "defaults", "n_points"), "many"), False),
+    (_set(("analyses", "structure", "rmsf", "defaults"), {}), False),   # reserved run name
+    (_set(("analyses", "structure", "rmsf"), {}), False),               # an estimator names at least one run
+    (_set(("analyses", "structure", "sasa_burial", "environment", "isolated"), "structure.sasa"), False),
+    (_set(("saved_publication", "figures", 0, "measurement"), "membrane.lipid_order"), False),
+    (_set(("selections", "heads"), ""), False),
+    (_set(("selections", "a b"), "name P"), False),
 ]
 
 
@@ -66,15 +91,16 @@ def test_omitted_defaults_equal_the_declared_defaults():
     """Stating every declared default explicitly changes no scientific identity."""
     explicit = copy.deepcopy(BASE)
     stated = 0
-    for owner, spec in explicit["analyses"].items():
-        entry = ANALYSES[owner]
-        runs = spec.get("runs") or {"default": spec}
-        for run in runs.values():
-            estimator = run.get("estimator") or next(iter(entry.estimators))
-            for key, option in entry.estimators[estimator].items():
-                if option.default is not None and key not in run and key not in spec:
-                    run[key] = copy.deepcopy(option.default)
-                    stated += 1
+    for family, spec in explicit["analyses"].items():
+        defaults = spec.get("defaults", {})
+        for estimator, runs in spec.items():
+            if estimator in ("defaults", "enabled"):
+                continue
+            for run in runs.values():
+                for key, option in ANALYSES[family].estimators[estimator].items():
+                    if option.default is not None and key not in run and key not in defaults:
+                        run[key] = copy.deepcopy(option.default)
+                        stated += 1
     assert stated > 10
     assert [request.key for request in resolve_config(explicit)] == [
         request.key for request in resolve_config(copy.deepcopy(BASE))]

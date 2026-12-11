@@ -46,8 +46,7 @@
     "environment": {
       "target_selection": "protein",
       "occluder_selection": "protein or resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 or chainID GM1a BGAL CER160 or (resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB)",
-      "periodic": false,
-      "reference_run": "isolated"
+      "periodic": false
     }
   }
 }

@@ -98,10 +98,10 @@ def test_mixed_family_generation_publishes_through_every_compatible_section(stud
     assert drawn == {"scalar_publication": {"area_per_lipid", "thickness", "endpoint_distance"},
                      "structural_publication": {"sasa", "sasa_burial", "rmsf"}}
     saved = publish(study, tmp_path, "saved", figures=[
-        {"measurement": {"estimator_id": "lipid_order", "run_id": "order"}, "composition": "category_estimates"},
-        {"measurement": {"estimator_id": "density_1d", "run_id": "heads"}, "family": "profile"},
-        {"measurement": {"estimator_id": "rmsf", "run_id": "backbone"}, "composition": "sequence_profile"},
-        {"measurement": {"estimator_id": "sasa_burial", "run_id": "environment"}, "family": "profile"}])
+        {"measurement": "membrane.lipid_order.order", "composition": "category_estimates"},
+        {"measurement": "distributions.density_1d.heads", "family": "profile"},
+        {"measurement": "structure.rmsf.backbone", "composition": "sequence_profile"},
+        {"measurement": "structure.sasa_burial.environment", "family": "profile"}])
     manifest = json.loads((saved / "manifest.json").read_text())
     assert (saved / "records.jsonl").read_bytes() == exact
     assert [figure["plan"]["composition"] for figure in manifest["figures"]] == [
@@ -175,8 +175,8 @@ def test_dimensions_and_dpi_enter_page_admission(study, tmp_path, capsys):
 def test_alternative_composition_consumes_the_same_saved_statistics(study, tmp_path):
     estimates = publish(study, tmp_path, "estimates")
     contrasts = publish(study, tmp_path, "contrasts", figures=[
-        {"measurement": {"estimator_id": "lipid_order", "run_id": "order"}, "composition": "category_contrasts"},
-        {"measurement": {"estimator_id": "density_1d", "run_id": "heads"}, "family": "profile"}])
+        {"measurement": "membrane.lipid_order.order", "composition": "category_contrasts"},
+        {"measurement": "distributions.density_1d.heads", "family": "profile"}])
     manifests = [json.loads((path / "manifest.json").read_text()) for path in (estimates, contrasts)]
     assert manifests[0]["statistics_records_sha256"] == manifests[1]["statistics_records_sha256"]
     assert (estimates / "records.jsonl").read_bytes() == (contrasts / "records.jsonl").read_bytes()
@@ -207,17 +207,17 @@ def test_presentation_regeneration_reads_no_trajectory_and_infers_nothing(study,
 
 
 @pytest.mark.parametrize("change,message", [
-    ({"analyses": {"membrane": {"headgroup_selection": "name P", "axes": "z"}}}, "did you mean 'axis'"),
-    ({"analyses": {"geometry": {"runs": {"g": {"estimator": "endpoint_distance", "sites": ["a", "b"],
+    ({"analyses": {"membrane": {"defaults": {"axes": "z"}}}}, "did you mean 'axis'"),
+    ({"analyses": {"geometry": {"endpoint_distance": {"g": {"sites": ["a", "b"],
                                                 "planar": True}}}}}, "endpoint_distance.*does not use 'planar'"),
-    ({"analyses": {"geometry": {"runs": {"g": {"estimator": "end_distance", "sites": ["a", "b"]}}}}},
+    ({"analyses": {"geometry": {"end_distance": {"g": {"sites": ["a", "b"]}}}}},
      "did you mean 'endpoint_distance'"),
-    ({"analyses": {"membrane": {"runs": {"o": {"estimator": "lipid_order", "carbons": "name C1"}}}}},
+    ({"analyses": {"membrane": {"lipid_order": {"o": {"carbons": "name C1"}}}}},
      "needs leaflets .*dynamic, fixed"),
     ({"statistic": {}}, "did you mean 'statistics'"),
     ({"statistics": {"contrast": ["plain", "missing"]}}, "two different configured systems"),
     ({"populations": {"CHOL": "resname CHOL"}}, "systems.plain.composition does not use 'DPPC', 'POPC'; it accepts CHOL"),
-    ({"saved_publication": {"figures": [{"measurement": {"estimator_id": "lipid_order", "run_id": "order"},
+    ({"saved_publication": {"figures": [{"measurement": "membrane.lipid_order.order",
                                          "colour": "red"}]}}, "did you mean 'color'|does not use 'colour'"),
 ])
 def test_unsupported_configuration_fails_with_actionable_diagnostics(study, tmp_path, capsys, change, message):
@@ -234,12 +234,12 @@ def test_unsupported_configuration_fails_with_actionable_diagnostics(study, tmp_
 
 
 @pytest.mark.parametrize("figure,message", [
-    ({"measurement": {"estimator_id": "density_1d", "run_id": "heads"}, "composition": "category_contrasts"},
+    ({"measurement": "distributions.density_1d.heads", "composition": "category_contrasts"},
      "density_1d results draw as profile figures, not categorical; choose ordered_profile"),
-    ({"measurement": {"estimator_id": "lipid_order", "run_id": "nope"}}, "not a configured run"),
-    ({"measurement": {"estimator_id": "lipid_order", "run_id": "order", "scientific_id": "0" * 64},
+    ({"measurement": "membrane.lipid_order.nope"}, "not a configured, enabled measurement"),
+    ({"measurement": "membrane.lipid_order.order", "scientific_id": "0" * 64,
       "family": "categorical"}, "scientific_id is stale"),
-    ({"measurement": {"estimator_id": "lipid_order", "run_id": "order"}, "composition": "lollipop"},
+    ({"measurement": "membrane.lipid_order.order", "composition": "lollipop"},
      "composition must be one of category_estimates, category_contrasts"),
 ])
 def test_unsupported_figure_requests_fail_before_publication(study, tmp_path, capsys, figure, message):
@@ -286,10 +286,9 @@ def test_generated_reference_schema_and_catalog_advertise_only_supported_capabil
         estimator, _, availability = (cell.strip() for cell in line.strip("|").split("|"))
         adapter, _ = inference_availability(estimator.strip("`"))
         assert (adapter is not None) == availability.startswith("`"), line
-    assert "| `dssp` | `dssp` | `framewise` |" in table
+    assert "| `dssp` | `structure` | `framewise` |" in table
     catalog = cli.catalog()
-    configurable = {name for entry in ANALYSES.values() for name in entry.estimators} | {
-        "area_per_lipid", "sasa_burial"}
+    configurable = {name for entry in ANALYSES.values() for name in entry.estimators}
     assert {item["estimator"] for item in catalog["measurements"]} == {d.id for d in estimator_definitions()}
     assert configurable == {d.id for d in estimator_definitions()}
     for item in catalog["measurements"]:
@@ -329,10 +328,10 @@ def test_study_publication_excludes_old_scientific_identity(study, tmp_path, sec
     path = section(study, tmp_path, section_name, {"formats": ["svg"]})
     cfg = yaml.safe_load(path.read_text())
     if estimator == "thickness":
-        cfg["analyses"]["membrane"]["runs"][run_id]["axis"] = "x"
+        cfg["analyses"]["membrane"]["thickness"][run_id]["axis"] = "x"
         cfg[section_name]["compositions"] = {"thickness": [[estimator, run_id, "bilayer"]]}
     else:
-        cfg["analyses"]["sasa"]["runs"][run_id]["n_points"] = 120
+        cfg["analyses"]["structure"]["sasa"][run_id]["n_points"] = 120
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
     _, statistics = study
     output = tmp_path / "exact"

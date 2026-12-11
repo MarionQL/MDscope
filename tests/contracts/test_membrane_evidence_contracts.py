@@ -19,12 +19,15 @@ FRAMES, STRIPE = 8, 4
 REQUESTS = {request.key.run_id: request for request in measurement_requests(yaml.safe_load("""
 analyses:
   membrane:
-    runs:
-      tilt: {estimator: bilayer_normal, anchors: 'name P'}
-      order: {estimator: lipid_order, carbons: 'name C1 C2', leaflets: dynamic}
-      thick: {estimator: thickness, anchors: 'name P'}
-      depth: {estimator: signed_surface_distance, anchors: 'name P', target: 'protein', surface: upper,
-              sign: axis}
+    defaults: {anchors: 'name P'}
+    bilayer_normal:
+      tilt: {}
+    lipid_order:
+      order: {carbons: 'name C1 C2', leaflets: dynamic}
+    thickness:
+      thick: {}
+    signed_surface_distance:
+      depth: {target: 'protein', surface: upper, sign: axis}
 """))}
 # Bound populations: 72 comparable anchors; DPPC 36 molecules of two sites, POPC 30 of three plus 6 of two.
 ANCHORS = (("DPPC", 36), ("POPC", 36))

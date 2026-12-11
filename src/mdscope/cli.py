@@ -31,7 +31,7 @@ def _load(path, command):
 
 def catalog():
     """Configurable measurements, their saved inference, figure compositions and style limits."""
-    from .config.options import ANALYSES, owner_of
+    from .config.options import ANALYSES, families_of
     from .contracts.measurements import estimator_definitions
     from .contracts.reporting import COMPOSITIONS, OUTPUT_FORMATS, STYLE_LIMITS, FigureStyle, draws
     from .statistics.dispatch import inference_availability
@@ -42,14 +42,14 @@ def catalog():
         # Only an estimator with saved inference has records any composition can draw.
         drawable = [item.id for item in COMPOSITIONS.values() if draws(item, definition.id)] if adapter else []
         measurements.append({
-            "estimator": definition.id, "owner": owner_of(definition.id), "family": definition.family,
+            "estimator": definition.id, "family": definition.family, "configured_in": families_of(definition.id),
             "units": definition.units, "coordinates": definition.coordinate_role,
             "figure_families": list(definition.allowed_figure_families),
             "inference": adapter, "unavailable": reason,
             "compositions": drawable,
         })
     order = list(ANALYSES)
-    measurements.sort(key=lambda item: (order.index(item["owner"]), item["estimator"]))
+    measurements.sort(key=lambda item: (order.index(item["family"]), item["estimator"]))
     return {
         "measurements": measurements,
         "compositions": [asdict(item) for item in COMPOSITIONS.values()],
@@ -61,8 +61,8 @@ def catalog():
 
 def reference():
     """Configuration and publication reference generated from the authority and catalog."""
-    from .config.options import (ANALYSES, FIGURE, NAMED_SECTIONS, PUBLICATION, REPLICA, SCALARS, SECTIONS,
-                                 SYSTEM, Option)
+    from .config.options import (ANALYSES, FAMILY_KEYS, FIGURE, NAMED_SECTIONS, PUBLICATION, REPLICA, SCALARS,
+                                 SECTIONS, SHARED_ESTIMATORS, SYSTEM, Option)
 
     def table(options):
         rows = ["| Key | Meaning | Default | Choices |", "|---|---|---|---|"]
@@ -90,22 +90,29 @@ def reference():
         lines += ["", f"### `{name}`", "", table(options)]
     lines += ["", "### `systems.<name>`", "", table(SYSTEM), "", "### `systems.<name>.replicas.<name>`", "",
               table(REPLICA), "", "## Analyses", "",
-              "Each owner holds named `runs`; a run of a multi-estimator owner names its `estimator`. Every owner "
-              "and run accepts `enabled` (default `true`).", ""]
+              "`analyses.<family>.<estimator>.<run>: {options}`. Families and estimators are those of the "
+              "measurement catalog. A run name (letters, digits, `_` and `-`) is part of the measurement key; "
+              "`family.estimator.run` is the measurement's path, used by derived parents, burial and publication. "
+              "Every family and run accepts `enabled` (default `true`). A family's `defaults` sets options for "
+              "every run of its estimators that declare the key and do not set it: run > family default > "
+              "estimator default. A default no run takes, or that a taking run refuses, is an error. Any "
+              "atom-selection option may be a quoted `\"@name\"` of `selections`; `{}` is a complete run when "
+              "defaults supply its required options. "
+              + ", ".join(f"`{name}`" for name in SHARED_ESTIMATORS)
+              + " are contact estimators also configured under `hydrogen_bonds`, where hydrogen bonds qualify "
+              "the partners; a canonical estimator/run pair is configured once across families.", "",
+              "Family keys:", "", table(FAMILY_KEYS), ""]
     by_estimator = {item["estimator"]: item for item in data["measurements"]}
     for name, entry in ANALYSES.items():
         lines += [f"### `analyses.{name}`", "", entry.help + ".", ""]
-        owner_keys = {key: option for key, option in entry.options.items() if key != "enabled"}
-        if owner_keys:
-            lines += ["Owner keys:", "", table(owner_keys), ""]
         for estimator, options in entry.estimators.items():
             item = by_estimator[estimator]
             inference = (f"saved inference: `{item['inference']}`; compositions: "
                          + ", ".join(f"`{name}`" for name in item["compositions"]) if item["inference"]
                          else f"saved inference unavailable: {item['unavailable']}")
             lines += [f"#### `{estimator}`", "", f"{item['units']}; {inference}.", "", table(options), ""]
-    lines += ["## Saved inference availability", "", "| Estimator | Owner | Adapter or reason |", "|---|---|---|",
-              *[f"| `{item['estimator']}` | `{item['owner']}` | "
+    lines += ["## Saved inference availability", "", "| Estimator | Families | Adapter or reason |", "|---|---|---|",
+              *[f"| `{item['estimator']}` | {', '.join(f'`{name}`' for name in item['configured_in'])} | "
                 f"{'`' + item['inference'] + '`' if item['inference'] else item['unavailable']} |"
                 for item in data["measurements"]],
               "", "## Publication", "",
@@ -134,12 +141,13 @@ def _bind(cfg, base, requests):
     to its system's sibling replicas and to any declared composition. No
     trajectory is opened.
     """
-    from .config.runs import bind_measurement_selections
+    from .config.runs import bind_measurement_selections, measurement_path
     from .core.census import describe_census
     from .pipeline.runner import (_universe, burial_requests, check_system_censuses, fit_reference,
                                   frame_requests, replicas, topology_census)
 
     measured = frame_requests(requests) + burial_requests(requests)
+    paths = {request.key: measurement_path(request) for request in measured}
     fitted = any(request.coordinate_role == "fitted" for request in measured)
     seen, references, censuses = {}, {}, {}
     for inputs in replicas(cfg, base):
@@ -159,7 +167,7 @@ def _bind(cfg, base, requests):
             print(f"{where}: {topology.atoms.n_atoms} atoms; populations {describe_census(census)}")
             for key, receipt in bound.items():
                 counts = ", ".join(f"{item.selection.id}={len(item.atom_indices)}" for item in receipt.selections)
-                print(f"  {key.estimator_id}/{key.run_id}: {counts}")
+                print(f"  {paths[key]}: {counts}")
         censuses[inputs.key] = seen[system, inputs.topology]
         if fitted and (inputs.topology, inputs.fit_reference) not in references:
             references[inputs.topology, inputs.fit_reference] = None
@@ -182,15 +190,18 @@ def _bind(cfg, base, requests):
 
 def plan(cfg, requests):
     """Exact named-run readback: one row per canonical request."""
+    from .config.runs import measurement_path
     from .statistics.dispatch import inference_availability
 
+    paths = {request.key: measurement_path(request) for request in requests}
     rows = []
     for request in requests:
         adapter, reason = inference_availability(request.key.estimator_id)
-        rows.append({"estimator_id": request.key.estimator_id, "run_id": request.key.run_id,
+        rows.append({"measurement": paths[request.key],
+                     "estimator_id": request.key.estimator_id, "run_id": request.key.run_id,
                      "scientific_id": request.key.scientific_id, "coordinates": request.coordinate_role,
                      "grouping": list(request.grouping),
-                     "depends_on": [f"{key.estimator_id}/{key.run_id}" for key in request.dependencies],
+                     "depends_on": [paths[key] for key in request.dependencies],
                      "inference": adapter or f"unavailable: {reason}"})
     return rows
 
@@ -383,10 +394,10 @@ def main(argv=None):
             if args.json:
                 print(json.dumps(rows, indent=2, ensure_ascii=False))
             else:
-                width = max((len(f"{row['estimator_id']}/{row['run_id']}") for row in rows), default=0)
+                width = max((len(row["measurement"]) for row in rows), default=0)
                 for row in rows:
                     depends = f" ← {', '.join(row['depends_on'])}" if row["depends_on"] else ""
-                    print(f"{row['estimator_id'] + '/' + row['run_id']:<{width}}  {row['scientific_id'][:12]}  "
+                    print(f"{row['measurement']:<{width}}  {row['scientific_id'][:12]}  "
                           f"{row['coordinates']:<20} {'×'.join(row['grouping'])}{depends}  [{row['inference']}]")
             return 0
         if args.command == "execute":

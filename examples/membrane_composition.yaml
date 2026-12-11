@@ -51,27 +51,27 @@ leaflet_cohort:
   axis: z
 analyses:
   membrane:
-    # @option Headgroup atoms; requests whole-leaflet area_per_lipid (run default).
-    headgroup_selection: name P O3
-    runs:
+    area_per_lipid:
+      leaflets:
+        # @option Headgroup anchor atoms (one per lipid) whose projected leaflet area is measured. Required.
+        anchors: name P O3
+    thickness:
       thickness:
-        estimator: thickness
         # @option Membrane anchor atoms (one per lipid). Required.
         anchors: name P
+    bilayer_normal:
       tilt:
-        estimator: bilayer_normal
         # @option Membrane anchor atoms (one per lipid). Required.
         anchors: name P
+    lipid_order:
       order_fixed:
-        estimator: lipid_order
         # @option Tail carbons with bonded hydrogens. Required.
         carbons: resname POPC and name C2* C3*
         # @option Leaflet cohort policy. Required. Choices: dynamic, fixed.
         leaflets: fixed
   displacement:
-    runs:
+    diffusion_coefficient:
       diffusion:
-        estimator: diffusion_coefficient
         # @option One anchor atom per molecule. Required.
         anchors: name P O3
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
@@ -81,16 +81,15 @@ analyses:
           - 1000
           - 10000
   distributions:
-    runs:
+    density_1d:
       profile:
-        estimator: density_1d
         # @option Atoms whose density is measured. Required.
         population: all
         # @option Grid origin. Default: "box_center". Choices: box_center, membrane, domain_pair.
         reference: membrane
         # @option Membrane atoms for a membrane-centered grid.
         membrane: name P
-        # @option Ordered bin edges in Å per grid axis. Required.
+        # @option Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins.
         edges_A:
           - - -40
             - -30
@@ -101,11 +100,11 @@ analyses:
             - 20
             - 30
             - 40
+    density_2d:
       lateral:
-        estimator: density_2d
         # @option Atoms whose density is measured. Required.
         population: resname CHOL
-        # @option Ordered bin edges in Å per grid axis. Required.
+        # @option Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins.
         edges_A:
           - - 0
             - 20
@@ -117,15 +116,15 @@ analyses:
             - 40
             - 60
             - 80
+    rdf:
       chol_rdf:
-        estimator: rdf
         # @option Normalization reference. Required. Choices: bulk, aqueous.
         reference: bulk
         # @option Reference atoms. Required.
         target: resname CHOL and name O3
         # @option Partner atoms. Required.
         partner: name P
-        # @option Ordered bin edges in Å per grid axis. Required.
+        # @option Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins.
         edges_A:
           - - 0
             - 2
@@ -135,9 +134,8 @@ analyses:
             - 10
             - 12
   contacts:
-    runs:
+    composition_enrichment:
       mixing:
-        estimator: composition_enrichment
         # @option Reference or target atoms. Required.
         left: resname CHOL and name O3
         # @option Partner atoms. Required.

@@ -39,32 +39,35 @@ fit:
   # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.
   selection: protein and name CA
 analyses:
-  sasa:
-    # @option Atoms whose surface is measured; defaults to the owner's target_selection, then selections.protein.
-    target_selection: chainID A and protein
-    runs:
+  structure:
+    sasa:
       monomer:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: chainID A and protein
         # @option Atoms that occlude the target; defaults to the target.
         occluder_selection: chainID A and protein
       interface:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: chainID A and protein
         # @option Atoms that occlude the target; defaults to the target.
         occluder_selection: protein
-        # @option Isolated SASA run; adds the matched burial (sasa_burial) of this run.
-        reference_run: monomer
-  rmsd:
-    runs:
+    sasa_burial:
+      interface:
+        # @option The isolated-target SASA run: a path structure.sasa.<run>. Required.
+        isolated: structure.sasa.monomer
+        # @option The SASA run of the same target in its environment: a path structure.sasa.<run>. Required.
+        environment: structure.sasa.interface
+    rmsd:
       core:
         # @option Atoms measured. Required.
         selection: protein and name CA
-  rmsf:
-    runs:
+    rmsf:
       backbone:
         # @option Atoms measured. Required.
         selection: protein and name CA
   geometry:
-    runs:
+    signed_axis_crossing_angle:
       crossing:
-        estimator: signed_axis_crossing_angle
         # @option Molecular vector from two endpoints or one selection's principal axis. Default: "endpoints". Choices: endpoints, principal.
         vector: principal
         # @option Ordered site selections. Required.
@@ -75,16 +78,15 @@ analyses:
         endpoints:
           - cog
           - cog
+    endpoint_distance:
       separation:
-        estimator: endpoint_distance
         # @option Ordered site selections. Required.
         sites:
           - chainID A and name CA
           - chainID B and name CA
   contacts:
-    runs:
+    contact_occupancy:
       interface:
-        estimator: contact_occupancy
         # @option Reference or target atoms. Required.
         left: chainID A and protein
         # @option Partner atoms. Required.
@@ -92,7 +94,6 @@ analyses:
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
       salt:
-        estimator: contact_occupancy
         # @option Reference or target atoms. Required.
         left: chainID A and resname ARG LYS and name NZ NH*
         # @option Partner atoms. Required.
@@ -102,9 +103,8 @@ analyses:
         # @option Contact chemistry. Default: "geometric". Choices: geometric, salt_bridge.
         chemistry: salt_bridge
   hydrogen_bonds:
-    runs:
+    hydrogen_bond_occupancy:
       interface:
-        estimator: hydrogen_bond_occupancy
         # @option Donor-side reference atoms. Required.
         left: chainID A and protein
         # @option Partner atoms. Required.
@@ -114,15 +114,10 @@ analyses:
         # @option Acceptor atoms. Required.
         acceptors: chainID B and protein and name O*
   derived:
-    runs:
+    event_survival_function:
       survival:
-        estimator: event_survival_function
-        # @option A residue × residue occupancy parent {estimator, run}. Required.
-        events:
-          # @option Parent estimator. Required.
-          estimator: contact_occupancy
-          # @option Parent run name. Required.
-          run: interface
+        # @option Residue × residue occupancy parent: a configured measurement path family.estimator.run. Required.
+        events: contacts.contact_occupancy.interface
         # @option Common restriction horizon in ps. Required.
         horizon_ps: 2000
         # @option Regular evaluation step dividing horizon_ps.
@@ -133,29 +128,11 @@ statistics:
     - dimer
     - mutant
 saved_publication:
-  # @option Figures: {measurement: {estimator_id, run_id}, composition | family, …}. Required.
+  # @option Figures: {measurement: family.estimator.run, composition | family, …}. Required.
   figures:
-      # @option The configured measurement {estimator_id, run_id}. Required.
-    - measurement:
-        # @option Configured estimator. Required.
-        estimator_id: contact_occupancy
-        # @option Configured run name. Required.
-        run_id: interface
-      # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-      family: pairwise
-      # @option The configured measurement {estimator_id, run_id}. Required.
-    - measurement:
-        # @option Configured estimator. Required.
-        estimator_id: sasa_burial
-        # @option Configured run name. Required.
-        run_id: interface
-      # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-      family: profile
-      # @option The configured measurement {estimator_id, run_id}. Required.
-    - measurement:
-        # @option Configured estimator. Required.
-        estimator_id: event_survival_function
-        # @option Configured run name. Required.
-        run_id: survival
-      # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-      family: profile
+                                                        # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
+  - {measurement: contacts.contact_occupancy.interface, family: pairwise}
+                                                   # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
+  - {measurement: structure.sasa_burial.interface, family: profile}
+                                                            # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
+  - {measurement: derived.event_survival_function.survival, family: profile}

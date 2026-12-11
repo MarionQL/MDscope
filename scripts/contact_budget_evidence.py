@@ -42,10 +42,10 @@ def measure(n_residues, cutoffs):
     topo.add_TopologyAttr("resids", np.arange(1, n_residues + 1))
     topo.add_TopologyAttr("names", ["C"] * n)
     topo.add_TopologyAttr("chainIDs", ["A"] * n)
-    runs = {f"c{i}": {"estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": cutoff,
-                      "axis_kinds": ["residue", "residue"]} for i, cutoff in enumerate(cutoffs)}
+    runs = {f"c{i}": {"left": "all", "right": "all", "cutoff_A": cutoff, "axis_kinds": ["residue", "residue"]}
+            for i, cutoff in enumerate(cutoffs)}
     with tempfile.TemporaryDirectory() as root:
-        plan = plan_replica(measurement_requests({"analyses": {"contacts": {"runs": runs}}}), topo, root,
+        plan = plan_replica(measurement_requests({"analyses": {"contacts": {"contact_count": runs}}}), topo, root,
                             replica=("s", "r"), trajectory_id="budget")
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         tracemalloc.start()

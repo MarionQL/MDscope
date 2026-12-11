@@ -8,7 +8,7 @@
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.distributions` |
+| YAML | `analyses.distributions.density_1d.<run>` |
 | Units | nm⁻³ or mass/nm³ |
 | Grouping | selection, molecular_type, leaflet |
 | Intrinsic axes | position |
@@ -24,9 +24,8 @@
 ```yaml
 analyses:
   distributions:
-    runs:
+    density_1d:
       density_1d:
-        estimator: density_1d
         population: resname SOL and name O
         edges_A:
         - - -20
@@ -40,7 +39,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.distributions` |
+| YAML | `analyses.distributions.density_2d.<run>` |
 | Units | nm⁻² or mass/nm² |
 | Grouping | selection, molecular_type, leaflet |
 | Intrinsic axes | x, y |
@@ -56,9 +55,8 @@ analyses:
 ```yaml
 analyses:
   distributions:
-    runs:
+    density_2d:
       density_2d:
-        estimator: density_2d
         population: resname SOL and name O
         edges_A:
         - - -20
@@ -75,7 +73,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.distributions` |
+| YAML | `analyses.distributions.density_3d.<run>` |
 | Units | nm⁻³ or mass/nm³ |
 | Grouping | selection, molecular_type |
 | Intrinsic axes | x, y, z |
@@ -91,9 +89,8 @@ analyses:
 ```yaml
 analyses:
   distributions:
-    runs:
+    density_3d:
       density_3d:
-        estimator: density_3d
         population: resname SOL and name O
         edges_A:
         - - -20
@@ -113,7 +110,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.distributions` |
+| YAML | `analyses.distributions.rdf.<run>` |
 | Units | Dimensionless |
 | Grouping | reference, partner |
 | Intrinsic axes | radius |
@@ -129,9 +126,8 @@ analyses:
 ```yaml
 analyses:
   distributions:
-    runs:
+    rdf:
       rdf:
-        estimator: rdf
         target: chainID A and name CA
         partner: resname SOL and name O
         edges_A:

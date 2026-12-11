@@ -10,6 +10,7 @@ from mdscope.contracts.statistics import ReplicaSource
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from tests.system_definitions import census_definition
+from analysis_runs import nested
 
 # W1 within 3 Å of residues 1 and 2 (or far); W2 within 3 Å of residue 3 (or far).
 SITES = {"W1": ([2, 0, 0], [2, 0, 8]), "W2": ([12, 12, 14], [12, 12, 20])}
@@ -34,7 +35,7 @@ def publish_replica(tmp_path, replica, waters, runs, *, derived=None):
     topo.add_TopologyAttr("resnames", ["GLY"] * 3 + ["SOL"] * 2)
     topo.add_TopologyAttr("resids", [1, 2, 3, 1, 2])
     topo.add_TopologyAttr("chainIDs", ["A"] * 3 + ["W"] * 2)
-    config = {"analyses": {"contacts": {"runs": runs}, **({"derived": {"runs": derived}} if derived else {})}}
+    config = {"analyses": {**nested("contacts", runs), **(nested("derived", derived) if derived else {})}}
     requests = measurement_requests(config)
     root = tmp_path / "-".join(replica)
     plan = plan_replica(requests, topo, root, replica=replica, trajectory_id="-".join(replica),

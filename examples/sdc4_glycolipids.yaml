@@ -56,25 +56,25 @@ populations:
   POPC: resname POPC and name P
   GM3: resname GM3 and name C1
 selections:
-  # @option Default SASA target when a run names none.
   protein: protein
 analyses:
   membrane:
-    # @option Headgroup atoms; requests whole-leaflet area_per_lipid (run default).
-    headgroup_selection: name P
-    runs:
+    area_per_lipid:
+      leaflets:
+        # @option Headgroup anchor atoms (one per lipid) whose projected leaflet area is measured. Required.
+        anchors: name P
+    thickness:
       thickness:
-        estimator: thickness
         # @option Membrane anchor atoms (one per lipid). Required.
         anchors: name P
+    lipid_order:
       order:
-        estimator: lipid_order
         # @option Tail carbons with bonded hydrogens. Required.
         carbons: resname POPC and name C2* C3*
         # @option Leaflet cohort policy. Required. Choices: dynamic, fixed.
         leaflets: dynamic
+    signed_surface_distance:
       depth:
-        estimator: signed_surface_distance
         # @option Membrane anchor atoms (one per lipid). Required.
         anchors: name P
         # @option Atoms whose distance is measured. Required.
@@ -83,51 +83,53 @@ analyses:
         surface: upper
         # @option Sign convention. Required. Choices: axis, outward.
         sign: outward
-  sasa:
-    # @option Atoms whose surface is measured; defaults to the owner's target_selection, then selections.protein.
-    target_selection: protein
-    runs:
+  structure:
+    sasa:
       isolated:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: protein
         # @option Atoms that occlude the target; defaults to the target.
         occluder_selection: protein
       membrane:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: protein
         # @option Atoms that occlude the target; defaults to the target.
         occluder_selection: all
-        # @option Isolated SASA run; adds the matched burial (sasa_burial) of this run.
-        reference_run: isolated
-  rmsf:
-    runs:
+    sasa_burial:
+      membrane:
+        # @option The isolated-target SASA run: a path structure.sasa.<run>. Required.
+        isolated: structure.sasa.isolated
+        # @option The SASA run of the same target in its environment: a path structure.sasa.<run>. Required.
+        environment: structure.sasa.membrane
+    rmsf:
       backbone:
         # @option Atoms measured. Required.
         selection: protein and name CA
-  dssp:
-    runs:
+    dssp:
       helix:
         # @option Atoms measured. Required.
         selection: protein
-        # Illustrative pin; remove the key to detect the installed version with mdscope resolve.
         # @option Exact mkdssp version; omit to detect and pin with mdscope resolve.
         backend_version: 4.4.0
   contacts:
-    runs:
+    contact_occupancy:
       dimer:
-        estimator: contact_occupancy
         # @option Reference or target atoms. Required.
         left: segid PROA
         # @option Partner atoms. Required.
         right: segid PROB
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
+    coordination_occupancy:
       lipids:
-        estimator: coordination_occupancy
         # @option Reference or target atoms. Required.
         left: protein
         # @option Partner atoms. Required.
         right: resname POPC GM3
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
+    composition_enrichment:
       enrichment:
-        estimator: composition_enrichment
         # @option Reference or target atoms. Required.
         left: protein
         # @option Partner atoms. Required.
@@ -135,9 +137,8 @@ analyses:
         # @option Contact distance in Å. Required.
         cutoff_A: 10.0
   hydrogen_bonds:
-    runs:
+    hydrogen_bond_occupancy:
       glycolipid:
-        estimator: hydrogen_bond_occupancy
         # @option Donor-side reference atoms. Required.
         left: protein
         # @option Partner atoms. Required.
@@ -147,15 +148,10 @@ analyses:
         # @option Acceptor atoms. Required.
         acceptors: resname GM3 and name O*
   derived:
-    runs:
+    restricted_mean_episode_duration:
       dimer_lifetime:
-        estimator: restricted_mean_episode_duration
-        # @option A residue × residue occupancy parent {estimator, run}. Required.
-        events:
-          # @option Parent estimator. Required.
-          estimator: contact_occupancy
-          # @option Parent run name. Required.
-          run: dimer
+        # @option Residue × residue occupancy parent: a configured measurement path family.estimator.run. Required.
+        events: contacts.contact_occupancy.dimer
         # @option Common restriction horizon in ps. Required.
         horizon_ps: 1000
 statistics:
@@ -167,40 +163,14 @@ saved_publication:
   # @option One short display line naming the study.
   study_label: Syndecan-4 with and without GM3
   # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
-  formats:
-    - pdf
-    - svg
-  # @option Figures: {measurement: {estimator_id, run_id}, composition | family, …}. Required.
+  formats: [pdf, svg]
+  # @option Figures: {measurement: family.estimator.run, composition | family, …}. Required.
   figures:
-      # @option The configured measurement {estimator_id, run_id}. Required.
-    - measurement:
-        # @option Configured estimator. Required.
-        estimator_id: lipid_order
-        # @option Configured run name. Required.
-        run_id: order
-      # @option Visual composition; defaults to the result shape's default. Choices: category_estimates, category_contrasts, ordered_profile, sequence_profile, spatial_map, pair_atlas.
-      composition: category_contrasts
-      # @option The configured measurement {estimator_id, run_id}. Required.
-    - measurement:
-        # @option Configured estimator. Required.
-        estimator_id: rmsf
-        # @option Configured run name. Required.
-        run_id: backbone
-      # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-      family: profile
-      # @option The configured measurement {estimator_id, run_id}. Required.
-    - measurement:
-        # @option Configured estimator. Required.
-        estimator_id: sasa_burial
-        # @option Configured run name. Required.
-        run_id: membrane
-      # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-      family: profile
-      # @option The configured measurement {estimator_id, run_id}. Required.
-    - measurement:
-        # @option Configured estimator. Required.
-        estimator_id: contact_occupancy
-        # @option Configured run name. Required.
-        run_id: dimer
-      # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-      family: pairwise
+                                              # @option Visual composition; defaults to the result shape's default. Choices: category_estimates, category_contrasts, ordered_profile, sequence_profile, spatial_map, pair_atlas.
+  - {measurement: membrane.lipid_order.order, composition: category_contrasts}
+                                           # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
+  - {measurement: structure.rmsf.backbone, family: profile}
+                                                  # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
+  - {measurement: structure.sasa_burial.membrane, family: profile}
+                                                    # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
+  - {measurement: contacts.contact_occupancy.dimer, family: pairwise}

@@ -31,23 +31,21 @@ fit:
 
 # Active analysis
 analyses:
-  rmsd:
-    runs:
+  structure:
+    rmsd:
       backbone:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
 
-  # Optional analyses (uncomment the desired block under analyses):
-  # rmsf:
-  #   runs:
-  #     backbone:
-  #       selection: chainID A and name CA
-  # radius_of_gyration:
-  #   runs:
-  #     whole_chain:
-  #       selection: chainID A
-  #       weights: mass
-  #       periodic: true
+    # Optional analyses (uncomment the desired block under structure):
+    # rmsf:
+    #   backbone:
+    #     selection: chainID A and name CA
+    # radius_of_gyration:
+    #   whole_chain:
+    #     selection: chainID A
+    #     weights: mass
+    #     periodic: true
 
 # Inference defaults: 2,000 bootstrap draws, common physical window,
 # automatic block size, at least 20 effective samples and 10 temporal blocks.

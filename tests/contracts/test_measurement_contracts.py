@@ -74,12 +74,9 @@ def test_canonical_estimator_definitions_and_requests():
     from mdscope.contracts.measurements import estimator_definition, estimator_definitions
 
     cfg = {"plots": {"enabled": True}, "analyses": {
-        "membrane": {"enabled": True, "axis": "z", "headgroup_selection": "name P"},
-        "sasa": {"enabled": True, "runs": {
-            "environment": {"target_selection": "protein"},
-            "disabled": {"enabled": False, "target_selection": "not a runnable selection"},
-        }},
-    }}
+        "membrane": {"enabled": True, "defaults": {"axis": "z"}, "area_per_lipid": {"default": {"anchors": "name P"}}},
+        "structure": {"sasa": {"environment": {"enabled": True, "target_selection": "protein"},
+                               "disabled": {"enabled": False, "target_selection": "not a runnable selection"}}}}}
     requests = measurement_requests(cfg)
     apl = next(request for request in requests if request.key.estimator_id == "area_per_lipid")
     assert apl.key.run_id == "default"
@@ -98,26 +95,33 @@ def test_canonical_estimator_definitions_and_requests():
         validate_measurement_requests((replace(apl, selections=()),))
     cfg["plots"]["enabled"] = not cfg["plots"]["enabled"]
     assert requests == measurement_requests(cfg)
-    cfg["analyses"]["sasa"]["runs"]["environment"]["label"] = "renamed for display"
+    cfg["analyses"]["structure"]["sasa"]["environment"]["label"] = "renamed for display"
     with pytest.raises(ValueError, match="does not use 'label'"):
         measurement_requests(cfg)
-    del cfg["analyses"]["sasa"]["runs"]["environment"]["label"]
-    cfg["analyses"]["membrane"]["axis"] = "Z"
-    with pytest.raises(ValueError, match="analyses.membrane.axis must be one of x, y, z; got 'Z'"):
+    del cfg["analyses"]["structure"]["sasa"]["environment"]["label"]
+    cfg["analyses"]["membrane"]["defaults"]["axis"] = "Z"
+    with pytest.raises(ValueError, match=r"analyses.membrane.defaults.axis \(taken by "
+                                         r"analyses.membrane.area_per_lipid.default\) must be one of x, y, z; got 'Z'"):
         measurement_requests(cfg)
-    cfg["analyses"]["membrane"]["axis"] = "x"
+    cfg["analyses"]["membrane"]["defaults"]["axis"] = "x"
     changed = next(r for r in measurement_requests(cfg) if r.key.estimator_id == "area_per_lipid")
     assert changed.key.scientific_id != apl.key.scientific_id
 
 
-def test_reject_normalized_named_run_collision():
+def test_run_names_are_delimiter_safe_text_and_unique_across_families():
     import pytest
 
-    from mdscope.config.runs import analysis_runs
+    from mdscope.config.runs import measurement_requests
 
-    cfg = {"analyses": {"sasa": {"runs": {1: False, "1": {"target_selection": "protein"}}}}}
-    with pytest.raises(ValueError, match="Duplicate.*runs ID"):
-        analysis_runs(cfg, "sasa")
+    for name in (1, "a.b", "a/b", "", "enabled"):
+        with pytest.raises(ValueError, match="run name|family key"):
+            measurement_requests({"analyses": {"structure": {"sasa": {name: {"target_selection": "protein"}}}}})
+    shared = {"left": "chainID A", "right": "resname SOL", "cutoff_A": 3.5}
+    with pytest.raises(ValueError, match="share the canonical measurement connected_partner_fraction/water"):
+        measurement_requests({"analyses": {
+            "contacts": {"connected_partner_fraction": {"water": shared}},
+            "hydrogen_bonds": {"connected_partner_fraction": {"water": {
+                **shared, "hydrogens": "name HW", "acceptors": "name OW"}}}}})
 
 
 def test_canonical_request_fingerprints_include_exact_dependencies():
@@ -129,9 +133,10 @@ def test_canonical_request_fingerprints_include_exact_dependencies():
     from mdscope.config.validation import validate_measurement_requests
 
     isolated = {"target_selection": "name CA", "probe_radius_A": 1.4}
-    environment = {"target_selection": "name CA", "occluder_selection": "protein",
-                   "reference_run": "isolated"}
-    cfg = {"analyses": {"sasa": {"runs": {"isolated": isolated, "environment": environment}}}}
+    environment = {"target_selection": "name CA", "occluder_selection": "protein"}
+    cfg = {"analyses": {"structure": {
+        "sasa": {"isolated": isolated, "environment": environment},
+        "sasa_burial": {"buried": {"isolated": "structure.sasa.isolated", "environment": "structure.sasa.environment"}}}}}
     first, second, burial = original = measurement_requests(cfg)
     assert burial.dependencies == (first.key, second.key)
     assert original == measurement_requests(cfg)
@@ -174,8 +179,8 @@ systems:
     path = tmp_path / "named.yaml"
     path.write_text(head + """
 analyses:
-  sasa:
-    runs:
+  structure:
+    sasa:
       surface: {target_selection: protein}
       surface: {enabled: false}
 """)
@@ -183,11 +188,11 @@ analyses:
         load_config(path, check_paths=False)
     path.write_text(head + """
 analyses:
-  sasa:
-    runs:
+  structure:
+    sasa:
       surface: &surface {target_selection: protein, probe_radius_A: 1.5}
       alternate: {<<: *surface, probe_radius_A: 1.7}
-      disabled: false
+      disabled: {<<: *surface, enabled: false}
 """)
     requests = measurement_requests(load_config(path, check_paths=False))
     assert [item.key.run_id for item in requests] == ["surface", "alternate"]
@@ -253,9 +258,7 @@ def test_exact_selection_membership_and_optional_absence():
     universe = mda.Universe.empty(4, n_residues=2, atom_resindex=[0, 0, 1, 1])
     universe.add_TopologyAttr("names", ["P", "O1", "P", "O2"])
     universe.add_TopologyAttr("bonds", [(0, 1), (2, 3)])
-    request, = measurement_requests({"analyses": {"membrane": {
-        "enabled": True, "axis": "z", "headgroup_selection": "name P",
-    }}})
+    request, = measurement_requests({"analyses": {"membrane": {"area_per_lipid": {"default": {"anchors": "name P", "axis": "z"}}}}})
     absent = SelectionInput("optional_species", "name NO_MATCH", "source", required=False)
     request = replace(request, selections=(*request.selections, absent))
     request = replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))

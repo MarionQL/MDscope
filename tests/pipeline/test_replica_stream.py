@@ -30,7 +30,7 @@ CA = np.array([[0., 0., 0.], [3.8, 0., 0.], [3.8, 3.8, 0.], [0., 3.8, 3.8]])
 FIT = FitReference(np.arange(10, 13), CA[:3], np.vstack((np.zeros((10, 3)), CA)))
 ENCODING = "npy"
 
-APL, = measurement_requests({"analyses": {"membrane": {"enabled": True, "headgroup_selection": "name P"}}})
+APL, = measurement_requests({"analyses": {"membrane": {"area_per_lipid": {"default": {"anchors": "name P"}}}}})
 _RMSD = MeasurementRequest(MeasurementKey("rmsd", "backbone", ""), (SelectionInput("backbone", "name CA", "fitted"),),
                            (), ("selection",), "fitted")
 RMSD = replace(_RMSD, key=replace(_RMSD.key, scientific_id=_RMSD.scientific_fingerprint()))
@@ -441,9 +441,10 @@ def test_preflight_refuses_unschedulable_measurements_before_writing(tmp_path):
     msd = replace(msd, key=replace(msd.key, scientific_id=msd.scientific_fingerprint()))
     with pytest.raises(ValueError, match="displacement requires anchors"):
         plan_for(tmp_path, requests=(msd,))
-    surface = measurement_requests({"selections": {"protein": "name CA"}, "analyses": {"sasa": {
-        "enabled": True, "runs": {"isolated": {"target_selection": "name CA"},
-                                  "environment": {"reference_run": "isolated"}}}}})
+    surface = measurement_requests({"selections": {"protein": "name CA"}, "analyses": {"structure": {
+        "defaults": {"target_selection": "@protein"}, "sasa": {"isolated": {}, "environment": {}},
+        "sasa_burial": {"environment": {"isolated": "structure.sasa.isolated",
+                                        "environment": "structure.sasa.environment"}}}}})
     with pytest.raises(ValueError, match="sasa_burial/environment depends on other measurements"):
         plan_for(tmp_path, requests=surface)
     with pytest.raises(ValueError, match="need a fit reference"):

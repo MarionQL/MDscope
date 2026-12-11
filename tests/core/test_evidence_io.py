@@ -15,9 +15,7 @@ def test_typed_apl_evidence_projects_and_preserves_identity(tmp_path):
     from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, write_evidence
     from mdscope.pipeline.persisted_inputs import validate_saved_evidence
 
-    request, = measurement_requests({"analyses": {"membrane": {
-        "enabled": True, "headgroup_selection": "name P",
-    }}})
+    request, = measurement_requests({"analyses": {"membrane": {"area_per_lipid": {"default": {"anchors": "name P", "axis": "z"}}}}})
     replica = ("condition", "replica")
     topology = mda.Universe.empty(4, n_residues=2, atom_resindex=[0, 0, 1, 1])
     topology.add_TopologyAttr("names", ["P", "C", "P", "C"])
@@ -101,9 +99,7 @@ def _apl_generation(tmp_path, name, *, frames=96, stripe=32, encoding="npy"):
     from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
     from mdscope.core.evidence_io import write_evidence
 
-    request, = measurement_requests({"analyses": {"membrane": {
-        "enabled": True, "headgroup_selection": "name P",
-    }}})
+    request, = measurement_requests({"analyses": {"membrane": {"area_per_lipid": {"default": {"anchors": "name P", "axis": "z"}}}}})
     binding = EvidenceBinding(request.key, "a" * 64, "b" * 64, "c" * 64, True, request.grouping)
     ordinals = np.arange(frames)
     valid = ordinals % 7 != 3

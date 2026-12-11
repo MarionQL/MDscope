@@ -18,8 +18,8 @@ CONFIG = """
 analyses:
   membrane:
     enabled: true
-    axis: z
-    headgroup_selection: 'name P and resname LIP'
+    area_per_lipid:
+      default: {anchors: 'name P and resname LIP', axis: z}
 """
 REPLICA = ("bilayer", "replica-1")
 

@@ -33,8 +33,8 @@ from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemD
 from mdscope.core.evidence_io import write_evidence
 from mdscope.statistics.pairwise import infer_pairwise
 
-REQUEST, = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {"occupancy": {
-    "estimator": "hydrogen_bond_occupancy", "left": "chainID A", "right": "chainID A",
+REQUEST, = measurement_requests({"analyses": {"hydrogen_bonds": {"hydrogen_bond_occupancy": {"occupancy": {
+    "left": "chainID A", "right": "chainID A",
     "hydrogens": "name H", "acceptors": "name O"}}}}})
 SYSTEMS = ("X", "Y")
 

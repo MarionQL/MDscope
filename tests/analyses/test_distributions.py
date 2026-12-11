@@ -24,6 +24,7 @@ from mdscope.statistics.common import draw_key, draw_rng
 from mdscope.statistics.distributions import infer_distributions
 from tests.system_definitions import census_definition
 from tests.core.test_evidence_bounds import _forge, _resign_manifest
+from analysis_runs import nested
 
 OBSERVED = ObservationState.OBSERVED
 ABSENT = ObservationState.ABSENT_POPULATION
@@ -48,7 +49,7 @@ def fixture():
 
 
 def requests(**runs):
-    return measurement_requests({"analyses": {"distributions": {"runs": runs}}})
+    return measurement_requests({"analyses": nested("distributions", runs)})
 
 
 def density(estimator, edges, **options):

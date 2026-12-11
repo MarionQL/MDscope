@@ -27,13 +27,14 @@ def test_profile_segments_preserve_values_and_sequence_gaps():
 
 
 def test_structural_publication_workflow(tmp_path, monkeypatch):
-    runs = {"isolated": {"target_selection": "name CA", "occluder_selection": "name CA"},
-            "environment": {"target_selection": "name CA", "occluder_selection": "name CA OX",
-                            "reference_run": "isolated"}}
-    analyses = {"analyses": {
-        "sasa": {"enabled": True, "n_points": 3000, "runs": runs},
-        "rmsf": {"runs": {"sites": {"selection": "name CA"}}},
-    }}
+    analyses = {"analyses": {"structure": {
+        "defaults": {"n_points": 3000, "target_selection": "name CA"},
+        "sasa": {"isolated": {"occluder_selection": "name CA"},
+                 "environment": {"occluder_selection": "name CA OX"}},
+        "sasa_burial": {"environment": {"isolated": "structure.sasa.isolated",
+                                        "environment": "structure.sasa.environment"}},
+        "rmsf": {"sites": {"selection": "name CA"}},
+    }}}
     requests = measurement_requests(analyses)
     frame_requests = tuple(r for r in requests if not r.dependencies)
     burial = next(r for r in requests if r.key.estimator_id == "sasa_burial")
@@ -154,8 +155,8 @@ def _lipid_system(root, request, replica, *, sterol, names=("C1", "C2")):
 
 
 def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
-    request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
-                                                           "grouping": "molecular_type", "n_points": 3000}}})
+    request, = measurement_requests({"analyses": {"structure": {"sasa": {"default": {"target_selection": "all",
+                                                           "grouping": "molecular_type", "n_points": 3000}}}}})
     systems = ("mixed", "sterol-free")
     replicas = {(systems[0], "r"): True, (systems[1], "r"): False}
     base = {replica: _lipid_system(tmp_path / replica[0], request, replica, sterol=sterol)
@@ -184,8 +185,8 @@ def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
 
 
 def test_surface_inference_requires_exact_site_chemistry(tmp_path):
-    request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
-                                                           "grouping": "molecular_type", "n_points": 300}}})
+    request, = measurement_requests({"analyses": {"structure": {"sasa": {"default": {"target_selection": "all",
+                                                           "grouping": "molecular_type", "n_points": 300}}}}})
     left = _lipid_system(tmp_path / "a", request, ("a", "r"), sterol=False)
     right = _lipid_system(tmp_path / "b", request, ("b", "r"), sterol=False, names=("C1", "C3"))
     sources = {("a", "r"): left, ("b", "r"): right}

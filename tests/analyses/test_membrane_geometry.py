@@ -143,21 +143,23 @@ CONFIG = """
 analyses:
   membrane:
     enabled: true
-    headgroup_selection: 'name P'
-    runs:
-      thick: {estimator: thickness, anchors: 'name P'}
-      thick_popc: {estimator: thickness, anchors: 'name P and resname POPC'}
-      thick_lower_only: {estimator: thickness, anchors: 'name P and resid 1:36 and resname DPPC POPC'}
-      tilt: {estimator: bilayer_normal, anchors: 'name P'}
-      tilt_sparse: {estimator: bilayer_normal, anchors: 'name P', min_neighbors: 20}
-      order: {estimator: lipid_order, carbons: 'name C1 C2 C3', leaflets: dynamic}
-      order_fixed: {estimator: lipid_order, carbons: 'name C1 C2 C3', leaflets: fixed}
-      depth_upper: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA',
-                    surface: upper, sign: outward}
-      depth_lower: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA',
-                    surface: lower, sign: outward}
-      depth_mid: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA and resid 1 2',
-                  surface: midplane, sign: axis, grouping: selection}
+    area_per_lipid:
+      default: {anchors: 'name P'}
+    thickness:
+      thick: {anchors: 'name P'}
+      thick_popc: {anchors: 'name P and resname POPC'}
+      thick_lower_only: {anchors: 'name P and resid 1:36 and resname DPPC POPC'}
+    bilayer_normal:
+      tilt: {anchors: 'name P'}
+      tilt_sparse: {anchors: 'name P', min_neighbors: 20}
+    lipid_order:
+      order: {carbons: 'name C1 C2 C3', leaflets: dynamic}
+      order_fixed: {carbons: 'name C1 C2 C3', leaflets: fixed}
+    signed_surface_distance:
+      depth_upper: {anchors: 'name P', target: 'resname ALA', surface: upper, sign: outward}
+      depth_lower: {anchors: 'name P', target: 'resname ALA', surface: lower, sign: outward}
+      depth_mid: {anchors: 'name P', target: 'resname ALA and resid 1 2', surface: midplane, sign: axis,
+                  grouping: selection}
 """
 
 
@@ -462,28 +464,29 @@ def test_interrupted_stream_resumes_and_replays_only_missing_runs(tmp_path, monk
 
 def test_unsupported_membrane_configurations_are_refused_before_streaming(tmp_path):
     with pytest.raises(ValueError, match="needs leaflets .*dynamic, fixed"):
-        requests("analyses: {membrane: {runs: {o: {estimator: lipid_order, carbons: 'name C1'}}}}")
+        requests("analyses: {membrane: {lipid_order: {o: {carbons: 'name C1'}}}}")
     with pytest.raises(ValueError, match="no outward side"):
-        requests("analyses: {membrane: {runs: {d: {estimator: signed_surface_distance, anchors: 'name P', "
+        requests("analyses: {membrane: {signed_surface_distance: {d: {anchors: 'name P', "
                  "target: 'name CA', surface: midplane, sign: outward}}}}")
     with pytest.raises(ValueError, match="min_neighbors must be an integer ≥ 3"):
-        requests("analyses: {membrane: {runs: {t: {estimator: bilayer_normal, anchors: 'name P', min_neighbors: 2}}}}")
+        requests("analyses: {membrane: {bilayer_normal: {t: {anchors: 'name P', min_neighbors: 2}}}}")
     with pytest.raises(ValueError, match="does not use"):
-        requests("analyses: {membrane: {runs: {t: {estimator: thickness, anchors: 'name P', radius_A: 3}}}}")
+        requests("analyses: {membrane: {thickness: {t: {anchors: 'name P', radius_A: 3}}}}")
 
     def refused(config, match, **options):
         with pytest.raises(ValueError, match=match):
             build_observers(plan(requests(config), tmp_path, **options))
 
-    head = "analyses: {membrane: {runs: {r: "
-    refused(head + "{estimator: thickness, anchors: 'name C1'}}}}", "bound one-per-lipid markers")
-    refused(head + "{estimator: thickness, anchors: 'name P'}}}}", "bound one-per-lipid markers",
+    def head(estimator):
+        return f"analyses: {{membrane: {{{estimator}: {{r: "
+    refused(head("thickness") + "{anchors: 'name C1'}}}}", "bound one-per-lipid markers")
+    refused(head("thickness") + "{anchors: 'name P'}}}}", "bound one-per-lipid markers",
             species_anchors=None, leaflet_cohort=None)
-    refused(head + "{estimator: lipid_order, carbons: 'name C1 P', leaflets: dynamic}}}}", "carbon atoms")
-    refused(head + "{estimator: lipid_order, carbons: 'name CA', leaflets: dynamic}}}}", "bound bonded lipids")
-    refused(head + "{estimator: thickness, anchors: 'name P', budget_bytes: 8192}}}}", "Raise budget_bytes")
+    refused(head("lipid_order") + "{carbons: 'name C1 P', leaflets: dynamic}}}}", "carbon atoms")
+    refused(head("lipid_order") + "{carbons: 'name CA', leaflets: dynamic}}}}", "bound bonded lipids")
+    refused(head("thickness") + "{anchors: 'name P', budget_bytes: 8192}}}}", "Raise budget_bytes")
     with pytest.raises(ValueError, match="needs the replica's fixed leaflet_cohort"):
-        plan(requests(head + "{estimator: lipid_order, carbons: 'name C1', leaflets: fixed}}}}"), tmp_path,
+        plan(requests(head("lipid_order") + "{carbons: 'name C1', leaflets: fixed}}}}"), tmp_path,
              leaflet_cohort=None)
     bad = cohort()
     bad["upper"] = bad["upper"][1:]
@@ -494,7 +497,7 @@ def test_unsupported_membrane_configurations_are_refused_before_streaming(tmp_pa
     bare.delete_bonds([b for b in bare.bonds if {a.name for a in b.atoms} == {"C1", "H1A"}
                        or {a.name for a in b.atoms} == {"C1", "H1B"}])
     with pytest.raises(ValueError, match="without a bonded hydrogen: DPPC:C1, POPC:C1"):
-        build_observers(plan_replica(requests(head + "{estimator: lipid_order, carbons: 'name C1', "
+        build_observers(plan_replica(requests(head("lipid_order") + "{carbons: 'name C1', "
                                               "leaflets: dynamic}}}}"), bare, tmp_path, replica=REPLICA,
                                      trajectory_id="bare", species_anchors=SPECIES))
 
@@ -567,15 +570,12 @@ def test_signed_distance_refuses_half_period_images_and_is_periodic():
 DEPTH = """
 analyses:
   membrane:
-    runs:
-      depth_all: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA', surface: upper,
-                  sign: outward}
-      depth_r1: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA and resid 1',
-                 surface: upper, sign: outward}
-      depth_r2: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA and resid 2',
-                 surface: upper, sign: outward}
-      depth_r3: {estimator: signed_surface_distance, anchors: 'name P', target: 'resname ALA and resid 3',
-                 surface: upper, sign: outward}
+    defaults: {anchors: 'name P'}
+    signed_surface_distance:
+      depth_all: {target: 'resname ALA', surface: upper, sign: outward}
+      depth_r1: {target: 'resname ALA and resid 1', surface: upper, sign: outward}
+      depth_r2: {target: 'resname ALA and resid 2', surface: upper, sign: outward}
+      depth_r3: {target: 'resname ALA and resid 3', surface: upper, sign: outward}
 """
 
 
@@ -641,7 +641,7 @@ def test_fixed_cohort_is_bound_to_its_axis_and_exact_marker_identities(tmp_path)
     along_x["axis"] = "x"
     with pytest.raises(ValueError, match="measures along z, but the fixed leaflet_cohort was resolved along x"):
         plan(order_fixed, tmp_path, leaflet_cohort=along_x)
-    x_run = requests("analyses: {membrane: {runs: {ox: {estimator: lipid_order, carbons: 'name C1', "
+    x_run = requests("analyses: {membrane: {lipid_order: {ox: {carbons: 'name C1', "
                      "leaflets: fixed, axis: x}}}}")
     with pytest.raises(ValueError, match="measures along x, but the fixed leaflet_cohort was resolved along z"):
         plan(x_run, tmp_path)
@@ -693,7 +693,7 @@ def test_fixed_leaflet_helper_refuses_inexact_or_invalid_marker_indices(invalid)
 
 
 def test_order_chemistry_uses_elements_or_an_explicit_bonded_name_fallback(tmp_path):
-    head = "analyses: {membrane: {runs: {o: {estimator: lipid_order, carbons: '%s', leaflets: dynamic}}}}"
+    head = "analyses: {membrane: {lipid_order: {o: {carbons: '%s', leaflets: dynamic}}}}"
     request = requests(head % "name C1 C2 C3")
     blank = UNIVERSE.copy()
     blank.atoms.elements = np.full(len(blank.atoms), "", dtype=object)

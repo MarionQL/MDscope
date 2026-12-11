@@ -225,7 +225,9 @@ def audit(topology, system, output, *, approved=None, mapping=None):
                       "composition": dict(COMMON | EXTRA[name]),
                       "replicas": {"topology": {"trajectory": sentinel.name}}} for name in EXTRA}
     config = {"output": "topology-only-evidence",
-              "systems": systems, "populations": spec["anchors"], "analyses": {"sasa": {"runs": spec["sasa"]}}}
+              "systems": systems, "populations": spec["anchors"], "analyses": {"structure": {
+                  "sasa": spec["sasa"], "sasa_burial": {"environment": {
+                      "isolated": "structure.sasa.isolated", "environment": "structure.sasa.environment"}}}}}
     cfg_path = output / "topology-only.yaml"
     cfg_path.write_text(yaml.safe_dump(config, sort_keys=False))
     cfg = load_config(cfg_path, check_paths=False)

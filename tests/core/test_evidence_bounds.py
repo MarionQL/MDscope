@@ -15,6 +15,7 @@ import pytest
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
 from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence, write_evidence
+from analysis_runs import nested
 
 OBSERVED, ABSENT, MISSING = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                              ObservationState.MISSING_OBSERVATION)
@@ -24,8 +25,8 @@ FRAMES, STRIPE = 8, 4
 
 
 def _request(estimator, **options):
-    request, = measurement_requests({"analyses": {"contacts": {"runs": {"run": {
-        "estimator": estimator, "left": "name CA", "right": "resname SOL SOD", "cutoff_A": 4., **options}}}}})
+    request, = measurement_requests({"analyses": nested("contacts", {"run": {
+        "estimator": estimator, "left": "name CA", "right": "resname SOL SOD", "cutoff_A": 4., **options}})})
     return request
 
 

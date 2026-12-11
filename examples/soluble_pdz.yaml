@@ -39,62 +39,62 @@ fit:
   # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.
   selection: chainID A and name CA
 selections:
-  # @option Default SASA target when a run names none.
   protein: chainID A
 analyses:
-  rmsd:
-    runs:
+  structure:
+    rmsd:
       domain:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
-  rmsf:
-    runs:
+    rmsf:
       domain:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
-  radius_of_gyration:
-    runs:
+    radius_of_gyration:
       domain:
         # @option Atoms measured. Required.
         selection: chainID A
-  sasa:
-    runs:
+    sasa:
       apo:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: chainID A
         # @option Atoms that occlude the target; defaults to the target.
         occluder_selection: chainID A
       bound:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: chainID A
         # @option Atoms that occlude the target; defaults to the target.
         occluder_selection: chainID A B
-        # @option Isolated SASA run; adds the matched burial (sasa_burial) of this run.
-        reference_run: apo
-  dssp:
-    runs:
+    sasa_burial:
+      bound:
+        # @option The isolated-target SASA run: a path structure.sasa.<run>. Required.
+        isolated: structure.sasa.apo
+        # @option The SASA run of the same target in its environment: a path structure.sasa.<run>. Required.
+        environment: structure.sasa.bound
+    dssp:
       domain:
         # @option Atoms measured. Required.
         selection: chainID A
-        # Illustrative pin; remove the key to detect the installed version with mdscope resolve.
         # @option Exact mkdssp version; omit to detect and pin with mdscope resolve.
         backend_version: 4.4.0
   geometry:
-    runs:
+    endpoint_distance:
       groove:
-        estimator: endpoint_distance
         # @option Ordered site selections. Required.
         sites:
           - chainID A and resid 20 and name CA
           - chainID A and resid 70 and name CA
   contacts:
-    runs:
+    contact_occupancy:
       binding:
-        estimator: contact_occupancy
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
         right: chainID B
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
+    coordination_count:
       coordination:
-        estimator: coordination_count
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
@@ -102,9 +102,8 @@ analyses:
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
   hydrogen_bonds:
-    runs:
+    hydrogen_bond_occupancy:
       binding:
-        estimator: hydrogen_bond_occupancy
         # @option Donor-side reference atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
@@ -114,25 +113,18 @@ analyses:
         # @option Acceptor atoms. Required.
         acceptors: chainID B and name O*
   derived:
-    runs:
+    restricted_mean_episode_duration:
       binding_lifetime:
-        estimator: restricted_mean_episode_duration
-        # @option A residue × residue occupancy parent {estimator, run}. Required.
-        events:
-          # @option Parent estimator. Required.
-          estimator: contact_occupancy
-          # @option Parent run name. Required.
-          run: binding
+        # @option Residue × residue occupancy parent: a configured measurement path family.estimator.run. Required.
+        events: contacts.contact_occupancy.binding
         # @option Common restriction horizon in ps. Required.
         horizon_ps: 5000
+    state_conditioned_mean:
       helix_contacts:
-        estimator: state_conditioned_mean
-        # @option A configured parent {estimator, run, group} with codes and label (DSSP) or present (events). Required.
+        # @option A configured parent {measurement, group} with codes and label (DSSP) or present (events). Required.
         state:
-          # @option Parent estimator. Required.
-          estimator: dssp
-          # @option Parent run name. Required.
-          run: domain
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: structure.dssp.domain
           # @option The parent's exact canonical group identity. Required.
           group:
             - A
@@ -141,36 +133,30 @@ analyses:
           codes: HGI
           # @option Display name of the DSSP state (DSSP parents).
           label: helix
-        # @option A configured observable {estimator, run, group}. Required.
+        # @option A configured observable {measurement, group}. Required.
         outcome:
-          # @option Parent estimator. Required.
-          estimator: coordination_count
-          # @option Parent run name. Required.
-          run: coordination
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: contacts.coordination_count.coordination
           # @option The parent's exact canonical group identity. Required.
           group:
             - A:LEU:25
             - peptide
+    correlations:
       coupled:
-        estimator: correlations
         # @option Correlation. Default: "pearson". Choices: pearson, spearman.
         method: spearman
-        # @option A configured observable {estimator, run, group}. Required.
+        # @option A configured observable {measurement, group}. Required.
         x:
-          # @option Parent estimator. Required.
-          estimator: coordination_count
-          # @option Parent run name. Required.
-          run: coordination
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: contacts.coordination_count.coordination
           # @option The parent's exact canonical group identity. Required.
           group:
             - A:LEU:25
             - peptide
-        # @option A configured observable {estimator, run, group}. Required.
+        # @option A configured observable {measurement, group}. Required.
         y:
-          # @option Parent estimator. Required.
-          estimator: coordination_count
-          # @option Parent run name. Required.
-          run: coordination
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: contacts.coordination_count.coordination
           # @option The parent's exact canonical group identity. Required.
           group:
             - A:GLY:24

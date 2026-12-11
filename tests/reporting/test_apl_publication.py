@@ -27,8 +27,8 @@ from mdscope.statistics.manifest import write_statistics
 YAML = """
 analyses:
   membrane:
-    enabled: true
-    headgroup_selection: name P
+    area_per_lipid:
+      default: {anchors: name P}
 scalar_publication:
   formats: [pdf, svg]
   systems:

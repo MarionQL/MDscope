@@ -12,8 +12,8 @@ from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
 
 OBSERVED, MISSING = ObservationState.OBSERVED, ObservationState.MISSING_OBSERVATION
-PARENT, = measurement_requests({"analyses": {"contacts": {"runs": {"pairs": {
-    "estimator": "contact_occupancy", "left": "name CA", "right": "name CA", "cutoff_A": 4.}}}}})
+PARENT, = measurement_requests({"analyses": {"contacts": {"contact_occupancy": {"pairs": {
+    "left": "name CA", "right": "name CA", "cutoff_A": 4.}}}}})
 BINDING = EvidenceBinding(PARENT.key, "t" * 64, "g" * 64, "b" * 64, False, PARENT.grouping)
 
 

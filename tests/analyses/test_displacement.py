@@ -20,6 +20,7 @@ from mdscope.statistics.manifest import write_statistics
 from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
 from tests.system_definitions import census_definition
 from tests.core.test_evidence_bounds import _forge, _resign_manifest
+from analysis_runs import nested
 
 REPLICA = ("one", "r1")
 SPECIES = {"alpha": [0, 1], "beta": [2, 3], "absent": []}
@@ -55,9 +56,9 @@ def trajectory(speed=1., *, n=8, dt=1., damage=None):
 def request(estimator, *, name="motion", **options):
     if estimator == "diffusion_coefficient":
         options.setdefault("fit_window_ps", [1, 4])
-    return measurement_requests({"analyses": {"displacement": {"runs": {
+    return measurement_requests({"analyses": nested("displacement", {
         name: {"estimator": estimator, "anchors": "name P", "grouping": "molecular_type", **options},
-    }}}})[0]
+    })})[0]
 
 
 def plan(reqs, root, *, replica=REPLICA, source=None, frames=slice(None)):

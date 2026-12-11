@@ -33,7 +33,7 @@ Choose one section per generation. `systems` defaults to every configured system
 | `formats` | Output formats | `["pdf", "svg"]` | `pdf`, `svg`, `png` |
 | `style` | Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale | — | — |
 | `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB | — | — |
-| `figures` | Figures: {measurement: {estimator_id, run_id}, composition | family, …} | required | — |
+| `figures` | Figures: {measurement: family.estimator.run, composition | family, …} | required | — |
 | `annotations` | Sequence annotations: {sequence: [{kind, chain, label, …}]} | — | — |
 | `study_label` | One short display line naming the study | — | — |
 
@@ -41,7 +41,8 @@ Choose one section per generation. `systems` defaults to every configured system
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `measurement` | The configured measurement {estimator_id, run_id} | required | — |
+| `measurement` | The configured measurement path family.estimator.run | required | — |
+| `scientific_id` | The measurement's exact identity printed by mdscope plan; refused when stale | — | — |
 | `composition` | Visual composition; defaults to the result shape's default | — | `category_estimates`, `category_contrasts`, `ordered_profile`, `sequence_profile`, `spatial_map`, `pair_atlas` |
 | `family` | Figure family when no composition is named | — | `categorical`, `profile`, `pairwise` |
 | `slices` | Physical slices [{axis, at}] of a map | — | — |

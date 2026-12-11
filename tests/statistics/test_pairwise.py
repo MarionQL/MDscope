@@ -25,14 +25,14 @@ from mdscope.statistics.selection import occupancy_union
 
 from coordination_fixture import solvated_replica
 from tests.system_definitions import census_definition
+from analysis_runs import nested
 
 OBSERVED, ABSENT, MISSING = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                              ObservationState.MISSING_OBSERVATION)
 X, Y = "X", "Y"
 POLICY = InferencePolicy(seed=11, draws=200, block_frames=2, min_effective=2, min_blocks=2)
 HBONDS = {"left": "chainID A", "right": "chainID A", "hydrogens": "name H", "acceptors": "name O"}
-COUNT, = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {
-    "count": {"estimator": "hydrogen_bond_count", **HBONDS}}}}})
+COUNT, = measurement_requests({"analyses": {"hydrogen_bonds": {"hydrogen_bond_count": {"count": {**HBONDS}}}}})
 N = 20
 
 
@@ -210,14 +210,12 @@ def test_budget_and_identity_refusals(tmp_path):
     with pytest.raises(ValueError, match="Incompatible scientific replica definitions"):
         list(infer_pairwise(COUNT, sources, POLICY))
     # Composition enrichment is a categorical matched-reference fold, not a pair or coordination product.
-    composition, = measurement_requests({"analyses": {"contacts": {"runs": {
-        "x": {"estimator": "composition_enrichment", "left": "all", "right": "all", "cutoff_A": 3.,
+    composition, = measurement_requests({"analyses": {"contacts": {"composition_enrichment": {"x": {"left": "all", "right": "all", "cutoff_A": 3.,
               "axis_kinds": ["union", "molecular_type"]}}}}})
     with pytest.raises(ValueError, match="pair or coordination request"):
         list(infer_pairwise(composition, sources, POLICY))
     # Evidence of another measurement is refused at admission, before any read.
-    coordination, = measurement_requests({"analyses": {"contacts": {"runs": {
-        "x": {"estimator": "coordination_count", "left": "all", "right": "all", "cutoff_A": 3.}}}}})
+    coordination, = measurement_requests({"analyses": {"contacts": {"coordination_count": {"x": {"left": "all", "right": "all", "cutoff_A": 3.}}}}})
     with pytest.raises(ValueError, match="Incompatible saved coordination_count identity"):
         list(infer_pairwise(coordination, sources, POLICY))
 
@@ -240,10 +238,7 @@ def _hbond_replica(tmp_path, replica, pattern, *, acceptor_first=False, resids=(
     topo.add_TopologyAttr("chainIDs", ["A"] * 3)
     topo.add_TopologyAttr("resids", list(resids)[::-1] if acceptor_first else list(resids))
     topo.add_TopologyAttr("resnames", ["ALA", "SER"] if acceptor_first else ["SER", "ALA"])
-    requests = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {
-        "occupancy": {"estimator": "hydrogen_bond_occupancy", **HBONDS},
-        "count": {"estimator": "hydrogen_bond_count", **HBONDS},
-        "participation": {"estimator": "hydrogen_bond_count", **HBONDS, "axis_kinds": ["residue", "union"]}}}}})
+    requests = measurement_requests({"analyses": {"hydrogen_bonds": {"hydrogen_bond_occupancy": {"occupancy": {**HBONDS}}, "hydrogen_bond_count": {"count": {**HBONDS}, "participation": {**HBONDS, "axis_kinds": ["residue", "union"]}}}}})
     root = tmp_path / "-".join(replica)
     plan = plan_replica(requests, topo, root, replica=replica, trajectory_id="-".join(replica))
     frames = np.array([np.array(ON if on else OFF)[order] for on in pattern], dtype=float)
@@ -335,7 +330,7 @@ def _water_replica(tmp_path, replica, pattern, runs):
     topo.add_TopologyAttr("resnames", ["SOL"] * 3 + ["TIP"] * 2)
     topo.add_TopologyAttr("resids", [1, 2, 3, 4, 5])
     topo.add_TopologyAttr("chainIDs", ["W"] * 15)
-    requests = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("hydrogen_bonds", runs)})
     root = tmp_path / "-".join(replica)
     plan = plan_replica(requests, topo, root, replica=replica, trajectory_id="-".join(replica),
                         species_anchors={"SOL": np.array([0, 3, 6]), "TIP": np.array([9, 12])})
@@ -434,8 +429,8 @@ def test_hbond_population_estimators_reach_screened_equal_target_means(tmp_path)
 
 def _enrichment_sources(tmp_path, counts, possible):
     """Synthetic enrichment evidence: ``counts[replica]`` are per-frame C_ab over GROUPS, ``possible`` P_ab."""
-    request, = measurement_requests({"analyses": {"contacts": {"runs": {"e": {
-        "estimator": "contact_pair_enrichment", "left": "all", "right": "all", "cutoff_A": 3.,
+    request, = measurement_requests({"analyses": {"contacts": {"contact_pair_enrichment": {"e": {
+        "left": "all", "right": "all", "cutoff_A": 3.,
         "axis_kinds": ["molecular_type", "molecular_type"]}}}}})
     definition = estimator_definition("contact_pair_enrichment")
     sources = {}
@@ -625,8 +620,8 @@ def test_coordination_products_and_bridges_reach_inference_with_shape_aware_scre
             assert (rows["system", X].confidence_interval is None) == (status[group] == "screened")
 
 
-PER_REFERENCE, = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {"r": {
-    "estimator": "hbonds_per_reference_entity", "left": "all", "right": "all", **{k: HBONDS[k] for k in (
+PER_REFERENCE, = measurement_requests({"analyses": {"hydrogen_bonds": {"hbonds_per_reference_entity": {"r": {
+    "left": "all", "right": "all", **{k: HBONDS[k] for k in (
         "hydrogens", "acceptors")}, "axis_kinds": ["molecular_type", "molecular_type"]}}}}})
 
 

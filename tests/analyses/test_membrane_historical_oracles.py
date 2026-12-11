@@ -188,7 +188,7 @@ def test_analytic_acyl_profiles_give_equal_site_molecule_means(tmp_path):
     carbons = " ".join([f"C3{p}" for p in range(2, 17)] + [f"C2{p}" for p in range(2, 19)])
     psm = " ".join([f"C{k}S" for k in range(1, 19)] + [f"C{k}F" for k in range(2, 17)])
     request, = measurement_requests(yaml.safe_load(f"""
-analyses: {{membrane: {{runs: {{order: {{estimator: lipid_order, leaflets: dynamic,
+analyses: {{membrane: {{lipid_order: {{order: {{leaflets: dynamic,
   carbons: '(resname POPC and name {carbons}) or (resname PSM and name {psm})'}}}}}}}}"""))
     phosphorus = universe.select_atoms("name P")
     species = {name: phosphorus[phosphorus.resnames == name].indices for name in ("POPC", "PSM")}

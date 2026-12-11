@@ -22,11 +22,13 @@ TAILS = (("DPPC=C1,C2", 36), ("POPC=C1,C2", 36))
 REQUESTS = {request.key.run_id: request for request in measurement_requests(yaml.safe_load("""
 analyses:
   membrane:
-    runs:
-      order: {estimator: lipid_order, carbons: 'name C1 C2', leaflets: dynamic}
-      thick: {estimator: thickness, anchors: 'name P'}
-      depth: {estimator: signed_surface_distance, anchors: 'name P', target: 'protein', surface: upper,
-              sign: outward}
+    defaults: {anchors: 'name P'}
+    lipid_order:
+      order: {carbons: 'name C1 C2', leaflets: dynamic}
+    thickness:
+      thick: {}
+    signed_surface_distance:
+      depth: {target: 'protein', surface: upper, sign: outward}
 """))}
 
 

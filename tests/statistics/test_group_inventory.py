@@ -13,8 +13,8 @@ from mdscope.pipeline.streaming import run_replica
 from tests.system_definitions import census_definition
 from mdscope.statistics.dispatch import group_inventory, infer_configured
 
-REQUEST, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
-                                                       "grouping": "molecular_type", "n_points": 300}}})
+REQUEST, = measurement_requests({"analyses": {"structure": {"sasa": {"default": {"target_selection": "all",
+                                                       "grouping": "molecular_type", "n_points": 300}}}}})
 POLICY = InferencePolicy(seed=3, draws=50, block_frames=2)
 SYSTEMS = ("mixed", "free")
 

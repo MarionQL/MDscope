@@ -12,6 +12,7 @@ from mdscope.contracts.outputs import ObservationState
 from mdscope.core.evidence_io import iter_evidence
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
+from analysis_runs import nested
 
 REPLICA = ("s", "r")
 OBSERVED, ABSENT, MISSING = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
@@ -37,7 +38,7 @@ def _topology():
 
 
 def _run(tmp_path, runs, frames=FRAMES, *, observers=build_observers, chunk=1):
-    requests = measurement_requests({"analyses": {"contacts": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("contacts", runs)})
     topo = _topology()
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="coordination",
                         species_anchors=ANCHORS)
@@ -147,19 +148,19 @@ def test_empty_populations_publish_unavailable_evidence_not_zeros(tmp_path):
 def test_population_variants_are_explicit(tmp_path):
     population = ["molecular_type", "molecular_type"]
     with pytest.raises(ValueError, match="normalized_coordination_count"):
-        measurement_requests({"analyses": {"contacts": {"runs": {
-            "population": _run_spec("coordination_count", axis_kinds=population)}}}})
+        measurement_requests({"analyses": nested("contacts", {
+            "population": _run_spec("coordination_count", axis_kinds=population)})})
     # The approved population means (#347 amendment) are accepted.
     for estimator in ("coordination_occupancy", "connected_partner_fraction"):
-        request, = measurement_requests({"analyses": {"contacts": {"runs": {
-            "population": _run_spec(estimator, axis_kinds=population)}}}})
+        request, = measurement_requests({"analyses": nested("contacts", {
+            "population": _run_spec(estimator, axis_kinds=population)})})
         assert request.key.estimator_id == estimator
 
 
 def test_overlapping_occlusion_requires_explicit_sequence_exclusion(tmp_path):
     spec = {"estimator": "residue_occlusion", "left": TARGETS, "right": TARGETS, "cutoff_A": 3.,
             "axis_kinds": ["residue", "union"]}
-    requests = measurement_requests({"analyses": {"contacts": {"runs": {"bad": spec}}}})
+    requests = measurement_requests({"analyses": nested("contacts", {"bad": spec})})
     plan = plan_replica(requests, _topology(), tmp_path / "bad", replica=REPLICA, trajectory_id="x",
                         species_anchors=ANCHORS)
     with pytest.raises(ValueError, match="exclude_neighbors"):
@@ -222,7 +223,7 @@ def _mixed_topology():
 
 def _mixed_run(tmp_path, runs, frame):
     topo, anchors = _mixed_topology()
-    requests = measurement_requests({"analyses": {"contacts": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("contacts", runs)})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="mixed", species_anchors=anchors)
     manifests = streaming.run_replica(
         plan, build_observers(plan), lambda: topo.copy().load_new(np.asarray([frame], float), format=MemoryReader,
@@ -280,7 +281,7 @@ def test_matched_local_reference_composition(tmp_path):
     assert values["matched", "local_count", lip] == (1, OBSERVED)
     assert values["matched", "available_count", lip] == (0, OBSERVED)
     with pytest.raises(ValueError, match="coordination_count.*does not use 'reference'"):
-        measurement_requests({"analyses": {"contacts": {"runs": {"bad": {**spec, "estimator": "coordination_count"}}}}})
+        measurement_requests({"analyses": nested("contacts", {"bad": {**spec, "estimator": "coordination_count"}})})
 
 
 def _crowd(tmp_path, budget):
@@ -291,8 +292,8 @@ def _crowd(tmp_path, budget):
     topo.add_TopologyAttr("resnames", ["GLY"] * 30 + ["SOL"])
     topo.add_TopologyAttr("resids", [*range(1, 31), 1])
     topo.add_TopologyAttr("chainIDs", ["A"] * 30 + ["W"])
-    requests = measurement_requests({"analyses": {"contacts": {"runs": {"bridge": {
-        "estimator": "shared_entity_bridge_occupancy", "left": "chainID A", "right": "name OW", "cutoff_A": 3.,
+    requests = measurement_requests({"analyses": {"contacts": {"shared_entity_bridge_occupancy": {"bridge": {
+        "left": "chainID A", "right": "name OW", "cutoff_A": 3.,
         "axis_kinds": ["residue", "molecular_type"], "budget_bytes": budget}}}}})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="bridges",
                         species_anchors={"SOL": np.array([30])})
@@ -384,7 +385,7 @@ def test_population_means_divide_per_target_evidence_by_eligible_targets(tmp_pat
         ("mean", "normalized_coordination_count"))}
     runs["union"] = {**spec, "estimator": "connected_partner_fraction", "left": "index 0 1 2",
                      "axis_kinds": ["union", "molecular_type"]}
-    requests = measurement_requests({"analyses": {"contacts": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("contacts", runs)})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="population", species_anchors=anchors)
     manifests = streaming.run_replica(
         plan, build_observers(plan), lambda: topo.copy().load_new(frames, format=MemoryReader,
@@ -435,7 +436,7 @@ def test_unit_partner_reach_is_charged_before_it_is_allocated(tmp_path):
     def build(budget):
         runs = {"c": {"estimator": "coordination_count", "left": "chainID A", "right": "name OW", "cutoff_A": 3.,
                       "axis_kinds": ["residue", "molecular_type"], "budget_bytes": budget}}
-        plan = plan_replica(measurement_requests({"analyses": {"contacts": {"runs": runs}}}), topo,
+        plan = plan_replica(measurement_requests({"analyses": nested("contacts", runs)}), topo,
                             tmp_path / str(budget), replica=REPLICA, trajectory_id="reach",
                             species_anchors={"SOL": np.arange(n, 2 * n)})
         tracemalloc.start()
@@ -474,7 +475,7 @@ def _absent_category_peak(tmp_path, budget, n=2000, absent=999):
                    "budget_bytes": budget}
             for name, estimator in (("occupancy", "coordination_occupancy"),
                                     ("fraction", "connected_partner_fraction"))}
-    plan = plan_replica(measurement_requests({"analyses": {"contacts": {"runs": runs}}}), topo,
+    plan = plan_replica(measurement_requests({"analyses": nested("contacts", runs)}), topo,
                         tmp_path / str(budget), replica=REPLICA, trajectory_id="absent",
                         species_anchors={"SOL": np.arange(n), "NA": np.array([n])})
     # Waters on a 2.5 Å lattice in a 40 Å cell; the ion sits in one lattice cube, 2.17 Å from its
