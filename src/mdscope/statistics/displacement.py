@@ -14,7 +14,7 @@ from ..analyses.displacement import (
 from ..contracts.outputs import ObservationState, PhysicalWindow, displacement_groups
 from ..contracts.statistics import InferencePolicy, StatisticalRecord
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, common_window, validate_policy
+from .common import admit_replicas, check_contrast, common_window, validate_policy
 from .scalar import _aggregate, ordered_contrast
 
 OBSERVED = ObservationState.OBSERVED
@@ -166,8 +166,7 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrast=N
     remaining = budget_bytes - metadata
     read_budget = remaining // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    check_contrast(contrast, systems)
     # All replicas' lag values and counts (plus elapsed times for histories)
     # coexist for a group. Leave a separate half for the projected reader.
     scratch = remaining - read_budget - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())

@@ -24,7 +24,7 @@ from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import admit_replicas, common_window, ratio_linearization, ratio_of_sums, validate_policy
+from .common import admit_replicas, check_contrast, common_window, ratio_linearization, ratio_of_sums, validate_policy
 from .scalar import infer_scalar
 from .selection import SCREEN_THRESHOLD, occupancy_union
 
@@ -205,8 +205,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
     read_budget = budget_bytes // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
     group_inventory(manifests)
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    check_contrast(contrast, systems)
     definition = estimator_definition(request.key.estimator_id)
     terms = FRAME_TERMS[definition.id]
     ratio = definition.id in _RATIO_OF_SUMS

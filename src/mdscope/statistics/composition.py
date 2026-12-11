@@ -22,7 +22,7 @@ import numpy as np
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import admit_replicas, common_window, validate_policy
+from .common import admit_replicas, check_contrast, common_window, validate_policy
 from .scalar import infer_scalar
 
 ROLES = ("local_count", "local_total", "available_count", "available_total")
@@ -94,8 +94,7 @@ def infer_composition(request, sources, policy=InferencePolicy(), *, contrast=No
     validate_policy(policy)
     read_budget = budget_bytes // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    check_contrast(contrast, systems)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # Paired counts, times and states of every replica for one type, plus the draw distributions.
     if frames * (8 * len(ROLES) + 9) * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1) > read_budget:

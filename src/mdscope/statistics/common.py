@@ -16,6 +16,18 @@ from ..contracts.outputs import PhysicalWindow
 from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes, verify_evidence
 
 
+def check_contrast(contrast, systems):
+    """Refuse a direct contrast unless it names two distinct systems whose evidence is being inferred.
+
+    Any number of systems may be inferred together: each system's mean and
+    draws are keyed by its own name, and the one contrast reads only its two
+    systems, so the other systems do not change it.
+    """
+    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or not set(contrast) <= set(systems)):
+        raise ValueError("Choose two explicitly configured independent systems for the contrast; the saved evidence "
+                         f"holds {', '.join(sorted(map(str, systems)))}")
+
+
 def validate_policy(policy):
     """Refuse resampling settings that cannot define a reproducible draw."""
     if (any(type(n) is not int or n < 1 for n in (policy.draws, policy.min_effective, policy.min_blocks))

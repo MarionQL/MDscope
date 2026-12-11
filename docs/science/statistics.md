@@ -22,7 +22,7 @@ Positive temporal autocorrelation reduces independent information. Statistical i
 
 ![Zero inclusion, zero exclusion and unavailable intervals](../assets/diagrams/contrasts.svg)
 
-Use the direct difference on each draw and report it in the original units. Angular contrasts use the shortest signed angular difference, and poorly defined circular centers or arcs can lack support. The reference is zero for differences and one for absolute enrichment. A pointwise interval excluding the reference does not establish multiplicity-adjusted significance. | Inference setting | Meaning |
+`statistics.contrast: [reference, target]` names two of the configured systems; a study may hold any number. Every system's mean and draws are keyed by its own name, so the contrast reads only its two systems, and the other systems change neither its value nor its interval. Each study has one contrast; there are no multiple or factorial contrasts. Use the direct difference on each draw and report it in the original units. Angular contrasts use the shortest signed angular difference, and poorly defined circular centers or arcs can lack support. The reference is zero for differences and one for absolute enrichment. A pointwise interval excluding the reference does not establish multiplicity-adjusted significance. | Inference setting | Meaning |
 |---|---|
 | 95% pointwise CI | For linear percentile intervals, use the 2.5th and 97.5th percentiles of the bootstrap draws for each estimate or direct contrast. |
 | At least two independent replicas | Minimum for applicable system-level intervals. Each expected replica must also support the estimator. Some estimators have additional eligibility and conditional support rules. |

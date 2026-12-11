@@ -9,7 +9,8 @@ from ..contracts.measurements import DSSP_STATES, estimator_definition
 from ..contracts.outputs import ObservationState, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_manifest_metadata, admit_replicas, common_window, temporal_support, validate_policy
+from .common import (admit_manifest_metadata, admit_replicas, check_contrast, common_window, temporal_support,
+                     validate_policy)
 from .scalar import infer_scalar
 
 
@@ -117,8 +118,7 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
         scratch += 64 * frames * len(first.streams)
     if scratch > available - retained:
         raise ValueError(f"{definition.id} framewise inference exceeds the byte budget")
-    if contrast is not None and (len(contrast) != 2 or set(contrast) != set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    check_contrast(contrast, systems)
     if definition.id == "rmsd":
         references = {m.binding.fit_correspondence for m in manifests.values()}
         if (len(references) != 1 or not next(iter(references)).startswith(RMSD_CORRESPONDENCE_PREFIX)
