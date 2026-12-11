@@ -91,7 +91,7 @@ def infer_membrane(request, sources, policy=InferencePolicy(), *, contrast=None,
         raise ValueError("Membrane inference series and draws exceed the inference budget")
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     order = estimator == "lipid_order"
     roles = _ORDER_ROLES if order else (_SCALARS[estimator][0],)
     units = "dimensionless" if order else _SCALARS[estimator][1]

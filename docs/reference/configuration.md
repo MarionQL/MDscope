@@ -15,11 +15,10 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `structural_publication` | One section per publication generation (choose at most one) |
 | `saved_publication` | One section per publication generation (choose at most one) |
 
-### `project`
+### Top-level keys
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `name` | Path-safe project identity recorded in every replica key | required | — |
 | `output` | Results directory, relative to the YAML file | `"mdscope_results"` | — |
 
 ### `frames`

@@ -36,7 +36,7 @@ def test_fitted_rmsd_in_two_local_topology_orders(tmp_path):
         atoms = np.flatnonzero(order < 3)
         fit = FitReference(atoms, REFERENCE[order][atoms], REFERENCE[order])
         root = tmp_path / str(index)
-        replica = ("fixture", "rmsd", str(index))
+        replica = ("rmsd", str(index))
         plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fit=fit)
         xyz = np.stack((ROTATED[order], np.zeros((5, 3)))).astype(np.float32)
 
@@ -61,7 +61,7 @@ def test_periodic_gyration_weights_and_collapsed_tensor(tmp_path):
         "radius_of_gyration": {"runs": {"mass": opts, "equal": {**opts, "weights": "equal"}}},
         "shape_anisotropy": {"runs": {"shape": opts}},
     }})
-    plan = plan_replica(requests, topo, tmp_path, replica=("p", "s", "r"), trajectory_id="gyration")
+    plan = plan_replica(requests, topo, tmp_path, replica=("s", "r"), trajectory_id="gyration")
 
     def reader():
         return topo.copy().load_new(np.stack([xyz, np.zeros_like(xyz)]), format=MemoryReader,
@@ -129,7 +129,7 @@ def _short_backbone(root, version, *, bonds=None, resids=(1, 2, 3, 4)):
     topology.add_TopologyAttr("bonds", _backbone_bonds([4]) if bonds is None else bonds)
     xyz = np.concatenate([np.array([[0, 0, 0], [1.46, 0, 0], [2.05, 1.38, 0], [1.51, 2.42, 0]])
                           + [3.25 * i, 0.7 * i, 0] for i in range(4)] + [[[0, 12, 0]]])
-    plan = plan_replica((request,), topology, root, replica=("p", "s", "r"), trajectory_id="dssp")
+    plan = plan_replica((request,), topology, root, replica=("s", "r"), trajectory_id="dssp")
 
     def reader():
         return topology.copy().load_new(xyz[None], format=MemoryReader)
@@ -227,7 +227,7 @@ def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
     split = ROTATED + [[0, 0, 0], [-20, 0, 0], [0, 20, 0], [0, 0, -20], [20, 20, 20]]
     stretched = ROTATED.copy()
     stretched[4] = stretched[3] + [7.5, 7.5, 0]
-    plan = plan_replica(requests, topology, tmp_path, replica=("p", "s", "r"), trajectory_id="wrapped", fit=fit)
+    plan = plan_replica(requests, topology, tmp_path, replica=("s", "r"), trajectory_id="wrapped", fit=fit)
     result = run_replica(plan, build_observers(plan), _wrapped_reader(topology, [ROTATED, split, stretched], 20),
                          tmp_path, chunk_frames=3, encoding="npy")
     rmsd, states = _read(tmp_path, result[requests[0].key], ("domain",))
@@ -276,7 +276,7 @@ def test_fitted_measurement_is_independent_of_unrelated_fitted_measurements(tmp_
 
     def measure(root, runs):
         requests = measurement_requests({"analyses": {"rmsd": {"runs": {run: config[run] for run in runs}}}})
-        plan = plan_replica(requests, topology, root, replica=("p", "s", "r"), trajectory_id="isolation", fit=fit)
+        plan = plan_replica(requests, topology, root, replica=("s", "r"), trajectory_id="isolation", fit=fit)
         result = run_replica(plan, build_observers(plan), _wrapped_reader(topology, frames, 20), root,
                              chunk_frames=3, encoding="npy")
         return {key.run_id: _read(root, manifest, (key.run_id,)) for key, manifest in result.items()}, plan
@@ -309,7 +309,7 @@ def test_fitted_views_are_released_before_the_next_site_set_is_fitted(tmp_path):
     fit = FitReference(np.arange(3), REFERENCE[:3], np.r_[REFERENCE[:3], np.arange(24.).reshape(8, 3)])
     runs = {name: {"selection": f"name {name}"} for name in "ABCD"} | {"again": {"selection": "name A"}}
     requests = measurement_requests({"analyses": {"rmsd": {"runs": runs}}})
-    plan = plan_replica(requests, topology, tmp_path, replica=("p", "s", "r"), trajectory_id="lifetime", fit=fit)
+    plan = plan_replica(requests, topology, tmp_path, replica=("s", "r"), trajectory_id="lifetime", fit=fit)
     observers = build_observers(plan)
     alive, shared = [], {}
 
@@ -378,7 +378,7 @@ def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path)
         "selection": "all", "backend_version": version}}}}})
     # The second chain lies one cell away and the first is split across a face.
     wrapped = whole + np.r_[np.zeros((10, 3)), np.tile([[0, 0, -30.]], (14, 1)), np.tile([[30., 0, 0]], (24, 1))]
-    plan = plan_replica((request,), topology, tmp_path, replica=("p", "s", "r"), trajectory_id="sheet")
+    plan = plan_replica((request,), topology, tmp_path, replica=("s", "r"), trajectory_id="sheet")
     manifest = run_replica(plan, build_observers(plan), _wrapped_reader(topology, [whole, wrapped], 30),
                            tmp_path, chunk_frames=2, encoding="npy")[request.key]
     codes = {}
@@ -435,7 +435,7 @@ def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path
         fit_atoms = np.flatnonzero(order < 3)
         fit = FitReference(fit_atoms, coords[fit_atoms], coords)
         root = tmp_path / str(index)
-        replica = ("fixture", str(index), "r1")
+        replica = (str(index), "r1")
         plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fit=fit)
         xyz = np.vstack((ROTATED[order], np.full((solvent, 3), 14.))).astype(np.float32)
         manifests = run_replica(plan, build_observers(plan),

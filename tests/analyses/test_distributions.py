@@ -28,7 +28,7 @@ OBSERVED = ObservationState.OBSERVED
 ABSENT = ObservationState.ABSENT_POPULATION
 MISSING = ObservationState.MISSING_OBSERVATION
 INVALID = ObservationState.INVALID_DENOMINATOR
-REPLICA = ("fixture", "one", "r1")
+REPLICA = ("one", "r1")
 BOX = [20., 20., 20., 90., 90., 90.]
 POSITIONS = np.array([
     [10, 10, 10], [11, 10, 10], [10, 13, 10], [10, 15, 10],
@@ -251,7 +251,7 @@ def test_pooled_radial_draws_and_direct_contrasts(tmp_path):
     n = 24
     for s, system in enumerate(("one", "two")):
         for i in range(2):
-            replica = ("fixture", system, str(i))
+            replica = (system, str(i))
             xyz = np.stack([POSITIONS] * n)
             boxes = [BOX if (k + i) % 2 else [20., 30., 20., 90., 90., 90.] for k in range(n)]
             xyz[::2, 1, 0] += 3
@@ -267,7 +267,7 @@ def test_pooled_radial_draws_and_direct_contrasts(tmp_path):
             sources[replica] = ReplicaSource(evidence_root(root, req.key), done[req.key].binding,
                                              SystemDefinition((("fixture", 1),), "x", system))
     policy = InferencePolicy(draws=31, block_frames=2, min_effective=1, min_blocks=2)
-    ordered = (("fixture", "one"), ("fixture", "two"))
+    ordered = ("one", "two")
     records = list(infer_distributions(req, sources, policy, contrast=ordered))
     for record in records:
         if record.replica:
@@ -283,7 +283,7 @@ def test_pooled_radial_draws_and_direct_contrasts(tmp_path):
                 draws.append(counts[indices].sum() / exposure[indices].sum())
             np.testing.assert_allclose(record.confidence_interval, np.quantile(draws, [.025, .975]))
     contrast = next(r for r in records if r.record_kind == "contrast")
-    means = [np.mean([v for r, v in expected.items() if r[:2] == system]) for system in ordered]
+    means = [np.mean([v for r, v in expected.items() if r[0] == system]) for system in ordered]
     assert contrast.value == pytest.approx(means[1] - means[0])
     reverse = list(infer_distributions(req, dict(reversed(tuple(sources.items()))), policy, contrast=ordered[::-1]))
     reverse_contrast = next(r for r in reverse if r.record_kind == "contrast")
@@ -477,7 +477,7 @@ def test_replicas_keep_their_own_rdf_partner_census(tmp_path):
     sources = {}
     for n, names in enumerate((["T", "W1", "W2", "W3", "P", "P", "P", "P"],
                                ["T", "W1", "Q", "W3", "P", "P", "P", "P"])):
-        rep = ("fixture", "one", str(n))
+        rep = ("one", str(n))
         root = tmp_path / str(n)
 
         def topology():
@@ -751,14 +751,14 @@ def test_density_inference_allows_species_to_differ_between_systems(tmp_path):
                               grouping="molecular_type", leaflets=True))
     sources = {}
     for system, unique in (("one", "alpha"), ("two", "beta")):
-        replica = ("fixture", system, "1")
+        replica = (system, "1")
         root = tmp_path / system
         species = {unique: np.array([4, 5]), "shared": np.array([6, 7])}
         _, done = stream((req,), root, topology=_bonded_density_fixture, replica=replica, species=species)
         sources[replica] = ReplicaSource(evidence_root(root, req.key), done[req.key].binding,
                                          SystemDefinition(((unique, 2), ("shared", 2)), "fixture", system))
     records = list(infer_distributions(req, sources, InferencePolicy(draws=7)))
-    systems = {(r.system[1], r.group): r for r in records if r.record_kind == "system"}
+    systems = {(r.system, r.group): r for r in records if r.record_kind == "system"}
     assert systems["one", ("alpha", "lower")].value == pytest.approx(.5)
     assert systems["two", ("alpha", "lower")].observation_status == ABSENT
     assert systems["one", ("beta", "lower")].observation_status == ABSENT

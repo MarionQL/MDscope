@@ -2,11 +2,8 @@
 # crossing geometry and interface burial.
 # Template: chains, residue names and paths are generic placeholders.
 
-project:
-  # @option Path-safe project identity recorded in every replica key. Required.
-  name: oligomer-interface
-  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
-  output: results
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: results
 systems:
   dimer:
     # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.

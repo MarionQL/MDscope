@@ -22,9 +22,9 @@ from tests.statistics.test_derived import POLICY, REQUESTS, X, Y, _build, _dssp_
 def _publish(root, systems, rows, selections, *, context=(), labels=None, **options):
     stats, output = root / "statistics", root / "publication"
     write_statistics(stats, rows)
-    labels = labels or tuple(f"Synthetic system {system}" for _, system in systems)
-    setup = {"systems": [{"project": p, "system": s, "label": label, "color": color}
-                         for (p, s), color, label in zip(systems, ("#AA4B26", "#006971"), labels, strict=True)],
+    labels = labels or tuple(f"Synthetic system {system}" for system in systems)
+    setup = {"systems": [{"system": s, "label": label, "color": color}
+                         for s, color, label in zip(systems, ("#AA4B26", "#006971"), labels, strict=True)],
              "formats": ["svg", "png"], "figures": selections,
              "study_label": "Synthetic scientific demonstration", **options}
     config = {"saved_publication": setup}
@@ -49,11 +49,11 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
         - next(r.value for r in paired if r.record_kind == "system" and r.system == Y))
 
     # The same accepted full-state evidence roles feed a genuine paired result.
-    labels = {(*X, "1"): "HGECHGEC", (*Y, "1"): "EEEEEEEE"}
-    areas = {(*X, "1"): np.arange(8.), (*Y, "1"): np.arange(8.) + 5}
+    labels = {(X, "1"): "HGECHGEC", (Y, "1"): "EEEEEEEE"}
+    areas = {(X, "1"): np.arange(8.), (Y, "1"): np.arange(8.) + 5}
     conditional, parents, sources = _dssp_sasa(root / "dssp-source", labels, areas)
     conditioned = list(infer_paired(conditional, parents, sources, POLICY, contrast=(X, Y)))
-    fractions = dssp_fractions(np.array([[DSSP_STATES.index(c)] for c in labels[(*X, "1")]]),
+    fractions = dssp_fractions(np.array([[DSSP_STATES.index(c)] for c in labels[(X, "1")]]),
                                np.ones((8, 1), bool), {"helix": "HG"})
     assert next(r.value for r in conditioned if r.record_kind == "system" and r.system == X
                 and r.metric_coordinate == ("state_occupancy",)) == fractions["helix"][0]
@@ -126,13 +126,13 @@ def test_actual_distribution_and_displacement_publication(tmp_path_factory):
     history = motion.request("single_origin_msd", name="review_motion")
     densities, movements, histories = {}, {}, {}
     for index, system in enumerate((X, Y)):
-        replica = (*system, "r1")
+        replica = (system, "r1")
         xyz = np.stack([distribution.POSITIONS] * 4)
         xyz[:, 1, 2] += 2. * index
         density_root = root / f"density-{index}"
         plan, _ = distribution.stream((density,), density_root, xyz=xyz, replica=replica)
         densities[replica] = ReplicaSource(evidence_root(density_root, density.key), plan.bindings[density.key],
-                                          SystemDefinition((("fixture", 1),), "water fixture", system[1]))
+                                          SystemDefinition((("fixture", 1),), "water fixture", system))
         motion_root = root / f"motion-{index}"
         plan, _ = motion.run((msd, history), motion_root, replica=replica,
                              opener=lambda: motion.trajectory(speed=index + 1))
@@ -181,7 +181,7 @@ def test_ordered_connectivity_from_saved_local_long_and_cross_chain_contacts(tmp
     }}}}})
     sources = {}
     for side, system in enumerate((X, Y)):
-        replica = (*system, "r")
+        replica = (system, "r")
         topo = mda.Universe.empty(4, n_residues=4, atom_resindex=np.arange(4), trajectory=True)
         topo.add_TopologyAttr("bonds", [])
         topo.add_TopologyAttr("names", ["CA", "CB", "CB", "CB"])
@@ -191,13 +191,13 @@ def test_ordered_connectivity_from_saved_local_long_and_cross_chain_contacts(tmp
         xyz = np.zeros((10, 4, 3))
         for index, count in enumerate(((5, 7, 3), (8, 4, 4))[side], 1):
             xyz[:, index, index % 3] = np.where(np.arange(10) < count, 2., 7.)
-        raw = root / "inputs" / system[1]
-        planned = plan_replica((request,), topo, raw, replica=replica, trajectory_id=system[1])
+        raw = root / "inputs" / system
+        planned = plan_replica((request,), topo, raw, replica=replica, trajectory_id=system)
         run_replica(planned, build_observers(planned), lambda: topo.copy().load_new(
             xyz, format=MemoryReader, dimensions=np.tile([30, 30, 30, 90, 90, 90], (10, 1))), raw,
             chunk_frames=5, encoding="npy")
         sources[replica] = ReplicaSource(evidence_root(raw, request.key), planned.bindings[request.key],
-                                         SystemDefinition((("protein", 1),), "synthetic two-chain peptide", system[1]))
+                                         SystemDefinition((("protein", 1),), "synthetic two-chain peptide", system))
     rows = tuple(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
     groups = (("A:ALA:1", "A:SER:2"), ("A:ALA:1", "A:LEU:8"), ("A:ALA:1", "B:TYR:4"))
     contrasts = {row.group: row.value for row in rows if row.record_kind == "contrast"}

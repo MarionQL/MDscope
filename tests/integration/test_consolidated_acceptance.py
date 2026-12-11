@@ -82,9 +82,9 @@ def _check_oracles(rows, oracle):
         if key not in expected_keys:
             continue
         circular = run == "crossing"
-        system = row["system"][-1]
+        system = row["system"]
         if row["record_kind"] == "replica":
-            _, _, replica = row["replica"]
+            _, replica = row["replica"]
             point = reduce(oracle[system, replica][key], circular)
         else:
             def system_point(name):
@@ -93,7 +93,7 @@ def _check_oracles(rows, oracle):
 
             point = system_point(system)
             if row["record_kind"] == "contrast":
-                point -= system_point(row["reference_system"][-1])
+                point -= system_point(row["reference_system"])
                 if circular:
                     point = (point + 180.) % 360 - 180.
         assert row["value"] == pytest.approx(point, abs=1e-5), (run, row["system"], row["record_kind"])

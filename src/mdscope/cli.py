@@ -61,8 +61,8 @@ def catalog():
 
 def reference():
     """Configuration and publication reference generated from the authority and catalog."""
-    from .config.options import (ANALYSES, FIGURE, NAMED_SECTIONS, PUBLICATION, REPLICA, SECTIONS, SYSTEM,
-                                 Option)
+    from .config.options import (ANALYSES, FIGURE, NAMED_SECTIONS, PUBLICATION, REPLICA, SCALARS, SECTIONS,
+                                 SYSTEM, Option)
 
     def table(options):
         rows = ["| Key | Meaning | Default | Choices |", "|---|---|---|---|"]
@@ -85,6 +85,7 @@ def reference():
         *[f"| `{name}` | {help} |" for name, help in NAMED_SECTIONS.items()],
         *[f"| `{name}` | One section per publication generation (choose at most one) |" for name in PUBLICATION],
     ]
+    lines += ["", "### Top-level keys", "", table(SCALARS)]
     for name, options in SECTIONS.items():
         lines += ["", f"### `{name}`", "", table(options)]
     lines += ["", "### `systems.<name>`", "", table(SYSTEM), "", "### `systems.<name>.replicas.<name>`", "",
@@ -136,7 +137,7 @@ def _bind(cfg, base, requests):
     fitted = any(request.coordinate_role == "fitted" for request in measured)
     seen, references = set(), set()
     for inputs in replicas(cfg, base):
-        system = inputs.key[1]
+        system = inputs.key[0]
         where = f"systems.{system} ({inputs.topology.name})"
         if (system, inputs.topology) not in seen:
             seen.add((system, inputs.topology))
@@ -217,9 +218,8 @@ def statistics(cfg, base, requests, destination, *, log=print):
         raise ValueError("No configured run has saved inference; mdscope catalog lists availability")
     saved_sources(cfg, base, requests, (), budget_bytes=budget)  # every replica's receipt and sample
     stored = {request.key for request in frame_requests(requests) + burial_requests(requests)}
-    project = cfg["project"]["name"]
     contrast = setting(cfg, "statistics", "contrast")
-    contrast = tuple((project, system) for system in contrast) if contrast else None
+    contrast = tuple(contrast) if contrast else None
     fit = cfg.get("fit")
     references = sorted({str(item.get("fit_reference", fit.get("reference", "topology")))
                          for spec in cfg["systems"].values() for item in spec["replicas"].values()}) if fit else ()
@@ -261,7 +261,7 @@ def publication(cfg, requests):
     return resolved, budget
 
 
-def publish(cfg, requests, statistics_root, destination, attestation=None):
+def publish(cfg, requests, statistics_root, destination):
     """Publish one generation from saved statistics only."""
     from .reporting.production import publish_project
 
@@ -273,7 +273,7 @@ def publish(cfg, requests, statistics_root, destination, attestation=None):
         raise FileNotFoundError(f"{statistics_root} is not a statistics generation (no manifest.json); "
                                 "run mdscope statistics first")
     return publish_project(resolved, statistics_root, destination, budget_bytes=budget,
-                           attestation=attestation, measurement_context=requests)
+                           measurement_context=requests)
 
 
 def _parser():
@@ -298,13 +298,11 @@ def _parser():
     item.add_argument("--system", action="append", help="limit to these systems")
     item = commands.add_parser("statistics", help="infer saved statistics from published evidence")
     item.add_argument("config")
-    item.add_argument("--output", help="new statistics directory (default <project.output>/statistics)")
+    item.add_argument("--output", help="new statistics directory (default <output>/statistics)")
     item = commands.add_parser("publish", help="publish figures and exact exports from saved statistics")
     item.add_argument("config")
     item.add_argument("--statistics", required=True, help="a statistics generation")
     item.add_argument("--output", required=True, help="new publication directory")
-    item.add_argument("--attestation", nargs=2, metavar=("MANIFEST_SHA256", "RECIPE"),
-                      help="resampling recipe of a version 2 statistics generation")
     return parser
 
 
@@ -388,8 +386,7 @@ def main(argv=None):
             print(destination)
             return 0
         if args.command == "publish":
-            attestation = tuple(args.attestation) if args.attestation else None
-            publish(cfg, requests, Path(args.statistics), Path(args.output), attestation)
+            publish(cfg, requests, Path(args.statistics), Path(args.output))
             print(args.output)
             return 0
     except (ConfigError, ValueError, FileExistsError, FileNotFoundError) as exc:

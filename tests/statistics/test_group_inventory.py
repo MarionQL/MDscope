@@ -15,7 +15,7 @@ from mdscope.statistics.dispatch import group_inventory, infer_configured
 REQUEST, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
                                                        "grouping": "molecular_type", "n_points": 300}}})
 POLICY = InferencePolicy(seed=3, draws=50, block_frames=2)
-SYSTEMS = (("project", "mixed"), ("project", "free"))
+SYSTEMS = ("mixed", "free")
 
 
 def _replica(root, replica, *, sterol, declared=("lipid", "sterol"), lipid="lipid", buried=False):
@@ -46,7 +46,7 @@ def _replica(root, replica, *, sterol, declared=("lipid", "sterol"), lipid="lipi
                 chunk_frames=4, encoding="npy")
     composition = ((lipid, 2), ("sterol", 1)) if sterol else ((lipid, 2),)
     return ReplicaSource(evidence_root(root, REQUEST.key), plan.bindings[REQUEST.key],
-                         SystemDefinition(composition, "whole bonded lipid", replica[1]))
+                         SystemDefinition(composition, "whole bonded lipid", replica[0]))
 
 
 def _records(sources):
@@ -56,7 +56,7 @@ def _records(sources):
 def test_valid_absence_and_measured_zero_remain_in_the_inventory(tmp_path):
     sources = {}
     for number in ("1", "2"):
-        mixed, free = (*SYSTEMS[0], number), (*SYSTEMS[1], number)
+        mixed, free = (SYSTEMS[0], number), (SYSTEMS[1], number)
         sources[mixed] = _replica(tmp_path / "-".join(mixed), mixed, sterol=True, buried=True)
         sources[free] = _replica(tmp_path / "-".join(free), free, sterol=False)
     groups, _ = group_inventory(REQUEST, sources, budget_bytes=1 << 24)
@@ -73,7 +73,7 @@ def test_valid_absence_and_measured_zero_remain_in_the_inventory(tmp_path):
 
 
 def test_missing_groups_are_refused_not_intersected(tmp_path):
-    left, right = (*SYSTEMS[0], "1"), (*SYSTEMS[1], "1")
+    left, right = (SYSTEMS[0], "1"), (SYSTEMS[1], "1")
     sources = {left: _replica(tmp_path / "a", left, sterol=True),
                # This replica declares no sterol population at all: it is not an absence.
                right: _replica(tmp_path / "b", right, sterol=False, declared=("lipid",))}
@@ -82,7 +82,7 @@ def test_missing_groups_are_refused_not_intersected(tmp_path):
 
 
 def test_incompatible_group_inventories_are_refused(tmp_path):
-    left, right = (*SYSTEMS[0], "1"), (*SYSTEMS[1], "1")
+    left, right = (SYSTEMS[0], "1"), (SYSTEMS[1], "1")
     sources = {left: _replica(tmp_path / "a", left, sterol=False),
                right: _replica(tmp_path / "b", right, sterol=False, lipid="popc")}
     with pytest.raises(ValueError, match="does not publish canonical groups"):
@@ -93,7 +93,7 @@ def test_group_inventory_is_admitted_before_loading(tmp_path, monkeypatch):
     from mdscope.core import evidence_io
     from mdscope.statistics import surface
 
-    left, right = (*SYSTEMS[0], "1"), (*SYSTEMS[1], "1")
+    left, right = (SYSTEMS[0], "1"), (SYSTEMS[1], "1")
     sources = {left: _replica(tmp_path / "a", left, sterol=True),
                right: _replica(tmp_path / "b", right, sterol=False)}
     manifest = sources[left].root / "manifest.json"

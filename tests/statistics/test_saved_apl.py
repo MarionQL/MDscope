@@ -12,7 +12,7 @@ from mdscope.core.evidence_io import write_evidence
 from mdscope.statistics.dispatch import infer_measurement
 
 REQUEST, = measurement_requests({"analyses": {"membrane": {"enabled": True, "headgroup_selection": "name P"}}})
-SYSTEMS = (("project-a", "A"), ("project-b", "B"))
+SYSTEMS = ("A", "B")
 # time ps, area Å², upper count
 ROWS = (
     ((0, 9000, 100), (1, 4000, 100), (2, 6000, 150), (3, 8000, 100), (4, 4000, 50), (5, 9000, 100)),
@@ -22,8 +22,8 @@ ROWS = (
 
 
 def saved_replica(tmp_path, system, number, rows, selected=180):
-    replica = (*system, str(number))
-    root = tmp_path / f"{system[1]}-{number}"
+    replica = (system, str(number))
+    root = tmp_path / f"{system}-{number}"
     identity = f"{number:064x}"
     binding = EvidenceBinding(REQUEST.key, identity, identity, identity, True, ("leaflet",), (("lipid", 180),),
                               (("lipid", selected),))
@@ -39,7 +39,7 @@ def saved_replica(tmp_path, system, number, rows, selected=180):
                           for role, unit, values in (("projected_area", "Å²", area),
                                                      ("eligible_lipid_count", "lipids", counts))),
                    REQUEST, encoding="npy")
-    return replica, ReplicaSource(root, binding, SystemDefinition((("lipid", 180),), "fixture", system[1]))
+    return replica, ReplicaSource(root, binding, SystemDefinition((("lipid", 180),), "fixture", system))
 
 
 def test_physical_window_and_frame_first_scalar(tmp_path):
@@ -50,7 +50,7 @@ def test_physical_window_and_frame_first_scalar(tmp_path):
     assert [r.eligible_count for r in upper[:3]] == [4, 2, 5]
     assert [r.sample_windows_ps for r in upper[:3]] == [((1, 4),), ((.5, 4.5),), ((.5, 4.5),)]
     assert all(r.confidence_interval is None for r in upper)
-    key = (*SYSTEMS[0], "2")
+    key = (SYSTEMS[0], "2")
     saved[key] = replace(saved[key], system=replace(saved[key].system, condition="other"))
     with pytest.raises(ValueError, match="Incompatible scientific replica definitions"):
         list(infer_measurement(REQUEST, saved, contrast=SYSTEMS))
@@ -129,8 +129,8 @@ def test_scalar_engine_reuses_summary_without_apl_evidence():
 
     times = np.array([0., 1., 3.])
     state = np.zeros(3, dtype=np.uint8)
-    rows = [((*SYSTEMS[0], "1"), times, np.array([2., 3., 4.]), state, "grid-1", "fixture-1"),
-            ((*SYSTEMS[0], "2"), times, np.array([1., 2., 3.]), state, "grid-2", "fixture-2")]
+    rows = [((SYSTEMS[0], "1"), times, np.array([2., 3., 4.]), state, "grid-1", "fixture-1"),
+            ((SYSTEMS[0], "2"), times, np.array([1., 2., 3.]), state, "grid-2", "fixture-2")]
     records = list(infer_scalar(MeasurementKey("synthetic", "default", "fixture"), ("group",),
                                  "Å", PhysicalWindow(0, 3), rows, InferencePolicy(), "fixture"))
     assert [row.value for row in records] == [3., 2., 2.5]

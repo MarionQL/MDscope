@@ -225,7 +225,7 @@ def audit(topology, system, output, *, approved=None, mapping=None):
                       "chemistry": "historical-307-pinned-tpr", "condition": name,
                       "composition": {k: v for k, v in (COMMON | EXTRA[name]).items() if v},
                       "replicas": {"topology": {"trajectory": sentinel.name}}} for name in EXTRA}
-    config = {"project": {"name": "sdc4-topology-audit", "output": "topology-only-evidence"},
+    config = {"output": "topology-only-evidence",
               "systems": systems, "populations": spec["anchors"], "analyses": {"sasa": {"runs": spec["sasa"]}}}
     cfg_path = output / "topology-only.yaml"
     cfg_path.write_text(yaml.safe_dump(config, sort_keys=False))

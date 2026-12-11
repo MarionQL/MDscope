@@ -17,7 +17,7 @@ from mdscope.core.periodic import PeriodicCell
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 
-REPLICA = ("p", "s", "r")
+REPLICA = ("s", "r")
 ESTIMATORS = ("contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
               "contact_pair_enrichment", "contact_occupancy")
 

@@ -86,7 +86,7 @@ def _episode_charge(manifests, metadata, systems, policy, grid_points, survival,
     retained horizon-restricted knots.
     """
     replicas, total = len(manifests), sum(knots.values())
-    largest = max(sum(1 for r in manifests if r[:2] == system) for system in systems)
+    largest = max(sum(1 for r in manifests if r[0] == system) for system in systems)
     coordinates = 2 + grid_points + total if survival else 1
     return (EPISODE_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests.values())
             + KNOT_BYTES * total                                   # retained horizon-restricted curves
@@ -311,7 +311,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     admit()
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     screened = pair_shaped(parent)
     units = estimator_definition(request.key.estimator_id).units
     cadence = None  # The canonical sampling interval every compared history shares.
@@ -358,7 +358,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
 
 def _episode_records(request, group, durations, units, window, manifests, systems, curves, supports, counts, spans,
                      screening, draws_allowed, policy, identity, contrast, survival, horizon, interval):
-    by_system = {system: [r for r in manifests if r[:2] == system] for system in systems}
+    by_system = {system: [r for r in manifests if r[0] == system] for system in systems}
     included = {system: [r for r in replicas if supports[r].status == "supported"]
                 for system, replicas in by_system.items()}
     # A population interval needs every expected replica to support the horizon (pinned scientific requirements §5);
@@ -392,7 +392,7 @@ def _episode_records(request, group, durations, units, window, manifests, system
             elif curve is not None:
                 support = replace(support, steps=_steps(curve, horizon))
             status = OBSERVED if np.isfinite(value) else _replica_status(support)
-            record = _record(request, group, coordinate, units, window, "replica", replica[:2], replica,
+            record = _record(request, group, coordinate, units, window, "replica", replica[0], replica,
                              float(value) if np.isfinite(value) else None, status, (replica,),
                              (replica,) if np.isfinite(value) else (), counts[replica] or 0,
                              (manifest.grid_sha256,), (manifest.scientific_id,), screening, policy,
@@ -585,7 +585,7 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
                 raise ValueError("Surface groups need exact compatible residue or site chemistry")
     frames = sum(m.frames.stop - m.frames.start for m in manifests[0].values())
     rows = len(manifests[0]) + len(systems) + 1
-    largest = max(sum(1 for r in manifests[0] if r[:2] == system) for system in systems)
+    largest = max(sum(1 for r in manifests[0] if r[0] == system) for system in systems)
     # The rest retains each replica's matched rows (and occupancy) for the temporal
     # draws, two projected columns and their scratch, draw distributions and records.
     if (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
@@ -597,7 +597,7 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     window = common_window({(i, r): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},
                            policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, *(m[r].scientific_id for m in manifests), asdict(systems[r[:2]])) for r in manifests[0]])
+                [(r, *(m[r].scientific_id for m in manifests), asdict(systems[r[0]])) for r in manifests[0]])
     if conditional:
         group = (_feature(second, features[1][1]), state_spec["label"])
         yield from _conditional(request, second, group, state_spec, features, manifests, sources, window,

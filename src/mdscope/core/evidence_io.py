@@ -30,7 +30,8 @@ from ..contracts.measurements import MeasurementKey, cartesian_bin_measure, esti
 from ..contracts.outputs import (
     EvidenceBatch, EvidenceBinding, EvidenceManifest, EvidencePart, EvidenceRole,
     EvidenceRequest, EvidenceStream, FrameGrid, FrameRange, GroupKey, ObservationState, PhysicalWindow,
-    ReplicaKey, density_profile_groups, displacement_groups, population_limits, validate_evidence_batch, validate_profile_group,
+    EVIDENCE_VERSION, ReplicaKey, density_profile_groups, displacement_groups, population_limits, valid_replica,
+    validate_evidence_batch, validate_profile_group,
     validate_profile_streams,
 )
 from .persistence import atomic_json, ensure_dir
@@ -507,7 +508,7 @@ def write_evidence(
             raise ValueError("Cannot publish empty evidence")
         initial, last = next(iter(grids.values())), grids[next(reversed(grids))]
         manifest = EvidenceManifest(
-            1, True, first[0], first[1][0], FrameRange(initial.frames.start, last.frames.stop),
+            EVIDENCE_VERSION, True, first[0], first[1][0], FrameRange(initial.frames.start, last.frames.stop),
             PhysicalWindow(initial.window.start_ps, last.window.stop_ps), *first[1][1:],
             dependencies, grid_digest.hexdigest(),
             tuple(EvidenceStream(role, group, *schema, digest.hexdigest())
@@ -543,8 +544,11 @@ def _is_digest(value):
 
 
 def _inventory(manifest):
-    if manifest.version != 1 or manifest.complete is not True:
-        raise ValueError("Unsupported or incomplete evidence manifest")
+    if manifest.version != EVIDENCE_VERSION or manifest.complete is not True:
+        raise ValueError(f"Unsupported or incomplete evidence manifest (this version reads version {EVIDENCE_VERSION} "
+                         "generations; write a new output generation)")
+    if not valid_replica(manifest.replica):
+        raise ValueError("Invalid replica identity in the evidence manifest")
     if _ids(manifest) != (manifest.scientific_id, manifest.physical_id):
         raise ValueError("Stale evidence manifest receipt")
     definition = estimator_definition(manifest.binding.key.estimator_id)

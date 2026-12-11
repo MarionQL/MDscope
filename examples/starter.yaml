@@ -3,11 +3,8 @@
 # Run mdscope validate study.yaml --bind before executing it.
 
 # Inputs and output
-project:
-  # @option Path-safe project identity recorded in every replica key. Required.
-  name: example-study
-  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
-  output: starter-results
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: starter-results
 
 systems:
   control:

@@ -68,11 +68,10 @@ def _positive(help, default=None, **extra):
 AXIS = ("x", "y", "z")
 MiB = 1 << 20
 
+DEFAULT_OUTPUT = "mdscope_results"
+# Top-level scalar settings.
+SCALARS = {"output": Option("Results directory, relative to the YAML file", "path", DEFAULT_OUTPUT)}
 # Top-level sections other than ``systems``, ``analyses`` and publication.
-PROJECT = {
-    "name": _required("Path-safe project identity recorded in every replica key", "text"),
-    "output": Option("Results directory, relative to the YAML file", "path", "mdscope_results"),
-}
 SYSTEM = {
     "topology": Option("Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default "
                        "of every replica without its own topology", "path"),
@@ -407,7 +406,7 @@ ANALYSES = {
 }
 # Each top-level mapping section and the keys it accepts.
 SECTIONS = {
-    "project": PROJECT, "frames": FRAMES, "execution": EXECUTION, "fit": FIT, "leaflet_cohort": LEAFLET_COHORT,
+    "frames": FRAMES, "execution": EXECUTION, "fit": FIT, "leaflet_cohort": LEAFLET_COHORT,
     "selections": SELECTIONS, "statistics": STATISTICS,
 }
 # Sections whose keys are user names: systems, populations (species → anchor
@@ -417,7 +416,7 @@ NAMED_SECTIONS = {
     "populations": "Molecular species → one anchor atom per molecule, e.g. {POPC: 'resname POPC and name P'}",
     "analyses": "Measurements: owner → named runs",
 }
-TOP_LEVEL = (*SECTIONS, *NAMED_SECTIONS, *PUBLICATION)
+TOP_LEVEL = (*SCALARS, *SECTIONS, *NAMED_SECTIONS, *PUBLICATION)
 
 
 def unknown(keys, allowed, where):
@@ -551,9 +550,13 @@ def check_document(raw):
     """
     if not isinstance(raw, dict):
         raise ValueError("Configuration YAML must be a mapping")
+    if "project" in raw:
+        raise ValueError("project was removed (#406): systems are identified by their names alone; move "
+                         "project.output to the top-level output key and delete project")
     unknown(raw, TOP_LEVEL, "The configuration")
-    if "project" not in raw:
-        raise ValueError("The configuration needs project.name")
+    for name, option in SCALARS.items():
+        if name in raw:
+            check_value(option, raw[name], name)
     for name, options in SECTIONS.items():
         if name in raw:
             check_mapping(options, raw[name], name)
@@ -641,8 +644,9 @@ def json_schema():
     replica = mapping(REPLICA)
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "MDscope configuration",
-        "type": "object", "additionalProperties": False, "required": ["project"],
+        "type": "object", "additionalProperties": False,
         "properties": {
+            **{name: leaf(option) for name, option in SCALARS.items()},
             **{name: mapping(options) for name, options in SECTIONS.items()},
             "systems": {"type": "object", "description": NAMED_SECTIONS["systems"], "additionalProperties": mapping(
                 SYSTEM, {"replicas": {"type": "object", "minProperties": 1, "additionalProperties": replica}})},

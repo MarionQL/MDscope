@@ -11,15 +11,13 @@ if TYPE_CHECKING:
     from .measurements import MeasurementKey
     from .outputs import EvidenceBinding, GroupKey, ObservationState, PhysicalWindow, ReplicaKey
 
-# Recorded resampling recipes. Statistics manifest version 3 records the
-# coordinate-keyed Philox draws (statistics.common.draw_key). Version 2
-# receipts record none and were written both by the earlier identity-seeded
-# sequential PCG64 recipe and by draft Philox generations, so their intervals
-# are read only under an explicit per-generation attestation
-# (reporting.saved_products), never relabelled, redrawn or rewritten.
-RESAMPLING_ALGORITHM = "coordinate_keyed_philox_v1"
-LEGACY_RESAMPLING_ALGORITHM = "identity_seeded_pcg64_sequential_v1"
-STATISTICS_VERSION = 3
+# Recorded resampling recipe: coordinate-keyed Philox draws (statistics.common.draw_key).
+# Version 2 of the recipe keys replicas by (system, replica) and systems by their
+# topology-derived census (#406); the draw algorithm itself is unchanged. Statistics
+# manifest version 4 records it. Earlier generations (versions 2 and 3, three-part
+# replica keys) remain verifiable archives but are never read as current inputs.
+RESAMPLING_ALGORITHM = "coordinate_keyed_philox_v2"
+STATISTICS_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -125,9 +123,9 @@ class StatisticalRecord:
     units: str
     window: PhysicalWindow
     record_kind: Literal["replica", "system", "contrast"]
-    system: tuple[str, str]
+    system: str
     replica: ReplicaKey | None
-    reference_system: tuple[str, str] | None
+    reference_system: str | None
     value: float | None
     observation_status: ObservationState
     expected_replicas: tuple[ReplicaKey, ...]

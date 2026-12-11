@@ -17,10 +17,10 @@ def scalar_publication_plan(cfg, *, section="scalar_publication"):
     spec = cfg[section]
     systems = {}
     for item in spec["systems"]:
-        key = (item["project"], item["system"])
-        if any(not isinstance(part, str) or not part for part in key) or key in systems:
-            raise ValueError("Publication needs unique, fully qualified system identities")
-        label, role = item.get("label", key[1]), item.get("role")
+        key = item["system"]
+        if not isinstance(key, str) or not key or key in systems:
+            raise ValueError("Publication needs unique system names")
+        label, role = item.get("label", key), item.get("role")
         color = SCALAR_CONDITION_COLORS.get(role, item.get("color"))
         if not isinstance(label, str) or not label or not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
             raise ValueError("Publication needs a display label and condition role or hex color")
@@ -242,7 +242,7 @@ def publication_config(cfg, requests):
     systems = []
     for system in spec.get("systems") or list(cfg["systems"]):
         definition = cfg["systems"][system]
-        entry = {"project": cfg["project"]["name"], "system": system, "label": definition.get("label", system)}
+        entry = {"system": system, "label": definition.get("label", system)}
         if "role" in definition:
             entry["role"] = definition["role"]
         elif "color" in definition:

@@ -62,7 +62,7 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
         raise ValueError("RMSF aligned residue evidence exceeds the scalar scratch budget")
     window = common_window(manifests, policy)
     identity = (asdict(request.key), group, asdict(window), asdict(policy), fit_definition,
-                [(r, m.scientific_id, asdict(definitions[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(definitions[r[0]])) for r, m in manifests.items()])
 
     def series():
         for replica, manifest in manifests.items():

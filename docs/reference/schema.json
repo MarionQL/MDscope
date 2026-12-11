@@ -3,29 +3,12 @@
   "title": "MDscope configuration",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "project"
-  ],
   "properties": {
-    "project": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "description": "Path-safe project identity recorded in every replica key",
-          "type": "string",
-          "pattern": "\\S"
-        },
-        "output": {
-          "description": "Results directory, relative to the YAML file",
-          "type": "string",
-          "pattern": "\\S",
-          "default": "mdscope_results"
-        }
-      },
-      "required": [
-        "name"
-      ]
+    "output": {
+      "description": "Results directory, relative to the YAML file",
+      "type": "string",
+      "pattern": "\\S",
+      "default": "mdscope_results"
     },
     "frames": {
       "type": "object",

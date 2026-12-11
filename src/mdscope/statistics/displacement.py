@@ -115,7 +115,7 @@ def _record(request, manifest, group, coordinate, window, units, value, state, c
     start = max(window.start_ps, manifest.window.start_ps)
     stop = min(window.stop_ps, manifest.window.stop_ps)
     return StatisticalRecord(
-        request.key, group, coordinate, units, window, "replica", replica[:2], replica, None,
+        request.key, group, coordinate, units, window, "replica", replica[0], replica, None,
         value, state, (replica,), (replica,) if value is not None else (), count, None, None,
         None, None, "unsupported", "not_applicable", None, None, (), (manifest.grid_sha256,),
         (manifest.scientific_id,), sample_windows_ps=((start, stop) if sampled and start <= stop else None,),

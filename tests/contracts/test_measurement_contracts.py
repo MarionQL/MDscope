@@ -31,7 +31,7 @@ def test_frame_evidence_roles_keep_their_own_units_types_and_domains():
 
     def batch(estimator, role, unit, values, axes=("leaflet",)):
         key = MeasurementKey(estimator, "fixture", "f" * 64)
-        grid = FrameGrid(("p", "s", "r"), np.arange(2), np.arange(2), np.array([0., 1.]),
+        grid = FrameGrid(("s", "r"), np.arange(2), np.arange(2), np.array([0., 1.]),
                          np.ones(2, dtype=bool), "d" * 64, "source", "periodic")
         state = np.zeros((2, 1), dtype=np.uint8)
         binding = EvidenceBinding(key, "a" * 64, "b" * 64, "c" * 64, True, axes)
@@ -166,7 +166,6 @@ def test_yaml_loader_rejects_literal_duplicate_runs_and_preserves_merges(tmp_pat
     from mdscope.config.runs import measurement_requests
 
     head = """
-project: {name: sample}
 systems:
   sample:
     topology: topology.pdb

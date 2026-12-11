@@ -68,7 +68,7 @@ def admit_replicas(request, sources, *, budget_bytes):
                 or binding.grouping_axes != request.grouping or manifest.coordinate_role != request.coordinate_role
                 or tuple(key for key, _ in manifest.dependencies) != request.dependencies):
             raise ValueError(f"Incompatible saved {request.key.estimator_id} identity for {replica}")
-        system = replica[:2]
+        system = replica[0]
         if systems.setdefault(system, source.system) != source.system:
             raise ValueError(f"Incompatible scientific replica definitions for {system}")
         bound = (binding.marker_population, binding.eligible_population)

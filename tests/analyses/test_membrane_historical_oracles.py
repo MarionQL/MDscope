@@ -192,7 +192,7 @@ analyses: {{membrane: {{runs: {{order: {{estimator: lipid_order, leaflets: dynam
   carbons: '(resname POPC and name {carbons}) or (resname PSM and name {psm})'}}}}}}}}"""))
     phosphorus = universe.select_atoms("name P")
     species = {name: phosphorus[phosphorus.resnames == name].indices for name in ("POPC", "PSM")}
-    plan = plan_replica((request,), universe, tmp_path, replica=("history", "popc", "r1"), trajectory_id="3d98d42",
+    plan = plan_replica((request,), universe, tmp_path, replica=("popc", "r1"), trajectory_id="3d98d42",
                         species_anchors=species)
 
     def reader():

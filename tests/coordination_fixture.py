@@ -49,5 +49,5 @@ def publish_replica(tmp_path, replica, waters, runs, *, derived=None):
     manifests = streaming.run_replica(plan, build_observers(plan), reader, root, chunk_frames=5, encoding="npy")
     return {key.run_id: (requests[[r.key for r in requests].index(key)],
                          ReplicaSource(evidence_root(root, key), manifest.binding,
-                                       replace(CONTACT_SYSTEM, condition=replica[1])))
+                                       replace(CONTACT_SYSTEM, condition=replica[0])))
             for key, manifest in manifests.items()}

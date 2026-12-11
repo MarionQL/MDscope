@@ -306,7 +306,7 @@ def test_generated_reference_schema_and_catalog_advertise_only_supported_capabil
         document = yaml.safe_load(path.read_text())
         assert not list(validator.iter_errors(document)), path
         resolve_config(document)
-    assert list(validator.iter_errors({"project": {"name": "x"}, "analysis": {}}))
+    assert list(validator.iter_errors({"project": {"name": "x"}}))
 
 
 def test_console_script_and_pure_preparation_imports():

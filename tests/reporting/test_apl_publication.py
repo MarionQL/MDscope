@@ -31,8 +31,8 @@ analyses:
 scalar_publication:
   formats: [pdf, svg]
   systems:
-    - {project: project-a, system: plain, label: Plain, role: without_glycolipids}
-    - {project: project-b, system: enriched, label: Enriched, role: with_glycolipids}
+    - {system: plain, label: Plain, role: without_glycolipids}
+    - {system: enriched, label: Enriched, role: with_glycolipids}
   compositions:
     membrane:
       - [area_per_lipid, default, lower]
@@ -43,12 +43,12 @@ scalar_publication:
 def test_canonical_apl_workflow(tmp_path, monkeypatch):
     cfg = yaml.safe_load(YAML)
     saved = {}
-    systems = (("project-a", "plain"), ("project-b", "enriched"))
+    systems = ("plain", "enriched")
     for side, system in enumerate(systems):
         # Both independent projects expand the same scientific request.
         request, = measurement_requests(yaml.safe_load(YAML))
         for index in (0, 1):
-            replica = (*system, str(index))
+            replica = (system, str(index))
             output = tmp_path / "-".join(replica)
             topology = mda.Universe.empty(10, n_residues=5, atom_resindex=np.repeat(np.arange(5), 2),
                                           trajectory=True)
@@ -67,7 +67,7 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
 
             run_replica(plan, build_observers(plan), open_trajectory, output, chunk_frames=16, encoding="npy")
             saved[replica] = ReplicaSource(evidence_root(output, request.key), plan.bindings[request.key],
-                                           SystemDefinition((("LIP", 5),), "fixture chemistry", system[1]))
+                                           SystemDefinition((("LIP", 5),), "fixture chemistry", system))
 
     statistics_root = tmp_path / "statistics"
     records = list(dispatch.infer_measurement(request, saved, contrast=systems))
@@ -123,8 +123,8 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
     exact = (statistics_root / "records.jsonl").read_bytes()
     assert (combined / "records.jsonl").read_bytes() == (separate / "records.jsonl").read_bytes() == exact
     receipt = json.loads((combined / "manifest.json").read_text())
-    # A version 3 generation records its own recipe; no attestation is made or recorded.
-    assert receipt["statistics_resampling_attestation"] is None
+    # The generation records its own recipe; publication takes no resampling attestation.
+    assert "statistics_resampling_attestation" not in receipt
     for artifact, digest in receipt["artifacts"].items():
         assert file_digest(combined / artifact) == digest
 

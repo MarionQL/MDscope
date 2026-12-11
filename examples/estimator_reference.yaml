@@ -3,11 +3,8 @@
 # H-bond-qualified variants share two estimator IDs with geometric contact runs.
 # Generated option comments describe active keys. See docs/reference/configuration.md
 # for omitted settings and allowed values. Changing scientific options changes identity.
-project:
-  # @option Path-safe project identity recorded in every replica key. Required.
-  name: estimator-reference
-  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
-  output: new-results
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: new-results
 systems:
   control:
     # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.

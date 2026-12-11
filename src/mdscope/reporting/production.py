@@ -59,18 +59,13 @@ def drawable_inventory(section, inventory, *, context=None):
     return drawn, list(skipped.values()), excluded
 
 
-def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, attestation=None, measurement_context=None):
+def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, measurement_context=None):
     """Atomically publish figures, exact exports and their scientific receipts.
 
     Publication reads only the saved statistics generation: it opens no
     trajectory and performs no inference. Its section's ``style`` and
     ``formats`` change presentation only; the exact numerical export and its
     digests are copied unchanged.
-
-    ``attestation`` = ``(statistics manifest sha256, recipe)`` states the
-    resampling recipe of a version 2 statistics generation, which records
-    none (``saved_products.read_statistics_inventory``); the publication
-    receipt keeps it beside the statistics digests.
     """
     statistics_root, destination = Path(statistics_root), Path(destination)
     if destination.exists():
@@ -99,7 +94,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
     if (structural or saved) and compositions:
         raise ValueError("Named scalar compositions are only available for scalar publication")
     manifest_digest, statistics_digest, inventory = read_statistics_inventory(
-        statistics_root, budget_bytes=read_budget - metadata, attestation=attestation)
+        statistics_root, budget_bytes=read_budget - metadata)
     if saved:
         requests = saved_figure_requests(cfg[section])
         # Inventory decoding and the concurrently retained plan/annotation indexes
@@ -220,10 +215,9 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, att
         atomic_json(stage / "manifest.json", {
             "version": 1, "complete": True, "statistics_manifest_sha256": manifest_digest,
             "statistics_records_sha256": statistics_digest,
-            "statistics_resampling_attestation": None if attestation is None else list(attestation),
             "mode": mode, "style": asdict(style), "figures": figures, "not_drawn": not_drawn,
             "sequence_annotations": annotations,
-            "systems": [{"key": key, "label": label, "color": color} for key, (label, color) in systems.items()],
+            "systems": [{"system": key, "label": label, "color": color} for key, (label, color) in systems.items()],
             "artifacts": {path.name: file_digest(path) for path in generated},
         })
         stage.rename(destination)

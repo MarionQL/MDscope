@@ -112,7 +112,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrast=
     else:
         units = "nm⁻²" if area else "nm⁻³"
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     groups = ({stream.group for m in manifests.values() for stream in m.streams} if rdf else
               {group for m in manifests.values() for group in density_profile_groups(m.binding)})
     for group in sorted(groups):

@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 
 from mdscope import cli
 from mdscope.config import load_config, resolve_config
-from mdscope.config.options import ANALYSES, FIGURE, PUBLICATION, REPLICA, SECTIONS, SYSTEM, json_schema
+from mdscope.config.options import ANALYSES, FIGURE, PUBLICATION, REPLICA, SCALARS, SECTIONS, SYSTEM, json_schema
 from mdscope.contracts.measurements import estimator_definitions
 
 
@@ -93,6 +93,7 @@ def measurement_pages(catalog, configs):
 
 def option_paths(config):
     """Find active canonical options without a second inventory of YAML keys."""
+    yield (), SCALARS
     for section, options in {**SECTIONS, **PUBLICATION}.items():
         if section in config:
             yield (section,), options

@@ -32,7 +32,7 @@ def test_source_sasa_periodic_sphere_and_matched_burial(tmp_path, monkeypatch):
     parents = tuple(next(r for r in requests if r.key.run_id == name and r.key.estimator_id == "sasa")
                     for name in ("isolated", "environment"))
     burial = next(request for request in requests if request.key.estimator_id == "sasa_burial")
-    replica = ("fixture", "case", "replica")
+    replica = ("case", "replica")
     coords = np.array([[[1, 0, 0], [11, 0, 0]], [[1, 0, 0], [17.9, 0, 0]]], dtype=np.float32)
     opens = []
 
@@ -116,7 +116,7 @@ def test_bonded_lipid_weighting_and_incomplete_residue(tmp_path):
     topology.add_TopologyAttr("elements", ["C"] * 4)
     topology.add_TopologyAttr("bonds", [(0, 1), (1, 2)])
     topology.add_TopologyAttr("chainIDs", ["sugar"] * 4)
-    replica = ("fixture", "case", "r")
+    replica = ("case", "r")
     request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
                                                            "grouping": "molecular_type"}}})
     plan = plan_replica((request,), topology, tmp_path, replica=replica, trajectory_id="groups",
@@ -168,7 +168,7 @@ def test_empty_targets_and_eligible_atom_policy(tmp_path):
     residue.add_TopologyAttr("resnames", ["GLC"])
     residue.add_TopologyAttr("resids", [1])
     coords = np.array([[[0., 0, 0], [1.4, 0, 0], [-1, 0, 0]]], dtype=np.float32)
-    replica = ("fixture", "case", "r")
+    replica = ("case", "r")
 
     def run(policy, selection):
         request, = measurement_requests({"analyses": {"sasa": {

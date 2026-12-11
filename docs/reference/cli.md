@@ -93,15 +93,13 @@ positional arguments:
 
 options:
   -h, --help       show this help message and exit
-  --output OUTPUT  new statistics directory (default <project.output>/statistics)
+  --output OUTPUT  new statistics directory (default <output>/statistics)
 ```
 
 ## publish
 
 ```text
-usage: mdscope publish [-h] --statistics STATISTICS --output OUTPUT
-                       [--attestation MANIFEST_SHA256 RECIPE]
-                       config
+usage: mdscope publish [-h] --statistics STATISTICS --output OUTPUT config
 
 positional arguments:
   config
@@ -111,6 +109,4 @@ options:
   --statistics STATISTICS
                         a statistics generation
   --output OUTPUT       new publication directory
-  --attestation MANIFEST_SHA256 RECIPE
-                        resampling recipe of a version 2 statistics generation
 ```

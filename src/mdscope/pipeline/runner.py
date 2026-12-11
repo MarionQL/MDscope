@@ -5,7 +5,7 @@ topology (the replica's ``topology``, else its system's). Ready evidence
 (complete for the exact request, binding, frames and fit) is kept; only
 pending measurements are produced, so running again after an interruption
 or after adding runs replays nothing that exists. Evidence lives under
-``<project.output>/replicas/<system>/<replica>``.
+``<output>/replicas/<system>/<replica>``.
 
 Input identity. A trajectory (and an MSD trajectory) is identified by the
 SHA-256 of its bytes, not by its name or size, so different content can
@@ -35,19 +35,20 @@ from pathlib import Path
 
 import numpy as np
 
-from ..config.options import setting
+from ..config.options import DEFAULT_OUTPUT, setting
 from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
 from .streaming import run_replica
 
 RECEIPT = "inputs.json"
-RECEIPT_VERSION = 1
+# Version 2 keys receipts by (system, replica) (#406); other versions are refused.
+RECEIPT_VERSION = 2
 # A receipt holds digests, frame settings and at most two cohort marker lists.
 RECEIPT_BYTES_PER_FILE_BYTE = 24
 
 
 def output_root(cfg, base):
-    """``project.output`` resolved against the configuration's directory."""
-    output = Path(setting(cfg, "project", "output"))
+    """Top-level ``output`` resolved against the configuration's directory."""
+    output = Path(cfg.get("output") or DEFAULT_OUTPUT)
     return output if output.is_absolute() else Path(base) / output
 
 
@@ -64,7 +65,7 @@ class ReplicaInputs:
     ``None`` fits onto the topology's coordinates.
     """
 
-    key: tuple[str, str, str]
+    key: tuple[str, str]
     topology: Path
     trajectory: Path
     msd_trajectory: Path | None
@@ -84,7 +85,6 @@ def selected_systems(cfg, systems=None):
 
 def replicas(cfg, base, systems=None):
     """``ReplicaInputs`` of every replica of the selected systems, in configured order."""
-    project = cfg["project"]["name"]
     reference = (cfg.get("fit") or {}).get("reference")
 
     def path(value):
@@ -96,7 +96,7 @@ def replicas(cfg, base, systems=None):
             declared = {"topology": item.get("topology", spec.get("topology")),
                         "trajectory": item["trajectory"], "msd_trajectory": item.get("msd_trajectory")}
             declared = {name: str(Path(value)) if value is not None else None for name, value in declared.items()}
-            yield ReplicaInputs((project, system, replica), **{name: path(value) for name, value in declared.items()},
+            yield ReplicaInputs((system, replica), **{name: path(value) for name, value in declared.items()},
                                 fit_reference=path(item.get("fit_reference", reference)), source_declarations=declared)
 
 
@@ -220,7 +220,7 @@ def fit_definition(cfg, replica):
     fit = cfg.get("fit")
     if not fit:
         return None
-    item = cfg["systems"][replica[1]]["replicas"][replica[2]]
+    item = cfg["systems"][replica[0]]["replicas"][replica[1]]
     return {"selection": fit["selection"], "reference": item.get("fit_reference", fit.get("reference"))}
 
 
@@ -277,10 +277,10 @@ def plan_study_replica(cfg, base, requests, inputs):
     measured = frame_requests(requests)
     anchors = species_anchors(cfg, topology)
     label = "/".join(inputs.key)
-    check_populations(cfg, inputs.key[1], anchors, label)
-    root = replica_root(cfg, base, *inputs.key[1:])
+    check_populations(cfg, inputs.key[0], anchors, label)
+    root = replica_root(cfg, base, *inputs.key)
     previous = read_receipt(root) or {}
-    system = _scientific_system_receipt(cfg, inputs.key[1])
+    system = _scientific_system_receipt(cfg, inputs.key[0])
     if "system" in previous:
         _check_scientific_system(previous["system"], system, label)
     sources = previous.get("sources", {})
@@ -431,7 +431,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
     sources, remaining = {}, budget_bytes
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)
-        root = replica_root(cfg, base, *inputs.key[1:])
+        root = replica_root(cfg, base, *inputs.key)
         receipt_charge = receipt_read_bytes(root)
         receipt = read_receipt(root, budget_bytes=remaining)
         if receipt is None:
@@ -447,7 +447,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
                                  "run mdscope execute to attest the configured inputs")
         if receipt["populations"] != populations:
             raise ValueError(f"{label} configured population anchor selections differ from the saved inputs")
-        _check_scientific_system(receipt["system"], _scientific_system_receipt(cfg, inputs.key[1]), label)
+        _check_scientific_system(receipt["system"], _scientific_system_receipt(cfg, inputs.key[0]), label)
         attested = receipt["sources"]
         for name in inputs.source_declarations:
             source = attested[name]
@@ -458,7 +458,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
         if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:
             raise ValueError(f"{label} was executed with frames {receipt['frames']}, not the configured "
                              f"{list(frames)}; run mdscope execute to plan the configured sample")
-        spec = cfg["systems"][inputs.key[1]]
+        spec = cfg["systems"][inputs.key[0]]
         system = SystemDefinition(tuple(spec["composition"].items()), spec["chemistry"], spec["condition"])
         for request in measured:
             run = f"{request.key.estimator_id}/{request.key.run_id}"

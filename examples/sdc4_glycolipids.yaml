@@ -3,11 +3,8 @@
 # generic CHARMM names, not production selections. Replace them with your
 # topology's and confirm every selection with `mdscope validate --bind`.
 
-project:
-  # @option Path-safe project identity recorded in every replica key. Required.
-  name: sdc4-glycolipids
-  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
-  output: results
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: results
 systems:
   with_gm3:
     # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.

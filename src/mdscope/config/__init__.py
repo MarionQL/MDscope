@@ -76,7 +76,6 @@ def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = Fal
     them, while planning, saved statistics and publication read none.
     """
     check_document(raw)
-    _validate_path_component(raw["project"]["name"], "project.name")
     systems = raw.get("systems", {})
     species = set()
     fitted_inputs = False

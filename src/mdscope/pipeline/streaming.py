@@ -59,6 +59,9 @@ _GRID_ARRAYS = ("ordinals", "source_indices", "time_ps", "valid")
 _READ_BUDGET = 32 << 20
 
 
+# Version 2 keys replicas by (system, replica) (#406); other versions are refused before any write.
+CHECKPOINT_VERSION = 2
+
 def _label(key: MeasurementKey) -> str:
     return f"{key.estimator_id}/{key.run_id}"
 
@@ -103,7 +106,7 @@ def run_replica(
 def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory):
     if any(evidence_root(repout, key).exists() != (key in plan.ready) for key in plan.requests):
         raise ValueError("Published evidence changed since planning; rebuild the replica plan")
-    header = {"version": 1, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
+    header = {"version": CHECKPOINT_VERSION, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
               "grouping_id": plan.table.grouping_id, "source_id": plan.source_id,
               "fit_reference_id": plan.fit_reference_id, "chunk_frames": chunk_frames, "encoding": encoding}
     root = repout / "stream"
@@ -370,6 +373,10 @@ def _restore(repout, header, plan):
     checkpoint = json.loads(path.read_text())
     if not isinstance(checkpoint, dict):
         raise ValueError(f"Invalid checkpoint in {root}")
+    if checkpoint.get("version") != header["version"]:
+        raise ValueError(f"The interrupted stream in {root} is a checkpoint version {checkpoint.get('version')!r} "
+                         f"generation; this version resumes version {header['version']} streams only. Move it "
+                         "aside to produce the replica anew")
     changed = sorted(name for name, value in header.items()
                      if type(checkpoint.get(name)) is not type(value) or checkpoint.get(name) != value)
     if changed:

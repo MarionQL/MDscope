@@ -17,7 +17,7 @@ from tests.analyses.test_membrane_geometry import BOX, CENTER, HALF, NX, SPACING
 
 FRAMES = 24
 CONFIG = """
-project: {{name: synthetic-bilayer, output: results}}
+output: results
 systems:
   plain:
     topology: plain.pdb

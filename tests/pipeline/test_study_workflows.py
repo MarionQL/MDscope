@@ -156,7 +156,7 @@ def test_replica_topology_override_with_more_solvent_and_ordered_fit_reference(t
     assert receipts["r1"]["topology_id"] != receipts["r2"]["topology_id"]
     records = [json.loads(line) for line in (root / "results/statistics/records.jsonl").read_text().splitlines()]
     rmsf = [row for row in records if row["measurement"]["estimator_id"] == "rmsf" and row["record_kind"] == "system"]
-    assert {tuple(row["system"]) for row in rmsf} == {("synthetic-bilayer", "plain"), ("synthetic-bilayer", "enriched")}
+    assert {row["system"] for row in rmsf} == {"plain", "enriched"}
 
 
 def test_equal_size_reordered_fit_reference_is_refused(tmp_path, capsys):
@@ -410,7 +410,7 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
     assert not decoded
     sources, remaining = saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum)
     assert decoded == [path]
-    assert sources[request.key]["synthetic-bilayer", "plain", "r1"].root == path
+    assert sources[request.key]["plain", "r1"].root == path
     assert remaining == minimum - retained
 
 
@@ -477,6 +477,40 @@ def test_saved_generation_requires_scientific_system_ids_but_allows_presentation
     assert (restyled / "records.jsonl").read_bytes() == (valid / "records.jsonl").read_bytes()
     assert run("publish", study, "--statistics", restyled, "--output", root / "published") == 0
     published = json.loads((root / "published" / "manifest.json").read_text())
-    assert next(item for item in published["systems"] if item["key"][-1] == "plain") == {
-        "key": ["synthetic-bilayer", "plain"], "label": "Renamed plain", "color": "#224466"}
+    assert next(item for item in published["systems"] if item["system"] == "plain") == {
+        "system": "plain", "label": "Renamed plain", "color": "#224466"}
     assert digests(root) == before
+
+
+@pytest.mark.parametrize("generation", ["receipt", "evidence"])
+def test_earlier_persisted_generations_are_refused_before_any_write(study, capsys, generation):
+    """Version 1 receipts and evidence keyed replicas by project (#406); they are refused, never rewritten."""
+    root = study.parent
+    replica = root / "results/replicas/plain/r1"
+    receipt = json.loads((replica / "inputs.json").read_text())
+    assert receipt["version"] == 2 and receipt["replica"] == ["plain", "r1"]
+    if generation == "receipt":
+        receipt.update(version=1, replica=["synthetic-bilayer", "plain", "r1"])
+        (replica / "inputs.json").write_text(json.dumps(receipt))
+        message = "is not a version 2 input receipt"
+    else:
+        path = next(replica.glob("evidence/*/*/manifest.json"))
+        manifest = json.loads(path.read_text())
+        assert manifest["version"] == 2
+        path.write_text(json.dumps({**manifest, "version": 1}))
+        message = "this version reads version 2 generations"
+    before = digests(root)
+    capsys.readouterr()
+    for command in (("execute", study), ("statistics", study)):
+        assert run(*command) == 2
+        assert message in capsys.readouterr().err
+    assert digests(root) == before
+    assert not (root / "results/statistics").exists()
+
+
+def test_removed_project_namespace_is_refused_with_its_migration(tmp_path, capsys):
+    config = write_study(tmp_path)
+    edit(config, lambda cfg: cfg.update(project={"name": "synthetic-bilayer", "output": cfg.pop("output")}))
+    assert run("validate", config) == 2
+    assert "project was removed (#406)" in capsys.readouterr().err
+    assert not (tmp_path / "results").exists()

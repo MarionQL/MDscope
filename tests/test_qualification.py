@@ -32,7 +32,7 @@ def test_arc_configs_preserve_science_and_resolve_overrides(tmp_path):
     assert left["populations"] == right["populations"] == cfg["populations"]
     assert resolve_config(left) == resolve_config(right) == resolve_config(cfg)
     assert configured_frames(left) == configured_frames(right) == (3, 39, 2)
-    assert left["project"]["output"] != right["project"]["output"]
+    assert left["output"] != right["output"]
     dry, staged = (list(replicas(config, destination)) for config in (left, right))
     assert [(item.key, item.topology, item.fit_reference) for item in dry] == [
         (item.key, item.topology, item.fit_reference) for item in staged
@@ -41,14 +41,14 @@ def test_arc_configs_preserve_science_and_resolve_overrides(tmp_path):
         assert not left_item.trajectory.exists()
         assert left_item.trajectory.parent == destination / "unstaged"
         assert right_item.trajectory.is_file()
-        if right_item.key[1:] == ("plain", "r2"):
+        if right_item.key == ("plain", "r2"):
             assert right_item.topology == source.parent / "plain.pdb"
             assert right_item.fit_reference == source.parent / "reference.pdb"
             assert right_item.msd_trajectory == source.parent / "plain_r2.xtc"
             assert left_item.msd_trajectory.parent == destination / "unstaged"
             assert not left_item.msd_trajectory.exists()
-    assert not (destination / left["project"]["output"]).exists()
-    assert not (destination / right["project"]["output"]).exists()
+    assert not (destination / left["output"]).exists()
+    assert not (destination / right["output"]).exists()
     assert cli.main(["plan", str(topology), "--bind"]) == 0
     with pytest.raises(FileExistsError):
         make_configs(source, destination, selection)

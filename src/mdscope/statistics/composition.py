@@ -102,7 +102,7 @@ def infer_composition(request, sources, policy=InferencePolicy(), *, contrast=No
         raise ValueError("Composition counts and draws exceed the inference budget")
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     groups = sorted({stream.group for m in manifests.values() for stream in m.streams})
     for group in groups:
         series = (_replica_series(manifest, sources[replica].root, replica, request.key, window, group,

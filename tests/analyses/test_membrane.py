@@ -21,7 +21,7 @@ analyses:
     axis: z
     headgroup_selection: 'name P and resname LIP'
 """
-REPLICA = ("apl-reference", "bilayer", "replica-1")
+REPLICA = ("bilayer", "replica-1")
 
 
 def test_analytic_projected_area_and_leaflet_denominators():

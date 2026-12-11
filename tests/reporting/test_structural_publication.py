@@ -38,10 +38,10 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
     burial = next(r for r in requests if r.key.estimator_id == "sasa_burial")
     parents = tuple(next(r for r in requests if r.key == key) for key in burial.dependencies)
     rmsf = next(r for r in requests if r.key.estimator_id == "rmsf")
-    systems = (("project-1", "plain"), ("project-2", "enriched"))
+    systems = ("plain", "enriched")
     tables = {}
     for side, system in enumerate(systems):
-        replica = (*system, "r")
+        replica = (system, "r")
         root = tmp_path / system[0]
         # Six selected backbone sites on A and two on B. Residue A5 has
         # an additional required atom outside the SASA target selection.
@@ -95,8 +95,8 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
     write_statistics(numerical, rows)
     cfg = {"structural_publication": {
         "formats": ["pdf", "svg", "png"],
-        "systems": [{"project": p, "system": s, "color": c}
-                    for (p, s), c in zip(systems, ("#AA4B26", "#006971"))],
+        "systems": [{"system": s, "color": c}
+                    for s, c in zip(systems, ("#AA4B26", "#006971"))],
         "annotations": {"sequence": [{"kind": "region", "chain": "A", "start": 1, "end": 6,
                                       "label": "Supported sequence"}]},
     }}
@@ -149,15 +149,15 @@ def _lipid_system(root, request, replica, *, sterol, names=("C1", "C2")):
                 chunk_frames=3, encoding="npy")
     composition = (("lipid", 2), ("sterol", 1)) if sterol else (("lipid", 2),)
     return ReplicaSource(evidence_root(root, request.key), plan.bindings[request.key],
-                         SystemDefinition(composition, "whole bonded lipid", replica[1]))
+                         SystemDefinition(composition, "whole bonded lipid", replica[0]))
 
 
 def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
     request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
                                                            "grouping": "molecular_type", "n_points": 3000}}})
-    systems = (("project-1", "mixed"), ("project-2", "sterol-free"))
-    replicas = {(*systems[0], "r"): True, (*systems[1], "r"): False}
-    base = {replica: _lipid_system(tmp_path / replica[1], request, replica, sterol=sterol)
+    systems = ("mixed", "sterol-free")
+    replicas = {(systems[0], "r"): True, (systems[1], "r"): False}
+    base = {replica: _lipid_system(tmp_path / replica[0], request, replica, sterol=sterol)
             for replica, sterol in replicas.items()}
     rows = []
     for category in ("lipid", "sterol"):
@@ -172,8 +172,8 @@ def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
     assert lipid.value == pytest.approx(0, abs=1e-9)
     numerical = tmp_path / "statistics"
     write_statistics(numerical, tuple(rows))
-    cfg = {"structural_publication": {"systems": [{"project": p, "system": s, "color": c}
-                                                  for (p, s), c in zip(systems, ("#AA4B26", "#006971"))]}}
+    cfg = {"structural_publication": {"systems": [{"system": s, "color": c}
+                                                  for s, c in zip(systems, ("#AA4B26", "#006971"))]}}
     monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("The renderer must not open trajectories"))
     output = tmp_path / "publication"
     publish_project(cfg, numerical, output)
@@ -185,12 +185,12 @@ def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
 def test_surface_inference_requires_exact_site_chemistry(tmp_path):
     request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
                                                            "grouping": "molecular_type", "n_points": 300}}})
-    left = _lipid_system(tmp_path / "a", request, ("p", "a", "r"), sterol=False)
-    right = _lipid_system(tmp_path / "b", request, ("p", "b", "r"), sterol=False, names=("C1", "C3"))
-    sources = {("p", "a", "r"): left, ("p", "b", "r"): right}
+    left = _lipid_system(tmp_path / "a", request, ("a", "r"), sterol=False)
+    right = _lipid_system(tmp_path / "b", request, ("b", "r"), sterol=False, names=("C1", "C3"))
+    sources = {("a", "r"): left, ("b", "r"): right}
     with pytest.raises(ValueError, match="exact compatible residue or site chemistry"):
-        list(infer_surface(request, sources, ("lipid",), contrast=(("p", "a"), ("p", "b"))))
+        list(infer_surface(request, sources, ("lipid",), contrast=("a", "b")))
     # Replicas of one system must bind the same surface population.
-    twin = _lipid_system(tmp_path / "c", request, ("p", "a", "s"), sterol=False, names=("C1", "C3"))
+    twin = _lipid_system(tmp_path / "c", request, ("a", "s"), sterol=False, names=("C1", "C3"))
     with pytest.raises(ValueError, match="Bound molecular populations differ between replicas"):
-        list(infer_surface(request, {("p", "a", "r"): left, ("p", "a", "s"): twin}, ("lipid",)))
+        list(infer_surface(request, {("a", "r"): left, ("a", "s"): twin}, ("lipid",)))

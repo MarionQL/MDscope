@@ -132,7 +132,7 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
 
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     if dssp_states is not None:
         yield from _dssp_occupancies(request, sources, manifests, window, groups, dssp_states,
                                      read_budget, policy, identity, contrast)

@@ -42,7 +42,7 @@ def publish(root, run_id, groups, roles, eligible=None, state=None, *, sparse=Fa
     batches = []
     for start in range(0, FRAMES, STRIPE):
         frames = slice(start, start + STRIPE)
-        grid = FrameGrid(("project", "apo", "1"), np.arange(start, start + STRIPE),
+        grid = FrameGrid(("apo", "1"), np.arange(start, start + STRIPE),
                          np.arange(start, start + STRIPE), np.arange(start, start + STRIPE) * 5.,
                          np.ones(STRIPE, bool), identity, "source", "trajectory")
         for role, (unit, values) in roles.items():

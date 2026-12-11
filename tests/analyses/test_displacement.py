@@ -20,7 +20,7 @@ from mdscope.statistics.manifest import write_statistics
 from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
 from tests.core.test_evidence_bounds import _forge, _resign_manifest
 
-REPLICA = ("sim", "one", "r1")
+REPLICA = ("one", "r1")
 SPECIES = {"alpha": [0, 1], "beta": [2, 3], "absent": []}
 COHORT = {"axis": "z", "lower": [0, 2], "upper": [1, 3]}
 BOX = [20, 20, 20, 90, 90, 90]
@@ -78,7 +78,7 @@ def source(root, req, binding, system):
 
 
 def saved(root, req, planned):
-    return {planned.replica: source(root, req, planned.bindings[req.key], planned.replica[1])}
+    return {planned.replica: source(root, req, planned.bindings[req.key], planned.replica[0])}
 
 
 def points(records, group, kind="replica"):
@@ -173,13 +173,13 @@ def test_descriptive_diffusion_equal_replicas_and_saved_round_trip(tmp_path):
     req = request("diffusion_coefficient")
     sources = {}
     for system, rid, speed, size in (("one", "r1", 1, 8), ("one", "r2", 2, 9), ("two", "r1", 3, 8)):
-        root, rk = tmp_path / system / rid, ("sim", system, rid)
+        root, rk = tmp_path / system / rid, (system, rid)
         p, _ = run((req,), root, replica=rk, opener=lambda: trajectory(speed, n=size))
         sources.update(saved(root, req, p))
-    contrast = (("sim", "one"), ("sim", "two"))
+    contrast = ("one", "two")
     rows = list(infer_displacement(req, sources, contrast=contrast))
     group = ("alpha", "lower")
-    estimates = {r.system[-1]: r for r in points(rows, group, "system")}
+    estimates = {r.system: r for r in points(rows, group, "system")}
     assert estimates["one"].value == pytest.approx((12.5 + 50.) / 2)
     assert estimates["two"].value == pytest.approx(112.5)
     forward, = points(rows, group, "contrast")
@@ -363,7 +363,7 @@ def test_single_origin_histories_keep_distinct_sampling_and_saved_ranges(tmp_pat
     req = request("single_origin_msd")
     sources = {}
     for name, dt in (("one", 1.), ("two", 2.)):
-        root, replica = tmp_path / name, ("sim", name, "r1")
+        root, replica = tmp_path / name, (name, "r1")
         planned, _ = run((req,), root, replica=replica, opener=lambda: trajectory(dt=dt))
         sources.update(saved(root, req, planned))
     rows = list(infer_displacement(req, sources))
@@ -457,7 +457,7 @@ def test_short_replica_preserves_other_replica_diffusion_and_absence(tmp_path):
     req = request("diffusion_coefficient")
     sources = {}
     for rid, n in (("short", 1), ("long", 8)):
-        replica = (*REPLICA[:2], rid)
+        replica = (REPLICA[0], rid)
         root = tmp_path / rid
         planned, _ = run((req,), root, replica=replica, opener=lambda: trajectory(n=n))
         sources.update(saved(root, req, planned))
@@ -475,7 +475,7 @@ def long_segmented_sources(tmp_path, *, estimator="multi_origin_msd"):
     sources = {}
     for index in (1, 2):
         req, saved_sources, speeds = wide_source(tmp_path / str(index), n=1024, count=32, segmented=True,
-                                                 replica=(*REPLICA[:2], f"long{index}"), estimator=estimator)
+                                                 replica=(REPLICA[0], f"long{index}"), estimator=estimator)
         sources.update(saved_sources)
     return req, sources, speeds
 

@@ -46,7 +46,7 @@ def measure(n_residues, cutoffs):
                       "axis_kinds": ["residue", "residue"]} for i, cutoff in enumerate(cutoffs)}
     with tempfile.TemporaryDirectory() as root:
         plan = plan_replica(measurement_requests({"analyses": {"contacts": {"runs": runs}}}), topo, root,
-                            replica=("p", "s", "r"), trajectory_id="budget")
+                            replica=("s", "r"), trajectory_id="budget")
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         tracemalloc.start()
         observer, = build_observers(plan)
@@ -57,7 +57,7 @@ def measure(n_residues, cutoffs):
             positions = rng.uniform(0, edge, (n, 3))
             positions.flags.writeable = False
             observer.update(FrameView(index, index, float(index), positions, np.eye(3) * edge, "source", True))
-        grid = FrameGrid(("p", "s", "r"), np.arange(frames), np.arange(frames), np.arange(frames, dtype=float),
+        grid = FrameGrid(("s", "r"), np.arange(frames), np.arange(frames), np.arange(frames, dtype=float),
                          np.ones(frames, bool), "x", "source", "trajectory")
         for _ in observer.flush(grid):
             pass

@@ -24,7 +24,7 @@ from mdscope.pipeline.observers import FitReference, build_observers, evidence_r
 from mdscope.pipeline.streaming import commit_evidence_part, run_replica
 
 FRAMES, CHUNK, INVALID, FLIP = 10, 4, 5, 7
-REPLICA = ("synthetic", "condition", "replica-1")
+REPLICA = ("condition", "replica-1")
 TRAJECTORY = "synthetic-trajectory-v1"
 CA = np.array([[0., 0., 0.], [3.8, 0., 0.], [3.8, 3.8, 0.], [0., 3.8, 3.8]])
 FIT = FitReference(np.arange(10, 13), CA[:3], np.vstack((np.zeros((10, 3)), CA)))
@@ -358,6 +358,24 @@ def test_changed_inputs_refuse_an_interrupted_stream(tmp_path, change, reason):
 
 
 @pytest.mark.recovery
+@pytest.mark.parametrize("version", [1, None])
+def test_earlier_checkpoint_generation_is_refused_unchanged(tmp_path, version):
+    """A version 1 stream keyed its replica by project (#406): resuming it is refused before any write."""
+    with pytest.raises(RuntimeError):
+        run(tmp_path, fail_on_flush=1)
+    path = tmp_path / "stream/checkpoint.json"
+    checkpoint = json.loads(path.read_text())
+    assert checkpoint["version"] == 2 and checkpoint["replica"] == list(REPLICA)
+    checkpoint.update(version=version, replica=["synthetic", *REPLICA])
+    path.write_text(json.dumps(checkpoint))
+    before = digest(tmp_path)
+    opened = []
+    with pytest.raises(ValueError, match="checkpoint version .* generation; this version resumes version 2"):
+        run(tmp_path, opened=opened)
+    assert digest(tmp_path) == before and not opened
+
+
+@pytest.mark.recovery
 def test_missing_checkpoint_preserves_committed_stream(tmp_path):
     with pytest.raises(RuntimeError):
         run(tmp_path, fail_on_flush=1)
@@ -537,7 +555,7 @@ def test_competing_writer_and_stale_plan_are_refused(tmp_path):
 def test_independent_replica_topology_files_atom_counts_order_and_stride(tmp_path):
     for replica_number, layout in enumerate((("CA", "CA", "CA", "CA", "N"),
                                              ("N", "O", "CA", "CA", "CA", "CA")), start=1):
-        replica = (*REPLICA[:2], f"replica-{replica_number}")
+        replica = (REPLICA[0], f"replica-{replica_number}")
         file = tmp_path / f"{replica[-1]}.pdb"
         file.write_text("".join(
             f"ATOM  {i:5d} {name:>4} ALA A{i:4d}    "

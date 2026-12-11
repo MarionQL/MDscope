@@ -2,11 +2,8 @@
 # Template: paths, counts and selections are generic placeholders; confirm
 # them against each topology with `mdscope validate --bind`.
 
-project:
-  # @option Path-safe project identity recorded in every replica key. Required.
-  name: membrane-composition
-  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
-  output: results
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: results
 systems:
   popc_chol:
     # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.

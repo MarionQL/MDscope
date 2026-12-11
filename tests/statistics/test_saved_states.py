@@ -9,7 +9,7 @@ from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemD
 from mdscope.core.evidence_io import write_evidence
 from mdscope.statistics.dispatch import infer_configured
 
-SYSTEMS = (("fixture", "A"), ("fixture", "B"))
+SYSTEMS = ("A", "B")
 POLICY = InferencePolicy(draws=64, block_frames=2, min_effective=2, min_blocks=2)
 
 
@@ -24,7 +24,7 @@ def saved_states(root, request, role, unit, replica, groups, values, observed):
     root = root / "-".join(replica)
     write_evidence(root, (EvidenceBatch(binding, grid, role, unit, groups, values, state, observed),),
                    request, encoding="npy")
-    return ReplicaSource(root, binding, SystemDefinition((("target", 1),), "fixture", replica[1]))
+    return ReplicaSource(root, binding, SystemDefinition((("target", 1),), "fixture", replica[0]))
 
 
 def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
@@ -36,7 +36,7 @@ def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
     sources = {}
     for system, locations in zip(SYSTEMS, ((2, 3), (5, 6))):
         for index, location in enumerate(locations):
-            replica = (*system, str(index))
+            replica = (system, str(index))
             negative = np.tile(np.arange(8) < location, 4)
             values = np.column_stack((negative, ~negative, np.zeros_like(negative))).astype(float)
             sources[replica] = saved_states(tmp_path, request, "eligible_state", "indicator", replica, groups,
@@ -59,7 +59,7 @@ def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
 
     # A missing observation leaves the valid-frame denominator. Scientific zero
     # is still observed in the unvisited bin. Incomplete cadence precludes CIs.
-    replica = (*SYSTEMS[0], "partial")
+    replica = (SYSTEMS[0], "partial")
     finite = np.ones((8, 1), bool)
     finite[:2] = False
     negative = np.arange(8) < 4
@@ -71,7 +71,7 @@ def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
     assert negative.eligible_count == 6 and negative.confidence_interval is None
 
     values[0, :] = 0
-    replica = (*SYSTEMS[0], "invalid")
+    replica = (SYSTEMS[0], "invalid")
     source = saved_states(tmp_path, request, "eligible_state", "indicator", replica, groups, values, True)
     with pytest.raises(ValueError, match="exactly one configured state bin"):
         list(infer_configured(request, {request.key: {replica: source}}, POLICY))
@@ -102,7 +102,7 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_f
     sources = {}
     for side, system in enumerate(SYSTEMS):
         for index in range(2):
-            replica = (*system, str(index))
+            replica = (system, str(index))
             values = np.full((24, len(groups)), DSSP_STATES.index("C"), dtype=np.uint8)
             values[:, :4] = DSSP_STATES.index("G" if side else "E")
             values[::2, 4] = DSSP_STATES.index("H")
@@ -140,7 +140,7 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_f
     from dataclasses import asdict
 
     setup = {"saved_publication": {
-        "systems": [{"project": s[0], "system": s[1], "role": role} for s, role in
+        "systems": [{"system": s, "role": role} for s, role in
                     zip(SYSTEMS, ("without_glycolipids", "with_glycolipids"))],
         "figures": [{"measurement": asdict(request.key), "family": "profile"}], "formats": ["png", "svg"],
     }}
@@ -163,7 +163,7 @@ def test_dssp_refuses_inexact_chain_correspondence(tmp_path, mismatch):
         groups = (groups[0], ("A", "A:GLY:2"))
     sources = {}
     for index in range(2):
-        replica = (*SYSTEMS[0], str(index))
+        replica = (SYSTEMS[0], str(index))
         selection = groups[:1] if index == 1 and mismatch == "missing residue" else groups
         assignments = np.zeros((8, len(selection)), dtype=np.uint8)
         sources[replica] = saved_states(tmp_path, request, "residue_state", "DSSP code", replica,
@@ -180,7 +180,7 @@ def test_framewise_manifest_budget_refuses_before_decode(tmp_path, monkeypatch):
     request, = measurement_requests({"analyses": {"dssp": {"runs": {"full": {
         "selection": "protein", "backend_version": "fixture",
     }}}}})
-    replica = (*SYSTEMS[0], "r1")
+    replica = (SYSTEMS[0], "r1")
     group = (("A", "A:ALA:1"),)
     source = saved_states(tmp_path, request, "residue_state", "DSSP code", replica, group,
                           np.zeros((8, 1), dtype=np.uint8), True)
@@ -212,7 +212,7 @@ def test_framewise_indicator_working_set_budget(tmp_path_factory, monkeypatch, f
     groups = tuple(("turn", item[0]) for item in bins)
     sources = {}
     for index in range(replicas):
-        replica = (*SYSTEMS[index % len(SYSTEMS)], str(index))
+        replica = (SYSTEMS[index % len(SYSTEMS)], str(index))
         values = (np.arange(frames)[:, None] % indicators == np.arange(indicators)).astype(float)
         sources[replica] = saved_states(root, request, "eligible_state", "indicator", replica, groups, values, True)
     policy = InferencePolicy(draws=4, block_frames=2, min_effective=2, min_blocks=2)

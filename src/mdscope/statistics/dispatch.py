@@ -76,7 +76,7 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
         raise ValueError("Choose two explicitly configured independent systems")
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(definitions[r[:2]]), m.binding.eligible_population)
+                [(r, m.scientific_id, asdict(definitions[r[0]]), m.binding.eligible_population)
                  for r, m in manifests.items()])
     for group in (("lower",), ("upper",)):
         series = (_replica_series(replica, manifest, saved[replica].root, window, group, read_budget)

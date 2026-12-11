@@ -38,7 +38,7 @@ def _batches(request, groups, roles, stripe=STRIPE, valid=None, order="stripe"):
     for start in range(0, FRAMES, stripe):
         frames = slice(start, start + stripe)
         n = len(range(FRAMES)[frames])
-        grid = FrameGrid(("project", "apo", "1"), np.arange(start, start + n), np.arange(start, start + n),
+        grid = FrameGrid(("apo", "1"), np.arange(start, start + n), np.arange(start, start + n),
                          np.arange(start, start + n) * 2., valid[frames], identity, "source", "trajectory")
         for role, (values, state) in roles.items():
             unit = UNITS.get(role, "molecules")
@@ -226,7 +226,7 @@ def _role_major(groups, frames, *, contradiction=False):
                        axis_groups=[[], ["SOL"]])
     identity = "a" * 64
     binding = EvidenceBinding(request.key, identity, identity, identity, True, request.grouping)
-    grid = FrameGrid(("project", "apo", "1"), np.arange(frames), np.arange(frames), np.arange(frames) * 2.,
+    grid = FrameGrid(("apo", "1"), np.arange(frames), np.arange(frames), np.arange(frames) * 2.,
                      np.ones(frames, bool), identity, "source", "trajectory")
     keys = tuple((f"A{i}", "SOL") for i in range(groups))
     state = np.full((frames, groups), OBSERVED, np.uint8)

@@ -45,7 +45,7 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
     window = common_window(manifests, policy)
     coordinate = (residue_number(group[1]),) if len(group) == 2 else ()
     identity = (asdict(request.key), group, asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(definitions[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(definitions[r[0]])) for r, m in manifests.items()])
 
     def series():
         for replica, manifest in manifests.items():

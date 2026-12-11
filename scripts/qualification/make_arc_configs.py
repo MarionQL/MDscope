@@ -55,9 +55,9 @@ def make_configs(approved, destination, replicas_by_system):
             rebase(record, ("topology", "trajectory", "msd_trajectory", "fit_reference"), approved.parent)
     rebase(representative.get("fit") or {}, ("reference",), approved.parent)
     check_replica_inputs(replicas(representative, destination))
-    representative["project"]["output"] = "representative-results"
+    representative["output"] = "representative-results"
     topology = deepcopy(representative)
-    topology["project"]["output"] = "topology-only-results"
+    topology["output"] = "topology-only-results"
     # A new, private root means there is no existing path or link behind any placeholder.
     destination.mkdir(mode=0o700, parents=True)
     placeholders = destination / "unstaged"

@@ -30,7 +30,7 @@ from mdscope.pipeline.observers import build_observers, evidence_root, plan_repl
 
 OBSERVED, ABSENT = ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION
 MISSING, INVALID = ObservationState.MISSING_OBSERVATION, ObservationState.INVALID_DENOMINATOR
-REPLICA = ("membrane-reference", "bilayer", "replica-1")
+REPLICA = ("bilayer", "replica-1")
 
 # C→H unit directions of each carbon site in a lipid's frame (normal along z).
 # Hand-derived −S_CH = −(3cos²θ − 1)/2: parallel −1, perpendicular +1/2, magic angle 0.

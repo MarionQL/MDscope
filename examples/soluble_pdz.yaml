@@ -2,11 +2,8 @@
 # secondary structure as a derived state, and paired correlations.
 # Template: chains and paths are generic placeholders.
 
-project:
-  # @option Path-safe project identity recorded in every replica key. Required.
-  name: pdz-peptide
-  # @option Results directory, relative to the YAML file. Default: "mdscope_results".
-  output: results
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: results
 systems:
   apo_like:
     # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.

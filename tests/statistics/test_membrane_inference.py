@@ -13,7 +13,7 @@ from mdscope.core.evidence_io import write_evidence
 from mdscope.statistics.membrane import infer_membrane, order_influence, order_quotient
 
 OBSERVED, MISSING = ObservationState.OBSERVED, ObservationState.MISSING_OBSERVATION
-SYSTEMS = (("project", "apo"), ("project", "holo"))
+SYSTEMS = ("apo", "holo")
 POLICY = InferencePolicy(seed=11, draws=200, block_frames=4, min_effective=5, min_blocks=4)
 COMPOSITION = (("DPPC", 36), ("POPC", 36))
 # The order runs' bound tail mapping: each species' per-molecule carbon sites and molecules.
@@ -31,7 +31,7 @@ analyses:
 
 def saved(tmp_path, request, system, number, groups, roles, missing=()):
     """Write one replica's evidence: ``roles`` maps role -> (unit, [frame, group] values)."""
-    replica = (*system, str(number))
+    replica = (system, str(number))
     identity = f"{abs(hash(replica)):064x}"[-64:]
     eligible = TAILS if request.key.estimator_id == "lipid_order" else COMPOSITION
     binding = EvidenceBinding(request.key, identity, identity, identity, True, request.grouping,
@@ -45,7 +45,7 @@ def saved(tmp_path, request, system, number, groups, roles, missing=()):
     root = tmp_path / request.key.run_id / "-".join(replica)
     write_evidence(root, (EvidenceBatch(binding, grid, role, unit, groups, np.where(observed, values, 0), state,
                                         observed) for role, (unit, values) in roles.items()), request, encoding="npy")
-    return replica, ReplicaSource(root, binding, SystemDefinition(COMPOSITION, "fixture", system[1]))
+    return replica, ReplicaSource(root, binding, SystemDefinition(COMPOSITION, "fixture", system))
 
 
 def order_fixture(tmp_path, n=40):
@@ -77,7 +77,7 @@ def test_order_pools_molecules_not_frame_means_and_keeps_paired_draws(tmp_path):
             keep = np.arange(40) != 3 if (system, number) == (SYSTEMS[1], 3) else np.ones(40, bool)
             # Independent reference: every (molecule, frame) observation weighs equally.
             expected = total[keep, column].sum() / molecules[keep, column].sum()
-            record, = [r for r in records if r.group == group and r.replica == (*system, str(number))]
+            record, = [r for r in records if r.group == group and r.replica == (system, str(number))]
             assert record.value == pytest.approx(expected, rel=1e-12)
             assert record.eligible_count == keep.sum()
             assert record.units == "dimensionless"
@@ -137,9 +137,9 @@ def test_scalar_membrane_estimates_average_observed_frames(tmp_path):
     records = list(infer_membrane(REQUESTS["depth"], sources, POLICY))
     trp = [r for r in records if r.group == ("A:TRP:40", "upper")]
     assert {r.metric_coordinate for r in trp} == {(40,)}
-    absent, = [r for r in trp if r.replica == (*SYSTEMS[0], "2")]
+    absent, = [r for r in trp if r.replica == (SYSTEMS[0], "2")]
     assert absent.value is None and absent.observation_status == ObservationState.ABSENT_POPULATION
-    lys, = [r for r in records if r.group == ("A:LYS:12", "upper") and r.replica == (*SYSTEMS[0], "1")]
+    lys, = [r for r in records if r.group == ("A:LYS:12", "upper") and r.replica == (SYSTEMS[0], "1")]
     assert lys.value == pytest.approx(4 + .55)
 
 
@@ -149,7 +149,7 @@ def test_membrane_inference_refuses_other_estimators_and_unnamed_contrasts(tmp_p
         list(infer_membrane(replace(REQUESTS["order"], key=replace(REQUESTS["order"].key,
                                                                     estimator_id="area_per_lipid")), sources))
     with pytest.raises(ValueError, match="two explicitly configured independent systems"):
-        list(infer_membrane(REQUESTS["order"], sources, POLICY, contrast=(SYSTEMS[0], ("project", "other"))))
+        list(infer_membrane(REQUESTS["order"], sources, POLICY, contrast=(SYSTEMS[0], "other")))
     # Admission holds every replica to its exact request: another run's evidence is refused.
     with pytest.raises(ValueError, match="Saved inference requires an exact|Incompatible saved"):
         list(infer_membrane(REQUESTS["thick"], sources, POLICY))

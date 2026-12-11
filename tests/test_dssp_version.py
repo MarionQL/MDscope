@@ -15,7 +15,6 @@ from mdscope.core import dssp_backend
 
 def document():
     return {
-        "project": {"name": "study"},
         "analyses": {"dssp": {"runs": {
             "first": {"selection": "protein"},
             "second": {"selection": "chainID A"},

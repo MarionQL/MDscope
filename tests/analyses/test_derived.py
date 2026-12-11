@@ -22,7 +22,7 @@ def _events(codes, step=2., valid=None, times=None):
     codes = np.asarray(codes)
     n = len(codes)
     times = np.arange(n) * step if times is None else np.asarray(times, float)
-    grid = FrameGrid(("p", "X", "1"), np.arange(n), np.arange(n), times,
+    grid = FrameGrid(("X", "1"), np.arange(n), np.arange(n), times,
                      np.ones(n, bool) if valid is None else np.asarray(valid), "s" * 64, "source", "trajectory")
     state = np.where(codes < 0, MISSING, OBSERVED).astype(np.uint8)[:, None]
     values = np.ma.masked_array(np.maximum(codes, 0)[:, None], mask=codes[:, None] < 0)

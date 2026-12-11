@@ -13,7 +13,7 @@ from mdscope.core.evidence_io import iter_evidence
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 
-REPLICA = ("p", "s", "r")
+REPLICA = ("s", "r")
 OBSERVED, ABSENT, MISSING = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                              ObservationState.MISSING_OBSERVATION)
 TARGETS, PARTNERS = "chainID A", "name OW NA"

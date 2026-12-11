@@ -34,7 +34,7 @@ def test_saved_aligned_rmsf_chain_profiles_and_temporal_ci(tmp_path):
     topology.add_TopologyAttr("resids", [1, 2, 2])
     fit = FitReference(np.arange(3), np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.]]))
     request, = measurement_requests({"analyses": {"rmsf": {"runs": {"backbone": {"selection": "index 3 4"}}}}})
-    replica = ("p", "condition", "r1")
+    replica = ("condition", "r1")
     plan = plan_replica((request,), topology, tmp_path, replica=replica, trajectory_id="aligned", fit=fit)
     xyz = np.zeros((42, 5, 3))
     xyz[:, :3] = fit.positions
@@ -87,7 +87,7 @@ def _rmsf_replica(root, request, replica, amplitude, *, offset=0., resname="GLY"
                 lambda: topology.copy().load_new(xyz, format=MemoryReader, dt=1.), root,
                 chunk_frames=16, encoding="npy")
     return ReplicaSource(evidence_root(root, request.key), plan.bindings[request.key],
-                         SystemDefinition((("protein", 1),), "fixture chemistry", replica[1]))
+                         SystemDefinition((("protein", 1),), "fixture chemistry", replica[0]))
 
 
 GROUP = ("A", "A:GLY:2")
@@ -98,12 +98,12 @@ def test_saved_multi_replica_nonlinear_direct_contrast_oracle(tmp_path):
     # Replica RMSF values are exact under every two-frame moving-block draw.
     # The second P replica is displaced by 5 Å: pooling coordinates across
     # replicas would add that offset, but the system estimate averages replica RMSF.
-    design = {("p", "P", "1"): (1., 0.), ("p", "P", "2"): (2., 5.),
-              ("p", "Q", "1"): (2., 0.), ("p", "Q", "2"): (4., 0.)}
+    design = {("P", "1"): (1., 0.), ("P", "2"): (2., 5.),
+              ("Q", "1"): (2., 0.), ("Q", "2"): (4., 0.)}
     sources = {replica: _rmsf_replica(tmp_path / "-".join(replica), request, replica, amplitude, offset=offset)
                for replica, (amplitude, offset) in design.items()}
     policy = InferencePolicy(draws=200, block_frames=2)
-    systems = (("p", "P"), ("p", "Q"))
+    systems = ("P", "Q")
     rows = list(infer_rmsf(request, sources, GROUP, policy, fit_definition="matched fit", contrast=systems))
     replicas = {row.replica: row for row in rows if row.record_kind == "replica"}
     for replica, (amplitude, _) in design.items():
@@ -128,30 +128,30 @@ def test_saved_multi_replica_nonlinear_direct_contrast_oracle(tmp_path):
 
 def test_rmsf_admission_refuses_site_and_fit_mismatches(tmp_path):
     request, = measurement_requests({"analyses": {"rmsf": {"runs": {"ca": {"selection": "chainID A"}}}}})
-    base = _rmsf_replica(tmp_path / "a", request, ("p", "P", "1"), 1.)
-    mutant = _rmsf_replica(tmp_path / "b", request, ("p", "Q", "1"), 1., resname="ALA")
+    base = _rmsf_replica(tmp_path / "a", request, ("P", "1"), 1.)
+    mutant = _rmsf_replica(tmp_path / "b", request, ("Q", "1"), 1., resname="ALA")
     # A substituted residue is a different canonical identity, never an implicit match.
     with pytest.raises(ValueError, match="publishes no RMSF evidence for canonical residue"):
-        list(infer_rmsf(request, {("p", "P", "1"): base, ("p", "Q", "1"): mutant}, GROUP,
+        list(infer_rmsf(request, {("P", "1"): base, ("Q", "1"): mutant}, GROUP,
                         fit_definition="matched fit"))
     # One topology must use one exact fit reference across replicas.
-    shifted = _rmsf_replica(tmp_path / "c", request, ("p", "P", "2"), 1.,
+    shifted = _rmsf_replica(tmp_path / "c", request, ("P", "2"), 1.,
                             fit_positions=np.array([[0, 0, 0], [2, 0, 0], [0, 1, 0.]]))
     with pytest.raises(ValueError, match="fit correspondence"):
-        list(infer_rmsf(request, {("p", "P", "1"): base, ("p", "P", "2"): shifted}, GROUP,
+        list(infer_rmsf(request, {("P", "1"): base, ("P", "2"): shifted}, GROUP,
                         fit_definition="matched fit"))
     # Equal residue identity in a differently indexed topology corresponds; the site mode must match.
-    shifted_index = _rmsf_replica(tmp_path / "d", request, ("p", "P", "3"), 1., leading=2)
-    rows = list(infer_rmsf(request, {("p", "P", "1"): base, ("p", "P", "3"): shifted_index}, GROUP,
+    shifted_index = _rmsf_replica(tmp_path / "d", request, ("P", "3"), 1., leading=2)
+    rows = list(infer_rmsf(request, {("P", "1"): base, ("P", "3"): shifted_index}, GROUP,
                            InferencePolicy(draws=16, block_frames=2), fit_definition="matched fit"))
     assert [row.value for row in rows if row.record_kind == "replica"] == pytest.approx([1., 1.])
     # Across topologies the canonical fit sites and their reference coordinates must
     # correspond, whatever fit label the caller supplies.
-    other_sites = _rmsf_replica(tmp_path / "e", request, ("p", "P", "4"), 1., leading=2, fit_chain="FIX")
-    other_reference = _rmsf_replica(tmp_path / "f", request, ("p", "P", "5"), 1., leading=2,
+    other_sites = _rmsf_replica(tmp_path / "e", request, ("P", "4"), 1., leading=2, fit_chain="FIX")
+    other_reference = _rmsf_replica(tmp_path / "f", request, ("P", "5"), 1., leading=2,
                                     fit_positions=np.array([[0, 0, 0], [2, 0, 0], [0, 1, 0.]]))
-    for replica, other in ((("p", "P", "4"), other_sites), (("p", "P", "5"), other_reference)):
+    for replica, other in ((("P", "4"), other_sites), (("P", "5"), other_reference)):
         assert other.binding.fit_correspondence and other.binding.topology_id != base.binding.topology_id
         with pytest.raises(ValueError, match="fit correspondence"):
-            list(infer_rmsf(request, {("p", "P", "1"): base, replica: other}, GROUP,
+            list(infer_rmsf(request, {("P", "1"): base, replica: other}, GROUP,
                             InferencePolicy(draws=16, block_frames=2), fit_definition="matched fit"))
