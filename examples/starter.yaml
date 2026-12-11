@@ -10,7 +10,7 @@ systems:
   control:
     # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/control.pdb
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -24,10 +24,11 @@ systems:
 frames:
   # @option Exclusive end: frame index or time, after start; null reads to the end.
   stop: 100
-fit:
-  # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.
-  selection: chainID A and name CA
-  # Omit reference to use the topology coordinates in matching atom order.
+fits:
+  chain_a_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: chainID A and name CA
+    # Omit reference to use the topology coordinates in matching atom order.
 
 # Active analysis
 analyses:
@@ -36,11 +37,14 @@ analyses:
       backbone:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: chain_a_ca
 
     # Optional analyses (uncomment the desired block under structure):
     # rmsf:
     #   backbone:
     #     selection: chainID A and name CA
+    #     fit: chain_a_ca
     # radius_of_gyration:
     #   whole_chain:
     #     selection: chainID A

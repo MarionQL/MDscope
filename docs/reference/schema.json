@@ -104,25 +104,6 @@
         }
       }
     },
-    "fit": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "selection": {
-          "description": "Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF)",
-          "type": "string",
-          "pattern": "\\S"
-        },
-        "reference": {
-          "description": "Coordinates of the fit reference in topology atom order; defaults to the topology",
-          "type": "string",
-          "pattern": "\\S"
-        }
-      },
-      "required": [
-        "selection"
-      ]
-    },
     "leaflet_cohort": {
       "type": "object",
       "additionalProperties": false,
@@ -259,10 +240,16 @@
                   "type": "string",
                   "pattern": "\\S"
                 },
-                "fit_reference": {
-                  "description": "This replica's fit reference coordinates in its topology's atom order; defaults to fit.reference",
-                  "type": "string",
-                  "pattern": "\\S"
+                "fit_references": {
+                  "description": "This replica's reference coordinates per named fit, fit name → file in its topology's atom order; each overrides fits.<name>.reference for this replica",
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
                 },
                 "label": {
                   "description": "Display label of replica-level outputs; defaults to the replica name (presentation only)",
@@ -298,6 +285,32 @@
       "additionalProperties": {
         "type": "string",
         "pattern": "\\S"
+      }
+    },
+    "fits": {
+      "type": "object",
+      "description": "Named structural alignments: name → {selection, reference}; every rmsd and rmsf run names one with fit: <name>, and a study without them needs none",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "selection": {
+            "description": "Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured",
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "reference": {
+            "description": "Reference coordinates in topology atom order; defaults to each replica's topology coordinates (replicas.<name>.fit_references overrides it per replica)",
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "selection"
+        ]
       }
     },
     "analyses": {
@@ -1327,6 +1340,11 @@
                   "type": "string",
                   "pattern": "\\S"
                 },
+                "fit": {
+                  "description": "Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms",
+                  "type": "string",
+                  "pattern": "\\S"
+                },
                 "sites": {
                   "description": "CA atoms or every selected atom per residue",
                   "enum": [
@@ -1468,6 +1486,11 @@
                     "type": "string",
                     "pattern": "\\S"
                   },
+                  "fit": {
+                    "description": "Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms",
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -1495,6 +1518,11 @@
                 "properties": {
                   "selection": {
                     "description": "Atoms measured",
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "fit": {
+                    "description": "Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms",
                     "type": "string",
                     "pattern": "\\S"
                   },

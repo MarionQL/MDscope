@@ -12,7 +12,7 @@ systems:
     label: Wild type
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: '#33658a'
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -27,7 +27,7 @@ systems:
     label: Variant
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: '#c45a3b'
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -35,9 +35,10 @@ systems:
       r2:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/pdz_variant_r2.xtc
-fit:
-  # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.
-  selection: chainID A and name CA
+fits:
+  domain_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: chainID A and name CA
 selections:
   protein: chainID A
 analyses:
@@ -46,10 +47,14 @@ analyses:
       domain:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: domain_ca
     rmsf:
       domain:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: domain_ca
     radius_of_gyration:
       domain:
         # @option Atoms measured. Required.

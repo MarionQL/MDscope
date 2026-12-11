@@ -79,7 +79,6 @@ def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = Fal
     """
     check_document(raw)
     systems = raw.get("systems", {})
-    fitted_inputs = False
     for system, spec in systems.items():
         _validate_path_component(system, "System name")
         composition = spec.get("composition") or {}
@@ -100,18 +99,19 @@ def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = Fal
             where = f"systems.{system}.replicas.{replica}"
             if "topology" not in item and "topology" not in spec:
                 raise ValueError(f"{where} needs a topology (or systems.{system}.topology for every replica)")
-            fitted_inputs |= "fit_reference" in item
             if "label" in item and (not isinstance(item["label"], str) or not item["label"].strip()):
                 raise ValueError(f"{where}.label must be nonempty text")
             if check_paths:
-                for key in ("topology", "trajectory", "msd_trajectory", "fit_reference"):
+                for key in ("topology", "trajectory", "msd_trajectory"):
                     value = item.get(key, spec.get(key) if key == "topology" else None)
                     if value is not None and not (Path(base) / value).exists():
                         raise InputPathError(f"{where}: {key} does not exist: {value}")
-    if fitted_inputs and "fit" not in raw:
-        raise ValueError("A replica fit_reference needs the fit section (fit.selection)")
-    if check_paths and raw.get("fit", {}).get("reference") and not (Path(base) / raw["fit"]["reference"]).exists():
-        raise InputPathError(f"fit.reference does not exist: {raw['fit']['reference']}")
+                for name, value in (item.get("fit_references") or {}).items():
+                    if not (Path(base) / value).exists():
+                        raise InputPathError(f"{where}: fit_references.{name} does not exist: {value}")
+    for name, fit in (raw.get("fits") or {}).items():
+        if check_paths and fit.get("reference") and not (Path(base) / fit["reference"]).exists():
+            raise InputPathError(f"fits.{name}.reference does not exist: {fit['reference']}")
     canonical_request(raw.get("frames"))
     statistics = raw.get("statistics", {})
     window = statistics.get("window_ps")

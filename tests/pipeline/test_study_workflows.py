@@ -145,11 +145,11 @@ def test_replica_topology_override_with_more_solvent_and_ordered_fit_reference(t
     _solvated(root, "reference.pdb", "reference_solvated")
     edit(config, lambda cfg: cfg["systems"]["enriched"]["replicas"].update(r2={
         "topology": "enriched_solvated.pdb", "trajectory": "enriched_solvated_r2.xtc",
-        "fit_reference": "reference_solvated.pdb"}))
+        "fit_references": {"peptide": "reference_solvated.pdb"}}))
     capsys.readouterr()
     assert run("validate", config, "--bind") == 0
     out = capsys.readouterr().out
-    assert "enriched_solvated.pdb): 592 atoms" in out and "fit: 3 sites of enriched_solvated.pdb on reference_solvated.pdb" in out
+    assert "enriched_solvated.pdb): 592 atoms" in out and "fits.peptide: 3 sites of enriched_solvated.pdb on reference_solvated.pdb" in out
     assert run("execute", config) == 0 and run("statistics", config) == 0
     receipts = {replica: json.loads((root / f"results/replicas/enriched/{replica}/inputs.json").read_text())
                 for replica in ("r1", "r2")}
@@ -195,7 +195,7 @@ def test_equal_size_reordered_fit_reference_is_refused(tmp_path, capsys):
     order = np.arange(reference.atoms.n_atoms)
     order[[0, 1]] = order[[1, 0]]  # first lipid's P and C1 swap places; the atom count is unchanged
     reference.atoms[order].write(tmp_path / "reordered.pdb")
-    edit(config, lambda cfg: cfg["fit"].update(reference="reordered.pdb"))
+    edit(config, lambda cfg: cfg["fits"]["peptide"].update(reference="reordered.pdb"))
     capsys.readouterr()
     assert run("validate", config, "--bind") == 2
     assert "does not follow the topology's atom order" in capsys.readouterr().err
@@ -338,9 +338,9 @@ def test_saved_generation_checks_source_and_population_declarations_after_reloca
     assert run("statistics", config, "--output", relocated / "refused") == 2
     assert "population anchor selections differ" in capsys.readouterr().err
     config.write_text(original)
-    edit(config, lambda cfg: cfg["fit"].update(selection="chainID A and backbone"))
+    edit(config, lambda cfg: cfg["fits"]["peptide"].update(reference="reference_moved.pdb"))
     assert run("statistics", config, "--output", relocated / "refused") == 2
-    assert "another reference than the configured fit" in capsys.readouterr().err
+    assert "was not fitted with the configured fits.peptide on this replica" in capsys.readouterr().err
     assert not (relocated / "refused").exists() and digests(relocated) == before
 
 
@@ -372,7 +372,6 @@ def test_fit_reference_identifies_chains_with_repeated_residue_numbers(tmp_path)
     topology.add_TopologyAttr("resids", [1, 2, 3] * 2)
     topology.add_TopologyAttr("chainIDs", ["A"] * 3 + ["B"] * 3)
     topology.atoms.positions = [[0, 0, 0], [1, 1, 0], [0, 2, 0], [0, 0, 5], [1, 1, 5], [0, 2, 5]]
-    config = {"fit": {"selection": "all"}}
 
     def write(name, chains, order):
         reference = topology.copy()
@@ -382,18 +381,18 @@ def test_fit_reference_identifies_chains_with_repeated_residue_numbers(tmp_path)
         return path
 
     for name, chains in (("ordered", ("A", "B")), ("one_rename", ("X", "B"))):
-        fitted = fit_reference(config, topology, write(name, chains, np.arange(6)))
+        fitted = fit_reference("all", topology, write(name, chains, np.arange(6)))
         np.testing.assert_array_equal(fitted.positions, topology.atoms.positions)
     swapped = write("exchanged", ("A", "B"), np.r_[3:6, 0:3])
     with pytest.raises(ValueError, match="does not follow the topology's atom order"):
-        fit_reference(config, topology, swapped)
+        fit_reference("all", topology, swapped)
     ambiguous = write("ambiguous", ("X", "Y"), np.arange(6))
     with pytest.raises(ValueError, match="ambiguous or incompatible chain correspondence"):
-        fit_reference(config, topology, ambiguous)
+        fit_reference("all", topology, ambiguous)
     # A unique chemical signature permits both labels to change.
     topology.residues.resnames = ["ALA"] * 3 + ["GLY"] * 3
     renamed = write("renamed", ("X", "Y"), np.arange(6))
-    np.testing.assert_array_equal(fit_reference(config, topology, renamed).positions, topology.atoms.positions)
+    np.testing.assert_array_equal(fit_reference("all", topology, renamed).positions, topology.atoms.positions)
 
 
 def test_burial_metadata_admits_retained_manifests_and_reload_before_decode(study, monkeypatch):
@@ -465,7 +464,7 @@ def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path,
         cfg["systems"]["enriched"]["composition"] = {"DSPC": 0}
         cfg["populations"]["DSPC"] = "resname DSPC and name P"
         cfg["analyses"] = {"membrane": {"area_per_lipid": {"default": {"anchors": "name P"}}}}
-        cfg.pop("fit")
+        cfg.pop("fits")
         cfg.pop("saved_publication")
 
     edit(config, with_absence)

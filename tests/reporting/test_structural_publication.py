@@ -33,8 +33,8 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
                  "environment": {"occluder_selection": "name CA OX"}},
         "sasa_burial": {"environment": {"isolated": "structure.sasa.isolated",
                                         "environment": "structure.sasa.environment"}},
-        "rmsf": {"sites": {"selection": "name CA"}},
-    }}}
+        "rmsf": {"sites": {"selection": "name CA", "fit": "frame"}},
+    }}, "fits": {"frame": {"selection": "chainID FIT"}}}
     requests = measurement_requests(analyses)
     frame_requests = tuple(r for r in requests if not r.dependencies)
     burial = next(r for r in requests if r.key.estimator_id == "sasa_burial")
@@ -62,7 +62,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
         xyz[:, 11, 0] = 55
         xyz[:, 12] = xyz[:, 3]
         xyz[:, 12, 0] += 4 - side
-        plan = plan_replica(frame_requests, topology, root, replica=replica, trajectory_id="fixture", fit=fit)
+        plan = plan_replica(frame_requests, topology, root, replica=replica, trajectory_id="fixture", fits=fit)
 
         def reader():
             return topology.copy().load_new(xyz, format=MemoryReader, dt=1.)

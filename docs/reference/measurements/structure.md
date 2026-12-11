@@ -41,7 +41,7 @@ analyses:
 | Intrinsic axes | — |
 | Coordinates | fitted |
 | Criterion | configured |
-| Reduction | Mean RMSD using explicit fit selection, reference and measurement selection. |
+| Reduction | Mean RMSD in the run's named fit (sites and reference) over the measured selection. |
 | Saved roles | aligned_rmsd |
 | Support | valid_eligible_observations |
 | Inference | framewise |
@@ -54,6 +54,7 @@ analyses:
     rmsd:
       rmsd:
         selection: chainID A and name CA
+        fit: chain_a_ca
 ```
 
 ## rmsf
@@ -81,6 +82,7 @@ analyses:
     rmsf:
       rmsf:
         selection: chainID A and name CA
+        fit: chain_a_ca
 ```
 
 ## dssp

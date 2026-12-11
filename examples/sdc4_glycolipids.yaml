@@ -17,7 +17,7 @@ systems:
     label: SDC4 + GM3
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: "#006971"
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -36,7 +36,7 @@ systems:
     label: SDC4
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: "#AA4B26"
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -49,9 +49,10 @@ frames:
   start: 0
   # @option Frames between samples, or the sampling interval in time (a whole number of stored intervals); omitted: every stored frame.
   stride: 10
-fit:
-  # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.
-  selection: protein and name CA
+fits:
+  protein_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: protein and name CA
 populations:
   POPC: resname POPC and name P
   GM3: resname GM3 and name C1
@@ -105,6 +106,8 @@ analyses:
       backbone:
         # @option Atoms measured. Required.
         selection: protein and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: protein_ca
     dssp:
       helix:
         # @option Atoms measured. Required.

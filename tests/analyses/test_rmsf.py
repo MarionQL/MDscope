@@ -34,9 +34,10 @@ def test_saved_aligned_rmsf_chain_profiles_and_temporal_ci(tmp_path):
     topology.add_TopologyAttr("resnames", ["ALA", "GLY", "ALA"])
     topology.add_TopologyAttr("resids", [1, 2, 2])
     fit = FitReference(np.arange(3), np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.]]))
-    request, = measurement_requests({"analyses": {"structure": {"rmsf": {"backbone": {"selection": "index 3 4"}}}}})
+    request, = measurement_requests({"fits": {"core": {"selection": "chainID FIT"}}, "analyses": {"structure": {
+        "rmsf": {"backbone": {"selection": "index 3 4", "fit": "core"}}}}})
     replica = ("condition", "r1")
-    plan = plan_replica((request,), topology, tmp_path, replica=replica, trajectory_id="aligned", fit=fit)
+    plan = plan_replica((request,), topology, tmp_path, replica=replica, trajectory_id="aligned", fits=fit)
     xyz = np.zeros((42, 5, 3))
     xyz[:, :3] = fit.positions
     xyz[:, 3, 0] = np.arange(len(xyz)) % 2 * 2
@@ -47,7 +48,7 @@ def test_saved_aligned_rmsf_chain_profiles_and_temporal_ci(tmp_path):
 
     manifest = run_replica(plan, build_observers(plan), reader, tmp_path, chunk_frames=8,
                            encoding="npy")[request.key]
-    assert manifest.fit_reference_id == plan.fit_reference_id
+    assert manifest.fit_reference_id == plan.fit_ids[request.key]
     root = evidence_root(tmp_path, request.key)
     assert {(s.group, s.intrinsic_axes) for s in manifest.streams} == {
         (("A", "A:GLY:2"), (("GLY:CA",), ("x", "y", "z"))),
@@ -80,7 +81,7 @@ def _rmsf_replica(root, request, replica, amplitude, *, offset=0., resname="GLY"
     topology.add_TopologyAttr("resids", [*range(100, 100 + leading), 1, 2])
     reference = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.]]) if fit_positions is None else fit_positions
     fit = FitReference(np.arange(leading, leading + 3), reference)
-    plan = plan_replica((request,), topology, root, replica=replica, trajectory_id="-".join(replica), fit=fit)
+    plan = plan_replica((request,), topology, root, replica=replica, trajectory_id="-".join(replica), fits=fit)
     xyz = np.zeros((40, n, 3))
     xyz[:, leading:leading + 3] = reference
     xyz[:, -1, 0] = offset + np.arange(len(xyz)) % 2 * 2 * amplitude
@@ -94,8 +95,14 @@ def _rmsf_replica(root, request, replica, amplitude, *, offset=0., resname="GLY"
 GROUP = ("A", "A:GLY:2")
 
 
+def fitted(run):
+    """One RMSF run fitted on the three-atom residue before the measured chain, wherever water shifts it."""
+    return {"fits": {"core": {"selection": "not chainID A W"}},
+            "analyses": {"structure": {"rmsf": {"ca": {**run, "fit": "core"}}}}}
+
+
 def test_saved_multi_replica_nonlinear_direct_contrast_oracle(tmp_path):
-    request, = measurement_requests({"analyses": {"structure": {"rmsf": {"ca": {"selection": "index 3"}}}}})
+    request, = measurement_requests(fitted({"selection": "index 3"}))
     # Replica RMSF values are exact under every two-frame moving-block draw.
     # The second P replica is displaced by 5 Å: pooling coordinates across
     # replicas would add that offset, but the system estimate averages replica RMSF.
@@ -128,7 +135,7 @@ def test_saved_multi_replica_nonlinear_direct_contrast_oracle(tmp_path):
 
 
 def test_rmsf_admission_refuses_site_and_fit_mismatches(tmp_path):
-    request, = measurement_requests({"analyses": {"structure": {"rmsf": {"ca": {"selection": "chainID A"}}}}})
+    request, = measurement_requests(fitted({"selection": "chainID A"}))
     base = _rmsf_replica(tmp_path / "a", request, ("P", "1"), 1.)
     mutant = _rmsf_replica(tmp_path / "b", request, ("Q", "1"), 1., resname="ALA")
     # A substituted residue is a different canonical identity, never an implicit match.

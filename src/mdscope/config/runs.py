@@ -22,7 +22,7 @@ from ..contracts.measurements import (
     CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, residence_refusal,
 )
 from ..core.periodic import RECONSTRUCTION
-from .normalize import analysis_runs, parse_path, regular_axis, regular_edges
+from .normalize import analysis_runs, fit_library, parse_path, regular_axis, regular_edges
 from .options import ANALYSES, REGULAR_AXIS, SHARED_ESTIMATORS, check_mapping, declared
 
 
@@ -651,8 +651,13 @@ def _distribution_requests(runs):
         yield _measurement_request(estimator, item.name, selections, options, grouping, resources={"budget_bytes": budget})
 
 
-def _structure_requests(runs, index):
-    """Expand ``analyses.structure``: SASA before the burial runs naming SASA parents by path."""
+def _structure_requests(runs, index, fits):
+    """Expand ``analyses.structure``: SASA before the burial runs naming SASA parents by path.
+
+    An RMSD or RMSF run carries its named fit's sites as its ``fit``
+    selection: the alignment's exact expression is part of the scientific
+    identity, while the fit's name is not.
+    """
     from ..contracts.sasa import ELIGIBLE_ATOMS, sasa_algorithm
 
     for item in runs:
@@ -660,7 +665,7 @@ def _structure_requests(runs, index):
         if estimator in ("sasa", "sasa_burial"):
             continue
         definition = estimator_definition(estimator)
-        criteria = {key: value for key, value in spec.items() if key != "selection"}
+        criteria = {key: value for key, value in spec.items() if key not in ("selection", "fit")}
         if estimator in {"radius_of_gyration", "shape_anisotropy"}:
             if criteria.setdefault("weights", declared("structure", estimator, "weights")) not in {"mass", "equal"}:
                 raise ValueError(f"{name}: gyration weights must be mass or equal")
@@ -686,6 +691,8 @@ def _structure_requests(runs, index):
                 }
             criteria["reconstruction"] = RECONSTRUCTION
         selections = (SelectionInput("measurement", spec["selection"], definition.coordinate_role),)
+        if definition.coordinate_role == "fitted":
+            selections += (SelectionInput("fit", fits[spec["fit"]]["selection"], "fitted"),)
         grouping = ("chain", "residue") if estimator == "dssp" else definition.group_axes
         yield _measurement_request(estimator, item.name, selections, criteria, grouping)
     surface = {}
@@ -749,12 +756,13 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
 
     pinned = pin_dssp_versions(cfg)
     runs = analysis_runs(pinned)
+    fits = fit_library(pinned)
     enabled = {family: [run for run in runs if run.family == family and run.enabled] for family in ANALYSES}
     index = _Index({}, frozenset(run.path for run in runs if not run.enabled))
     requests = []
     for family in ANALYSES:
         if family == "structure":
-            produced = _structure_requests(enabled[family], index)
+            produced = _structure_requests(enabled[family], index, fits)
         elif family == "derived":
             produced = _derived_requests(enabled[family], index)
         else:

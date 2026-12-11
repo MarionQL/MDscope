@@ -64,8 +64,9 @@ analyses:
     sasa_burial:
       environment: {{isolated: structure.sasa.isolated, environment: structure.sasa.environment}}
     rmsf:
-      backbone: {{selection: "@peptide_ca"}}
-fit: {{selection: chainID A and name CA, reference: reference.pdb}}
+      backbone: {{selection: "@peptide_ca", fit: peptide}}
+fits:
+  peptide: {{selection: "@peptide_ca", reference: reference.pdb}}
 statistics: {{draws: 200, min_effective: 4, min_blocks: 2, contrast: [enriched, plain]}}
 saved_publication:
   study_label: Synthetic lattice bilayer

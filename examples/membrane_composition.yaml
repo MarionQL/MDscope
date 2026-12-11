@@ -16,7 +16,7 @@ systems:
     label: POPC/CHOL
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: '#3b6e8f'
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -34,7 +34,7 @@ systems:
     label: POPC
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: '#8f5a3b'
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.

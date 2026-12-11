@@ -74,6 +74,20 @@ CASES = [
     (_set(("saved_publication", "figures", 0, "measurement"), "membrane.lipid_order"), False),
     (_set(("selections", "heads"), ""), False),
     (_set(("selections", "a b"), "name P"), False),
+    # Named fits (#406 S5)
+    (_set(("systems", "plain", "replicas", "r1", "fit_references"), {"peptide": "reference.pdb"}), True),
+    (_set(("systems", "plain", "replicas", "r1", "fit_references"), {"peptide": 3}), False),
+    (_set(("systems", "plain", "replicas", "r1", "fit_references"), {"a b": "reference.pdb"}), False),
+    (_set(("systems", "plain", "replicas", "r1", "fit_reference"), "reference.pdb"), False),   # removed key
+    (_set(("fit",), {"selection": "name CA"}), False),                                         # removed key
+    (_set(("fits", "peptide", "selection"), ""), False),
+    (_set(("fits", "peptide", "weights"), "mass"), False),
+    (_set(("fits", "peptide"), "name CA"), False),
+    (_set(("fits", "a b"), {"selection": "name CA"}), False),
+    (_set(("analyses", "structure", "rmsf", "backbone", "fit"), ""), False),
+    (_set(("analyses", "structure", "rmsf", "backbone", "fit"), 3), False),
+    (lambda cfg: (cfg["analyses"]["structure"]["defaults"].update(fit="peptide"),
+                  cfg["analyses"]["structure"]["rmsf"]["backbone"].pop("fit")), True),   # a family default fit
 ]
 
 

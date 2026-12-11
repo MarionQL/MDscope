@@ -147,7 +147,7 @@ class AlignedRmsd:
 
 
 def plan_for(repout, requests=REQUESTS, **options):
-    return plan_replica(requests, topology(), repout, replica=REPLICA, trajectory_id=TRAJECTORY, fit=FIT,
+    return plan_replica(requests, topology(), repout, replica=REPLICA, trajectory_id=TRAJECTORY, fits=FIT,
                         species_anchors={"POPC": np.arange(0, 10, 2)}, **options)
 
 
@@ -447,11 +447,11 @@ def test_preflight_refuses_unschedulable_measurements_before_writing(tmp_path):
                                         "environment": "structure.sasa.environment"}}}}})
     with pytest.raises(ValueError, match="sasa_burial/environment depends on other measurements"):
         plan_for(tmp_path, requests=surface)
-    with pytest.raises(ValueError, match="need a fit reference"):
+    with pytest.raises(ValueError, match="is fitted and needs its fit reference"):
         plan_replica((RMSD,), topology(), tmp_path, replica=REPLICA, trajectory_id=TRAJECTORY)
     with pytest.raises(ValueError, match="RMSD needs explicit reference coordinates"):
         plan_replica((RMSD,), topology(), tmp_path, replica=REPLICA, trajectory_id=TRAJECTORY,
-                     fit=FitReference(FIT.atom_indices, FIT.positions))
+                     fits=FitReference(FIT.atom_indices, FIT.positions))
     plan = plan_for(tmp_path)
     log = []
     source, fitted = observers_for(plan, log)
@@ -568,7 +568,7 @@ def test_independent_replica_topology_files_atom_counts_order_and_stride(tmp_pat
         fit = FitReference(atoms[:3], CA[:3], reference)
         repout = tmp_path / replica[-1]
         plan = plan_replica((RMSD,), mda.Universe(file), repout, replica=replica,
-                            trajectory_id=replica[-1], frames=slice(1, 9, 2), fit=fit)
+                            trajectory_id=replica[-1], frames=slice(1, 9, 2), fits=fit)
         xyz = np.zeros((FRAMES, len(layout), 3), dtype=np.float32)
         xyz[:, atoms, :] = np.stack([coordinates(f)[10:] for f in range(FRAMES)])
 
@@ -687,7 +687,7 @@ def test_published_evidence_must_match_available_frame_coverage(tmp_path, change
         shutil.rmtree(evidence_root(tmp_path, APL.key))
         selection = slice(1, 7, 2)
         narrower = plan_replica((RMSD,), topology(), tmp_path / "empty", replica=REPLICA,
-                                trajectory_id=TRAJECTORY, frames=selection, fit=FIT)
+                                trajectory_id=TRAJECTORY, frames=selection, fits=FIT)
     root = evidence_root(tmp_path, RMSD.key)
     manifest = result[RMSD.key]
     batches = iter_evidence(manifest, root, replica=REPLICA, key=RMSD.key, window=manifest.window,

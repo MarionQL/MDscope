@@ -20,9 +20,9 @@ def test_arc_configs_preserve_science_and_resolve_overrides(tmp_path):
     cfg["frames"] = {"start": 3, "stop": 39, "stride": 2}
     cfg["statistics"] = {"draws": 10000, "min_effective": 20, "min_blocks": 10,
                          "window_ps": [40, 180], "contrast": ["plain", "enriched"]}
-    cfg["fit"]["reference"] = "./reference.pdb"
+    cfg["fits"]["peptide"]["reference"] = "./reference.pdb"
     cfg["systems"]["plain"]["replicas"]["r2"].update(
-        topology="plain.pdb", fit_reference="reference.pdb", msd_trajectory="plain_r2.xtc")
+        topology="plain.pdb", fit_references={"peptide": "reference.pdb"}, msd_trajectory="plain_r2.xtc")
     source.write_text(yaml.safe_dump(cfg, sort_keys=False))
     selection = {name: ["r1", "r2"] for name in cfg["systems"]}
     destination = tmp_path / "review"
@@ -34,8 +34,8 @@ def test_arc_configs_preserve_science_and_resolve_overrides(tmp_path):
     assert configured_sampling(left) == configured_sampling(right) == {"unit": "frame", "start": 3, "stop": 39, "stride": 2}
     assert left["output"] != right["output"]
     dry, staged = (list(replicas(config, destination)) for config in (left, right))
-    assert [(item.key, item.topology, item.fit_reference) for item in dry] == [
-        (item.key, item.topology, item.fit_reference) for item in staged
+    assert [(item.key, item.topology, item.fit_references) for item in dry] == [
+        (item.key, item.topology, item.fit_references) for item in staged
     ]
     for left_item, right_item in zip(dry, staged, strict=True):
         assert not left_item.trajectory.exists()
@@ -43,7 +43,7 @@ def test_arc_configs_preserve_science_and_resolve_overrides(tmp_path):
         assert right_item.trajectory.is_file()
         if right_item.key == ("plain", "r2"):
             assert right_item.topology == source.parent / "plain.pdb"
-            assert right_item.fit_reference == source.parent / "reference.pdb"
+            assert right_item.fit_references == {"peptide": source.parent / "reference.pdb"}
             assert right_item.msd_trajectory == source.parent / "plain_r2.xtc"
             assert left_item.msd_trajectory.parent == destination / "unstaged"
             assert not left_item.msd_trajectory.exists()

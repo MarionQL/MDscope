@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..config.normalize import population_anchors
+from ..config.normalize import analysis_runs, fit_library, population_anchors
 from ..config.options import DEFAULT_OUTPUT, setting
 from ..core.sampling import (canonical_request, describe, describe_resolution, frame_slice, is_physical,
                              resolve, time_grid)
@@ -68,15 +68,16 @@ def replica_root(cfg, base, system, replica):
 class ReplicaInputs:
     """Configured input files of one replica, resolved against the configuration's directory.
 
-    ``fit_reference`` is the replica's own reference, else ``fit.reference``;
-    ``None`` fits onto the topology's coordinates.
+    ``fit_references`` maps every named fit to this replica's reference
+    file: its own ``fit_references`` entry, else ``fits.<name>.reference``;
+    ``None`` fits onto the replica topology's coordinates.
     """
 
     key: tuple[str, str]
     topology: Path
     trajectory: Path
     msd_trajectory: Path | None
-    fit_reference: Path | None
+    fit_references: dict[str, Path | None]
     source_declarations: dict[str, str | None]
 
 
@@ -92,7 +93,7 @@ def selected_systems(cfg, systems=None):
 
 def replicas(cfg, base, systems=None):
     """``ReplicaInputs`` of every replica of the selected systems, in configured order."""
-    reference = (cfg.get("fit") or {}).get("reference")
+    fits = cfg.get("fits") or {}
 
     def path(value):
         return None if value is None else Path(base) / value
@@ -103,8 +104,10 @@ def replicas(cfg, base, systems=None):
             declared = {"topology": item.get("topology", spec.get("topology")),
                         "trajectory": item["trajectory"], "msd_trajectory": item.get("msd_trajectory")}
             declared = {name: str(Path(value)) if value is not None else None for name, value in declared.items()}
+            own = item.get("fit_references") or {}
+            references = {name: path(own.get(name, fit.get("reference"))) for name, fit in fits.items()}
             yield ReplicaInputs((system, replica), **{name: path(value) for name, value in declared.items()},
-                                fit_reference=path(item.get("fit_reference", reference)), source_declarations=declared)
+                                fit_references=references, source_declarations=declared)
 
 
 def _universe(*paths):
@@ -265,35 +268,39 @@ def census_preflight(cfg, base, systems=None, *, log=None):
     return censuses
 
 
-def fit_reference(cfg, topology, reference_path):
-    """Fit sites and reference coordinates on one topology.
+def fit_reference(selection, topology, reference_path, where="fit"):
+    """Fit sites and reference coordinates of one alignment on one topology.
 
     Reference files must supply every site in topology order with validated
     chain, residue and atom correspondence.
     """
     from ..core.molecules import validate_atom_correspondence
 
-    if "fit" not in cfg:
-        raise ValueError("Fitted measurements (rmsd, rmsf) need fit.selection")
     coordinates = topology
     if reference_path is not None:
         coordinates = _universe(reference_path)
         try:
             validate_atom_correspondence(topology, coordinates)
         except ValueError as exc:
-            raise ValueError(f"Fit reference {reference_path} {exc}") from exc
-    sites = np.unique(topology.select_atoms(cfg["fit"]["selection"]).indices)
+            raise ValueError(f"{where}: reference {reference_path} {exc}") from exc
+    sites = np.unique(topology.select_atoms(selection).indices)
     positions = np.asarray(coordinates.atoms.positions, dtype=np.float64)
-    return FitReference(sites, positions[sites], positions)
+    try:
+        return FitReference(sites, positions[sites], positions)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc} (selection {selection!r} binds {len(sites)} atoms)") from exc
 
 
-def fit_definition(cfg, replica):
-    """The configured fit of one replica, as its receipt records it: selection and reference (null: topology)."""
-    fit = cfg.get("fit")
-    if not fit:
-        return None
+def request_fits(cfg):
+    """The fit each RMSD or RMSF run names: ``(estimator, run) → fit name``."""
+    return {(run.estimator, run.name): run.options["fit"] for run in analysis_runs(cfg) if "fit" in run.options}
+
+
+def fit_definition(cfg, replica, name):
+    """One named fit on one replica, as its receipt records it: exact selection and reference (null: topology)."""
     item = cfg["systems"][replica[0]]["replicas"][replica[1]]
-    return {"selection": fit["selection"], "reference": item.get("fit_reference", fit.get("reference"))}
+    reference = (item.get("fit_references") or {}).get(name, cfg["fits"][name].get("reference"))
+    return {"selection": fit_library(cfg)[name]["selection"], "reference": reference}
 
 
 def _fixed(request):
@@ -363,32 +370,44 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
         return _universe(inputs.topology, inputs.trajectory)
 
     open_msd = (lambda: _universe(inputs.topology, inputs.msd_trajectory)) if inputs.msd_trajectory else None
-    fitted = any(request.coordinate_role == "fitted" for request in measured)
+    fitted = [request for request in measured if request.coordinate_role == "fitted"]
     cohort = cohort_receipt = None
     if any(map(_fixed, measured)):
         basis = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
         cohort, cohort_receipt = leaflet_cohort(cfg, open_trajectory, anchors, basis, previous.get("leaflet_cohort"))
     frames, sample_times, sampling = resolve_sampling(
         configured_sampling(cfg), attested["trajectory"]["identity"], open_trajectory, previous.get("sampling"), label)
-    reference_file = inputs.fit_reference.resolve() if fitted and inputs.fit_reference is not None else None
-    reference_receipt = _filesystem_receipt(reference_file) if reference_file is not None else None
+    # Each named fit used here, bound once on this topology with its reference file's receipt.
+    names = request_fits(cfg) if fitted else {}
+    library = fit_library(cfg) if fitted else {}
+    references = {}
+    for name in sorted({names[request.key.estimator_id, request.key.run_id] for request in fitted}):
+        path = inputs.fit_references[name]
+        file = path.resolve() if path is not None else None
+        file_receipt = _filesystem_receipt(file) if file is not None else None
+        references[name] = (fit_reference(library[name]["selection"], topology, path, f"{label}: fits.{name}"),
+                            file, file_receipt)
     plan = plan_replica(
         measured, topology, root, replica=inputs.key, trajectory_id=attested["trajectory"]["identity"],
-        frames=slice(*frames), fit=fit_reference(cfg, topology, inputs.fit_reference) if fitted else None,
+        frames=slice(*frames),
+        fits={request.key: references[names[request.key.estimator_id, request.key.run_id]][0]
+              for request in fitted},
         species_anchors=anchors, leaflet_cohort=cohort,
         msd_trajectory_id=attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else None,
         sample_times=sample_times)
-    if reference_file is not None and _filesystem_receipt(reference_file) != reference_receipt:
-        raise ValueError(f"{reference_file} changed while the fit was resolved")
+    for name, (_, file, file_receipt) in references.items():
+        if file is not None and _filesystem_receipt(file) != file_receipt:
+            raise ValueError(f"{file} changed while fits.{name} was resolved")
+    fit_ids = {names[key.estimator_id, key.run_id]: fit_id for key, fit_id in plan.fit_ids.items()}
     receipt = {
         "version": RECEIPT_VERSION, "replica": list(inputs.key), "topology_id": plan.table.topology_id,
         "sources": attested, "source_declarations": inputs.source_declarations,
         "populations": population_anchors(cfg), "grouping_id": plan.table.grouping_id, "census": census,
         "frames": list(plan.frames), "sampling": sampling, "source_id": plan.source_id,
         "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
-        "fit": ({**fit_definition(cfg, inputs.key), "fit_reference_id": plan.fit_reference_id,
-                 "file_receipt": reference_receipt}
-                if plan.fit_reference_id else None),
+        "fits": {name: {**fit_definition(cfg, inputs.key, name), "fit_reference_id": fit_ids[name],
+                        "file_receipt": file_receipt}
+                 for name, (_, _, file_receipt) in references.items()},
         "leaflet_cohort": cohort_receipt,
         "fixed_bindings": {f"{request.key.estimator_id}/{request.key.run_id}":
                            plan.bindings[request.key].bound_scientific_id
@@ -505,6 +524,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
     measured = tuple(request for request in frame_requests(requests) + burials if request.key in keys)
     sampled = configured_sampling(cfg)
     populations = population_anchors(cfg)
+    fit_names = request_fits(cfg)
     sources, remaining, saved_censuses = {}, budget_bytes, {}
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)
@@ -571,14 +591,16 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
             if manifest.source_id != expected_source:
                 raise ValueError(f"{where} was sampled from other frames or another trajectory than the "
                                  "configured, attested sample; run mdscope execute to report it")
-            if request.coordinate_role == "fitted" and (
-                    receipt["fit"] is None or manifest.fit_reference_id != receipt["fit"]["fit_reference_id"]
-                    or {key: receipt["fit"][key] for key in ("selection", "reference")}
-                    != fit_definition(cfg, inputs.key)):
-                raise ValueError(f"{where} was fitted onto another reference than the configured fit")
             if request.coordinate_role == "fitted":
-                _check_available_input(inputs.fit_reference, receipt["fit"].get("file_receipt"),
-                                       f"{where} fit reference")
+                name = fit_names[request.key.estimator_id, request.key.run_id]
+                saved = receipt["fits"].get(name)
+                if (saved is None or manifest.fit_reference_id != saved["fit_reference_id"]
+                        or {key: saved[key] for key in ("selection", "reference")}
+                        != fit_definition(cfg, inputs.key, name)):
+                    raise ValueError(f"{where} was not fitted with the configured fits.{name} on this replica; run "
+                                     "mdscope execute")
+                _check_available_input(inputs.fit_references[name], saved.get("file_receipt"),
+                                       f"{where} fits.{name} reference")
             if request.coordinate_role == "validated_msd_source" and (
                     receipt["msd_source_id"] != expected_msd or manifest.binding.displacement_source_id != expected_msd):
                 raise ValueError(f"{where} was measured on another MSD trajectory than the attested one")

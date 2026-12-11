@@ -11,6 +11,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `systems` | Independent systems: name → topology, replicas and optional composition, label and color |
 | `populations` | Molecular species → one anchor atom per molecule, e.g. {POPC: 'resname POPC and name P'} |
 | `selections` | Named atom selections: name → MDAnalysis expression, or "@other" for another name; any atom selection option, fit or population anchor may be the quoted reference "@name" |
+| `fits` | Named structural alignments: name → {selection, reference}; every rmsd and rmsf run names one with fit: <name>, and a study without them needs none |
 | `analyses` | Measurements: family → estimator → run name → options |
 | `scalar_publication` | One section per publication generation (choose at most one) |
 | `structural_publication` | One section per publication generation (choose at most one) |
@@ -37,13 +38,6 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 |---|---|---|---|
 | `chunk_frames` | Frames per evidence chunk (resources only) | `100` | — |
 | `encoding` | Evidence encoding (resources only) | `"npy"` | `npy`, `parquet-snappy` |
-
-### `fit`
-
-| Key | Meaning | Default | Choices |
-|---|---|---|---|
-| `selection` | Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF) | required | — |
-| `reference` | Coordinates of the fit reference in topology atom order; defaults to the topology | — | — |
 
 ### `leaflet_cohort`
 
@@ -73,7 +67,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `composition` | Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population | — | — |
 | `label` | Display label in publications; defaults to the system name (presentation only) | — | — |
 | `color` | Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only) | — | — |
-| `replicas` | Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label} | required | — |
+| `replicas` | Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label} | required | — |
 
 ### `systems.<name>.replicas.<name>`
 
@@ -82,7 +76,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `trajectory` | Trajectory file, relative to the YAML | required | — |
 | `topology` | This replica's own topology (e.g. a different solvent count); defaults to systems.<name>.topology | — | — |
 | `msd_trajectory` | Unwrapped trajectory for displacement runs; defaults to trajectory | — | — |
-| `fit_reference` | This replica's fit reference coordinates in its topology's atom order; defaults to fit.reference | — | — |
+| `fit_references` | This replica's reference coordinates per named fit, fit name → file in its topology's atom order; each overrides fits.<name>.reference for this replica | — | — |
 | `label` | Display label of replica-level outputs; defaults to the replica name (presentation only) | — | — |
 
 ## Analyses
@@ -262,6 +256,7 @@ Protein structure, fluctuation, secondary structure and surface area.
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `selection` | Atoms measured | required | — |
+| `fit` | Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms | required | — |
 
 #### `rmsf`
 
@@ -270,6 +265,7 @@ Protein structure, fluctuation, secondary structure and surface area.
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `selection` | Atoms measured | required | — |
+| `fit` | Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms | required | — |
 | `sites` | CA atoms or every selected atom per residue | `"ca"` | `ca`, `selected` |
 
 #### `radius_of_gyration`

@@ -136,7 +136,7 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     structure = cfg["analyses"]["structure"]
     for estimator, run in (("radius_of_gyration", "gyration"), ("shape_anisotropy", "anisotropy")):
         structure[estimator] = {run: {"selection": "chainID A and name CA", "weights": "equal", "periodic": False}}
-    structure["rmsd"] = {"peptide": {"selection": "chainID A and name CA"}}
+    structure["rmsd"] = {"peptide": {"selection": "chainID A and name CA", "fit": "peptide"}}
     cfg["saved_publication"]["formats"] = ["png", "svg"]
     cfg["saved_publication"]["figures"].append(
         {"measurement": "geometry.conformational_categories.bins", "family": "categorical"})

@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 
 from mdscope import cli
 from mdscope.config import load_config, resolve_config
-from mdscope.config.options import (ANALYSES, FAMILY_KEYS, FIGURE, PUBLICATION, REPLICA, SCALARS, SECTIONS, SYSTEM,
+from mdscope.config.options import (ANALYSES, FAMILY_KEYS, FIGURE, FIT, PUBLICATION, REPLICA, SCALARS, SECTIONS, SYSTEM,
                                    json_schema)
 from mdscope.config.runs import measurement_path
 from mdscope.contracts.measurements import estimator_definitions
@@ -106,6 +106,8 @@ def option_paths(config):
         yield parent, SYSTEM
         for replica in definition["replicas"]:
             yield (*parent, "replicas", replica), REPLICA
+    for name in config.get("fits", {}):
+        yield ("fits", name), FIT
     for family, definition in config.get("analyses", {}).items():
         entry = ANALYSES[family]
         parent = ("analyses", family)

@@ -25,8 +25,8 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import re
 
-from .options import (ANALYSES, FAMILY_KEYS, NAME_PATTERN, RESERVED_RUN_NAMES, Option, check_value, family,
-                      run_options, unknown)
+from .options import (ANALYSES, FAMILY_KEYS, FIT, NAME_PATTERN, RESERVED_RUN_NAMES, Option, check_mapping,
+                      check_value, family, run_options, unknown)
 
 _NAME = re.compile(NAME_PATTERN)
 
@@ -104,6 +104,33 @@ def population_anchors(cfg):
             for species, expression in (cfg.get("populations") or {}).items()}
 
 
+def fit_library(cfg):
+    """Named alignments: name → ``{"selection": exact expression, "reference": path or None}``.
+
+    A fit selection may be a ``"@name"`` of ``selections``. Which runs use
+    each fit is checked by ``analysis_runs``.
+    """
+    raw = cfg.get("fits") or {}
+    if not isinstance(raw, dict):
+        raise ValueError("fits must be a mapping of name → {selection, reference}")
+    library, fits = selection_library(cfg), {}
+    for name, spec in raw.items():
+        check_name(name, "fits")
+        check_mapping(FIT, spec, f"fits.{name}")
+        fits[name] = {"selection": expand_selection(spec["selection"], library, f"fits.{name}.selection"),
+                      "reference": spec.get("reference")}
+    return fits
+
+
+def _unknown_fit(name, fits, where):
+    from difflib import get_close_matches
+
+    close = get_close_matches(str(name), list(fits), n=1)
+    raise ValueError(f"{where} names fit {name!r}, which fits does not define"
+                     + (f" (did you mean {close[0]!r}?)" if close else
+                        "; define it under fits: {<name>: {selection: …}}"))
+
+
 @dataclass(frozen=True)
 class Run:
     """One configured run: its place in the hierarchy and its normalized options."""
@@ -132,6 +159,7 @@ def analysis_runs(cfg):
         raise ValueError("analyses must be a mapping of family → estimator → run name → options")
     unknown(analyses, ANALYSES, "analyses")
     library = selection_library(cfg)
+    fits, used_fits = fit_library(cfg), set()
     runs, slots = [], {}
     for family_name in ANALYSES:
         if family_name not in analyses:
@@ -170,6 +198,10 @@ def analysis_runs(cfg):
                 enabled = spec.get("enabled", True) and merged.get("enabled", True)
                 merged = {key: expand_option(options[key], value, library, f"{rwhere}.{key}")
                           for key, value in merged.items() if key != "enabled"}
+                if "fit" in options:
+                    if merged["fit"] not in fits:
+                        _unknown_fit(merged["fit"], fits, f"{rwhere}.fit")
+                    used_fits.add(merged["fit"])
                 item = Run(family_name, estimator, name, merged, enabled)
                 if (estimator, name) in slots:
                     raise ValueError(f"analyses.{slots[estimator, name]} and analyses.{item.path} share the "
@@ -181,6 +213,10 @@ def analysis_runs(cfg):
             raise ValueError(f"{where}.defaults sets {', '.join(unused)}, which no configured run of "
                              f"analyses.{family_name} takes (no estimator there declares it, or every run sets "
                              "its own value); remove it")
+    unused = sorted(set(fits) - used_fits)
+    if unused:
+        raise ValueError(f"fits defines {', '.join(unused)}, which no rmsd or rmsf run names; remove it or name it "
+                         "in a run (fit: <name>)")
     return tuple(runs)
 
 

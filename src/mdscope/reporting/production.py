@@ -131,10 +131,14 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
         if file_digest(exact) != statistics_digest:
             raise ValueError("Saved statistical record digest differs from receipt")
         figures = []
+        alignments = {key[0]: item["alignment"] for key, item in inventory.items() if "alignment" in item}
         generated = [exact]
         map_scales = {}
         for plan in planned:
             entry = {"plan": asdict(plan), "artifacts": []}
+            drawn = dict.fromkeys(key for key, _, _ in plan.record_keys if key in alignments)
+            if drawn:
+                entry["alignment"] = [alignments[key] for key in drawn]
             figures.append(entry)
             if saved:
                 description = interpret(plan, context, study)

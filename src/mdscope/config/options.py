@@ -96,7 +96,7 @@ SYSTEM = {
     "label": Option("Display label in publications; defaults to the system name (presentation only)", "text"),
     "color": Option("Display color \"#RRGGBB\" (quoted in YAML); defaults to a stable palette color "
                     "(presentation only)", "text"),
-    "replicas": _required("Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}",
+    "replicas": _required("Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}",
                           "mapping"),
 }
 REPLICA = {
@@ -104,8 +104,9 @@ REPLICA = {
     "topology": Option("This replica's own topology (e.g. a different solvent count); defaults to "
                        "systems.<name>.topology", "path"),
     "msd_trajectory": Option("Unwrapped trajectory for displacement runs; defaults to trajectory", "path"),
-    "fit_reference": Option("This replica's fit reference coordinates in its topology's atom order; defaults to "
-                            "fit.reference", "path"),
+    "fit_references": Option("This replica's reference coordinates per named fit, fit name → file in its "
+                             "topology's atom order; each overrides fits.<name>.reference for this replica",
+                             "mapping"),
     "label": Option("Display label of replica-level outputs; defaults to the replica name (presentation only)",
                     "text"),
 }
@@ -124,8 +125,20 @@ EXECUTION = {
     "encoding": Option("Evidence encoding (resources only)", "choice", "npy", ("npy", "parquet-snappy")),
 }
 FIT = {
-    "selection": _required("Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF)"),
-    "reference": Option("Coordinates of the fit reference in topology atom order; defaults to the topology", "path"),
+    "selection": _required("Fit sites: atoms each frame is superposed onto the reference by (unweighted least "
+                           "squares) before the RMSD and RMSF runs naming this fit are measured"),
+    "reference": Option("Reference coordinates in topology atom order; defaults to each replica's topology "
+                        "coordinates (replicas.<name>.fit_references overrides it per replica)", "path"),
+}
+# Top-level and replica keys removed by #406, with the migration each refusal names.
+REMOVED_KEYS = {
+    "project": "systems are identified by their names alone; move project.output to the top-level output key and "
+               "delete project",
+    "fit": "define named alignments under fits: {<name>: {selection, reference}} and name one in every rmsd and "
+           "rmsf run (fit: <name>)",
+}
+REMOVED_REPLICA_KEYS = {
+    "fit_reference": "set fit_references: {<fit name>: <path>} for each named fit this replica overrides",
 }
 LEAFLET_COHORT = {
     "frame": _count("Frame whose leaflet membership is held fixed for fixed-cohort runs", 0, minimum=0),
@@ -299,6 +312,8 @@ _PLANAR = {"domain_pair": Option("Two ordered domain selections defining the 2D 
                                  items=Option("Domain selection", "selection")),
            "direction_xy": Option("Fixed in-plane direction [x, y]", "list", items=Option("Component", "number"))}
 _STRUCTURE = _required("Atoms measured")
+_FIT_NAME = _required("Named alignment (a name under fits) each frame is superposed with before this run is "
+                      "measured; it may differ from the measured atoms", "text")
 _PATH = "a configured measurement path family.estimator.run"
 _EVENTS = _required(f"Residue × residue occupancy parent: {_PATH}", "measurement")
 _OBSERVABLE = {"measurement": _required(f"Parent: {_PATH}", "measurement"),
@@ -366,8 +381,8 @@ ANALYSES = {
             "Nearest-distance scratch bound in bytes (resources only)", MiB, minimum=256)},
     }),
     "structure": Family("Protein structure, fluctuation, secondary structure and surface area", {
-        "rmsd": {"selection": _STRUCTURE},
-        "rmsf": {"selection": _STRUCTURE,
+        "rmsd": {"selection": _STRUCTURE, "fit": _FIT_NAME},
+        "rmsf": {"selection": _STRUCTURE, "fit": _FIT_NAME,
                  "sites": Option("CA atoms or every selected atom per residue", "choice", "ca", ("ca", "selected"))},
         "radius_of_gyration": _GYRATION,
         "shape_anisotropy": _GYRATION,
@@ -451,7 +466,7 @@ def _check_catalog():
 _check_catalog()
 # Each top-level mapping section and the keys it accepts.
 SECTIONS = {
-    "frames": FRAMES, "execution": EXECUTION, "fit": FIT, "leaflet_cohort": LEAFLET_COHORT,
+    "frames": FRAMES, "execution": EXECUTION, "leaflet_cohort": LEAFLET_COHORT,
     "statistics": STATISTICS,
 }
 # Sections whose keys are user names: systems, populations (species → anchor
@@ -461,6 +476,8 @@ NAMED_SECTIONS = {
     "populations": "Molecular species → one anchor atom per molecule, e.g. {POPC: 'resname POPC and name P'}",
     "selections": "Named atom selections: name → MDAnalysis expression, or \"@other\" for another name; any atom "
                   "selection option, fit or population anchor may be the quoted reference \"@name\"",
+    "fits": "Named structural alignments: name → {selection, reference}; every rmsd and rmsf run names one with "
+            "fit: <name>, and a study without them needs none",
     "analyses": "Measurements: family → estimator → run name → options",
 }
 TOP_LEVEL = (*SCALARS, *SECTIONS, *NAMED_SECTIONS, *PUBLICATION)
@@ -579,9 +596,9 @@ def check_document(raw):
     """
     if not isinstance(raw, dict):
         raise ValueError("Configuration YAML must be a mapping")
-    if "project" in raw:
-        raise ValueError("project was removed (#406): systems are identified by their names alone; move "
-                         "project.output to the top-level output key and delete project")
+    for key, reason in REMOVED_KEYS.items():
+        if key in raw:
+            raise ValueError(f"{key} was removed (#406): {reason}")
     unknown(raw, TOP_LEVEL, "The configuration")
     for name, option in SCALARS.items():
         if name in raw:
@@ -596,12 +613,23 @@ def check_document(raw):
                 raise ValueError(f"{where}.{key} was removed (#406): {reason}")
         check_mapping(SYSTEM, spec, where)
         for replica, item in spec["replicas"].items():
+            for key, reason in REMOVED_REPLICA_KEYS.items():
+                if isinstance(item, dict) and key in item:
+                    raise ValueError(f"{where}.replicas.{replica}.{key} was removed (#406): {reason}")
             check_mapping(REPLICA, item, f"{where}.replicas.{replica}")
     for species, expression in _mapping(raw.get("populations", {}), "populations").items():
         check_value(Option("Anchor atom selection", "selection"), expression, f"populations.{species}")
-    from .normalize import analysis_runs, population_anchors
+    from .normalize import analysis_runs, fit_library, population_anchors
 
     population_anchors(raw)
+    fits = fit_library(raw)
+    for system, spec in raw.get("systems", {}).items():
+        for replica, item in spec["replicas"].items():
+            where = f"systems.{system}.replicas.{replica}.fit_references"
+            for name, path in (item.get("fit_references") or {}).items():
+                if name not in fits:
+                    unknown((name,), sorted(fits) or ("<a name of fits>",), where)
+                check_value(Option("Reference coordinates", "path"), path, f"{where}.{name}")
     analysis_runs(raw)
     publications = [name for name in PUBLICATION if name in raw]
     if len(publications) > 1:
@@ -682,6 +710,8 @@ def json_schema():
         **{estimator: runs(entry, options) for estimator, options in entry.estimators.items()}}}
         for name, entry in ANALYSES.items()}
     replica = mapping(REPLICA)
+    replica["properties"]["fit_references"].update(
+        propertyNames={"pattern": NAME_PATTERN}, additionalProperties={"type": "string", "pattern": r"\S"})
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema", "title": "MDscope configuration",
         "type": "object", "additionalProperties": False,
@@ -698,6 +728,8 @@ def json_schema():
             "selections": {"type": "object", "description": NAMED_SECTIONS["selections"],
                            "propertyNames": {"pattern": NAME_PATTERN},
                            "additionalProperties": {"type": "string", "pattern": r"\S"}},
+            "fits": {"type": "object", "description": NAMED_SECTIONS["fits"], "propertyNames": {"pattern": NAME_PATTERN},
+                     "additionalProperties": mapping(FIT)},
             "analyses": {"type": "object", "description": NAMED_SECTIONS["analyses"], "additionalProperties": False,
                          "properties": analyses},
             **{name: mapping(options) for name, options in PUBLICATION.items()},

@@ -144,12 +144,16 @@ def _bind(cfg, base, requests):
     from .config.runs import bind_measurement_selections, measurement_path
     from .core.census import describe_census
     from .core.sampling import describe, is_physical
+    from .config.normalize import fit_library
     from .pipeline.runner import (_universe, burial_requests, check_system_censuses, configured_sampling,
-                                  fit_reference, frame_requests, replicas, topology_census)
+                                  fit_reference, frame_requests, replicas, request_fits, topology_census)
 
     measured = frame_requests(requests) + burial_requests(requests)
     paths = {request.key: measurement_path(request) for request in measured}
-    fitted = any(request.coordinate_role == "fitted" for request in measured)
+    names = request_fits(cfg)
+    used_fits = sorted({names[request.key.estimator_id, request.key.run_id] for request in measured
+                        if request.coordinate_role == "fitted"})
+    fits = fit_library(cfg)
     seen, references, censuses = {}, {}, {}
     for inputs in replicas(cfg, base):
         system = inputs.key[0]
@@ -170,12 +174,12 @@ def _bind(cfg, base, requests):
                 counts = ", ".join(f"{item.selection.id}={len(item.atom_indices)}" for item in receipt.selections)
                 print(f"  {paths[key]}: {counts}")
         censuses[inputs.key] = seen[system, inputs.topology]
-        if fitted and (inputs.topology, inputs.fit_reference) not in references:
-            references[inputs.topology, inputs.fit_reference] = None
+        for name in used_fits:
+            references.setdefault((name, inputs.topology, inputs.fit_references[name]), None)
     check_system_censuses(censuses)
-    for topology, reference in references:
-        fit = fit_reference(cfg, _universe(topology), reference)
-        print(f"fit: {len(fit.atom_indices)} sites of {topology.name} on "
+    for name, topology, reference in references:
+        fit = fit_reference(fits[name]["selection"], _universe(topology), reference, f"fits.{name}")
+        print(f"fits.{name}: {len(fit.atom_indices)} sites of {topology.name} on "
               f"{reference.name if reference else 'topology coordinates'}")
     sampling = configured_sampling(cfg)
     print(f"sampling: {describe(sampling)}"
@@ -253,22 +257,43 @@ def statistics(cfg, base, requests, destination, *, log=print):
     stored = {request.key for request in frame_requests(requests) + burial_requests(requests)}
     contrast = setting(cfg, "statistics", "contrast")
     contrast = tuple(contrast) if contrast else None
-    fit = cfg.get("fit")
-    references = sorted({str(item.get("fit_reference", fit.get("reference", "topology")))
-                         for spec in cfg["systems"].values() for item in spec["replicas"].values()}) if fit else ()
-    fit_definition = f"{fit['selection']} @ {', '.join(references)}" if fit else None
+    alignments = alignment_provenance(cfg, requests)
 
     def records():
         for request in supported:
             log(f"inferring {request.key.estimator_id}/{request.key.run_id}")
             keys = {request.key, *request.dependencies} & stored
             sources, remaining = saved_sources(cfg, base, requests, keys, budget_bytes=budget)
+            alignment = alignments.get(request.key)
+            # The fit's scientific content, never its name, enters the inference identity.
+            definition = (f"{alignment['selection']} @ {', '.join(sorted(set(alignment['references'].values())))}"
+                          if alignment else None)
             yield from infer_configured(
                 request, sources, policy, parents=tuple(by_key[key] for key in request.dependencies),
-                contrast=contrast, budget_bytes=remaining, fit_definition=fit_definition)
+                contrast=contrast, budget_bytes=remaining, fit_definition=definition)
             del sources
 
-    return write_statistics(destination, records(), unavailable=unavailable)
+    return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments)
+
+
+def alignment_provenance(cfg, requests):
+    """The alignment of every fitted request: its fit's name, exact selection and each replica's reference."""
+    from .config.runs import measurement_path
+    from .pipeline.runner import fit_definition, request_fits
+
+    names = request_fits(cfg)
+    alignments = {}
+    for request in requests:
+        if request.coordinate_role != "fitted":
+            continue
+        name = names[request.key.estimator_id, request.key.run_id]
+        definitions = {f"{system}/{replica}": fit_definition(cfg, (system, replica), name)
+                       for system, spec in cfg["systems"].items() for replica in spec["replicas"]}
+        alignments[request.key] = {
+            "measurement": measurement_path(request), "fit": name, "selection": next(iter(definitions.values()))["selection"],
+            "references": {replica: item["reference"] or "topology coordinates"
+                           for replica, item in definitions.items()}}
+    return alignments
 
 
 def publication(cfg, requests):

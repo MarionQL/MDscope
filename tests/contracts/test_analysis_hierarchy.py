@@ -193,8 +193,8 @@ def structure(burial, **sasa_runs):
     return {"analyses": {"structure": {
         "sasa": {"isolated": target, "environment": {**target, "occluder_selection": "resname POPC"},
                  **sasa_runs},
-        "rmsf": {"backbone": {"selection": "name CA"}},
-        "sasa_burial": {"buried": burial}}}}
+        "rmsf": {"backbone": {"selection": "name CA", "fit": "frame"}},
+        "sasa_burial": {"buried": burial}}}, "fits": {"frame": {"selection": "name CA"}}}
 
 
 PAIR = {"isolated": "structure.sasa.isolated", "environment": "structure.sasa.environment"}
@@ -298,13 +298,15 @@ def test_every_catalog_estimator_is_configured_in_the_hierarchy_of_the_reference
 # Scientific identities of the study fixture's requests at the audited base of #406 (bd88849), where the
 # same measurements were written as flat runs with estimator discriminators, membrane.headgroup_selection
 # and burial coupled to its environment run by name. The hierarchy changes how they are written, never
-# what they measure, so each identity is unchanged.
+# what they measure, so each identity is unchanged. The one deliberate exception is RMSF: its alignment
+# was a single study-wide fit outside the request, and is now a named fit the run chooses, so the fit's
+# selection is part of what the run measures and enters its identity (the fit's name does not).
 BASE_IDENTITIES = {
     "membrane.area_per_lipid.default": "7284bc1b11cc081fed47738685b9e5be7eff31e7443cacbc12bf2fbbb24fcdbd",
     "membrane.thickness.thick": "3ac6c95a6b12ccdf3ee9890190addbfa6f77ec689066e92ce2ff201edac20755",
     "membrane.lipid_order.order": "c40fc17300c975f4c86b8589879d3f23f61fbc1c985f6560ffcad8b836a28442",
     "geometry.endpoint_distance.span": "69ee3947f68c1d1edebc9edef4b436f1424d5ea81a23306ce8bb27b8649e8be6",
-    "structure.rmsf.backbone": "1ebcd8bc1337441d07cca448dbeb717edb5eb00be51bf11197273e4a6d9de9bd",
+    "structure.rmsf.backbone": "894a131fd8176574937b3166561f4ea622535d105c4927071e8eff0e91330358",
     "structure.sasa.isolated": "b3813bb33a4e3106b7e003571b138a10a86274540bb3fde1f6234fc2aed52550",
     "structure.sasa.environment": "e9d7d9bba1557a4b219f6edbeade90acaa71d60a6d410e0b16a8d1abd63da5c9",
     "structure.sasa_burial.environment": "07b7fa76e9d61d23dc119db994fc7264a94bc7be81e9f8e0398eda8c40a24300",

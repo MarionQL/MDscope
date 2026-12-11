@@ -22,6 +22,13 @@ ROTATED = np.array([[5, -3, 4], [5, -1, 4], [4, -3, 4], [5, -3, 5], [5, -3, 8.]]
 REFERENCE = np.array([[0, 0, 0], [2, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 2.]])
 
 
+def fitted(runs, **structure):
+    """RMSD runs fitted on the three F sites, beside any other structure estimators."""
+    return {"fits": {"sites": {"selection": "name F"}},
+            "analyses": {"structure": {"rmsd": {run: {**spec, "fit": "sites"} for run, spec in runs.items()},
+                                       **structure}}}
+
+
 def _read(root, manifest, group):
     stripes = list(iter_evidence(manifest, evidence_root(root, manifest.binding.key), replica=manifest.replica,
                                  key=manifest.binding.key, window=manifest.window, groups=(group,),
@@ -30,7 +37,7 @@ def _read(root, manifest, group):
 
 
 def test_fitted_rmsd_in_two_local_topology_orders(tmp_path):
-    request, = measurement_requests({"analyses": {"structure": {"rmsd": {"domain": {"selection": "name M"}}}}})
+    request, = measurement_requests(fitted({"domain": {"selection": "name M"}}))
     for index, order in enumerate((np.arange(5), np.array([4, 2, 3, 0, 1]))):
         topology = mda.Universe.empty(5, trajectory=True)
         topology.add_TopologyAttr("names", np.array(["F", "F", "F", "M", "M"])[order])
@@ -38,7 +45,7 @@ def test_fitted_rmsd_in_two_local_topology_orders(tmp_path):
         fit = FitReference(atoms, REFERENCE[order][atoms], REFERENCE[order])
         root = tmp_path / str(index)
         replica = ("rmsd", str(index))
-        plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fit=fit)
+        plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fits=fit)
         xyz = np.stack((ROTATED[order], np.zeros((5, 3)))).astype(np.float32)
 
         def reader():
@@ -216,12 +223,12 @@ def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
     topology.add_TopologyAttr("names", ["F", "F", "F", "M", "M"])
     topology.add_TopologyAttr("masses", [1.] * 5)
     topology.add_TopologyAttr("bonds", [(0, 1), (0, 2), (0, 3), (3, 4)])
-    requests = measurement_requests({"analyses": {"structure": {"rmsd": {"domain": {"selection": "name M"}}, "radius_of_gyration": {"whole": {"selection": "all", "weights": "equal"}}, "shape_anisotropy": {"shape": {"selection": "all", "weights": "equal"}}}}})
+    requests = measurement_requests(fitted({"domain": {"selection": "name M"}}, **{"radius_of_gyration": {"whole": {"selection": "all", "weights": "equal"}}, "shape_anisotropy": {"shape": {"selection": "all", "weights": "equal"}}}))
     fit = FitReference(np.arange(3), REFERENCE[:3], REFERENCE)
     split = ROTATED + [[0, 0, 0], [-20, 0, 0], [0, 20, 0], [0, 0, -20], [20, 20, 20]]
     stretched = ROTATED.copy()
     stretched[4] = stretched[3] + [7.5, 7.5, 0]
-    plan = plan_replica(requests, topology, tmp_path, replica=("s", "r"), trajectory_id="wrapped", fit=fit)
+    plan = plan_replica(requests, topology, tmp_path, replica=("s", "r"), trajectory_id="wrapped", fits=fit)
     result = run_replica(plan, build_observers(plan), _wrapped_reader(topology, [ROTATED, split, stretched], 20),
                          tmp_path, chunk_frames=3, encoding="npy")
     rmsd, states = _read(tmp_path, result[requests[0].key], ("domain",))
@@ -269,8 +276,8 @@ def test_fitted_measurement_is_independent_of_unrelated_fitted_measurements(tmp_
     config = {"domain": {"selection": "name M"}, "other": {"selection": "name U"}}
 
     def measure(root, runs):
-        requests = measurement_requests({"analyses": {"structure": {"rmsd": {run: config[run] for run in runs}}}})
-        plan = plan_replica(requests, topology, root, replica=("s", "r"), trajectory_id="isolation", fit=fit)
+        requests = measurement_requests(fitted({run: config[run] for run in runs}))
+        plan = plan_replica(requests, topology, root, replica=("s", "r"), trajectory_id="isolation", fits=fit)
         result = run_replica(plan, build_observers(plan), _wrapped_reader(topology, frames, 20), root,
                              chunk_frames=3, encoding="npy")
         return {key.run_id: _read(root, manifest, (key.run_id,)) for key, manifest in result.items()}, plan
@@ -302,8 +309,8 @@ def test_fitted_views_are_released_before_the_next_site_set_is_fitted(tmp_path):
     topology.add_TopologyAttr("names", ["F", "F", "F", "A", "A", "B", "B", "C", "C", "D", "D"])
     fit = FitReference(np.arange(3), REFERENCE[:3], np.r_[REFERENCE[:3], np.arange(24.).reshape(8, 3)])
     runs = {name: {"selection": f"name {name}"} for name in "ABCD"} | {"again": {"selection": "name A"}}
-    requests = measurement_requests({"analyses": {"structure": {"rmsd": runs}}})
-    plan = plan_replica(requests, topology, tmp_path, replica=("s", "r"), trajectory_id="lifetime", fit=fit)
+    requests = measurement_requests(fitted(runs))
+    plan = plan_replica(requests, topology, tmp_path, replica=("s", "r"), trajectory_id="lifetime", fits=fit)
     observers = build_observers(plan)
     alive, shared = [], {}
 
@@ -409,7 +416,7 @@ def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path
     from mdscope.core.provenance import file_digest
     from mdscope.statistics.dispatch import infer_configured
 
-    request, = measurement_requests({"analyses": {"structure": {"rmsd": {"domain": {"selection": "name M"}}}}})
+    request, = measurement_requests(fitted({"domain": {"selection": "name M"}}))
     sources = {}
     specs = ((np.arange(5), 0), (np.array([4, 2, 3, 0, 1]), 2))
     for index, (order, solvent) in enumerate(specs):
@@ -430,7 +437,7 @@ def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path
         fit = FitReference(fit_atoms, coords[fit_atoms], coords)
         root = tmp_path / str(index)
         replica = (str(index), "r1")
-        plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fit=fit)
+        plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fits=fit)
         xyz = np.vstack((ROTATED[order], np.full((solvent, 3), 14.))).astype(np.float32)
         manifests = run_replica(plan, build_observers(plan),
                                 lambda: topology.copy().load_new(xyz[None], format=MemoryReader),

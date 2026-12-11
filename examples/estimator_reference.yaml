@@ -13,7 +13,7 @@ systems:
     composition:
       DPPC: 64
       POPC: 64
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -25,9 +25,10 @@ systems:
         trajectory: inputs/r2.xtc
         # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
         msd_trajectory: inputs/r2-unwrapped.xtc
-fit:
-  # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.
-  selection: chainID A and name CA
+fits:
+  chain_a_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: chainID A and name CA
 leaflet_cohort:
   # @option Frame whose leaflet membership is held fixed for fixed-cohort runs. Default: 0.
   frame: 0
@@ -384,10 +385,14 @@ analyses:
       rmsd:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: chain_a_ca
     rmsf:
       rmsf:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: chain_a_ca
     radius_of_gyration:
       radius_of_gyration:
         # @option Atoms measured. Required.
