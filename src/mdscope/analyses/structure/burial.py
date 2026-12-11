@@ -22,7 +22,7 @@ def publish_burial(destination, request, parents, roots, table, bound, *, encodi
     isolated, environment = parents
     if (request.key.estimator_id != "sasa_burial" or request.dependencies != (isolated.key, environment.key)
             or any(parent.key.estimator_id != "sasa" for parent in parents) or isolated.key == environment.key
-            or request.key.run_id != environment.key.run_id or request.selections != environment.selections):
+            or request.selections != environment.selections or request.key not in bound):
         raise ValueError("Burial requires its exact isolated and environment SASA parents")
     first, second = (bound[parent.key] for parent in parents)
     if (isolated.grouping != environment.grouping or environment.grouping != request.grouping

@@ -13,7 +13,7 @@ from mdscope.analyses.distributions.density import CartesianDensity, weighted_ca
 from mdscope.analyses.distributions.rdf import radial_exposure
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core import evidence_io
 from mdscope.core.evidence_io import iter_evidence, verify_evidence, write_evidence
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
@@ -22,13 +22,15 @@ from mdscope.pipeline.persisted_inputs import validate_saved_evidence
 from mdscope.pipeline.streaming import run_replica
 from mdscope.statistics.common import draw_key, draw_rng
 from mdscope.statistics.distributions import infer_distributions
+from tests.system_definitions import census_definition
 from tests.core.test_evidence_bounds import _forge, _resign_manifest
+from analysis_runs import nested
 
 OBSERVED = ObservationState.OBSERVED
 ABSENT = ObservationState.ABSENT_POPULATION
 MISSING = ObservationState.MISSING_OBSERVATION
 INVALID = ObservationState.INVALID_DENOMINATOR
-REPLICA = ("fixture", "one", "r1")
+REPLICA = ("one", "r1")
 BOX = [20., 20., 20., 90., 90., 90.]
 POSITIONS = np.array([
     [10, 10, 10], [11, 10, 10], [10, 13, 10], [10, 15, 10],
@@ -47,7 +49,7 @@ def fixture():
 
 
 def requests(**runs):
-    return measurement_requests({"analyses": {"distributions": {"runs": runs}}})
+    return measurement_requests({"analyses": nested("distributions", runs)})
 
 
 def density(estimator, edges, **options):
@@ -120,7 +122,7 @@ def test_framewise_density_mean_and_support(tmp_path):
     np.testing.assert_array_equal(weights[:3, 0], [1, 1, 0])
     np.testing.assert_array_equal(states[:3, 2], INVALID)
     np.testing.assert_array_equal(states[3], MISSING)
-    sources = {REPLICA: ReplicaSource(evidence_root(tmp_path, req.key), manifest.binding, SystemDefinition((("fixture", 1),), "x", "d"))}
+    sources = {REPLICA: ReplicaSource(evidence_root(tmp_path, req.key), manifest.binding, census_definition((("fixture", 1),)))}
     records = list(infer_distributions(req, sources))
     first = next(r for r in records if r.record_kind == "replica" and r.metric_coordinate == (0.,))
     assert first.value == pytest.approx((1 / 1.6 + 1 / 3.2) / 3)
@@ -251,7 +253,7 @@ def test_pooled_radial_draws_and_direct_contrasts(tmp_path):
     n = 24
     for s, system in enumerate(("one", "two")):
         for i in range(2):
-            replica = ("fixture", system, str(i))
+            replica = (system, str(i))
             xyz = np.stack([POSITIONS] * n)
             boxes = [BOX if (k + i) % 2 else [20., 30., 20., 90., 90., 90.] for k in range(n)]
             xyz[::2, 1, 0] += 3
@@ -265,9 +267,9 @@ def test_pooled_radial_draws_and_direct_contrasts(tmp_path):
             _, done = stream((req,), root, xyz=xyz, boxes=boxes, replica=replica, chunk=8)
             manifests[replica] = done[req.key]
             sources[replica] = ReplicaSource(evidence_root(root, req.key), done[req.key].binding,
-                                             SystemDefinition((("fixture", 1),), "x", system))
+                                             census_definition((("fixture", 1),)))
     policy = InferencePolicy(draws=31, block_frames=2, min_effective=1, min_blocks=2)
-    ordered = (("fixture", "one"), ("fixture", "two"))
+    ordered = ("one", "two")
     records = list(infer_distributions(req, sources, policy, contrast=ordered))
     for record in records:
         if record.replica:
@@ -283,7 +285,7 @@ def test_pooled_radial_draws_and_direct_contrasts(tmp_path):
                 draws.append(counts[indices].sum() / exposure[indices].sum())
             np.testing.assert_allclose(record.confidence_interval, np.quantile(draws, [.025, .975]))
     contrast = next(r for r in records if r.record_kind == "contrast")
-    means = [np.mean([v for r, v in expected.items() if r[:2] == system]) for system in ordered]
+    means = [np.mean([v for r, v in expected.items() if r[0] == system]) for system in ordered]
     assert contrast.value == pytest.approx(means[1] - means[0])
     reverse = list(infer_distributions(req, dict(reversed(tuple(sources.items()))), policy, contrast=ordered[::-1]))
     reverse_contrast = next(r for r in reverse if r.record_kind == "contrast")
@@ -477,7 +479,7 @@ def test_replicas_keep_their_own_rdf_partner_census(tmp_path):
     sources = {}
     for n, names in enumerate((["T", "W1", "W2", "W3", "P", "P", "P", "P"],
                                ["T", "W1", "Q", "W3", "P", "P", "P", "P"])):
-        rep = ("fixture", "one", str(n))
+        rep = ("one", str(n))
         root = tmp_path / str(n)
 
         def topology():
@@ -488,7 +490,7 @@ def test_replicas_keep_their_own_rdf_partner_census(tmp_path):
         _, done = stream((req,), root, topology=topology, replica=rep)
         assert done[req.key].binding.radial_population == (1, 3 - n, 0)
         sources[rep] = ReplicaSource(evidence_root(root, req.key), done[req.key].binding,
-                                     SystemDefinition((("fixture", 1),), "fixture", "same system"))
+                                     census_definition((("fixture", 1),)))
     records = list(infer_distributions(req, sources, InferencePolicy(draws=7)))
     assert len([r for r in records if r.record_kind == "system"]) == 4
     assert {r.replica for r in records if r.replica is not None} == set(sources)
@@ -641,7 +643,7 @@ def test_large_grid_metadata_refused_before_observer_or_saved_decode(tmp_path, m
             build_observers(planned)
     _, done = stream((high,), tmp_path)
     root = evidence_root(tmp_path, high.key)
-    sources = {REPLICA: ReplicaSource(root, done[high.key].binding, SystemDefinition((("fixture", 1),), "x", "d"))}
+    sources = {REPLICA: ReplicaSource(root, done[high.key].binding, census_definition((("fixture", 1),)))}
     with monkeypatch.context() as patch:
         patch.setattr(common, "load_evidence_manifest", forbidden)
         with pytest.raises(ValueError, match="inference metadata exceeds"):
@@ -713,7 +715,7 @@ def test_density_inventory_refuses_entire_missing_groups(tmp_path, leaflets, omi
         verify_evidence(forged, root)
     with pytest.raises(ValueError, match="Missing required density groups"):
         evidence_io.load_evidence_manifest(root, key=req.key)
-    sources = {REPLICA: ReplicaSource(root, forged.binding, SystemDefinition((("alpha", 2), ("beta", 2)), "test", "d"))}
+    sources = {REPLICA: ReplicaSource(root, forged.binding, census_definition((("alpha", 2), ("beta", 2))))}
     with pytest.raises(ValueError, match="Missing required density groups"):
         next(infer_distributions(req, sources))
 
@@ -751,14 +753,14 @@ def test_density_inference_allows_species_to_differ_between_systems(tmp_path):
                               grouping="molecular_type", leaflets=True))
     sources = {}
     for system, unique in (("one", "alpha"), ("two", "beta")):
-        replica = ("fixture", system, "1")
+        replica = (system, "1")
         root = tmp_path / system
         species = {unique: np.array([4, 5]), "shared": np.array([6, 7])}
         _, done = stream((req,), root, topology=_bonded_density_fixture, replica=replica, species=species)
         sources[replica] = ReplicaSource(evidence_root(root, req.key), done[req.key].binding,
-                                         SystemDefinition(((unique, 2), ("shared", 2)), "fixture", system))
+                                         census_definition(((unique, 2), ("shared", 2))))
     records = list(infer_distributions(req, sources, InferencePolicy(draws=7)))
-    systems = {(r.system[1], r.group): r for r in records if r.record_kind == "system"}
+    systems = {(r.system, r.group): r for r in records if r.record_kind == "system"}
     assert systems["one", ("alpha", "lower")].value == pytest.approx(.5)
     assert systems["two", ("alpha", "lower")].observation_status == ABSENT
     assert systems["one", ("beta", "lower")].observation_status == ABSENT

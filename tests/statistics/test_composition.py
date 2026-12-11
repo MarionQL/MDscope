@@ -8,23 +8,24 @@ import pytest
 
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import write_evidence
 from mdscope.statistics import common
+from tests.system_definitions import census_definition
 from mdscope.statistics.composition import infer_composition
 
-REQUEST, = measurement_requests({"analyses": {"contacts": {"runs": {"shell": {
-    "estimator": "composition_enrichment", "left": "name CA", "right": "resname SOL SOD CHL",
+REQUEST, = measurement_requests({"analyses": {"contacts": {"composition_enrichment": {"shell": {
+    "left": "name CA", "right": "resname SOL SOD CHL",
     "reference": "name CB", "cutoff_A": 4.}}}}})
 TYPES = ("CHL", "SOD", "SOL")
-SYSTEMS = (("project", "apo"), ("project", "holo"))
+SYSTEMS = ("apo", "holo")
 OBSERVED = ObservationState.OBSERVED
 POLICY = InferencePolicy(seed=7, draws=200, block_frames=4)
 
 
 def saved(tmp_path, system, number, local, available, missing=()):
     """One replica's matched counts: ``local`` and ``available`` are (frames, types) arrays."""
-    replica = (*system, str(number))
+    replica = (system, str(number))
     identity = sha256("/".join(replica).encode()).hexdigest()
     binding = EvidenceBinding(REQUEST.key, identity, identity, identity, True, ("molecular_type", "region"))
     n = len(local)
@@ -40,7 +41,7 @@ def saved(tmp_path, system, number, local, available, missing=()):
     write_evidence(root, (EvidenceBatch(binding, grid, role, "molecules", tuple((t, "contact") for t in TYPES),
                                         values.astype(np.int64), state, observed)
                           for role, values in totals.items()), REQUEST, encoding="npy")
-    return replica, ReplicaSource(root, binding, SystemDefinition((("protein", 1),), "fixture", system[1]))
+    return replica, ReplicaSource(root, binding, census_definition(binding.marker_population))
 
 
 def pooled_fold(local, available, column, keep):
@@ -74,7 +75,7 @@ def test_replica_system_and_contrast_folds_match_pooled_references(tmp_path):
         points = {}
         for (system, j), (local, available) in data.items():
             expected = pooled_fold(local, available, column, slice(None))
-            record = replicas[(*system, str(j))]
+            record = replicas[(system, str(j))]
             assert record.value == pytest.approx(expected) and record.units == "Fold"
             points.setdefault(system, []).append(expected)
         systems = {r.system: r for r in rows if r.record_kind == "system"}
@@ -105,7 +106,7 @@ def test_moving_block_draws_resample_paired_frames_and_reverse_exactly(tmp_path)
     identity = (asdict(REQUEST.key), window, asdict(POLICY),
                 [(replica, source_manifest_id(source), asdict(source.system))
                  for replica, source in sorted(sources.items())])
-    replica = (*SYSTEMS[1], "2")
+    replica = (SYSTEMS[1], "2")
     local, available = data[SYSTEMS[1], 2]
     group = ("SOL", "contact")
     key = common.draw_key(POLICY.seed, identity, group, replica, "temporal")
@@ -146,22 +147,22 @@ def test_empty_compositions_and_absent_references_are_undefined_and_draws_are_ne
     records = {(r.replica, r.group): r for r in infer_composition(REQUEST, sources, POLICY)
                if r.record_kind == "replica"}
     for kind in TYPES:
-        record = records[(*SYSTEMS[0], "1"), (kind, "contact")]
+        record = records[(SYSTEMS[0], "1"), (kind, "contact")]
         assert record.value is None and record.observation_status == ObservationState.INVALID_DENOMINATOR
-    sod = records[(*SYSTEMS[0], "2"), ("SOD", "contact")]
+    sod = records[(SYSTEMS[0], "2"), ("SOD", "contact")]
     assert sod.value is None and sod.observation_status == ObservationState.INVALID_DENOMINATOR
-    assert records[(*SYSTEMS[0], "2"), ("SOL", "contact")].value is not None
-    sparse_sol = records[(*SYSTEMS[1], "1"), ("SOL", "contact")]
+    assert records[(SYSTEMS[0], "2"), ("SOL", "contact")].value is not None
+    sparse_sol = records[(SYSTEMS[1], "1"), ("SOL", "contact")]
     assert sparse_sol.value is not None and sparse_sol.confidence_interval is None
     assert sparse_sol.uncertainty_status == "unsupported"
-    gap = records[(*SYSTEMS[1], "2"), ("SOL", "contact")]
+    gap = records[(SYSTEMS[1], "2"), ("SOL", "contact")]
     keep = np.arange(n) != 7
     assert gap.value == pytest.approx(pooled_fold(local, available, 2, keep))
     assert gap.confidence_interval is None and gap.eligible_count == n - 1
 
 
 def test_composition_inference_refuses_other_requests(tmp_path):
-    other, = measurement_requests({"analyses": {"contacts": {"runs": {"count": {
-        "estimator": "coordination_count", "left": "name CA", "right": "resname SOL", "cutoff_A": 4.}}}}})
+    other, = measurement_requests({"analyses": {"contacts": {"coordination_count": {"count": {
+        "left": "name CA", "right": "resname SOL", "cutoff_A": 4.}}}}})
     with pytest.raises(ValueError, match="composition-enrichment"):
         list(infer_composition(other, {}))

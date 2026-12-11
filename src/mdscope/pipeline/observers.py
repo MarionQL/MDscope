@@ -112,10 +112,13 @@ class ReplicaPlan:
     """Topology-bound frame requests of one replica and their classification.
 
     ``source_id`` identifies the sampled frames: the caller's trajectory
-    identity together with ``frames`` (start, stop, step). ``fit_reference_id``
-    identifies the fit reference on this topology when fitted measurements are
-    configured. ``ready`` measurements have complete published evidence for
-    exactly these inputs; ``pending`` ones have none.
+    identity together with ``frames`` (start, stop, step). Each fitted
+    measurement has its own alignment: ``fit_ids`` maps its key to the
+    ``fit_reference_id`` of its fit on this topology, and ``fits`` maps each
+    distinct ``fit_reference_id`` to its ``FitReference``, so measurements
+    naming the same alignment share one transform per frame. ``ready``
+    measurements have complete published evidence for exactly these inputs;
+    ``pending`` ones have none.
     """
 
     replica: ReplicaKey
@@ -125,8 +128,8 @@ class ReplicaPlan:
     bindings: Mapping[MeasurementKey, EvidenceBinding]
     frames: tuple[int, int | None, int]
     source_id: str
-    fit: FitReference | None
-    fit_reference_id: str | None
+    fits: Mapping[str, FitReference]
+    fit_ids: Mapping[MeasurementKey, str]
     ready: frozenset[MeasurementKey]
     pending: frozenset[MeasurementKey]
     ready_grid_sha256: str | None
@@ -134,6 +137,9 @@ class ReplicaPlan:
     # ``table.anchor_indices``) when a fixed-cohort membrane run is configured.
     leaflet_cohort: tuple[str, NDArray[np.bool_]] | None = None
     msd_trajectory_id: str | None = None
+    # Physical-time sampling: (first_ps, interval_ps, tolerance_ps) every sampled
+    # frame's stored time must match (``core.sampling``); None for frame indices.
+    sample_times: tuple[float, float, float] | None = None
 
 
 def evidence_root(repout: Path, key: MeasurementKey) -> Path:
@@ -183,8 +189,9 @@ def _frame_selection(frames: slice) -> tuple[int, int | None, int]:
 def plan_replica(
     requests: tuple[MeasurementRequest, ...], topology: mda.Universe, repout: Path, *,
     replica: ReplicaKey, trajectory_id: str, frames: slice = slice(None),
-    fit: FitReference | None = None, species_anchors: Mapping[str, NDArray[np.int64]] | None = None,
+    fits: FitReference | Mapping[MeasurementKey, FitReference] | None = None, species_anchors: Mapping[str, NDArray[np.int64]] | None = None,
     leaflet_cohort: Mapping[str, object] | None = None, msd_trajectory_id: str | None = None,
+    sample_times: tuple[float, float, float] | None = None,
 ) -> ReplicaPlan:
     """Bind frame measurements to ``topology`` and classify their published evidence.
 
@@ -219,31 +226,39 @@ def plan_replica(
     start, stop, step = selection
     max_samples = (stop - start + step - 1) // step if stop is not None else None
     source_id = source_identity(trajectory_id, selection)
-    fit_reference_id = None
-    if any(request.coordinate_role == "fitted" for request in frame_requests):
+    fitted = [request for request in frame_requests if request.coordinate_role == "fitted"]
+    if isinstance(fits, FitReference):
+        fits = {request.key: fits for request in fitted}
+    fits = dict(fits or {})
+    distinct, fit_ids = {}, {}
+    for request in fitted:
+        label = f"{request.key.estimator_id}/{request.key.run_id}"
+        fit = fits.get(request.key)
         if fit is None:
-            raise ValueError("Fitted measurements need a fit reference")
+            raise ValueError(f"{label} is fitted and needs its fit reference")
         if fit.atom_indices[-1] >= len(table.atom_index):
-            raise ValueError("Fit reference atoms are outside the topology")
+            raise ValueError(f"{label}: fit reference atoms are outside the topology")
+        sites = next((item.atom_indices for item in bound[request.key].selections if item.selection.id == "fit"),
+                     None)
+        if sites is not None and not np.array_equal(sites, fit.atom_indices):
+            raise ValueError(f"{label}: the fit reference sites differ from the run's fit selection")
         fit_identity = {"topology": table.topology_id, "atoms": fit.atom_indices.tolist(),
                         "positions": fit.positions.tolist(), "reconstruction": RECONSTRUCTION}
         if fit.measurement_positions is not None:
             if len(fit.measurement_positions) != len(table.atom_index):
                 raise ValueError("Measurement reference must cover the ordered replica topology")
             fit_identity["measurement_positions"] = fit.measurement_positions.tolist()
-        fit_reference_id = _digest(fit_identity)
-        correspondence = _fit_correspondence(table, fit.atom_indices, fit.positions)
-        for request in frame_requests:
-            if request.coordinate_role == "fitted":
-                selected = correspondence
-                if request.key.estimator_id == "rmsd":
-                    atoms = bound[request.key].selections[0].atom_indices
-                    measurement = _fit_correspondence(table, atoms, fit.coordinates_for(atoms))
-                    union = np.union1d(fit.atom_indices, atoms)
-                    unambiguous = _fit_correspondence(table, union, fit.coordinates_for(union))
-                    selected = (RMSD_CORRESPONDENCE_PREFIX + _digest((correspondence, measurement))
-                                if correspondence and measurement and unambiguous else "")
-                bindings[request.key] = replace(bindings[request.key], fit_correspondence=selected)
+        fit_ids[request.key] = fit_id = _digest(fit_identity)
+        distinct.setdefault(fit_id, fit)
+        selected = _fit_correspondence(table, fit.atom_indices, fit.positions)
+        if request.key.estimator_id == "rmsd":
+            atoms = bound[request.key].selections[0].atom_indices
+            measurement = _fit_correspondence(table, atoms, fit.coordinates_for(atoms))
+            union = np.union1d(fit.atom_indices, atoms)
+            unambiguous = _fit_correspondence(table, union, fit.coordinates_for(union))
+            selected = (RMSD_CORRESPONDENCE_PREFIX + _digest((selected, measurement))
+                        if selected and measurement and unambiguous else "")
+        bindings[request.key] = replace(bindings[request.key], fit_correspondence=selected)
     if msd_trajectory_id is not None and (not isinstance(msd_trajectory_id, str) or not msd_trajectory_id.strip()):
         raise ValueError("MSD trajectory identity must be nonempty")
     cohort = _leaflet_cohort(table, leaflet_cohort)
@@ -278,7 +293,7 @@ def plan_replica(
         root = evidence_root(repout, request.key)
         if not root.exists():
             continue
-        expected_fit = fit_reference_id if request.coordinate_role == "fitted" else None
+        expected_fit = fit_ids.get(request.key)
         manifest = None
         try:
             manifest = load_evidence_manifest(root, key=request.key)
@@ -304,8 +319,8 @@ def plan_replica(
                          + "; ".join(f"{root}: {reason}" for root, reason in invalid.items()))
     keys = frozenset(bindings)
     return ReplicaPlan(tuple(replica), {request.key: request for request in frame_requests}, table, bound,
-                       bindings, selection, source_id, fit, fit_reference_id, frozenset(ready), keys - ready, saved_grid,
-                       cohort, msd_trajectory_id)
+                       bindings, selection, source_id, distinct, fit_ids, frozenset(ready), keys - ready, saved_grid,
+                       cohort, msd_trajectory_id, sample_times)
 
 
 def _leaflet_cohort(table, cohort):
@@ -370,11 +385,11 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
         elif key.estimator_id == "sasa":
             observers.append(SASA(*args, plan.table))
         elif key.estimator_id == "rmsd":
-            observers.append(RMSD(*args, plan.fit))
+            observers.append(RMSD(*args, plan.fits[plan.fit_ids[key]]))
         elif key.estimator_id in {"radius_of_gyration", "shape_anisotropy"}:
             observers.append(Gyration(*args, plan.table))
         elif key.estimator_id == "rmsf":
-            observers.append(AlignedRMSF(*args, plan.table, plan.fit))
+            observers.append(AlignedRMSF(*args, plan.table, plan.fits[plan.fit_ids[key]]))
         elif key.estimator_id == "dssp":
             observers.append(DSSP(*args, plan.table))
         elif key.estimator_id in CONTACT_ESTIMATORS | HBOND_ESTIMATORS:

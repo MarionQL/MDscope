@@ -24,13 +24,13 @@ from mdscope.pipeline.observers import FitReference, build_observers, evidence_r
 from mdscope.pipeline.streaming import commit_evidence_part, run_replica
 
 FRAMES, CHUNK, INVALID, FLIP = 10, 4, 5, 7
-REPLICA = ("synthetic", "condition", "replica-1")
+REPLICA = ("condition", "replica-1")
 TRAJECTORY = "synthetic-trajectory-v1"
 CA = np.array([[0., 0., 0.], [3.8, 0., 0.], [3.8, 3.8, 0.], [0., 3.8, 3.8]])
 FIT = FitReference(np.arange(10, 13), CA[:3], np.vstack((np.zeros((10, 3)), CA)))
 ENCODING = "npy"
 
-APL, = measurement_requests({"analyses": {"membrane": {"enabled": True, "headgroup_selection": "name P"}}})
+APL, = measurement_requests({"analyses": {"membrane": {"area_per_lipid": {"default": {"anchors": "name P"}}}}})
 _RMSD = MeasurementRequest(MeasurementKey("rmsd", "backbone", ""), (SelectionInput("backbone", "name CA", "fitted"),),
                            (), ("selection",), "fitted")
 RMSD = replace(_RMSD, key=replace(_RMSD.key, scientific_id=_RMSD.scientific_fingerprint()))
@@ -147,7 +147,7 @@ class AlignedRmsd:
 
 
 def plan_for(repout, requests=REQUESTS, **options):
-    return plan_replica(requests, topology(), repout, replica=REPLICA, trajectory_id=TRAJECTORY, fit=FIT,
+    return plan_replica(requests, topology(), repout, replica=REPLICA, trajectory_id=TRAJECTORY, fits=FIT,
                         species_anchors={"POPC": np.arange(0, 10, 2)}, **options)
 
 
@@ -358,6 +358,24 @@ def test_changed_inputs_refuse_an_interrupted_stream(tmp_path, change, reason):
 
 
 @pytest.mark.recovery
+@pytest.mark.parametrize("version", [1, None])
+def test_earlier_checkpoint_generation_is_refused_unchanged(tmp_path, version):
+    """A version 1 stream keyed its replica by project (#406): resuming it is refused before any write."""
+    with pytest.raises(RuntimeError):
+        run(tmp_path, fail_on_flush=1)
+    path = tmp_path / "stream/checkpoint.json"
+    checkpoint = json.loads(path.read_text())
+    assert checkpoint["version"] == 2 and checkpoint["replica"] == list(REPLICA)
+    checkpoint.update(version=version, replica=["synthetic", *REPLICA])
+    path.write_text(json.dumps(checkpoint))
+    before = digest(tmp_path)
+    opened = []
+    with pytest.raises(ValueError, match="checkpoint version .* generation; this version resumes version 2"):
+        run(tmp_path, opened=opened)
+    assert digest(tmp_path) == before and not opened
+
+
+@pytest.mark.recovery
 def test_missing_checkpoint_preserves_committed_stream(tmp_path):
     with pytest.raises(RuntimeError):
         run(tmp_path, fail_on_flush=1)
@@ -423,16 +441,17 @@ def test_preflight_refuses_unschedulable_measurements_before_writing(tmp_path):
     msd = replace(msd, key=replace(msd.key, scientific_id=msd.scientific_fingerprint()))
     with pytest.raises(ValueError, match="displacement requires anchors"):
         plan_for(tmp_path, requests=(msd,))
-    surface = measurement_requests({"selections": {"protein": "name CA"}, "analyses": {"sasa": {
-        "enabled": True, "runs": {"isolated": {"target_selection": "name CA"},
-                                  "environment": {"reference_run": "isolated"}}}}})
+    surface = measurement_requests({"selections": {"protein": "name CA"}, "analyses": {"structure": {
+        "defaults": {"target_selection": "@protein"}, "sasa": {"isolated": {}, "environment": {}},
+        "sasa_burial": {"environment": {"isolated": "structure.sasa.isolated",
+                                        "environment": "structure.sasa.environment"}}}}})
     with pytest.raises(ValueError, match="sasa_burial/environment depends on other measurements"):
         plan_for(tmp_path, requests=surface)
-    with pytest.raises(ValueError, match="need a fit reference"):
+    with pytest.raises(ValueError, match="is fitted and needs its fit reference"):
         plan_replica((RMSD,), topology(), tmp_path, replica=REPLICA, trajectory_id=TRAJECTORY)
     with pytest.raises(ValueError, match="RMSD needs explicit reference coordinates"):
         plan_replica((RMSD,), topology(), tmp_path, replica=REPLICA, trajectory_id=TRAJECTORY,
-                     fit=FitReference(FIT.atom_indices, FIT.positions))
+                     fits=FitReference(FIT.atom_indices, FIT.positions))
     plan = plan_for(tmp_path)
     log = []
     source, fitted = observers_for(plan, log)
@@ -537,7 +556,7 @@ def test_competing_writer_and_stale_plan_are_refused(tmp_path):
 def test_independent_replica_topology_files_atom_counts_order_and_stride(tmp_path):
     for replica_number, layout in enumerate((("CA", "CA", "CA", "CA", "N"),
                                              ("N", "O", "CA", "CA", "CA", "CA")), start=1):
-        replica = (*REPLICA[:2], f"replica-{replica_number}")
+        replica = (REPLICA[0], f"replica-{replica_number}")
         file = tmp_path / f"{replica[-1]}.pdb"
         file.write_text("".join(
             f"ATOM  {i:5d} {name:>4} ALA A{i:4d}    "
@@ -549,7 +568,7 @@ def test_independent_replica_topology_files_atom_counts_order_and_stride(tmp_pat
         fit = FitReference(atoms[:3], CA[:3], reference)
         repout = tmp_path / replica[-1]
         plan = plan_replica((RMSD,), mda.Universe(file), repout, replica=replica,
-                            trajectory_id=replica[-1], frames=slice(1, 9, 2), fit=fit)
+                            trajectory_id=replica[-1], frames=slice(1, 9, 2), fits=fit)
         xyz = np.zeros((FRAMES, len(layout), 3), dtype=np.float32)
         xyz[:, atoms, :] = np.stack([coordinates(f)[10:] for f in range(FRAMES)])
 
@@ -668,7 +687,7 @@ def test_published_evidence_must_match_available_frame_coverage(tmp_path, change
         shutil.rmtree(evidence_root(tmp_path, APL.key))
         selection = slice(1, 7, 2)
         narrower = plan_replica((RMSD,), topology(), tmp_path / "empty", replica=REPLICA,
-                                trajectory_id=TRAJECTORY, frames=selection, fit=FIT)
+                                trajectory_id=TRAJECTORY, frames=selection, fits=FIT)
     root = evidence_root(tmp_path, RMSD.key)
     manifest = result[RMSD.key]
     batches = iter_evidence(manifest, root, replica=REPLICA, key=RMSD.key, window=manifest.window,

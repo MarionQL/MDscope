@@ -8,7 +8,7 @@
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.derived` |
+| YAML | `analyses.derived.restricted_mean_episode_duration.<run>` |
 | Units | ps |
 | Grouping | reference, partner |
 | Intrinsic axes | — |
@@ -24,12 +24,9 @@
 ```yaml
 analyses:
   derived:
-    runs:
+    restricted_mean_episode_duration:
       restricted_mean_episode_duration:
-        estimator: restricted_mean_episode_duration
-        events:
-          estimator: contact_occupancy
-          run: contact_occupancy
+        events: contacts.contact_occupancy.contact_occupancy
         horizon_ps: 500
 ```
 
@@ -39,7 +36,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.derived` |
+| YAML | `analyses.derived.event_survival_function.<run>` |
 | Units | Fraction |
 | Grouping | reference, partner |
 | Intrinsic axes | duration_ps |
@@ -55,12 +52,9 @@ analyses:
 ```yaml
 analyses:
   derived:
-    runs:
+    event_survival_function:
       event_survival_function:
-        estimator: event_survival_function
-        events:
-          estimator: contact_occupancy
-          run: contact_occupancy
+        events: contacts.contact_occupancy.contact_occupancy
         horizon_ps: 500
         duration_step_ps: 25
 ```
@@ -71,7 +65,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.derived` |
+| YAML | `analyses.derived.state_conditioned_mean.<run>` |
 | Units | Underlying units |
 | Grouping | selection, state |
 | Intrinsic axes | — |
@@ -87,19 +81,16 @@ analyses:
 ```yaml
 analyses:
   derived:
-    runs:
+    state_conditioned_mean:
       state_conditioned_mean:
-        estimator: state_conditioned_mean
         state:
-          estimator: contact_occupancy
-          run: contact_occupancy
+          measurement: contacts.contact_occupancy.contact_occupancy
           group:
           - A:ALA:1
           - W:SOL:1
           present: true
         outcome:
-          estimator: sasa
-          run: isolated
+          measurement: structure.sasa.isolated
           group:
           - A:ALA:1
 ```
@@ -110,7 +101,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.derived` |
+| YAML | `analyses.derived.correlations.<run>` |
 | Units | Dimensionless |
 | Grouping | feature_pair |
 | Intrinsic axes | — |
@@ -126,17 +117,14 @@ analyses:
 ```yaml
 analyses:
   derived:
-    runs:
+    correlations:
       correlations:
-        estimator: correlations
         x:
-          estimator: sasa
-          run: isolated
+          measurement: structure.sasa.isolated
           group:
           - A:ALA:1
         y:
-          estimator: sasa
-          run: isolated
+          measurement: structure.sasa.isolated
           group:
           - A:ALA:2
 ```

@@ -82,9 +82,9 @@ def _check_oracles(rows, oracle):
         if key not in expected_keys:
             continue
         circular = run == "crossing"
-        system = row["system"][-1]
+        system = row["system"]
         if row["record_kind"] == "replica":
-            _, _, replica = row["replica"]
+            _, replica = row["replica"]
             point = reduce(oracle[system, replica][key], circular)
         else:
             def system_point(name):
@@ -93,7 +93,7 @@ def _check_oracles(rows, oracle):
 
             point = system_point(system)
             if row["record_kind"] == "contrast":
-                point -= system_point(row["reference_system"][-1])
+                point -= system_point(row["reference_system"])
                 if circular:
                     point = (point + 180.) % 360 - 180.
         assert row["value"] == pytest.approx(point, abs=1e-5), (run, row["system"], row["record_kind"])
@@ -119,32 +119,29 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     completed = {request.key for request in existing}
     sites = [f"chainID A and resid {n} and name {atom}" for n, atom in
              ((1, "CA"), (1, "CB"), (2, "CA"), (3, "CA"))]
-    geometry = cfg["analyses"]["geometry"]["runs"]
-    geometry["span_second"] = {"estimator": "endpoint_distance", "sites": sites[2:]}
-    geometry["torsion"] = {"estimator": "dihedral_angle", "sites": sites}
-    geometry["bins"] = {"estimator": "conformational_categories", "sites": sites,
-                        "bins": [["negative", -180, 0], ["positive", 0, 180]]}
+    geometry = cfg["analyses"]["geometry"]
+    geometry["endpoint_distance"]["span_second"] = {"sites": sites[2:]}
     cb3 = "chainID A and resid 3 and name CB"
     geometry.update(
-        projection={"estimator": "projected_endpoint_displacement", "sites": sites[::2], "axis": [0, 0, 1]},
-        offset={"estimator": "relative_position", "sites": sites[::2], "frame": [["normal", [0, 0, 1]]]},
-        orientation={"estimator": "orientation_relative_to_reference", "sites": sites[::2],
-                     "axis": [0, 0, 1], "output": "cosine"},
-        length={"estimator": "spatial_span", "sites": ["chainID A and resid 1"], "axis": [1, 0, 0]},
-        nearest={"estimator": "minimum_distance_proximity",
-                 "sites": ["chainID A and name CA", "chainID A and name CB"]},
-        crossing={"estimator": "signed_axis_crossing_angle", "sites": [sites[0], sites[2], sites[3], cb3]},
+        dihedral_angle={"torsion": {"sites": sites}},
+        conformational_categories={"bins": {"sites": sites, "bins": [["negative", -180, 0], ["positive", 0, 180]]}},
+        projected_endpoint_displacement={"projection": {"sites": sites[::2], "axis": [0, 0, 1]}},
+        relative_position={"offset": {"sites": sites[::2], "frame": [["normal", [0, 0, 1]]]}},
+        orientation_relative_to_reference={"orientation": {"sites": sites[::2], "axis": [0, 0, 1],
+                                                           "output": "cosine"}},
+        spatial_span={"length": {"sites": ["chainID A and resid 1"], "axis": [1, 0, 0]}},
+        minimum_distance_proximity={"nearest": {"sites": ["chainID A and name CA", "chainID A and name CB"]}},
+        signed_axis_crossing_angle={"crossing": {"sites": [sites[0], sites[2], sites[3], cb3]}},
     )
+    structure = cfg["analyses"]["structure"]
     for estimator, run in (("radius_of_gyration", "gyration"), ("shape_anisotropy", "anisotropy")):
-        cfg["analyses"][estimator] = {"runs": {run: {
-            "selection": "chainID A and name CA", "weights": "equal", "periodic": False}}}
-    cfg["analyses"]["rmsd"] = {"runs": {"peptide": {"selection": "chainID A and name CA"}}}
-    cfg["saved_publication"]["formats"] = ["png", "svg"]
-    cfg["saved_publication"]["figures"].append(
-        {"measurement": {"estimator_id": "conformational_categories", "run_id": "bins"}, "family": "categorical"})
-    for family in ("categorical", "profile"):
-        cfg["saved_publication"]["figures"].append({
-            "measurement": {"estimator_id": "minimum_distance_proximity", "run_id": "nearest"}, "family": family})
+        structure[estimator] = {run: {"selection": "chainID A and name CA", "weights": "equal", "periodic": False}}
+    structure["rmsd"] = {"peptide": {"selection": "chainID A and name CA", "fit": "peptide"}}
+    publication = cfg["publication"]
+    publication.update(formats=["png", "svg"], baseline=False)
+    publication["figures"]["geometry.conformational_categories.bins"] = {"family": "categorical"}
+    publication["figures"]["geometry.minimum_distance_proximity.nearest"] = [
+        {"family": family} for family in ("categorical", "profile")]
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
 
     atomic = streaming.atomic_json
@@ -272,8 +269,7 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     assert _hashes(replica_root) == resumed
 
     scalar = root / "scalar.yaml"
-    cfg.pop("saved_publication")
-    cfg["scalar_publication"] = {"formats": ["png", "svg"], "compositions": {
+    cfg["publication"] = {"formats": ["png", "svg"], "compositions": {
         "source_and_fitted": [["dihedral_angle", "torsion", "torsion"], ["rmsd", "peptide", "peptide"]],
     }}
     scalar.write_text(yaml.safe_dump(cfg, sort_keys=False))

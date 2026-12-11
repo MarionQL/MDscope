@@ -6,23 +6,23 @@
       "run": "span",
       "composition": "scalar_forest",
       "figure_id": "scalar_aa549d00ded62baa",
-      "image_sha256": "6ebc4cc2e22edd27b4c9d60b1c27286b2baac5a963cdfd2ae2d6a84ae306ba7d",
+      "image_sha256": "bd05af7053c76a04410846ae9921349cd309aaf5e4b11184eced64baa33d941f",
       "export": "bilayer.jsonl",
-      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "export_sha256": "267fefe0a3a14fda4d59dcfd58ef9c25b7ad94be5c70681f8c6e5721887dbcd2",
       "configuration": "scalar_forest.yaml",
-      "configuration_sha256": "27e73873f3dc7f9ecf00441b8ba917aea57833b8034db427fd84fe0e63dd4353"
+      "configuration_sha256": "c7ebfe2d4ef81b482f650226722ba8238ab9ef40de2c0c9002e1b3f901459201"
     },
     "structural_profile": {
       "fixture": "tests/study_fixture.py::write_study",
       "estimator": "rmsf",
       "run": "backbone",
       "composition": "structural_profile",
-      "figure_id": "profile_10ffee1f2302809d",
-      "image_sha256": "3b283a865145d45467919aa27a041b1c82e26e7567c95a79b042d7f7ad66346e",
+      "figure_id": "profile_5d9e87ea59bd8bf3",
+      "image_sha256": "151a30950b7d0fe13cc965b55ab8936983254745a1083fbb00b3ee0a92bc099a",
       "export": "bilayer.jsonl",
-      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "export_sha256": "267fefe0a3a14fda4d59dcfd58ef9c25b7ad94be5c70681f8c6e5721887dbcd2",
       "configuration": "structural_profile.yaml",
-      "configuration_sha256": "c10d1c83ffc559cc977a4d56c7c3c4df28a05e0a74a98027573e82e6fa603330"
+      "configuration_sha256": "de1bfad7d59959c36ccb7c95e74ba7ada25254507854fa1e166e19e9552a2a12"
     },
     "category_estimates": {
       "fixture": "tests/study_fixture.py::write_study",
@@ -30,11 +30,11 @@
       "run": "order",
       "composition": "category_estimates",
       "figure_id": "saved_2f5737e51b7ce38a",
-      "image_sha256": "d1ad2570524a05c19122b665a3da3365d34f39be7f4db825e399a9057ff2f452",
+      "image_sha256": "2834a9057e5e024ef70ba9eda8745c6270183b2d5caa8c550437829c62219b17",
       "export": "bilayer.jsonl",
-      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "export_sha256": "267fefe0a3a14fda4d59dcfd58ef9c25b7ad94be5c70681f8c6e5721887dbcd2",
       "configuration": "category_estimates.yaml",
-      "configuration_sha256": "816cc68167214a32c266cde4c9897ee0e2fb3138d4c1e63abe02d26379ea83d7"
+      "configuration_sha256": "dfac0e5f6a5d70df8d35a380d60a9c9b319871a75354a8b4f85d225f66d9ed59"
     },
     "category_contrasts": {
       "fixture": "tests/study_fixture.py::write_study",
@@ -42,11 +42,11 @@
       "run": "order",
       "composition": "category_contrasts",
       "figure_id": "saved_e5616bb72ca12ee8",
-      "image_sha256": "3e305c89e46e3ff9512d7cb0cd2d288c62e406e3019c8507c5d08ed3960a0b0f",
+      "image_sha256": "ed8d4d8825a34647aa920fc9fe8488de6f06b0c5e3f6f056d14efef8703ce851",
       "export": "bilayer.jsonl",
-      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "export_sha256": "267fefe0a3a14fda4d59dcfd58ef9c25b7ad94be5c70681f8c6e5721887dbcd2",
       "configuration": "category_contrasts.yaml",
-      "configuration_sha256": "ac899b20fd86559316fc084daefe030128a47652fea57903f2c6bf42846db93e"
+      "configuration_sha256": "133ec9ca92a888cc347763daf2a6e698924160563b02766fb94039f1b3fd5343"
     },
     "ordered_profile": {
       "fixture": "tests/study_fixture.py::write_study",
@@ -54,23 +54,23 @@
       "run": "heads",
       "composition": "ordered_profile",
       "figure_id": "saved_a87040a04407664f",
-      "image_sha256": "d6705b06521ae837df7151be72e1df6bf2ebfa5c554fef1678b47c674c79e405",
+      "image_sha256": "046555adf24c35d1bd50068f187e01a54e57f40709ae0c7b80ed7d3aeb559741",
       "export": "bilayer.jsonl",
-      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "export_sha256": "267fefe0a3a14fda4d59dcfd58ef9c25b7ad94be5c70681f8c6e5721887dbcd2",
       "configuration": "ordered_profile.yaml",
-      "configuration_sha256": "88bfedac26fafdad1ada89c475a4f4af973f30b48f30dde6e4ff1afefbcf20a7"
+      "configuration_sha256": "dbc3860bbdcb6923dc917285668483c14469e3832b0890e1ab98f0884aeb39e4"
     },
     "sequence_profile": {
       "fixture": "tests/study_fixture.py::write_study",
       "estimator": "rmsf",
       "run": "backbone",
       "composition": "sequence_profile",
-      "figure_id": "saved_16fb8b875bbc50ca",
-      "image_sha256": "14eae213863a85026d59eb5fb62e2708b58cc69f25c892420376187083ace0e3",
+      "figure_id": "saved_1abd60bec816b6c1",
+      "image_sha256": "785e6c85016b1a5dcad357e70a432ad1d52790d8344cddd2fd78aa6b332d1e3a",
       "export": "bilayer.jsonl",
-      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "export_sha256": "267fefe0a3a14fda4d59dcfd58ef9c25b7ad94be5c70681f8c6e5721887dbcd2",
       "configuration": "sequence_profile.yaml",
-      "configuration_sha256": "5caeaa879865e66ed50270e2b4efa9d6e06570b443c1275363903f44bb7e92e5"
+      "configuration_sha256": "6592cf4d4b880b28dec6d4c3f38009cb28668188cb647632dcdab40925cf61f7"
     },
     "spatial_map": {
       "fixture": "tests/study_fixture.py::write_study",
@@ -78,11 +78,11 @@
       "run": "peptide_xy",
       "composition": "spatial_map",
       "figure_id": "saved_bba51b6880dc7531",
-      "image_sha256": "c076820062e9afc29f6a08a3031325331b437b155c15d89c15d1108c0b6cb864",
+      "image_sha256": "5f7b945db320a9e1b72bb25d06f635bfdbd9a6a1bd5505360dd1683886985e49",
       "export": "bilayer.jsonl",
-      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "export_sha256": "267fefe0a3a14fda4d59dcfd58ef9c25b7ad94be5c70681f8c6e5721887dbcd2",
       "configuration": "spatial_map.yaml",
-      "configuration_sha256": "34aad5585a60ebc3e530f45ee5250eef74ad8ab5314de8060f472de43f9b17b3"
+      "configuration_sha256": "2d86b405654b8ae3e57aa1bf92e736726c41066fdf2c374a563b47d1af6d56d1"
     },
     "pair_atlas": {
       "fixture": "tests/study_fixture.py::write_study",
@@ -90,11 +90,11 @@
       "run": "peptide_pairs",
       "composition": "pair_atlas",
       "figure_id": "saved_8ab46a3f359bfd88",
-      "image_sha256": "b0c100792079ff1f7e7a11a2ec86e1b0005ffcba02057a7d0d0620b5eeafd863",
+      "image_sha256": "dedfb98afe59fc64364e9df8062b3dce00a0d28c5f6e72afcf71476433643f67",
       "export": "bilayer.jsonl",
-      "export_sha256": "b1806f75163e80c7c610adaf3b64aad47faef8291d2591bb6b84bb041e16ca6c",
+      "export_sha256": "267fefe0a3a14fda4d59dcfd58ef9c25b7ad94be5c70681f8c6e5721887dbcd2",
       "configuration": "pair_atlas.yaml",
-      "configuration_sha256": "e3f25af3ed572c6a2820f2cc1bf4eb0e24979f06ca3347a445e19f8674ecf404"
+      "configuration_sha256": "0503f7b124c24e8586d53cee153c5ba1550da8b1ab4635513f730db90709a401"
     },
     "dssp_sequence": {
       "fixture": "tests/statistics/test_saved_states.py::test_dssp_saved_codes_profiles_and_supported_sequence_differences",
@@ -102,11 +102,11 @@
       "run": "joined",
       "composition": "sequence_profile",
       "figure_id": "saved_1ee45e5e14e30ae6",
-      "image_sha256": "a16ad4f66a80964e7ebc82b1884e7f45049e33a70d8a73cf51521cb78e02a758",
+      "image_sha256": "9cbef8091a3d30b8f6ac013f55cdce7692466777f3a958dfc2d972337a828c8e",
       "export": "dssp_sequence.jsonl",
-      "export_sha256": "e7d7808d0ce0addb1239b099cb2a8b7717f04e96da94e68c889eb88729c1e4d8",
+      "export_sha256": "08a0c36d4909f05aea734d2cf8c3911c0b657627033191f30fbca47ff2fc2882",
       "configuration": "dssp_sequence.yaml",
-      "configuration_sha256": "aa44d88e6985a6ce3a4d8038e1c342a4ef926ab72f581110192b200044d35056"
+      "configuration_sha256": "c3b8762e358c1f5d9848ae3726ef0bf7574d8156ca01485934a6954742907861"
     },
     "pair_connectivity": {
       "fixture": "tests/reporting/test_actual_saved_publication.py::test_ordered_connectivity_from_saved_local_long_and_cross_chain_contacts",
@@ -114,11 +114,11 @@
       "run": "ordered_demo",
       "composition": "pair_atlas",
       "figure_id": "saved_0333a3f53199934c",
-      "image_sha256": "0299b9269db08e90ace2592a9af913270a55be2891a83c873b42d941289d6941",
+      "image_sha256": "2f6d3e0a70d5dcf3927347ff6ba9d6ed4d625ec96e4bd1569680c4d14ef5585d",
       "export": "pair_connectivity.jsonl",
-      "export_sha256": "da5910181c43213c045c5c6726e8f38431286af43f31ef0f6a0e41ba52205bac",
+      "export_sha256": "72381dbac8599f540270e697382e6a8309d44c97e661c17310af85432107cd2c",
       "configuration": "pair_connectivity.yaml",
-      "configuration_sha256": "26d7e77767a3f0004aa1bedcf7ea5409daa6da498d93e09827d354c49cdd42d1",
+      "configuration_sha256": "3027b5e2064592abef044e5b61ba966e8b4fd621fad73c42af88fca3ff97b0fa",
       "connectivity": "local_separation: 2\ntracks:\n- label: Chain A\n  nodes:\n  - id: A:ALA:1\n    position: 1\n  - id: A:SER:2\n    position: 2\n  - id: A:LEU:8\n    position: 8\n- label: Chain B\n  nodes:\n  - id: B:TYR:4\n    position: 4\n"
     },
     "population_diagnostics": {
@@ -127,12 +127,12 @@
       "run": "review_msd",
       "composition": "ordered_profile",
       "figure_id": "saved_5358c2761a0967c1",
-      "image_sha256": "36490ad2af31fd71d4172a0cc08e60f5e156cdc770b81d066902f0bde72b0efe",
+      "image_sha256": "2f319653d53263ec98e1f6f2f783f79cea9495c28e450339a624ea555fb50dd0",
       "export": "population_diagnostics.jsonl",
-      "export_sha256": "f55bbf32f35350ef3338035ade9318d3b34d43e0252a19ff7784cc9344d322aa",
+      "export_sha256": "8c9014c53301e74a130c8fb60d66032c24c83ee94cfedf0071e33b627d133637",
       "configuration": "population_diagnostics.yaml",
-      "configuration_sha256": "2fe5e61ad13c3eac4a047aa03b2bd46c34111dc782acbebd70b3230ade74e241"
+      "configuration_sha256": "bd1a30cd2f85624ee1e8dcfb602c0f675322578a99d61d80b2915aaa2926c861"
     }
   },
-  "montage_sha256": "4bf948a3d1b09d8be684727fbf836cc920976fd4b94593902f7fd72e7d5fa45d"
+  "montage_sha256": "329d73802de9f53e344d3d235afd75c01a53124b15a8066753090ad4d433d1da"
 }

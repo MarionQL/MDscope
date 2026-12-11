@@ -32,7 +32,9 @@ if TYPE_CHECKING:
     from .outputs import GroupKey
 
 
-PUBLICATION_SECTIONS = ("saved_publication", "structural_publication", "scalar_publication")
+# The renderer route of each composition: the scalar forest, the structural sequence panels, or the saved
+# record planner (categories, profiles, maps and atlases). Routes are internal; one publication section draws all.
+ROUTES = ("scalar", "structural", "saved")
 OUTPUT_FORMATS = ("pdf", "svg", "png")
 
 
@@ -48,7 +50,7 @@ class Composition:
     """
 
     id: str
-    section: Literal["saved_publication", "structural_publication", "scalar_publication"]
+    route: Literal["scalar", "structural", "saved"]
     family: Literal["scalar", "categorical", "profile", "pairwise"]
     geometries: tuple[str, ...]
     summary: str
@@ -57,23 +59,23 @@ class Composition:
 
 
 COMPOSITIONS = {composition.id: composition for composition in (
-    Composition("scalar_forest", "scalar_publication", "scalar", ("scalar",),
+    Composition("scalar_forest", "scalar", "scalar", ("scalar",),
                 "Per-system estimates with intervals above direct-contrast forests; named groups share a page.",
                 True),
-    Composition("structural_profile", "structural_publication", "profile", ("structural",),
+    Composition("structural_profile", "structural", "profile", ("structural",),
                 "Chain-aware RMSF, SASA and burial sequence panels or per-type points, with contrasts.", True,
                 ("rmsf", "sasa", "sasa_burial")),
-    Composition("category_estimates", "saved_publication", "categorical", ("categories",),
+    Composition("category_estimates", "saved", "categorical", ("categories",),
                 "System estimates and direct contrasts side by side for each exact saved group.", True),
-    Composition("category_contrasts", "saved_publication", "categorical", ("categories",),
+    Composition("category_contrasts", "saved", "categorical", ("categories",),
                 "Direct contrasts only, as a compact forest of the same saved groups."),
-    Composition("ordered_profile", "saved_publication", "profile", ("ordered", "step", "history"),
+    Composition("ordered_profile", "saved", "profile", ("ordered", "step", "history"),
                 "Curves along one physical axis (lag, radius, duration, elapsed time) with interval bands.", True),
-    Composition("sequence_profile", "saved_publication", "profile", ("sequence",),
+    Composition("sequence_profile", "saved", "profile", ("sequence",),
                 "Per-chain residue profiles with sequence annotations and direct contrasts.", True),
-    Composition("spatial_map", "saved_publication", "profile", ("map",),
+    Composition("spatial_map", "saved", "profile", ("map",),
                 "Shared-scale maps of 2D grids or exact orthogonal slices of 3D grids.", True),
-    Composition("pair_atlas", "saved_publication", "pairwise", ("atlas",),
+    Composition("pair_atlas", "saved", "pairwise", ("atlas",),
                 "Rectangular pair atlas in bounded tiles, with an optional ordered connectivity view.", True),
 )}
 
@@ -96,10 +98,10 @@ def require_composition(identifier, family=None):
     return selected
 
 
-def default_composition(section, geometry):
-    """The default composition of one saved result shape."""
+def default_composition(route, geometry):
+    """The default composition of one saved result shape on one renderer route."""
     for candidate in COMPOSITIONS.values():
-        if candidate.section == section and candidate.default and geometry in candidate.geometries:
+        if candidate.route == route and candidate.default and geometry in candidate.geometries:
             return candidate.id
     raise ValueError(f"No composition draws {geometry!r} results")
 
@@ -151,10 +153,10 @@ def draws(composition, estimator_id):
             and bool(saved_geometries(estimator_id) & set(item.geometries)))
 
 
-def section_draws(section, estimator_id):
-    """Compositions of one publication section that can draw an estimator."""
+def route_draws(route, estimator_id):
+    """Compositions of one renderer route that can draw an estimator."""
     return tuple(item.id for item in COMPOSITIONS.values()
-                 if item.section == section and draws(item, estimator_id))
+                 if item.route == route and draws(item, estimator_id))
 
 
 @dataclass(frozen=True)
@@ -225,7 +227,11 @@ class FigurePlan:
     composition: str = ""
 
 
-SCALAR_CONDITION_COLORS = {"with_glycolipids": "#006971", "without_glycolipids": "#AA4B26"}
+# Default system colors, assigned in configured system order to systems without an explicit color. The
+# first two are the colors earlier examples gave their two systems; the rest follow Paul Tol's muted
+# scheme, distinguishable under common color-vision deficiencies. Beyond eight systems colors repeat, and
+# explicit colors or labels distinguish them.
+SYSTEM_PALETTE = ("#006971", "#AA4B26", "#332288", "#CC6677", "#117733", "#882255", "#88CCEE", "#999933")
 NEUTRAL_INTERVAL_COLOR = "#9EAFB6"
 
 
@@ -266,3 +272,16 @@ class SavedFigurePlan(FigurePlan):
     pair_order: tuple[tuple[str, ...], ...] = ()
     pair_sequence: tuple[tuple[tuple[str, str, int], ...], ...] = ()
     measurement: MeasurementKey | None = None
+
+
+def replica_label(systems, replica):
+    """Display label of a replica key: its configured label, else the replica name."""
+    return getattr(systems, "replicas", {}).get(tuple(replica), replica[1])
+
+
+class SystemPresentation(dict):
+    """System name → ``(label, color)``, with replica labels for replica-level series (presentation only)."""
+
+    def __init__(self, systems, replicas=None):
+        super().__init__(systems)
+        self.replicas = dict(replicas or {})

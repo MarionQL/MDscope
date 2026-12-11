@@ -8,27 +8,27 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 
 | Section | Meaning |
 |---|---|
-| `systems` | Independent systems: name → topology, composition, chemistry, condition, replicas |
+| `systems` | Independent systems: name → topology, replicas and optional composition, label and color |
 | `populations` | Molecular species → one anchor atom per molecule, e.g. {POPC: 'resname POPC and name P'} |
-| `analyses` | Measurements: owner → named runs |
-| `scalar_publication` | One section per publication generation (choose at most one) |
-| `structural_publication` | One section per publication generation (choose at most one) |
-| `saved_publication` | One section per publication generation (choose at most one) |
+| `selections` | Named atom selections: name → MDAnalysis expression, or "@other" for another name; any atom selection option, fit or population anchor may be the quoted reference "@name" |
+| `fits` | Named structural alignments: name → {selection, reference}; every rmsd and rmsf run names one with fit: <name>, and a study without them needs none |
+| `analyses` | Measurements: family → estimator → run name → options |
+| `publication` | Baseline figures for every measurement, with per-measurement overrides |
 
-### `project`
+### Top-level keys
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `name` | Path-safe project identity recorded in every replica key | required | — |
 | `output` | Results directory, relative to the YAML file | `"mdscope_results"` | — |
 
 ### `frames`
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `start` | First sampled frame | `0` | — |
-| `stop` | Exclusive last frame, after start; null reads to the end | — | — |
-| `stride` | Sample every stride-th frame | `1` | — |
+| `unit` | Unit of start, stop and stride: frame (source-frame indices) or physical time (ps, ns) on the trajectory's stored timestamps | `"frame"` | `frame`, `ps`, `ns` |
+| `start` | First sampled frame index, or the time of the first stored frame sampled (at or after it); omitted: the first frame | — | — |
+| `stop` | Exclusive end: frame index or time, after start; null reads to the end | — | — |
+| `stride` | Frames between samples, or the sampling interval in time (a whole number of stored intervals); omitted: every stored frame | — | — |
 
 ### `execution`
 
@@ -37,25 +37,12 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `chunk_frames` | Frames per evidence chunk (resources only) | `100` | — |
 | `encoding` | Evidence encoding (resources only) | `"npy"` | `npy`, `parquet-snappy` |
 
-### `fit`
-
-| Key | Meaning | Default | Choices |
-|---|---|---|---|
-| `selection` | Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF) | required | — |
-| `reference` | Coordinates of the fit reference in topology atom order; defaults to the topology | — | — |
-
 ### `leaflet_cohort`
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `frame` | Frame whose leaflet membership is held fixed for fixed-cohort runs | `0` | — |
 | `axis` | Membrane normal along which membership is resolved | `"z"` | `x`, `y`, `z` |
-
-### `selections`
-
-| Key | Meaning | Default | Choices |
-|---|---|---|---|
-| `protein` | Default SASA target when a run names none | — | — |
 
 ### `statistics`
 
@@ -74,14 +61,11 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `topology` | Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology | — | — |
-| `composition` | Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0} | required | — |
-| `chemistry` | Force field and chemistry identifier shared by the system's replicas | required | — |
-| `condition` | Experimental condition identifier | required | — |
-| `label` | Display label in publications (presentation only) | — | — |
-| `role` | Display condition role (presentation only) | — | `with_glycolipids`, `without_glycolipids` |
-| `color` | Display color #RRGGBB when no role is given (presentation only) | — | — |
-| `replicas` | Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference} | required | — |
+| `topology` | Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology | — | — |
+| `composition` | Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population | — | — |
+| `label` | Display label in publications; defaults to the system name (presentation only) | — | — |
+| `color` | Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only) | — | — |
+| `replicas` | Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label} | required | — |
 
 ### `systems.<name>.replicas.<name>`
 
@@ -90,22 +74,32 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `trajectory` | Trajectory file, relative to the YAML | required | — |
 | `topology` | This replica's own topology (e.g. a different solvent count); defaults to systems.<name>.topology | — | — |
 | `msd_trajectory` | Unwrapped trajectory for displacement runs; defaults to trajectory | — | — |
-| `fit_reference` | This replica's fit reference coordinates in its topology's atom order; defaults to fit.reference | — | — |
+| `fit_references` | This replica's reference coordinates per named fit, fit name → file in its topology's atom order; each overrides fits.<name>.reference for this replica | — | — |
+| `label` | Display label of replica-level outputs; defaults to the replica name (presentation only) | — | — |
 
 ## Analyses
 
-Each owner holds named `runs`; a run of a multi-estimator owner names its `estimator`. Every owner and run accepts `enabled` (default `true`).
+`analyses.<family>.<estimator>.<run>: {options}`. Families and estimators are those of the measurement catalog. A run name (letters, digits, `_` and `-`) is part of the measurement key; `family.estimator.run` is the measurement's path, used by derived parents, burial and publication. Every family and run accepts `enabled` (default `true`). A family's `defaults` sets options for every run of its estimators that declare the key and do not set it: run > family default > estimator default. A default no run takes, or that a taking run refuses, is an error. Any atom-selection option may be a quoted `"@name"` of `selections`; `{}` is a complete run when defaults supply its required options. `connected_partner_fraction`, `shared_entity_bridge_occupancy` are contact estimators also configured under `hydrogen_bonds`, where hydrogen bonds qualify the partners; a canonical estimator/run pair is configured once across families.
+
+Family keys:
+
+| Key | Meaning | Default | Choices |
+|---|---|---|---|
+| `enabled` | Set false to keep the entry without computing it | `true` | — |
+| `defaults` | Shared run options of this family: run > family default > estimator default; each key must be an option some configured run of the family takes from it | — | — |
 
 ### `analyses.membrane`
 
 Membrane geometry, order and area per lipid.
 
-Owner keys:
+#### `area_per_lipid`
+
+Å²; saved inference: `scalar`; compositions: `scalar_forest`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `axis` | Membrane normal for APL and the runs' default | `"z"` | `x`, `y`, `z` |
-| `headgroup_selection` | Headgroup atoms; requests whole-leaflet area_per_lipid (run default) | — | — |
+| `anchors` | Headgroup anchor atoms (one per lipid) whose projected leaflet area is measured | required | — |
+| `axis` | Membrane normal | `"z"` | `x`, `y`, `z` |
 
 #### `thickness`
 
@@ -113,7 +107,7 @@ Owner keys:
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `axis` | Membrane normal; defaults to analyses.membrane.axis | — | `x`, `y`, `z` |
+| `axis` | Membrane normal | `"z"` | `x`, `y`, `z` |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 | `anchors` | Membrane anchor atoms (one per lipid) | required | — |
 
@@ -123,7 +117,7 @@ Owner keys:
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `axis` | Membrane normal; defaults to analyses.membrane.axis | — | `x`, `y`, `z` |
+| `axis` | Membrane normal | `"z"` | `x`, `y`, `z` |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 | `anchors` | Membrane anchor atoms (one per lipid) | required | — |
 | `radius_A` | Local plane radius in Å | `15.0` | — |
@@ -135,7 +129,7 @@ Dimensionless; saved inference: `membrane`; compositions: `category_estimates`, 
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `axis` | Membrane normal; defaults to analyses.membrane.axis | — | `x`, `y`, `z` |
+| `axis` | Membrane normal | `"z"` | `x`, `y`, `z` |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 | `carbons` | Tail carbons with bonded hydrogens | required | — |
 | `leaflets` | Leaflet cohort policy | required | `dynamic`, `fixed` |
@@ -146,53 +140,13 @@ Dimensionless; saved inference: `membrane`; compositions: `category_estimates`, 
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `axis` | Membrane normal; defaults to analyses.membrane.axis | — | `x`, `y`, `z` |
+| `axis` | Membrane normal | `"z"` | `x`, `y`, `z` |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 | `anchors` | Membrane anchor atoms (one per lipid) | required | — |
 | `target` | Atoms whose distance is measured | required | — |
 | `surface` | Reference surface | required | `lower`, `upper`, `midplane` |
 | `sign` | Sign convention | required | `axis`, `outward` |
 | `grouping` | Per residue or the whole selection | `"residue"` | `residue`, `selection` |
-
-### `analyses.sasa`
-
-Solvent-accessible surface area per residue or lipid type; burial with reference_run.
-
-Owner keys:
-
-| Key | Meaning | Default | Choices |
-|---|---|---|---|
-| `target_selection` | Atoms whose surface is measured; defaults to the owner's target_selection, then selections.protein | — | — |
-| `occluder_selection` | Atoms that occlude the target; defaults to the target | — | — |
-| `algorithm` | Surface algorithm | `"shrake_rupley"` | `shrake_rupley`, `lee_richards` |
-| `periodic` | Use periodic images | `false` | — |
-| `probe_radius_A` | Probe radius in Å | `1.4` | — |
-| `element_radii_A` | Element radius overrides in Å, e.g. {C: 1.7} | — | — |
-| `n_points` | Shrake–Rupley sphere points; null keeps the backend default | — | — |
-| `n_slices` | Lee–Richards slices; null keeps the backend default | — | — |
-| `atom_sasa_expected_matches` | Exact number of target atoms the backend must report | — | — |
-| `grouping` | Report per residue or per bonded molecular type | `"residue"` | `residue`, `molecular_type` |
-| `eligible_atoms` | Atoms required for a complete group | `"all"` | `all`, `heavy` |
-| `reference_run` | Isolated SASA run; adds the matched burial (sasa_burial) of this run | — | — |
-
-#### `sasa`
-
-nm²; saved inference: `surface`; compositions: `structural_profile`, `category_estimates`, `category_contrasts`, `sequence_profile`.
-
-| Key | Meaning | Default | Choices |
-|---|---|---|---|
-| `target_selection` | Atoms whose surface is measured; defaults to the owner's target_selection, then selections.protein | — | — |
-| `occluder_selection` | Atoms that occlude the target; defaults to the target | — | — |
-| `algorithm` | Surface algorithm | `"shrake_rupley"` | `shrake_rupley`, `lee_richards` |
-| `periodic` | Use periodic images | `false` | — |
-| `probe_radius_A` | Probe radius in Å | `1.4` | — |
-| `element_radii_A` | Element radius overrides in Å, e.g. {C: 1.7} | — | — |
-| `n_points` | Shrake–Rupley sphere points; null keeps the backend default | — | — |
-| `n_slices` | Lee–Richards slices; null keeps the backend default | — | — |
-| `atom_sasa_expected_matches` | Exact number of target atoms the backend must report | — | — |
-| `grouping` | Report per residue or per bonded molecular type | `"residue"` | `residue`, `molecular_type` |
-| `eligible_atoms` | Atoms required for a complete group | `"all"` | `all`, `heavy` |
-| `reference_run` | Isolated SASA run; adds the matched burial (sasa_burial) of this run | — | — |
 
 ### `analyses.geometry`
 
@@ -289,9 +243,9 @@ Fraction; saved inference: `framewise`; compositions: `category_estimates`, `cat
 | `sites` | Ordered site selections | required | — |
 | `budget_bytes` | Nearest-distance scratch bound in bytes (resources only) | `1048576` | — |
 
-### `analyses.rmsd`
+### `analyses.structure`
 
-Fitted root-mean-square deviation from the fit reference.
+Protein structure, fluctuation, secondary structure and surface area.
 
 #### `rmsd`
 
@@ -300,10 +254,17 @@ Fitted root-mean-square deviation from the fit reference.
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `selection` | Atoms measured | required | — |
+| `fit` | Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms | required | — |
 
-### `analyses.radius_of_gyration`
+#### `rmsf`
 
-Radius of gyration.
+Å; saved inference: `rmsf`; compositions: `structural_profile`, `sequence_profile`.
+
+| Key | Meaning | Default | Choices |
+|---|---|---|---|
+| `selection` | Atoms measured | required | — |
+| `fit` | Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms | required | — |
+| `sites` | CA atoms or every selected atom per residue | `"ca"` | `ca`, `selected` |
 
 #### `radius_of_gyration`
 
@@ -315,10 +276,6 @@ Radius of gyration.
 | `weights` | Atom weights | `"mass"` | `mass`, `equal` |
 | `periodic` | Reconstruct molecules across periodic boundaries | `true` | — |
 
-### `analyses.shape_anisotropy`
-
-Relative shape anisotropy of the gyration tensor.
-
 #### `shape_anisotropy`
 
 Dimensionless; saved inference: `framewise`; compositions: `scalar_forest`.
@@ -329,23 +286,6 @@ Dimensionless; saved inference: `framewise`; compositions: `scalar_forest`.
 | `weights` | Atom weights | `"mass"` | `mass`, `equal` |
 | `periodic` | Reconstruct molecules across periodic boundaries | `true` | — |
 
-### `analyses.rmsf`
-
-Fitted per-residue fluctuation.
-
-#### `rmsf`
-
-Å; saved inference: `rmsf`; compositions: `structural_profile`, `sequence_profile`.
-
-| Key | Meaning | Default | Choices |
-|---|---|---|---|
-| `selection` | Atoms measured | required | — |
-| `sites` | CA atoms or every selected atom per residue | `"ca"` | `ca`, `selected` |
-
-### `analyses.dssp`
-
-Per-residue DSSP occupancy from full assignments (CHBEGITSP).
-
 #### `dssp`
 
 Fraction; saved inference: `framewise`; compositions: `sequence_profile`.
@@ -354,7 +294,34 @@ Fraction; saved inference: `framewise`; compositions: `sequence_profile`.
 |---|---|---|---|
 | `selection` | Atoms measured | required | — |
 | `backend_version` | Exact mkdssp version; omit to detect and pin with mdscope resolve | — | — |
-| `state_groups` | Occupancy labels mapped to distinct DSSP codes, e.g. {helix: HGI}; omission reports every full state | — | — |
+| `state_groups` | Occupancy labels mapped to distinct DSSP codes, e.g. {helix: HGI}; omission reports every full state of CHBEGITSP | — | — |
+
+#### `sasa`
+
+nm²; saved inference: `surface`; compositions: `structural_profile`, `category_estimates`, `category_contrasts`, `sequence_profile`.
+
+| Key | Meaning | Default | Choices |
+|---|---|---|---|
+| `target_selection` | Atoms whose surface is measured | required | — |
+| `occluder_selection` | Atoms that occlude the target; defaults to the target | — | — |
+| `algorithm` | Surface algorithm | `"shrake_rupley"` | `shrake_rupley`, `lee_richards` |
+| `periodic` | Use periodic images | `false` | — |
+| `probe_radius_A` | Probe radius in Å | `1.4` | — |
+| `element_radii_A` | Element radius overrides in Å, e.g. {C: 1.7} | — | — |
+| `n_points` | Shrake–Rupley sphere points; null keeps the backend default | — | — |
+| `n_slices` | Lee–Richards slices; null keeps the backend default | — | — |
+| `atom_sasa_expected_matches` | Exact number of target atoms the backend must report | — | — |
+| `grouping` | Report per residue or per bonded molecular type | `"residue"` | `residue`, `molecular_type` |
+| `eligible_atoms` | Atoms required for a complete group | `"all"` | `all`, `heavy` |
+
+#### `sasa_burial`
+
+nm²; saved inference: `surface`; compositions: `structural_profile`, `category_estimates`, `category_contrasts`, `sequence_profile`.
+
+| Key | Meaning | Default | Choices |
+|---|---|---|---|
+| `isolated` | The isolated-target SASA run: a path structure.sasa.<run> | required | — |
+| `environment` | The SASA run of the same target in its environment: a path structure.sasa.<run> | required | — |
 
 ### `analyses.displacement`
 
@@ -404,7 +371,8 @@ nm⁻³ or mass/nm³; saved inference: `distributions`; compositions: `ordered_p
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `edges_A` | Ordered bin edges in Å per grid axis | required | — |
+| `edges_A` | Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins | — | — |
+| `bins` | Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A | — | — |
 | `population` | Atoms whose density is measured | required | — |
 | `reference` | Grid origin | `"box_center"` | `box_center`, `membrane`, `domain_pair` |
 | `membrane` | Membrane atoms for a membrane-centered grid | — | — |
@@ -420,7 +388,8 @@ nm⁻² or mass/nm²; saved inference: `distributions`; compositions: `spatial_m
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `edges_A` | Ordered bin edges in Å per grid axis | required | — |
+| `edges_A` | Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins | — | — |
+| `bins` | Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A | — | — |
 | `population` | Atoms whose density is measured | required | — |
 | `reference` | Grid origin | `"box_center"` | `box_center`, `membrane`, `domain_pair` |
 | `membrane` | Membrane atoms for a membrane-centered grid | — | — |
@@ -438,7 +407,8 @@ nm⁻³ or mass/nm³; saved inference: `distributions`; compositions: `spatial_m
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `edges_A` | Ordered bin edges in Å per grid axis | required | — |
+| `edges_A` | Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins | — | — |
+| `bins` | Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A | — | — |
 | `population` | Atoms whose density is measured | required | — |
 | `reference` | Grid origin | `"box_center"` | `box_center`, `membrane`, `domain_pair` |
 | `membrane` | Membrane atoms for a membrane-centered grid | — | — |
@@ -454,7 +424,8 @@ Dimensionless; saved inference: `distributions`; compositions: `ordered_profile`
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `edges_A` | Ordered bin edges in Å per grid axis | required | — |
+| `edges_A` | Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins | — | — |
+| `bins` | Regular radial bins in Å {start, stop, width}; exclusive with edges_A | — | — |
 | `reference` | Normalization reference | required | `bulk`, `aqueous` |
 | `target` | Reference atoms | required | — |
 | `partner` | Partner atoms | required | — |
@@ -755,9 +726,9 @@ Entities; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
-#### `shared_entity_bridge_occupancy`
+#### `connected_partner_fraction`
 
-Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
+Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -773,9 +744,9 @@ Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
-#### `connected_partner_fraction`
+#### `shared_entity_bridge_occupancy`
 
-Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
+Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
@@ -801,7 +772,7 @@ ps; saved inference: `episodes`; compositions: `scalar_forest`, `category_estima
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `events` | A residue × residue occupancy parent {estimator, run} | required | — |
+| `events` | Residue × residue occupancy parent: a configured measurement path family.estimator.run | required | — |
 | `horizon_ps` | Common restriction horizon in ps | required | — |
 | `gap_ps` | Largest merged gap in ps | `0.0` | — |
 
@@ -811,7 +782,7 @@ Fraction; saved inference: `episodes`; compositions: `ordered_profile`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `events` | A residue × residue occupancy parent {estimator, run} | required | — |
+| `events` | Residue × residue occupancy parent: a configured measurement path family.estimator.run | required | — |
 | `horizon_ps` | Common restriction horizon in ps | required | — |
 | `gap_ps` | Largest merged gap in ps | `0.0` | — |
 | `duration_step_ps` | Regular evaluation step dividing horizon_ps | — | — |
@@ -822,8 +793,8 @@ Underlying units; saved inference: `paired`; compositions: `scalar_forest`, `cat
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `state` | A configured parent {estimator, run, group} with codes and label (DSSP) or present (events) | required | — |
-| `outcome` | A configured observable {estimator, run, group} | required | — |
+| `state` | A configured parent {measurement, group} with codes and label (DSSP) or present (events) | required | — |
+| `outcome` | A configured observable {measurement, group} | required | — |
 
 #### `correlations`
 
@@ -831,21 +802,19 @@ Dimensionless; saved inference: `paired`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `x` | A configured observable {estimator, run, group} | required | — |
-| `y` | A configured observable {estimator, run, group} | required | — |
+| `x` | A configured observable {measurement, group} | required | — |
+| `y` | A configured observable {measurement, group} | required | — |
 | `method` | Correlation | `"pearson"` | `pearson`, `spearman` |
 
 ## Saved inference availability
 
-| Estimator | Owner | Adapter or reason |
+| Estimator | Families | Adapter or reason |
 |---|---|---|
 | `area_per_lipid` | `membrane` | `scalar` |
 | `bilayer_normal` | `membrane` | `membrane` |
 | `lipid_order` | `membrane` | `membrane` |
 | `signed_surface_distance` | `membrane` | `membrane` |
 | `thickness` | `membrane` | `membrane` |
-| `sasa` | `sasa` | `surface` |
-| `sasa_burial` | `sasa` | `surface` |
 | `conformational_categories` | `geometry` | `framewise` |
 | `dihedral_angle` | `geometry` | `framewise` |
 | `endpoint_distance` | `geometry` | `framewise` |
@@ -855,11 +824,13 @@ Dimensionless; saved inference: `paired`; compositions: `pair_atlas`.
 | `relative_position` | `geometry` | `framewise` |
 | `signed_axis_crossing_angle` | `geometry` | `framewise` |
 | `spatial_span` | `geometry` | `framewise` |
-| `rmsd` | `rmsd` | `framewise` |
-| `radius_of_gyration` | `radius_of_gyration` | `framewise` |
-| `shape_anisotropy` | `shape_anisotropy` | `framewise` |
-| `rmsf` | `rmsf` | `rmsf` |
-| `dssp` | `dssp` | `framewise` |
+| `dssp` | `structure` | `framewise` |
+| `radius_of_gyration` | `structure` | `framewise` |
+| `rmsd` | `structure` | `framewise` |
+| `rmsf` | `structure` | `rmsf` |
+| `sasa` | `structure` | `surface` |
+| `sasa_burial` | `structure` | `surface` |
+| `shape_anisotropy` | `structure` | `framewise` |
 | `diffusion_coefficient` | `displacement` | `displacement` |
 | `multi_origin_msd` | `displacement` | `displacement` |
 | `single_origin_msd` | `displacement` | `displacement` |
@@ -869,7 +840,7 @@ Dimensionless; saved inference: `paired`; compositions: `pair_atlas`.
 | `rdf` | `distributions` | `distributions` |
 | `atom_pair_contact_count` | `contacts` | `pairwise` |
 | `composition_enrichment` | `contacts` | `composition` |
-| `connected_partner_fraction` | `contacts` | `pairwise` |
+| `connected_partner_fraction` | `contacts`, `hydrogen_bonds` | `pairwise` |
 | `contact_count` | `contacts` | `pairwise` |
 | `contact_neighbors_per_entity` | `contacts` | `pairwise` |
 | `contact_occupancy` | `contacts` | `pairwise` |
@@ -878,7 +849,7 @@ Dimensionless; saved inference: `paired`; compositions: `pair_atlas`.
 | `coordination_occupancy` | `contacts` | `pairwise` |
 | `normalized_coordination_count` | `contacts` | `pairwise` |
 | `residue_occlusion` | `contacts` | `pairwise` |
-| `shared_entity_bridge_occupancy` | `contacts` | `pairwise` |
+| `shared_entity_bridge_occupancy` | `contacts`, `hydrogen_bonds` | `pairwise` |
 | `hbonded_neighbors_per_entity` | `hydrogen_bonds` | `pairwise` |
 | `hbonds_per_reference_entity` | `hydrogen_bonds` | `pairwise` |
 | `hydrogen_bond_count` | `hydrogen_bonds` | `pairwise` |

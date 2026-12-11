@@ -11,28 +11,29 @@ import pytest
 import yaml
 
 from mdscope.config.runs import measurement_requests
-from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import ReplicaSource
 from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
 from mdscope.reporting import production
-from mdscope.config.reporting import scalar_publication_plan
+from mdscope.config.reporting import publication_plan
 from mdscope.reporting.prepare import plan_figures, prepare_figure
 from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
 from mdscope.reporting.render import interval_color
 from mdscope.statistics import dispatch
+from tests.system_definitions import census_definition
 from mdscope.statistics.manifest import write_statistics
 
 YAML = """
 analyses:
   membrane:
-    enabled: true
-    headgroup_selection: name P
-scalar_publication:
+    area_per_lipid:
+      default: {anchors: name P}
+publication:
   formats: [pdf, svg]
   systems:
-    - {project: project-a, system: plain, label: Plain, role: without_glycolipids}
-    - {project: project-b, system: enriched, label: Enriched, role: with_glycolipids}
+    - {system: plain, label: Plain, color: "#AA4B26"}
+    - {system: enriched, label: Enriched, color: "#006971"}
   compositions:
     membrane:
       - [area_per_lipid, default, lower]
@@ -43,12 +44,12 @@ scalar_publication:
 def test_canonical_apl_workflow(tmp_path, monkeypatch):
     cfg = yaml.safe_load(YAML)
     saved = {}
-    systems = (("project-a", "plain"), ("project-b", "enriched"))
+    systems = ("plain", "enriched")
     for side, system in enumerate(systems):
         # Both independent projects expand the same scientific request.
         request, = measurement_requests(yaml.safe_load(YAML))
         for index in (0, 1):
-            replica = (*system, str(index))
+            replica = (system, str(index))
             output = tmp_path / "-".join(replica)
             topology = mda.Universe.empty(10, n_residues=5, atom_resindex=np.repeat(np.arange(5), 2),
                                           trajectory=True)
@@ -67,7 +68,7 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
 
             run_replica(plan, build_observers(plan), open_trajectory, output, chunk_frames=16, encoding="npy")
             saved[replica] = ReplicaSource(evidence_root(output, request.key), plan.bindings[request.key],
-                                           SystemDefinition((("LIP", 5),), "fixture chemistry", system[1]))
+                                           census_definition((("LIP", 5),)))
 
     statistics_root = tmp_path / "statistics"
     records = list(dispatch.infer_measurement(request, saved, contrast=systems))
@@ -75,7 +76,7 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
     assert [record.value for record in lower] == [10]
     write_statistics(statistics_root, records)
 
-    systems_cfg, compositions, _, _ = scalar_publication_plan(cfg)
+    systems_cfg, compositions, _, _ = publication_plan(cfg)
     _, _, inventory = read_statistics_inventory(statistics_root, budget_bytes=1 << 20)
     combined_plan, = plan_figures(inventory, systems_cfg, compositions, "combined")
     parts = tuple(plan_figures(inventory, systems_cfg, compositions, "separate"))
@@ -116,15 +117,15 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
     combined, separate = tmp_path / "combined", tmp_path / "separate"
     production.publish_project(cfg, statistics_root, combined)
     separate_cfg = deepcopy(cfg)
-    separate_cfg["scalar_publication"]["mode"] = "separate"
+    separate_cfg["publication"]["mode"] = "separate"
     production.publish_project(separate_cfg, statistics_root, separate)
     assert len(tuple(combined.glob("*.svg"))) == 1
     assert len(tuple(separate.glob("*.svg"))) == 2
     exact = (statistics_root / "records.jsonl").read_bytes()
     assert (combined / "records.jsonl").read_bytes() == (separate / "records.jsonl").read_bytes() == exact
     receipt = json.loads((combined / "manifest.json").read_text())
-    # A version 3 generation records its own recipe; no attestation is made or recorded.
-    assert receipt["statistics_resampling_attestation"] is None
+    # The generation records its own recipe; publication takes no resampling attestation.
+    assert "statistics_resampling_attestation" not in receipt
     for artifact, digest in receipt["artifacts"].items():
         assert file_digest(combined / artifact) == digest
 

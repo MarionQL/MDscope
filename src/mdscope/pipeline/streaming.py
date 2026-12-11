@@ -59,6 +59,9 @@ _GRID_ARRAYS = ("ordinals", "source_indices", "time_ps", "valid")
 _READ_BUDGET = 32 << 20
 
 
+# Version 2 keys replicas by (system, replica) (#406); other versions are refused before any write.
+CHECKPOINT_VERSION = 2
+
 def _label(key: MeasurementKey) -> str:
     return f"{key.estimator_id}/{key.run_id}"
 
@@ -103,9 +106,11 @@ def run_replica(
 def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory):
     if any(evidence_root(repout, key).exists() != (key in plan.ready) for key in plan.requests):
         raise ValueError("Published evidence changed since planning; rebuild the replica plan")
-    header = {"version": 1, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
+    header = {"version": CHECKPOINT_VERSION, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
               "grouping_id": plan.table.grouping_id, "source_id": plan.source_id,
-              "fit_reference_id": plan.fit_reference_id, "chunk_frames": chunk_frames, "encoding": encoding}
+              "fit_reference_ids": {_label(key): fit_id for key, fit_id in sorted(plan.fit_ids.items(),
+                                                                                    key=lambda item: _label(item[0]))},
+              "chunk_frames": chunk_frames, "encoding": encoding}
     root = repout / "stream"
     if plan.msd_trajectory_id is not None:
         header["msd_trajectory_id"] = plan.msd_trajectory_id
@@ -197,6 +202,12 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None)
             time = float(ts.time)
             if not np.isfinite(time) or (last_time is not None and time <= last_time):
                 raise ValueError(f"Frame {sources[row]} time {time} ps does not follow {last_time} ps")
+            if plan.sample_times is not None:
+                first, interval, tolerance = plan.sample_times
+                expected = first + int(ordinals[row]) * interval
+                if abs(time - expected) > tolerance:
+                    raise ValueError(f"Frame {sources[row]} time {time} ps is off the resolved physical sampling "
+                                     f"grid ({expected} ps); the trajectory changed or its timestamps are irregular")
             last_time = times[row] = time
             positions = ts.positions.view()
             positions.flags.writeable = False
@@ -233,22 +244,35 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None)
         grids = {"source": FrameGrid(plan.replica, *rows, plan.source_id, "source", "trajectory"),
                  "validated_msd_source": FrameGrid(plan.replica, *rows, plan.source_id,
                                                     "validated_msd_source", "trajectory"),
-                 "fitted": FrameGrid(plan.replica, *rows, plan.source_id, "fitted", "none", plan.fit_reference_id)}
-        batches = tuple(batch for observer in observers for batch in observer.flush(grids[observer.coordinate_role]))
+                 **{("fitted", fit_id): FrameGrid(plan.replica, *rows, plan.source_id, "fitted", "none", fit_id)
+                    for fit_id in plan.fits}}
+        batches = tuple(batch for observer in observers
+                        for batch in observer.flush(_grid(grids, plan, observer.keys[0])))
         checkpoint = commit_evidence_part(repout, part, batches, checkpoint=checkpoint, plan=plan, grids=grids)
     return checkpoint
 
 
-def _fitted_images(plan, observers):
-    """The fit-site image, and per distinct site set its image and the fitted observers it serves.
+def _grid(grids, plan, key):
+    """The expected frame grid of one measurement: its phase's, and for a fitted one its own fit's."""
+    role = plan.requests[key].coordinate_role
+    return grids[("fitted", plan.fit_ids[key])] if role == "fitted" else grids[role]
 
-    An observer's image covers only the fit sites and its own measurement
-    sites, so adding, removing or replaying another fitted measurement never
-    changes its coordinates or support. Observers on one site set share an image.
+
+def _fitted_images(plan, observers):
+    """Per distinct fit: its fit-site image, and per distinct site set the image and fitted observers it serves.
+
+    An observer's image covers only its fit's sites and its own measurement
+    sites, so adding, removing or replaying another fitted measurement, or
+    another fit, never changes its coordinates or support. Observers of one
+    fit on one site set share an image.
     """
-    n_atoms, fit = len(plan.table.atom_index), plan.fit.atom_indices
-    shared = {}
+    n_atoms, fits = len(plan.table.atom_index), {}
     for observer in observers:
+        fit_id = plan.fit_ids[observer.keys[0]]
+        if any(plan.fit_ids[key] != fit_id for key in observer.keys):
+            raise ValueError(f"{type(observer).__name__} must observe measurements of one alignment")
+        fit = plan.fits[fit_id].atom_indices
+        _, shared = fits.setdefault(fit_id, (SelectionImage(plan.table.bonds, fit, n_atoms), {}))
         atoms = fit
         for key in observer.keys:
             for selection in plan.bound[key].selections:
@@ -257,28 +281,30 @@ def _fitted_images(plan, observers):
             image = SelectionImage(plan.table.bonds, atoms, n_atoms)
             shared[atoms.tobytes()] = image, np.searchsorted(image.atoms, fit), []
         shared[atoms.tobytes()][2].append(observer)
-    return SelectionImage(plan.table.bonds, fit, n_atoms), tuple(shared.values())
+    return {fit_id: (image, tuple(shared.values())) for fit_id, (image, shared) in fits.items()}
 
 
 def _fitted_views(plan, images, view):
-    """Each distinct fitted view, with its observers, all under the frame's one fit transform.
+    """Each distinct fitted view with its observers: one transform per fit and frame, shared by its observers.
 
-    The transform superposes the fit sites, placed by the declared
-    reconstruction policy, onto the fit reference. Each image's sites are
-    placed with the fit sites and translated so that those fit sites coincide
-    with the shared fit image. A frame whose fit image is ambiguous is
-    unsupported for every fitted observer; one whose observer image is
-    ambiguous, or places the fit sites differently, only for that image.
-    Views are built one at a time: the caller releases each before the next.
+    A fit's transform superposes its sites, placed by the declared
+    reconstruction policy, onto its reference. Each image's sites are placed
+    with the fit sites and translated so that those fit sites coincide with
+    the fit's own image. A frame whose fit image is ambiguous is unsupported
+    for every observer of that fit, never for another fit's; one whose
+    observer image is ambiguous, or places the fit sites differently, only
+    for that image. Every view starts from the frame's source coordinates,
+    so no fit sees another's result. Views are built one at a time: the
+    caller releases each before the next.
     """
-    fit_image, groups = images
-    anchor, cell = view.positions[plan.fit.atom_indices].astype(np.float64), None
-    if view.valid and view.box is not None:
-        cell = PeriodicCell(view.box)
-        anchor = _place(fit_image, cell, view.positions)
-    transform = fit_transform(anchor, plan.fit.positions) if view.valid and anchor is not None else None
-    for image, fit_rows, members in groups:
-        yield _fitted_view(view, image, fit_rows, anchor, cell, transform), members
+    cell = PeriodicCell(view.box) if view.valid and view.box is not None else None
+    for fit_id, (fit_image, groups) in images.items():
+        fit = plan.fits[fit_id]
+        anchor = (_place(fit_image, cell, view.positions) if cell is not None
+                  else view.positions[fit.atom_indices].astype(np.float64))
+        transform = fit_transform(anchor, fit.positions) if view.valid and anchor is not None else None
+        for image, fit_rows, members in groups:
+            yield _fitted_view(view, image, fit_rows, anchor, cell, transform), members
 
 
 def _fitted_view(view, image, fit_rows, anchor, cell, transform):
@@ -332,7 +358,7 @@ def commit_evidence_part(
     if not np.array_equal(first_grid.ordinals, np.arange(start, stop)):
         raise ValueError(f"Evidence part {part} must cover sample ordinals [{start}, {stop})")
     for key, key_batches in grouped.items():
-        expected = grids[plan.requests[key].coordinate_role]
+        expected = _grid(grids, plan, key)
         for batch in key_batches:
             if batch.binding != plan.bindings[key]:
                 raise ValueError(f"Incompatible bound measurement identity for {_label(key)}")
@@ -370,6 +396,10 @@ def _restore(repout, header, plan):
     checkpoint = json.loads(path.read_text())
     if not isinstance(checkpoint, dict):
         raise ValueError(f"Invalid checkpoint in {root}")
+    if checkpoint.get("version") != header["version"]:
+        raise ValueError(f"The interrupted stream in {root} is a checkpoint version {checkpoint.get('version')!r} "
+                         f"generation; this version resumes version {header['version']} streams only. Move it "
+                         "aside to produce the replica anew")
     changed = sorted(name for name, value in header.items()
                      if type(checkpoint.get(name)) is not type(value) or checkpoint.get(name) != value)
     if changed:
@@ -454,7 +484,7 @@ def _require_matching_schema(current, previous):
 
 def _verify_part(path, manifest, physical_id, plan, key, frames, *, budget_bytes=None):
     role = plan.requests[key].coordinate_role
-    box, fit = ("trajectory", None) if role != "fitted" else ("none", plan.fit_reference_id)
+    box, fit = ("trajectory", None) if role != "fitted" else ("none", plan.fit_ids[key])
     if (manifest.physical_id != physical_id or manifest.binding != plan.bindings[key]
             or manifest.frames != frames or manifest.dependencies
             or (manifest.replica, manifest.source_id, manifest.coordinate_role,

@@ -18,9 +18,19 @@ if TYPE_CHECKING:
     from .measurements import EstimatorDefinition, MeasurementKey
 
 
-ReplicaKey = tuple[str, str, str]
+# (system, replica): the configured system name and the replica name within it.
+ReplicaKey = tuple[str, str]
+# Persisted evidence manifest format. Version 2 keys replicas by (system, replica)
+# (#406); generations of other versions are refused, never reinterpreted.
+EVIDENCE_VERSION = 2
 GroupKey = tuple[str, ...]
 EvidenceRole = str
+
+
+def valid_replica(replica) -> bool:
+    """A ``ReplicaKey``: two nonblank strings, system then replica."""
+    return (isinstance(replica, tuple) and len(replica) == 2
+            and all(isinstance(part, str) and part.strip() for part in replica))
 
 
 class ObservationState(IntEnum):
@@ -496,7 +506,7 @@ def validate_evidence_batch(batch: EvidenceBatch, definition: EstimatorDefinitio
         _validate_membrane_groups(batch, definition)
         if batch.sparse_indices is not None:
             raise ValueError("Membrane geometry and order require dense evidence stripes")
-    if len(grid.replica) != 3 or any(not isinstance(part, str) or not part for part in grid.replica):
+    if not valid_replica(grid.replica):
         raise ValueError("Invalid replica identity")
     n = grid.ordinals.size
     for array, dtype in ((grid.ordinals, "int64"), (grid.source_indices, "int64"),

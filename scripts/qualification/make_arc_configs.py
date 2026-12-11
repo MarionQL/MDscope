@@ -8,7 +8,7 @@ import yaml
 
 from mdscope.config import load_config, resolve_config
 from mdscope.core.provenance import file_digest
-from mdscope.pipeline.runner import configured_frames, replicas
+from mdscope.pipeline.runner import configured_sampling, replicas
 
 
 def rebase(mapping, keys, source_base):
@@ -52,12 +52,14 @@ def make_configs(approved, destination, replicas_by_system):
         spec["replicas"] = {name: spec["replicas"][name] for name in names}
         rebase(spec, ("topology",), approved.parent)
         for record in spec["replicas"].values():
-            rebase(record, ("topology", "trajectory", "msd_trajectory", "fit_reference"), approved.parent)
-    rebase(representative.get("fit") or {}, ("reference",), approved.parent)
+            rebase(record, ("topology", "trajectory", "msd_trajectory"), approved.parent)
+            rebase(record.get("fit_references") or {}, tuple(record.get("fit_references") or ()), approved.parent)
+    for fit in (representative.get("fits") or {}).values():
+        rebase(fit, ("reference",), approved.parent)
     check_replica_inputs(replicas(representative, destination))
-    representative["project"]["output"] = "representative-results"
+    representative["output"] = "representative-results"
     topology = deepcopy(representative)
-    topology["project"]["output"] = "topology-only-results"
+    topology["output"] = "topology-only-results"
     # A new, private root means there is no existing path or link behind any placeholder.
     destination.mkdir(mode=0o700, parents=True)
     placeholders = destination / "unstaged"
@@ -77,10 +79,10 @@ def make_configs(approved, destination, replicas_by_system):
     expected = resolve_config(initial)
     if resolve_config(left) != expected or resolve_config(right) != expected:
         raise ValueError("Generated configurations changed the approved scientific requests")
-    if configured_frames(left) != configured_frames(initial) or configured_frames(right) != configured_frames(initial):
+    if not configured_sampling(left) == configured_sampling(right) == configured_sampling(initial):
         raise ValueError("Generated configurations changed the approved frame sampling")
     for top, rep in zip(replicas(left, destination), replicas(right, destination), strict=True):
-        if (top.key, top.topology, top.fit_reference) != (rep.key, rep.topology, rep.fit_reference):
+        if (top.key, top.topology, top.fit_references) != (rep.key, rep.topology, rep.fit_references):
             raise ValueError("Generated configurations disagree on replica identities or topology/fit paths")
         for path in (top.trajectory, top.msd_trajectory):
             if path is not None and (path.exists() or path.is_symlink() or path.parent != placeholders):

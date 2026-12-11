@@ -5,29 +5,17 @@ import json
 from pathlib import Path
 
 from ..contracts.measurements import MeasurementKey
-from ..contracts.outputs import ObservationState, PhysicalWindow
-from ..contracts.statistics import LEGACY_RESAMPLING_ALGORITHM, RESAMPLING_ALGORITHM, StatisticalRecord
-
-# Resampling recipe recorded by each readable statistics receipt version.
-# Version 2 records none, and two recipes wrote it: the identity-seeded
-# sequential PCG64 recipe of #382–#389 and earlier drafts of the
-# coordinate-keyed Philox recipe. Its draws are therefore never labelled from
-# the version: a reader attests the recipe of one exact generation, by its
-# manifest digest, or that generation's supported intervals are refused. Its
-# point-only rows, which have no draws, stay readable. Files are never
-# rewritten.
-_RECIPES = {2: None, 3: RESAMPLING_ALGORITHM}
-_KNOWN_RECIPES = (LEGACY_RESAMPLING_ALGORITHM, RESAMPLING_ALGORITHM)
+from ..contracts.outputs import ObservationState, PhysicalWindow, valid_replica
+from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION, StatisticalRecord
 
 
-def read_statistics_inventory(root, *, budget_bytes, attestation=None):
+def read_statistics_inventory(root, *, budget_bytes):
     """Admit scalar range receipts before opening a numerical record file.
 
-    Each range carries its generation's resampling recipe and how it is
-    known: ``recorded`` by a version 3 receipt, ``attested`` for a version 2
-    generation by ``attestation`` = ``(manifest_sha256, recipe)``, which must
-    name this exact manifest and a known recipe, or ``unattested``, whose
-    supported intervals ``iter_statistical_records`` refuses.
+    Only the current statistics version is read: its records key replicas by
+    ``(system, replica)`` and record the ``RESAMPLING_ALGORITHM`` of their
+    draws. Earlier generations stay verifiable archives and are refused here,
+    never relabelled, redrawn or rewritten.
     """
     root = Path(root)
     with (root / "manifest.json").open("rb") as stream:
@@ -36,25 +24,15 @@ def read_statistics_inventory(root, *, budget_bytes, attestation=None):
         raise ValueError("Statistics inventory exceeds the metadata budget")
     receipt = json.loads(raw)
     version = receipt.get("version")
-    if (type(version) is not int or version not in _RECIPES or receipt.get("complete") is not True
+    if type(version) is int and version != STATISTICS_VERSION:
+        raise ValueError(f"Statistics generation version {version} predates the current version "
+                         f"{STATISTICS_VERSION} identities; run mdscope statistics to write a new generation")
+    if (version != STATISTICS_VERSION or receipt.get("complete") is not True
             or receipt["bytes"] != (root / "records.jsonl").stat().st_size):
         raise ValueError("Invalid statistics receipt")
+    if receipt.get("resampling_algorithm") != RESAMPLING_ALGORITHM:
+        raise ValueError(f"Statistics receipt does not record the {RESAMPLING_ALGORITHM} resampling recipe")
     digest = hashlib.sha256(raw).hexdigest()
-    recipe, source = _RECIPES[version], "recorded"
-    if version == 2:
-        if "resampling_algorithm" in receipt:
-            raise ValueError("Statistics receipt version 2 does not record a resampling recipe")
-        source = "unattested"
-        if attestation is not None:
-            if (type(attestation) is not tuple or len(attestation) != 2 or attestation[0] != digest
-                    or attestation[1] not in _KNOWN_RECIPES):
-                raise ValueError("A resampling attestation must name this statistics manifest digest and a "
-                                 f"known recipe {_KNOWN_RECIPES}")
-            recipe, source = attestation[1], "attested"
-    elif attestation is not None:
-        raise ValueError(f"Statistics receipt version {version} records its recipe; it takes no attestation")
-    elif receipt.get("resampling_algorithm") != recipe:
-        raise ValueError(f"Statistics receipt version {version} does not record the {recipe} resampling recipe")
     inventory = {}
     offset = rows = 0
     for item in receipt["scalars"]:
@@ -64,7 +42,7 @@ def read_statistics_inventory(root, *, budget_bytes, attestation=None):
             raise ValueError("Invalid scalar range inventory")
         if "pair_features" in item:
             item["pair_features"] = _pair_features(item["pair_features"])
-        inventory[key] = {**item, "resampling_algorithm": recipe, "resampling_source": source}
+        inventory[key] = item
         offset += item["bytes"]
         rows += item["rows"]
     if not inventory or (offset, rows) != (receipt["bytes"], receipt["rows"]):
@@ -88,7 +66,7 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes):
             if len(lines) != item["rows"]:
                 raise ValueError("Saved statistical row count differs from receipt")
             for line in lines:
-                record = _decode_record(json.loads(line), item["resampling_algorithm"], item["resampling_source"])
+                record = _decode_record(json.loads(line))
                 if ((record.measurement, record.group, record.metric_coordinate) != key
                         or record.pair_features != item.get("pair_features")
                         or record.units != item["units"] or record.window != PhysicalWindow(**item["window"])):
@@ -112,27 +90,15 @@ def _pair_features(value):
     return tuple(features)
 
 
-def _decode_record(row, recipe, source):
+def _decode_record(row):
     if "pair_features" in row:
         row["pair_features"] = _pair_features(row["pair_features"])
-    # Version 2 rows have no recipe field; a recorded recipe must be its generation's.
-    if source == "recorded":
-        if "resampling_algorithm" not in row:
-            raise ValueError("Saved record lacks its generation's resampling recipe")
-        if row["resampling_algorithm"] not in ((recipe,) if row.get("bootstrap_draws") else (None,)):
-            raise ValueError("Saved record resampling recipe differs from its generation")
-    elif "resampling_algorithm" in row:
+    if row.get("resampling_algorithm") != (RESAMPLING_ALGORITHM if row.get("bootstrap_draws") else None):
         raise ValueError("Saved record resampling recipe differs from its generation")
-    elif row.get("bootstrap_draws") and source == "unattested":
-        raise ValueError("Saved version 2 intervals do not record their resampling recipe (legacy sequential "
-                         "PCG64 or a draft coordinate-keyed Philox generation); attest it for this statistics "
-                         "manifest digest or regenerate the statistics")
-    else:
-        row["resampling_algorithm"] = recipe if row.get("bootstrap_draws") else None
     row["measurement"] = MeasurementKey(**row["measurement"])
     row["window"] = PhysicalWindow(**row["window"])
     row["observation_status"] = ObservationState(row["observation_status"])
-    for name in ("group", "metric_coordinate", "system", "replica", "reference_system",
+    for name in ("group", "metric_coordinate", "replica",
                  "confidence_interval", "block_lengths", "coverage_receipts", "scientific_evidence_receipts",
                  "effective_observations"):
         if row.get(name) is not None:
@@ -140,6 +106,12 @@ def _decode_record(row, recipe, source):
     for name in ("expected_replicas", "contributing_replicas", "sample_windows_ps"):
         if name in row:
             row[name] = tuple(tuple(entry) if entry is not None else None for entry in row[name])
+    if (not isinstance(row.get("system"), str) or not row["system"]
+            or row.get("reference_system") is not None and not isinstance(row["reference_system"], str)
+            or row.get("replica") is not None and not valid_replica(row["replica"])
+            or any(not valid_replica(item) for name in ("expected_replicas", "contributing_replicas")
+                   for item in row.get(name, ()))):
+        raise ValueError("Saved record system or replica identity is not a (system, replica) identity")
     if fit := row.get("diffusion_fit"):
         from ..contracts.statistics import DiffusionFit
 

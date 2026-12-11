@@ -16,8 +16,9 @@ from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest
 from mdscope.core.periodic import PeriodicCell
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
+from analysis_runs import nested
 
-REPLICA = ("p", "s", "r")
+REPLICA = ("s", "r")
 ESTIMATORS = ("contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
               "contact_pair_enrichment", "contact_occupancy")
 
@@ -92,7 +93,7 @@ def _topology(n, residues, bonds=(), names=None, resnames=None, chains=None, res
 
 
 def _run(tmp_path, topo, frames, runs, *, anchors=None, boxes=None, observers=None, **stream):
-    requests = measurement_requests({"analyses": {"contacts": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("contacts", runs)})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="pair-fixture",
                         species_anchors=anchors)
     frames = np.asarray(frames, dtype=float)
@@ -238,8 +239,8 @@ def test_sequence_neighbor_exclusion_and_validated_salt_bridge(tmp_path):
     assert (data.tolist(), state.tolist()) == ([0], [ObservationState.OBSERVED])
     assert values["contact_occupancy", "bridge", "pair_presence", ("A:ASP:1", "A:LYS:3")][0].tolist() == [1]
     with pytest.raises(ValueError, match="residue-axis sequence"):
-        measurement_requests({"analyses": {"contacts": {"runs": {"bad": {
-            "estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": 1., "exclude_neighbors": 1,
+        measurement_requests({"analyses": {"contacts": {"contact_count": {"bad": {
+            "left": "all", "right": "all", "cutoff_A": 1., "exclude_neighbors": 1,
             "axis_kinds": ["molecular_type", "molecular_type"]}}}}})
 
 
@@ -251,8 +252,8 @@ def test_overlap_and_inorganic_salt_roles_require_preflight(tmp_path):
         ("index 0", "index 1", "geometric", "disjoint physical"),
         ("index 0", "index 3", "salt_bridge", "opposing validated"),
     ]:
-        request, = measurement_requests({"analyses": {"contacts": {"runs": {"pair": {
-            "estimator": "contact_occupancy", "left": left, "right": right,
+        request, = measurement_requests({"analyses": {"contacts": {"contact_occupancy": {"pair": {
+            "left": left, "right": right,
             "chemistry": chemistry, "cutoff_A": 3,
         }}}}})
         plan = plan_replica((request,), topo, tmp_path, replica=REPLICA, trajectory_id="preflight")
@@ -407,7 +408,7 @@ def test_measured_frame_allocations_stay_within_the_declared_budget(tmp_path):
     runs = {name: {"estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": cutoff,
                    "axis_kinds": ["residue", "residue"], "budget_bytes": budget}
             for name, cutoff in (("near", 3.), ("far", 6.))}
-    plan = plan_replica(measurement_requests({"analyses": {"contacts": {"runs": runs}}}), topo, tmp_path,
+    plan = plan_replica(measurement_requests({"analyses": nested("contacts", runs)}), topo, tmp_path,
                         replica=REPLICA, trajectory_id="measured")
     observer, = build_observers(plan)
     box = np.eye(3) * 20
@@ -441,7 +442,7 @@ def _cluster_update_peak(tmp_path, runs, residues, per_residue, budget, family="
     topo = _topology(n, np.repeat(np.arange(residues), per_residue).tolist(), chains=["A"] * n)
     for spec in runs.values():
         spec["budget_bytes"] = budget
-    plan = plan_replica(measurement_requests({"analyses": {family: {"runs": runs}}}), topo, tmp_path,
+    plan = plan_replica(measurement_requests({"analyses": nested(family, runs)}), topo, tmp_path,
                         replica=REPLICA, trajectory_id="cluster")
     observer, = build_observers(plan)
     positions = 30 + np.random.default_rng(8).uniform(-1, 1, (n, 3))
@@ -468,8 +469,8 @@ def test_dense_chunk_transients_stay_within_the_candidate_share(tmp_path):
 
 
 def test_contact_budget_is_a_resource_outside_scientific_identity():
-    small, large = (measurement_requests({"analyses": {"contacts": {"runs": {"pair": {
-        "estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": 4., "budget_bytes": budget,
+    small, large = (measurement_requests({"analyses": {"contacts": {"contact_count": {"pair": {
+        "left": "all", "right": "all", "cutoff_A": 4., "budget_bytes": budget,
     }}}}})[0] for budget in (1 << 12, 1 << 20))
     assert small.key == large.key and dict(small.resources) != dict(large.resources)
 
@@ -496,7 +497,7 @@ def test_sequence_neighbors_follow_biological_resids(tmp_path):
                         resids=resids)
         if icodes:
             bad.add_TopologyAttr("icodes", icodes)
-        request, = measurement_requests({"analyses": {"contacts": {"runs": runs}}})
+        request, = measurement_requests({"analyses": nested("contacts", runs)})
         plan = plan_replica((request,), bad, tmp_path / reason, replica=REPLICA, trajectory_id="bad")
         with pytest.raises(ValueError, match=reason):
             build_observers(plan)

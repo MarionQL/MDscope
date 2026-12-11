@@ -15,10 +15,8 @@ def test_typed_apl_evidence_projects_and_preserves_identity(tmp_path):
     from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, write_evidence
     from mdscope.pipeline.persisted_inputs import validate_saved_evidence
 
-    request, = measurement_requests({"analyses": {"membrane": {
-        "enabled": True, "headgroup_selection": "name P",
-    }}})
-    replica = ("project", "condition", "replica")
+    request, = measurement_requests({"analyses": {"membrane": {"area_per_lipid": {"default": {"anchors": "name P", "axis": "z"}}}}})
+    replica = ("condition", "replica")
     topology = mda.Universe.empty(4, n_residues=2, atom_resindex=[0, 0, 1, 1])
     topology.add_TopologyAttr("names", ["P", "C", "P", "C"])
     topology.add_TopologyAttr("bonds", [(0, 1), (2, 3)])
@@ -101,9 +99,7 @@ def _apl_generation(tmp_path, name, *, frames=96, stripe=32, encoding="npy"):
     from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
     from mdscope.core.evidence_io import write_evidence
 
-    request, = measurement_requests({"analyses": {"membrane": {
-        "enabled": True, "headgroup_selection": "name P",
-    }}})
+    request, = measurement_requests({"analyses": {"membrane": {"area_per_lipid": {"default": {"anchors": "name P", "axis": "z"}}}}})
     binding = EvidenceBinding(request.key, "a" * 64, "b" * 64, "c" * 64, True, request.grouping)
     ordinals = np.arange(frames)
     valid = ordinals % 7 != 3
@@ -114,7 +110,7 @@ def _apl_generation(tmp_path, name, *, frames=96, stripe=32, encoding="npy"):
     def batches():
         for start in range(0, frames, stripe):
             section = slice(start, start + stripe)
-            grid = FrameGrid(("project", "condition", "replica"), ordinals[section], 2 * ordinals[section],
+            grid = FrameGrid(("condition", "replica"), ordinals[section], 2 * ordinals[section],
                              0.5 * ordinals[section], valid[section], "d" * 64, "source", "periodic")
             for role, unit, values in (("projected_area", "Å²", area), ("eligible_lipid_count", "lipids", counts)):
                 yield EvidenceBatch(binding, grid, role, unit, (("lower",), ("upper",)), values[section],
@@ -217,7 +213,7 @@ def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, mon
     )
     request = replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
     binding = EvidenceBinding(request.key, "a" * 64, "b" * 64, "c" * 64, False, request.grouping)
-    replica = ("project", "system", "independent-replica")
+    replica = ("system", "independent-replica")
     grid = FrameGrid(replica, np.arange(5), np.array([2, 4, 6, 8, 10]),
                      np.array([2., 3., 4., 7., 11.]), np.array([1, 1, 1, 0, 1], dtype=bool),
                      "d" * 64, "source", "triclinic")

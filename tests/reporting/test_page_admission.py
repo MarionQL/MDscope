@@ -11,8 +11,8 @@ from tests.reporting.test_saved_profiles import A, B, config, figure, record
 
 STYLED = {"font_size": 14, "small_font_size": 12, "line_scale": 2, "size_scale": 1.5}
 OVERSIZED = {"dpi": 600, "size_scale": 3}
-SYSTEMS = [{"project": "project", "system": "A", "role": "without_glycolipids"},
-           {"project": "project", "system": "B", "role": "with_glycolipids"}]
+SYSTEMS = [{"system": "A", "color": "#AA4B26"},
+           {"system": "B", "color": "#006971"}]
 
 
 def _scalar(root):
@@ -23,7 +23,7 @@ def _scalar(root):
                                                                           units="Å²/lipid"),
                  record(key, (leaflet,), (), b - a, system=B, reference=A, units="Å²/lipid")]
     write_statistics(root, rows)
-    return lambda style: {"scalar_publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
+    return lambda style: {"publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
 
 
 def _structural(root):
@@ -35,7 +35,7 @@ def _structural(root):
         rows += [record(key, group, (position,), a, units="Å"), record(key, group, (position,), b, system=B, units="Å"),
                  record(key, group, (position,), b - a, system=B, reference=A, units="Å")]
     write_statistics(root, rows)
-    return lambda style: {"structural_publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
+    return lambda style: {"publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
 
 
 def _pairwise(root):

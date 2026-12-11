@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 import yaml
 
 from mdscope.cli import catalog
+from mdscope.contracts.measurements import estimator_definition
 
 
 BEGIN = "<!-- BEGIN GENERATED figure gallery -->"
@@ -45,23 +46,26 @@ EXAMPLES = {
 }
 
 
+def gallery_path(estimator, run):
+    """The measurement path family.estimator.run of a gallery example."""
+    return f"{estimator_definition(estimator).family}.{estimator}.{run}"
+
+
 def digest(path):
     with path.open("rb") as stream:
         return file_digest(stream, "sha256").hexdigest()
 
 
 def gallery_text(receipt):
-    descriptions = {item["id"]: item for item in catalog()["compositions"]}
     lines = [BEGIN, ""]
     for name, example in receipt["figures"].items():
-        composition = descriptions[example["composition"]]
         link = f"../assets/figures/{name}.png"
-        measurement = {"estimator_id": example["estimator"], "run_id": example["run"]}
-        settings = ({"figures": [{"measurement": measurement, "composition": example["composition"]}]}
-                    if composition["section"] == "saved_publication" else {"formats": ["png"]})
+        measurement = gallery_path(example["estimator"], example["run"])
+        override = {"composition": example["composition"]}
         if name == "pair_connectivity":
-            settings["figures"][0]["connectivity"] = yaml.safe_load(example["connectivity"])
-        snippet = yaml.safe_dump({composition["section"]: settings}, sort_keys=False).rstrip()
+            override["connectivity"] = yaml.safe_load(example["connectivity"])
+        settings = {"formats": ["png"], "baseline": False, "figures": {measurement: override}}
+        snippet = yaml.safe_dump({"publication": settings}, sort_keys=False).rstrip()
         lines.extend((f"### {name.replace('_', ' ').capitalize()}", "", EXAMPLES[name][2], "",
                       f"[![{name.replace('_', ' ')}]({link})]({link})", "",
                       f"[Exact numerical export](../assets/figures/{example['export']}) · "
@@ -106,17 +110,24 @@ def fixture_bundles(work, run):
         "write_study(sys.argv[1], peptide_targets=((27.,27.,48.),(30.,28.,48.),(30.,32.,51.)))", study)
     original = yaml.safe_load((study / "study.yaml").read_bytes())
     original["statistics"].update(block_frames=2, min_effective=4, min_blocks=3)
-    original["analyses"].pop("sasa")
-    original["analyses"]["distributions"]["runs"]["heads"]["edges_A"] = [[-30, -24, -20, -16, 0, 16, 20, 24, 30]]
-    original["analyses"]["distributions"]["runs"]["peptide_xy"] = {
-        "estimator": "density_2d", "population": "chainID A and name CA",
-        "edges_A": [list(range(-6, 7, 2)), list(range(-6, 7, 2))],
-    }
-    original["analyses"]["contacts"] = {"runs": {"peptide_pairs": {
-        "estimator": "contact_occupancy", "left": "chainID A and name CA", "right": "chainID L and resid 15 16 21 22 and name P",
+    structure = original["analyses"]["structure"]
+    for estimator in ("sasa", "sasa_burial"):
+        structure.pop(estimator)
+    structure["defaults"] = {key: value for key, value in structure["defaults"].items()
+                             if key not in ("n_points", "target_selection")}
+    if not structure["defaults"]:
+        structure.pop("defaults")
+    distributions = original["analyses"]["distributions"]
+    distributions["density_1d"]["heads"]["edges_A"] = [[-30, -24, -20, -16, 0, 16, 20, 24, 30]]
+    distributions["density_2d"] = {"peptide_xy": {
+        "population": "chainID A and name CA",
+        "bins": {axis: {"start": -6, "stop": 6, "width": 2} for axis in ("x", "y")},
+    }}
+    original["analyses"]["contacts"] = {"contact_occupancy": {"peptide_pairs": {
+        "left": "chainID A and name CA", "right": "chainID L and resid 15 16 21 22 and name P",
         "cutoff_A": 22.0, "axis_kinds": ["residue", "residue"],
     }}}
-    original.pop("saved_publication")
+    original.pop("publication")
     config = study / "study.yaml"
     config.write_text(yaml.safe_dump(original, sort_keys=False), encoding="utf-8")
     cli = Path(sys.executable).with_name("mdscope")
@@ -128,19 +139,18 @@ def fixture_bundles(work, run):
     for name, (estimator, measurement_run, _) in EXAMPLES.items():
         if name in EXTRAS:
             continue
-        section = next(item["section"] for item in catalog()["compositions"] if item["id"] == name)
-        settings = {"formats": ["png"]}
-        if section == "saved_publication":
+        route = next(item["route"] for item in catalog()["compositions"] if item["id"] == name)
+        settings = {"formats": ["png"], "baseline": False,
+                    "figures": {gallery_path(estimator, measurement_run): {"composition": name}}}
+        if route == "saved":
             settings["study_label"] = "Synthetic lattice bilayer"
-            settings["figures"] = [{"measurement": {"estimator_id": estimator, "run_id": measurement_run},
-                                    "composition": name}]
         if name == "ordered_profile":
             settings.pop("study_label")
             settings["style"] = {"font_size": 8}
         if name == "spatial_map":
             settings["budget_bytes"] = 256 << 20
         config = study / f"{name}.yaml"
-        config.write_text(yaml.safe_dump({**original, section: settings}, sort_keys=False), encoding="utf-8")
+        config.write_text(yaml.safe_dump({**original, "publication": settings}, sort_keys=False), encoding="utf-8")
         bundle = study / name
         run(cli, "publish", config, "--statistics", stats, "--output", bundle)
         if digest(bundle / "records.jsonl") != digest(stats / "records.jsonl"):
@@ -190,7 +200,7 @@ def save_entry(assets, name, fixture, configuration, bundle, export):
              "configuration_sha256": digest(configuration)}
     if name == "pair_connectivity":
         entry["connectivity"] = yaml.safe_dump(
-            yaml.safe_load(configuration.read_bytes())["saved_publication"]["figures"][0]["connectivity"])
+            yaml.safe_load(configuration.read_bytes())["publication"]["figures"][0]["connectivity"])
     return entry
 
 

@@ -29,8 +29,8 @@ from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
 from ..core.evidence_io import iter_evidence
-from .common import (admit_manifest_metadata, admit_replicas, common_window, draw_key, draw_rng, interval, ratio_linearization,
-                     ratio_of_sums, validate_policy)
+from .common import (admit_manifest_metadata, admit_replicas, check_contrast, common_window, draw_key, draw_rng,
+                     interval, ratio_linearization, ratio_of_sums, validate_policy)
 from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
                        presence_occupancy, screen_occupancies)
 from .scalar import infer_scalar, ordered_contrast
@@ -86,7 +86,7 @@ def _episode_charge(manifests, metadata, systems, policy, grid_points, survival,
     retained horizon-restricted knots.
     """
     replicas, total = len(manifests), sum(knots.values())
-    largest = max(sum(1 for r in manifests if r[:2] == system) for system in systems)
+    largest = max(sum(1 for r in manifests if r[0] == system) for system in systems)
     coordinates = 2 + grid_points + total if survival else 1
     return (EPISODE_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests.values())
             + KNOT_BYTES * total                                   # retained horizon-restricted curves
@@ -113,11 +113,6 @@ def _exact(request, parents, estimators):
         raise ValueError(f"{request.key.estimator_id} inference requires its exact configured saved parents")
     if any(item.key.scientific_id != item.scientific_fingerprint() for item in (request, *parents)):
         raise ValueError("Stale derived or parent request identity")
-
-
-def _contrast(contrast, systems):
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems")
 
 
 def _column(manifest, root, window, group, roles, budget):
@@ -295,7 +290,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     role = EVENT_ROLES[parent.key.estimator_id]
     read_budget, available, metadata = admit_manifest_metadata("Episode", sources.values(), budget_bytes)
     manifests, systems = admit_replicas(parent, sources, budget_bytes=read_budget)
-    _contrast(contrast, systems)
+    check_contrast(contrast, systems)
     # The rest holds the parent manifests, one replica's history and episode scratch, one
     # identity's replica curves restricted to the horizon and evaluated at every coordinate, the
     # cluster index tables, one coordinate's draws, records and steps. The optional grid is counted
@@ -311,7 +306,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     admit()
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     screened = pair_shaped(parent)
     units = estimator_definition(request.key.estimator_id).units
     cadence = None  # The canonical sampling interval every compared history shares.
@@ -358,7 +353,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
 
 def _episode_records(request, group, durations, units, window, manifests, systems, curves, supports, counts, spans,
                      screening, draws_allowed, policy, identity, contrast, survival, horizon, interval):
-    by_system = {system: [r for r in manifests if r[:2] == system] for system in systems}
+    by_system = {system: [r for r in manifests if r[0] == system] for system in systems}
     included = {system: [r for r in replicas if supports[r].status == "supported"]
                 for system, replicas in by_system.items()}
     # A population interval needs every expected replica to support the horizon (pinned scientific requirements §5);
@@ -392,7 +387,7 @@ def _episode_records(request, group, durations, units, window, manifests, system
             elif curve is not None:
                 support = replace(support, steps=_steps(curve, horizon))
             status = OBSERVED if np.isfinite(value) else _replica_status(support)
-            record = _record(request, group, coordinate, units, window, "replica", replica[:2], replica,
+            record = _record(request, group, coordinate, units, window, "replica", replica[0], replica,
                              float(value) if np.isfinite(value) else None, status, (replica,),
                              (replica,) if np.isfinite(value) else (), counts[replica] or 0,
                              (manifest.grid_sha256,), (manifest.scientific_id,), screening, policy,
@@ -572,7 +567,7 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     if any(set(m) != set(manifests[0]) or admitted[p.key][1] != systems
            for (p, _, _), m in zip(features, manifests)):
         raise ValueError("Paired parents must cover the same replicas of the same configured systems")
-    _contrast(contrast, systems)
+    check_contrast(contrast, systems)
     _correspondence(manifests)
     for (parent, group, _), admitted_ in zip(features, manifests):
         # Within a system every replica publishes one canonical inventory; a whole system may lack the group.
@@ -585,7 +580,7 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
                 raise ValueError("Surface groups need exact compatible residue or site chemistry")
     frames = sum(m.frames.stop - m.frames.start for m in manifests[0].values())
     rows = len(manifests[0]) + len(systems) + 1
-    largest = max(sum(1 for r in manifests[0] if r[:2] == system) for system in systems)
+    largest = max(sum(1 for r in manifests[0] if r[0] == system) for system in systems)
     # The rest retains each replica's matched rows (and occupancy) for the temporal
     # draws, two projected columns and their scratch, draw distributions and records.
     if (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
@@ -597,7 +592,7 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     window = common_window({(i, r): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},
                            policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, *(m[r].scientific_id for m in manifests), asdict(systems[r[:2]])) for r in manifests[0]])
+                [(r, *(m[r].scientific_id for m in manifests), asdict(systems[r[0]])) for r in manifests[0]])
     if conditional:
         group = (_feature(second, features[1][1]), state_spec["label"])
         yield from _conditional(request, second, group, state_spec, features, manifests, sources, window,

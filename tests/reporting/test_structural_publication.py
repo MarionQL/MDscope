@@ -8,7 +8,7 @@ import pytest
 from mdscope.analyses.structure.burial import publish_burial
 from mdscope.config.runs import bind_measurement_selections, measurement_requests
 from mdscope.contracts.outputs import EvidenceBinding, ObservationState
-from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import ReplicaSource
 from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
@@ -16,6 +16,7 @@ from mdscope.reporting.production import publish_project
 from mdscope.reporting.prepare import contiguous_segments
 from mdscope.statistics.manifest import write_statistics
 from mdscope.statistics.rmsf import infer_rmsf
+from tests.system_definitions import census_definition
 from mdscope.statistics.surface import infer_surface
 
 
@@ -26,22 +27,23 @@ def test_profile_segments_preserve_values_and_sequence_gaps():
 
 
 def test_structural_publication_workflow(tmp_path, monkeypatch):
-    runs = {"isolated": {"target_selection": "name CA", "occluder_selection": "name CA"},
-            "environment": {"target_selection": "name CA", "occluder_selection": "name CA OX",
-                            "reference_run": "isolated"}}
-    analyses = {"analyses": {
-        "sasa": {"enabled": True, "n_points": 3000, "runs": runs},
-        "rmsf": {"runs": {"sites": {"selection": "name CA"}}},
-    }}
+    analyses = {"analyses": {"structure": {
+        "defaults": {"n_points": 3000, "target_selection": "name CA"},
+        "sasa": {"isolated": {"occluder_selection": "name CA"},
+                 "environment": {"occluder_selection": "name CA OX"}},
+        "sasa_burial": {"environment": {"isolated": "structure.sasa.isolated",
+                                        "environment": "structure.sasa.environment"}},
+        "rmsf": {"sites": {"selection": "name CA", "fit": "frame"}},
+    }}, "fits": {"frame": {"selection": "chainID FIT"}}}
     requests = measurement_requests(analyses)
     frame_requests = tuple(r for r in requests if not r.dependencies)
     burial = next(r for r in requests if r.key.estimator_id == "sasa_burial")
     parents = tuple(next(r for r in requests if r.key == key) for key in burial.dependencies)
     rmsf = next(r for r in requests if r.key.estimator_id == "rmsf")
-    systems = (("project-1", "plain"), ("project-2", "enriched"))
+    systems = ("plain", "enriched")
     tables = {}
     for side, system in enumerate(systems):
-        replica = (*system, "r")
+        replica = (system, "r")
         root = tmp_path / system[0]
         # Six selected backbone sites on A and two on B. Residue A5 has
         # an additional required atom outside the SASA target selection.
@@ -60,7 +62,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
         xyz[:, 11, 0] = 55
         xyz[:, 12] = xyz[:, 3]
         xyz[:, 12, 0] += 4 - side
-        plan = plan_replica(frame_requests, topology, root, replica=replica, trajectory_id="fixture", fit=fit)
+        plan = plan_replica(frame_requests, topology, root, replica=replica, trajectory_id="fixture", fits=fit)
 
         def reader():
             return topology.copy().load_new(xyz, format=MemoryReader, dt=1.)
@@ -80,7 +82,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
                 sources = {
                     r: ReplicaSource(derived if request == burial else evidence_root(root, request.key),
                                      binding if request == burial else plan.bindings[request.key],
-                                     SystemDefinition((("protein", 1),), "fixture chemistry", r[1]))
+                                     census_definition((("protein", 1),)))
                     for r, (root, plan, binding, derived) in tables.items()}
                 if request == rmsf:
                     yield from infer_rmsf(request, sources, group, contrast=systems,
@@ -93,10 +95,10 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
     missing = [r for r in rows if r.measurement.estimator_id != "rmsf" and r.group == ("A", "A:ALA:5")]
     assert missing and all(r.value is None for r in missing)
     write_statistics(numerical, rows)
-    cfg = {"structural_publication": {
+    cfg = {"publication": {
         "formats": ["pdf", "svg", "png"],
-        "systems": [{"project": p, "system": s, "color": c}
-                    for (p, s), c in zip(systems, ("#AA4B26", "#006971"))],
+        "systems": [{"system": s, "color": c}
+                    for s, c in zip(systems, ("#AA4B26", "#006971"))],
         "annotations": {"sequence": [{"kind": "region", "chain": "A", "start": 1, "end": 6,
                                       "label": "Supported sequence"}]},
     }}
@@ -119,7 +121,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
     from tests.reporting.test_saved_profiles import figure
 
     saved = tmp_path / "publication-saved"
-    publish_project({"saved_publication": {**cfg["structural_publication"], "formats": ["svg", "png"],
+    publish_project({"publication": {**cfg["publication"], "formats": ["svg", "png"], "baseline": False,
                                           "study_label": "Synthetic scientific demonstration",
                                           "figures": [figure(parents[1].key, "profile"), figure(rmsf.key, "profile")]}},
                     numerical, saved, measurement_context=requests)
@@ -149,15 +151,15 @@ def _lipid_system(root, request, replica, *, sterol, names=("C1", "C2")):
                 chunk_frames=3, encoding="npy")
     composition = (("lipid", 2), ("sterol", 1)) if sterol else (("lipid", 2),)
     return ReplicaSource(evidence_root(root, request.key), plan.bindings[request.key],
-                         SystemDefinition(composition, "whole bonded lipid", replica[1]))
+                         census_definition(composition))
 
 
 def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
-    request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
-                                                           "grouping": "molecular_type", "n_points": 3000}}})
-    systems = (("project-1", "mixed"), ("project-2", "sterol-free"))
-    replicas = {(*systems[0], "r"): True, (*systems[1], "r"): False}
-    base = {replica: _lipid_system(tmp_path / replica[1], request, replica, sterol=sterol)
+    request, = measurement_requests({"analyses": {"structure": {"sasa": {"default": {"target_selection": "all",
+                                                           "grouping": "molecular_type", "n_points": 3000}}}}})
+    systems = ("mixed", "sterol-free")
+    replicas = {(systems[0], "r"): True, (systems[1], "r"): False}
+    base = {replica: _lipid_system(tmp_path / replica[0], request, replica, sterol=sterol)
             for replica, sterol in replicas.items()}
     rows = []
     for category in ("lipid", "sterol"):
@@ -172,8 +174,8 @@ def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
     assert lipid.value == pytest.approx(0, abs=1e-9)
     numerical = tmp_path / "statistics"
     write_statistics(numerical, tuple(rows))
-    cfg = {"structural_publication": {"systems": [{"project": p, "system": s, "color": c}
-                                                  for (p, s), c in zip(systems, ("#AA4B26", "#006971"))]}}
+    cfg = {"publication": {"systems": [{"system": s, "color": c}
+                                       for s, c in zip(systems, ("#AA4B26", "#006971"))]}}
     monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("The renderer must not open trajectories"))
     output = tmp_path / "publication"
     publish_project(cfg, numerical, output)
@@ -183,14 +185,14 @@ def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
 
 
 def test_surface_inference_requires_exact_site_chemistry(tmp_path):
-    request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
-                                                           "grouping": "molecular_type", "n_points": 300}}})
-    left = _lipid_system(tmp_path / "a", request, ("p", "a", "r"), sterol=False)
-    right = _lipid_system(tmp_path / "b", request, ("p", "b", "r"), sterol=False, names=("C1", "C3"))
-    sources = {("p", "a", "r"): left, ("p", "b", "r"): right}
+    request, = measurement_requests({"analyses": {"structure": {"sasa": {"default": {"target_selection": "all",
+                                                           "grouping": "molecular_type", "n_points": 300}}}}})
+    left = _lipid_system(tmp_path / "a", request, ("a", "r"), sterol=False)
+    right = _lipid_system(tmp_path / "b", request, ("b", "r"), sterol=False, names=("C1", "C3"))
+    sources = {("a", "r"): left, ("b", "r"): right}
     with pytest.raises(ValueError, match="exact compatible residue or site chemistry"):
-        list(infer_surface(request, sources, ("lipid",), contrast=(("p", "a"), ("p", "b"))))
+        list(infer_surface(request, sources, ("lipid",), contrast=("a", "b")))
     # Replicas of one system must bind the same surface population.
-    twin = _lipid_system(tmp_path / "c", request, ("p", "a", "s"), sterol=False, names=("C1", "C3"))
+    twin = _lipid_system(tmp_path / "c", request, ("a", "s"), sterol=False, names=("C1", "C3"))
     with pytest.raises(ValueError, match="Bound molecular populations differ between replicas"):
-        list(infer_surface(request, {("p", "a", "r"): left, ("p", "a", "s"): twin}, ("lipid",)))
+        list(infer_surface(request, {("a", "r"): left, ("a", "s"): twin}, ("lipid",)))

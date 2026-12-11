@@ -8,7 +8,7 @@ from ..analyses.structure.burial import burial_difference
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, common_window, validate_policy
+from .common import admit_replicas, check_contrast, common_window, validate_policy
 from .scalar import infer_scalar
 
 
@@ -36,16 +36,14 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
         chemistry.update(sites for sites, count in surface_group_chemistry(manifest.binding, group) if count)
         if len(chemistry) > 1:
             raise ValueError("Surface groups need exact compatible residue or site chemistry")
-    if (contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2
-                                  or set(contrast) != set(definitions))):
-        raise ValueError("Choose two independent systems for a surface contrast")
+    check_contrast(contrast, definitions)
     if (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
             + 32 * policy.draws * (len(definitions) + 1) > read_budget):
         raise ValueError("Structural inference exceeds its record and scratch budget")
     window = common_window(manifests, policy)
     coordinate = (residue_number(group[1]),) if len(group) == 2 else ()
     identity = (asdict(request.key), group, asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(definitions[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(definitions[r[0]])) for r, m in manifests.items()])
 
     def series():
         for replica, manifest in manifests.items():

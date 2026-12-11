@@ -8,7 +8,7 @@
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.geometry` |
+| YAML | `analyses.geometry.orientation_relative_to_reference.<run>` |
 | Units | ° or dimensionless |
 | Grouping | selection |
 | Intrinsic axes | — |
@@ -24,9 +24,8 @@
 ```yaml
 analyses:
   geometry:
-    runs:
+    orientation_relative_to_reference:
       orientation_relative_to_reference:
-        estimator: orientation_relative_to_reference
         sites:
         - chainID A and resid 1 and name CA
         - chainID A and resid 2 and name CA
@@ -38,7 +37,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.geometry` |
+| YAML | `analyses.geometry.signed_axis_crossing_angle.<run>` |
 | Units | ° |
 | Grouping | selection_pair |
 | Intrinsic axes | — |
@@ -54,9 +53,8 @@ analyses:
 ```yaml
 analyses:
   geometry:
-    runs:
+    signed_axis_crossing_angle:
       signed_axis_crossing_angle:
-        estimator: signed_axis_crossing_angle
         sites:
         - chainID A and resid 1 and name CA
         - chainID A and resid 2 and name CA
@@ -70,7 +68,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.geometry` |
+| YAML | `analyses.geometry.minimum_distance_proximity.<run>` |
 | Units | Å |
 | Grouping | residue, partner |
 | Intrinsic axes | — |
@@ -86,9 +84,8 @@ analyses:
 ```yaml
 analyses:
   geometry:
-    runs:
+    minimum_distance_proximity:
       minimum_distance_proximity:
-        estimator: minimum_distance_proximity
         sites:
         - chainID A
         - resname SOL and name O
@@ -100,7 +97,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.geometry` |
+| YAML | `analyses.geometry.endpoint_distance.<run>` |
 | Units | Å |
 | Grouping | endpoint_pair |
 | Intrinsic axes | — |
@@ -116,9 +113,8 @@ analyses:
 ```yaml
 analyses:
   geometry:
-    runs:
+    endpoint_distance:
       endpoint_distance:
-        estimator: endpoint_distance
         sites:
         - chainID A and resid 1 and name CA
         - chainID A and resid 2 and name CA
@@ -130,7 +126,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.geometry` |
+| YAML | `analyses.geometry.projected_endpoint_displacement.<run>` |
 | Units | Å |
 | Grouping | endpoint_pair |
 | Intrinsic axes | component |
@@ -146,9 +142,8 @@ analyses:
 ```yaml
 analyses:
   geometry:
-    runs:
+    projected_endpoint_displacement:
       projected_endpoint_displacement:
-        estimator: projected_endpoint_displacement
         sites:
         - chainID A and resid 1 and name CA
         - chainID A and resid 2 and name CA
@@ -160,7 +155,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.geometry` |
+| YAML | `analyses.geometry.spatial_span.<run>` |
 | Units | Å |
 | Grouping | selection |
 | Intrinsic axes | component |
@@ -176,9 +171,8 @@ analyses:
 ```yaml
 analyses:
   geometry:
-    runs:
+    spatial_span:
       spatial_span:
-        estimator: spatial_span
         sites:
         - chainID A and name CA
 ```
@@ -189,7 +183,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.geometry` |
+| YAML | `analyses.geometry.relative_position.<run>` |
 | Units | Å |
 | Grouping | selection, reference |
 | Intrinsic axes | component |
@@ -205,9 +199,8 @@ analyses:
 ```yaml
 analyses:
   geometry:
-    runs:
+    relative_position:
       relative_position:
-        estimator: relative_position
         sites:
         - chainID A and resid 1 and name CA
         - chainID A and resid 2 and name CA
@@ -219,7 +212,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.geometry` |
+| YAML | `analyses.geometry.dihedral_angle.<run>` |
 | Units | ° |
 | Grouping | selection |
 | Intrinsic axes | — |
@@ -235,9 +228,8 @@ analyses:
 ```yaml
 analyses:
   geometry:
-    runs:
+    dihedral_angle:
       dihedral_angle:
-        estimator: dihedral_angle
         sites:
         - chainID A and resid 1 and name CA
         - chainID A and resid 2 and name CA
@@ -251,7 +243,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.geometry` |
+| YAML | `analyses.geometry.conformational_categories.<run>` |
 | Units | Fraction |
 | Grouping | selection, state |
 | Intrinsic axes | — |
@@ -267,9 +259,8 @@ analyses:
 ```yaml
 analyses:
   geometry:
-    runs:
+    conformational_categories:
       conformational_categories:
-        estimator: conformational_categories
         sites:
         - chainID A and resid 1 and name CA
         - chainID A and resid 2 and name CA

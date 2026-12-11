@@ -10,7 +10,7 @@ from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, common_window, validate_policy
+from .common import admit_replicas, check_contrast, common_window, validate_policy
 from .scalar import infer_scalar
 
 
@@ -88,8 +88,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrast=
     read_budget = remaining // 2
     options = {key: json.loads(value) for key, value in request.criterion_values}
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    check_contrast(contrast, systems)
     for manifest in manifests.values():
         validate_profile_streams(request, manifest.streams, budget_bytes=metadata)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
@@ -112,7 +111,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrast=
     else:
         units = "nm⁻²" if area else "nm⁻³"
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     groups = ({stream.group for m in manifests.values() for stream in m.streams} if rdf else
               {group for m in manifests.values() for group in density_profile_groups(m.binding)})
     for group in sorted(groups):

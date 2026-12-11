@@ -11,13 +11,17 @@ from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
 
 
-def write_statistics(destination, records, *, unavailable=()):
+def write_statistics(destination, records, *, unavailable=(), alignments=None):
     """Commit one JSON-lines record set and its receipt in a single rename.
 
     ``unavailable`` lists ``(MeasurementKey, reason)`` of configured runs
     that have no saved inference; the receipt names them so an omission is
-    never silent. It changes no record and no range receipt.
+    never silent. ``alignments`` maps a fitted measurement's key to the
+    alignment it was measured in (fit name, selection, reference per
+    replica), recorded with each of its ranges as provenance. Neither
+    changes a record.
     """
+    alignments = alignments or {}
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(destination)
@@ -34,7 +38,9 @@ def write_statistics(destination, records, *, unavailable=()):
                 entry, digest = ranges.setdefault(key, ({"offset": stream.tell(), "bytes": 0, "rows": 0,
                     "measurement": asdict(record.measurement), "group": record.group,
                     "coordinate": record.metric_coordinate, "units": record.units,
-                    "window": asdict(record.window)}, sha256()))
+                    "window": asdict(record.window),
+                    **({"alignment": alignments[record.measurement]} if record.measurement in alignments else {})},
+                    sha256()))
                 features = record.pair_features
                 if not entry["rows"] and features is not None:
                     entry["pair_features"] = features

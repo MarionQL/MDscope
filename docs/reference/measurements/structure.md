@@ -8,7 +8,7 @@
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.radius_of_gyration` |
+| YAML | `analyses.structure.radius_of_gyration.<run>` |
 | Units | Å |
 | Grouping | selection |
 | Intrinsic axes | — |
@@ -23,8 +23,8 @@
 
 ```yaml
 analyses:
-  radius_of_gyration:
-    runs:
+  structure:
+    radius_of_gyration:
       radius_of_gyration:
         selection: chainID A and name CA
 ```
@@ -35,13 +35,13 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.rmsd` |
+| YAML | `analyses.structure.rmsd.<run>` |
 | Units | Å |
 | Grouping | selection |
 | Intrinsic axes | — |
 | Coordinates | fitted |
 | Criterion | configured |
-| Reduction | Mean RMSD using explicit fit selection, reference and measurement selection. |
+| Reduction | Mean RMSD in the run's named fit (sites and reference) over the measured selection. |
 | Saved roles | aligned_rmsd |
 | Support | valid_eligible_observations |
 | Inference | framewise |
@@ -50,10 +50,11 @@ analyses:
 
 ```yaml
 analyses:
-  rmsd:
-    runs:
+  structure:
+    rmsd:
       rmsd:
         selection: chainID A and name CA
+        fit: chain_a_ca
 ```
 
 ## rmsf
@@ -62,7 +63,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.rmsf` |
+| YAML | `analyses.structure.rmsf.<run>` |
 | Units | Å |
 | Grouping | chain, residue |
 | Intrinsic axes | — |
@@ -77,10 +78,11 @@ analyses:
 
 ```yaml
 analyses:
-  rmsf:
-    runs:
+  structure:
+    rmsf:
       rmsf:
         selection: chainID A and name CA
+        fit: chain_a_ca
 ```
 
 ## dssp
@@ -89,7 +91,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.dssp` |
+| YAML | `analyses.structure.dssp.<run>` |
 | Units | Fraction |
 | Grouping | chain, residue, state |
 | Intrinsic axes | — |
@@ -104,8 +106,8 @@ analyses:
 
 ```yaml
 analyses:
-  dssp:
-    runs:
+  structure:
+    dssp:
       dssp:
         selection: chainID A
         backend_version: 4.4.0
@@ -117,7 +119,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.sasa` |
+| YAML | `analyses.structure.sasa.<run>` |
 | Units | nm² |
 | Grouping | chain, residue, molecular_type |
 | Intrinsic axes | — |
@@ -132,10 +134,11 @@ analyses:
 
 ```yaml
 analyses:
-  sasa:
-    runs:
-      isolated:
+  structure:
+    sasa:
+      environment:
         target_selection: chainID A
+        occluder_selection: protein or resname DPPC POPC
 ```
 
 ## sasa_burial
@@ -144,7 +147,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.sasa` |
+| YAML | `analyses.structure.sasa_burial.<run>` |
 | Units | nm² |
 | Grouping | chain, residue, molecular_type |
 | Intrinsic axes | — |
@@ -159,12 +162,11 @@ analyses:
 
 ```yaml
 analyses:
-  sasa:
-    runs:
+  structure:
+    sasa_burial:
       environment:
-        target_selection: chainID A
-        occluder_selection: protein or resname DPPC POPC
-        reference_run: isolated
+        isolated: structure.sasa.isolated
+        environment: structure.sasa.environment
 ```
 
 ## shape_anisotropy
@@ -173,7 +175,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.shape_anisotropy` |
+| YAML | `analyses.structure.shape_anisotropy.<run>` |
 | Units | Dimensionless |
 | Grouping | selection |
 | Intrinsic axes | — |
@@ -188,8 +190,8 @@ analyses:
 
 ```yaml
 analyses:
-  shape_anisotropy:
-    runs:
+  structure:
+    shape_anisotropy:
       shape_anisotropy:
         selection: chainID A and name CA
 ```

@@ -326,7 +326,7 @@ _DEFINITIONS = (
     EstimatorDefinition(
         'rmsd', 'structure', ('selection',), (),
         'Å', 'fitted', 'configured',
-        'Mean RMSD using explicit fit selection, reference and measurement selection.',
+        'Mean RMSD in the run\'s named fit (sites and reference) over the measured selection.',
         ('aligned_rmsd',), 'valid_eligible_observations', ('scalar',),
     ),
     EstimatorDefinition(

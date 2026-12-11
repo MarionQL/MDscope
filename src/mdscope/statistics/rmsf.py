@@ -10,7 +10,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, common_window, validate_policy
+from .common import admit_replicas, check_contrast, common_window, validate_policy
 from .scalar import infer_scalar
 
 
@@ -55,14 +55,13 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
                 or (site_axis is not None and site_axis != sites)):
             raise ValueError("Incompatible selected site population for the canonical RMSF residue")
         site_axis = sites
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(definitions)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    check_contrast(contrast, definitions)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     if frames * (64 + 256 * len(site_axis)) + 32 * policy.draws * (len(definitions) + 1) > read_budget:
         raise ValueError("RMSF aligned residue evidence exceeds the scalar scratch budget")
     window = common_window(manifests, policy)
     identity = (asdict(request.key), group, asdict(window), asdict(policy), fit_definition,
-                [(r, m.scientific_id, asdict(definitions[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(definitions[r[0]])) for r, m in manifests.items()])
 
     def series():
         for replica, manifest in manifests.items():

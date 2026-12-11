@@ -13,7 +13,7 @@ from mdscope.contracts.statistics import ConditionalSupport, RESAMPLING_ALGORITH
 from mdscope.reporting.production import publish_project
 from mdscope.statistics.manifest import write_statistics
 
-A, B = ("project", "A"), ("project", "B")
+A, B = "A", "B"
 WINDOW = PhysicalWindow(0, 10)
 
 
@@ -30,10 +30,11 @@ def record(key, group, coordinate, value, *, system=A, reference=None, units="Fr
 
 
 def config(*figures, **options):
-    return {"saved_publication": {
-        "systems": [{"project": "project", "system": "A", "role": "without_glycolipids"},
-                    {"project": "project", "system": "B", "role": "with_glycolipids"}],
-        "formats": ["svg"], "figures": list(figures), **options,
+    # Explicit figures only: these tests check each saved composition in isolation.
+    return {"publication": {
+        "systems": [{"system": "A", "color": "#AA4B26"},
+                    {"system": "B", "color": "#006971"}],
+        "formats": ["svg"], "baseline": False, "figures": list(figures), **options,
     }}
 
 
@@ -183,7 +184,7 @@ def test_saved_history_requires_opt_in_and_does_not_publish_replica_records_by_d
     key = MeasurementKey("single_origin_msd", "history", "msd-id")
     stats = tmp_path / "stats"
     rows = [replace(record(key, ("upper",), (time,), time ** 2, units="Å²"), record_kind="replica",
-                    replica=(*A, "r1")) for time in (0., 1., 3.)]
+                    replica=(A, "r1")) for time in (0., 1., 3.)]
     write_statistics(stats, rows)
     baseline, explicit = tmp_path / "baseline", tmp_path / "history"
     publish_project(config(figure(key, "profile")), stats, baseline)
@@ -359,7 +360,7 @@ def test_disposable_composition_extends_the_authority_without_touching_science(t
         yield fig
 
     monkeypatch.setitem(authority.COMPOSITIONS, "lollipop", authority.Composition(
-        "lollipop", "saved_publication", "profile", ("ordered",), "Disposable stems of ordered profiles"))
+        "lollipop", "saved", "profile", ("ordered",), "Disposable stems of ordered profiles"))
     monkeypatch.setitem(spatial.PAGE_COMPOSITIONS, "lollipop", lollipops)
     cfg = config({"measurement": asdict(key), "composition": "lollipop"}, formats=["svg"])
     publish_project(cfg, stats, alternate)
@@ -398,11 +399,11 @@ def test_categorical_alignment_distinguishes_absence_missing_and_zero(tmp_path_f
             row(1, 0.), row(1, .4, system=B, screen="screened"),
             row(1, None, system=B, reference=A, state=missing),
             *[row(i, 1.) for i in range(2, 25) if i != 23],
-            replace(row(23, .6), record_kind="replica", replica=(*A, "r1")),
+            replace(row(23, .6), record_kind="replica", replica=(A, "r1")),
             row(24, .5, system=B, reference=A)]
     write_statistics(stats, sorted(rows, key=lambda item: item.group))
     setup = config(figure(key, "categorical"), study_label="Synthetic engineering stress test", formats=["svg", "png"])
-    setup["saved_publication"]["systems"].append({"project": "project", "system": "C", "color": "#444444"})
+    setup["publication"]["systems"].append({"system": "C", "color": "#444444"})
     seen = []
     save = spatial.save_figure
 
@@ -484,8 +485,8 @@ def test_scalar_publication_splits_circular_confidence_arc_at_seam(tmp_path, mon
         return save(fig, *args)
 
     monkeypatch.setattr(render, "save_figure", capture)
-    config_scalar = {"scalar_publication": {key: value for key, value in config()["saved_publication"].items()
-                                             if key != "figures"}}
+    config_scalar = {"publication": {key: value for key, value in config()["publication"].items()
+                                      if key not in ("figures", "baseline")}}
     out = tmp_path / "figures"
     publish_project(config_scalar, stats, out)
     assert [[0., 177.], [0., 180.]] in segments

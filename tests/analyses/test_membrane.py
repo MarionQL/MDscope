@@ -18,10 +18,10 @@ CONFIG = """
 analyses:
   membrane:
     enabled: true
-    axis: z
-    headgroup_selection: 'name P and resname LIP'
+    area_per_lipid:
+      default: {anchors: 'name P and resname LIP', axis: z}
 """
-REPLICA = ("apl-reference", "bilayer", "replica-1")
+REPLICA = ("bilayer", "replica-1")
 
 
 def test_analytic_projected_area_and_leaflet_denominators():

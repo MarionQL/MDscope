@@ -72,7 +72,7 @@ def validate_measurement_requests(requests: tuple[MeasurementRequest, ...]) -> N
         if definition.criterion == "matched_surface":
             if (len(request.dependencies) != 2
                     or any(dependency.estimator_id != "sasa" for dependency in request.dependencies)
-                    or request.dependencies[1].run_id != key.run_id):
+                    or request.selections != by_key[request.dependencies[1]].selections):
                 raise ValueError(f"{slot}: burial requires ordered isolated and environment SASA runs")
         if key.scientific_id != request.scientific_fingerprint():
             raise ValueError(f"{slot}: stale or inconsistent scientific fingerprint")

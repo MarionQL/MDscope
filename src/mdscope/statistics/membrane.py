@@ -20,7 +20,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, common_window, validate_policy
+from .common import admit_replicas, check_contrast, common_window, validate_policy
 from .scalar import infer_scalar
 
 # The framewise value role and the record units of each scalar estimator.
@@ -83,15 +83,14 @@ def infer_membrane(request, sources, policy=InferencePolicy(), *, contrast=None,
     validate_policy(policy)
     read_budget = budget_bytes // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    check_contrast(contrast, systems)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # One group's times, states, role columns and frame values in every replica, plus the draw distributions.
     if frames * 64 * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1) > read_budget:
         raise ValueError("Membrane inference series and draws exceed the inference budget")
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     order = estimator == "lipid_order"
     roles = _ORDER_ROLES if order else (_SCALARS[estimator][0],)
     units = "dimensionless" if order else _SCALARS[estimator][1]

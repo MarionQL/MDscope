@@ -1,32 +1,21 @@
-project:
-  name: synthetic-bilayer
-  output: results
+output: results
 systems:
   plain:
     topology: plain.pdb
     composition:
       DPPC: 36
       POPC: 36
-      peptide: 1
-    chemistry: synthetic-lattice-v1
-    condition: plain
     label: Plain
-    role: without_glycolipids
+    color: '#AA4B26'
     replicas:
       r1:
         trajectory: plain_r1.xtc
+        label: Replicate 1
       r2:
         trajectory: plain_r2.xtc
   enriched:
     topology: enriched.pdb
-    composition:
-      DPPC: 36
-      POPC: 36
-      peptide: 1
-    chemistry: synthetic-lattice-v1
-    condition: enriched
     label: Enriched
-    role: with_glycolipids
     replicas:
       r1:
         trajectory: enriched_r1.xtc
@@ -37,22 +26,26 @@ execution:
 populations:
   DPPC: resname DPPC and name P
   POPC: resname POPC and name P
+selections:
+  heads: name P
+  peptide_ca: '@peptide'
+  peptide: chainID A and name CA
 analyses:
   membrane:
-    headgroup_selection: name P
-    runs:
-      thick:
-        estimator: thickness
-        anchors: name P
+    defaults:
+      anchors: '@heads'
+    area_per_lipid:
+      default: {}
+    thickness:
+      thick: {}
+    lipid_order:
       order:
-        estimator: lipid_order
         carbons: name C1 C2 C3
         leaflets: dynamic
   distributions:
-    runs:
+    density_1d:
       heads:
-        estimator: density_1d
-        population: name P
+        population: '@heads'
         edges_A:
         - - -30
           - -24
@@ -63,48 +56,42 @@ analyses:
           - 20
           - 24
           - 30
+    density_2d:
       peptide_xy:
-        estimator: density_2d
         population: chainID A and name CA
-        edges_A:
-        - - -6
-          - -4
-          - -2
-          - 0
-          - 2
-          - 4
-          - 6
-        - - -6
-          - -4
-          - -2
-          - 0
-          - 2
-          - 4
-          - 6
+        bins:
+          x:
+            start: -6
+            stop: 6
+            width: 2
+          y:
+            start: -6
+            stop: 6
+            width: 2
   geometry:
-    runs:
+    endpoint_distance:
       span:
-        estimator: endpoint_distance
         sites:
         - chainID A and resid 1 and name CA
         - chainID A and resid 2 and name CA
-  rmsf:
-    runs:
+  structure:
+    rmsf:
       backbone:
-        selection: chainID A and name CA
+        selection: '@peptide_ca'
+        fit: peptide
   contacts:
-    runs:
+    contact_occupancy:
       peptide_pairs:
-        estimator: contact_occupancy
         left: chainID A and name CA
         right: chainID L and resid 15 16 21 22 and name P
         cutoff_A: 22.0
         axis_kinds:
         - residue
         - residue
-fit:
-  selection: chainID A and name CA
-  reference: reference.pdb
+fits:
+  peptide:
+    selection: '@peptide_ca'
+    reference: reference.pdb
 statistics:
   draws: 200
   min_effective: 4
@@ -113,13 +100,12 @@ statistics:
   - enriched
   - plain
   block_frames: 2
-saved_publication:
+publication:
   formats:
   - png
+  baseline: false
   figures:
-  - measurement:
-      estimator_id: density_1d
-      run_id: heads
-    composition: ordered_profile
+    distributions.density_1d.heads:
+      composition: ordered_profile
   style:
     font_size: 8

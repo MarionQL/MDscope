@@ -17,25 +17,19 @@ from tests.analyses.test_membrane_geometry import BOX, CENTER, HALF, NX, SPACING
 
 FRAMES = 24
 CONFIG = """
-project: {{name: synthetic-bilayer, output: results}}
+output: results
 systems:
   plain:
     topology: plain.pdb
-    composition: {{DPPC: 36, POPC: 36, peptide: 1}}
-    chemistry: synthetic-lattice-v1
-    condition: plain
+    composition: {{DPPC: 36, POPC: 36}}
     label: Plain
-    role: without_glycolipids
+    color: "#AA4B26"
     replicas:
-      r1: {{trajectory: plain_r1.xtc}}
+      r1: {{trajectory: plain_r1.xtc, label: Replicate 1}}
       r2: {{trajectory: plain_r2.xtc}}
   enriched:
     topology: enriched.pdb
-    composition: {{DPPC: 36, POPC: 36, peptide: 1}}
-    chemistry: synthetic-lattice-v1
-    condition: enriched
     label: Enriched
-    role: with_glycolipids
     replicas:
       r1: {{trajectory: enriched_r1.xtc}}
       r2: {{trajectory: enriched_r2.xtc}}
@@ -43,40 +37,53 @@ execution: {{chunk_frames: 8}}
 populations:
   DPPC: resname DPPC and name P
   POPC: resname POPC and name P
+selections:
+  heads: name P
+  peptide_ca: "@peptide"
+  peptide: chainID A and name CA
 analyses:
   membrane:
-    headgroup_selection: name P
-    runs:
-      thick: {{estimator: thickness, anchors: name P}}
-      order: {{estimator: lipid_order, carbons: name C1 C2 C3, leaflets: dynamic}}
+    defaults: {{anchors: "@heads"}}
+    area_per_lipid:
+      default: {{}}
+    thickness:
+      thick: {{}}
+    lipid_order:
+      order: {{carbons: name C1 C2 C3, leaflets: dynamic}}
   distributions:
-    runs:
-      heads: {{estimator: density_1d, population: name P, edges_A: [[-40, -20, 0, 20, 40]]}}
+    density_1d:
+      heads: {{population: "@heads", edges_A: [[-40, -20, 0, 20, 40]]}}
   geometry:
-    runs:
-      span: {{estimator: endpoint_distance, sites: [chainID A and resid 1 and name CA, chainID A and resid 2 and name CA]}}
-  sasa:
-    n_points: 100
-    runs:
-      isolated: {{target_selection: resname ALA}}
-      environment: {{target_selection: resname ALA, occluder_selection: resname ALA or name P, reference_run: isolated}}
-  rmsf:
-    runs:
-      backbone: {{selection: chainID A and name CA}}
-fit: {{selection: chainID A and name CA, reference: reference.pdb}}
+    endpoint_distance:
+      span: {{sites: [chainID A and resid 1 and name CA, chainID A and resid 2 and name CA]}}
+  structure:
+    defaults: {{n_points: 100, target_selection: resname ALA}}
+    sasa:
+      isolated: {{}}
+      environment: {{occluder_selection: resname ALA or name P}}
+    sasa_burial:
+      environment: {{isolated: structure.sasa.isolated, environment: structure.sasa.environment}}
+    rmsf:
+      backbone: {{selection: "@peptide_ca", fit: peptide}}
+fits:
+  peptide: {{selection: "@peptide_ca", reference: reference.pdb}}
 statistics: {{draws: 200, min_effective: 4, min_blocks: 2, contrast: [enriched, plain]}}
-saved_publication:
+publication:
   study_label: Synthetic lattice bilayer
   formats: [svg]
   style: {style}
   figures:
-    - {{measurement: {{estimator_id: lipid_order, run_id: order}}, composition: {composition}}}
-    - {{measurement: {{estimator_id: density_1d, run_id: heads}}, family: profile}}
+    membrane.lipid_order.order: {{composition: {composition}}}
+    distributions.density_1d.heads: {{family: profile}}
 """
 
 
-def write_study(root, *, style="{}", composition="category_estimates", peptide_targets=TARGETS):
-    """Write topologies, trajectories and ``study.yaml``; returns the configuration path."""
+def write_study(root, *, style="{}", composition="category_estimates", peptide_targets=TARGETS,
+                times=lambda system, replica, index: 10. * index):
+    """Write topologies, trajectories and ``study.yaml``; returns the configuration path.
+
+    ``times(system, replica, index)`` is each stored frame's timestamp in ps.
+    """
     root = Path(root)
     peptide_targets = np.asarray(peptide_targets, dtype=float)
     root.mkdir(parents=True, exist_ok=True)
@@ -106,7 +113,7 @@ def write_study(root, *, style="{}", composition="category_estimates", peptide_t
                 for index, positions in enumerate(xyz):
                     topology.atoms.positions = positions
                     topology.dimensions = BOX
-                    topology.trajectory.ts.time = 10. * index
+                    topology.trajectory.ts.time = times(system, replica, index)
                     writer.write(topology.atoms)
     # One shared fit reference in topology atom order, so RMSF compares systems on one frame.
     shutil.copyfile(root / "plain.pdb", root / "reference.pdb")

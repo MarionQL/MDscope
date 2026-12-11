@@ -11,6 +11,7 @@ no inference.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import sys
 from dataclasses import asdict
@@ -31,7 +32,7 @@ def _load(path, command):
 
 def catalog():
     """Configurable measurements, their saved inference, figure compositions and style limits."""
-    from .config.options import ANALYSES, owner_of
+    from .config.options import ANALYSES, families_of
     from .contracts.measurements import estimator_definitions
     from .contracts.reporting import COMPOSITIONS, OUTPUT_FORMATS, STYLE_LIMITS, FigureStyle, draws
     from .statistics.dispatch import inference_availability
@@ -42,14 +43,14 @@ def catalog():
         # Only an estimator with saved inference has records any composition can draw.
         drawable = [item.id for item in COMPOSITIONS.values() if draws(item, definition.id)] if adapter else []
         measurements.append({
-            "estimator": definition.id, "owner": owner_of(definition.id), "family": definition.family,
+            "estimator": definition.id, "family": definition.family, "configured_in": families_of(definition.id),
             "units": definition.units, "coordinates": definition.coordinate_role,
             "figure_families": list(definition.allowed_figure_families),
             "inference": adapter, "unavailable": reason,
             "compositions": drawable,
         })
     order = list(ANALYSES)
-    measurements.sort(key=lambda item: (order.index(item["owner"]), item["estimator"]))
+    measurements.sort(key=lambda item: (order.index(item["family"]), item["estimator"]))
     return {
         "measurements": measurements,
         "compositions": [asdict(item) for item in COMPOSITIONS.values()],
@@ -61,8 +62,8 @@ def catalog():
 
 def reference():
     """Configuration and publication reference generated from the authority and catalog."""
-    from .config.options import (ANALYSES, FIGURE, NAMED_SECTIONS, PUBLICATION, REPLICA, SECTIONS, SYSTEM,
-                                 Option)
+    from .config.options import (ANALYSES, FAMILY_KEYS, FIGURE, NAMED_SECTIONS, PUBLICATION, REPLICA, SCALARS,
+                                 SECTIONS, SHARED_ESTIMATORS, SYSTEM, Option)
 
     def table(options):
         rows = ["| Key | Meaning | Default | Choices |", "|---|---|---|---|"]
@@ -83,43 +84,61 @@ def reference():
         "## Top-level sections", "",
         "| Section | Meaning |", "|---|---|",
         *[f"| `{name}` | {help} |" for name, help in NAMED_SECTIONS.items()],
-        *[f"| `{name}` | One section per publication generation (choose at most one) |" for name in PUBLICATION],
+        "| `publication` | Baseline figures for every measurement, with per-measurement overrides |",
     ]
+    lines += ["", "### Top-level keys", "", table(SCALARS)]
     for name, options in SECTIONS.items():
         lines += ["", f"### `{name}`", "", table(options)]
     lines += ["", "### `systems.<name>`", "", table(SYSTEM), "", "### `systems.<name>.replicas.<name>`", "",
               table(REPLICA), "", "## Analyses", "",
-              "Each owner holds named `runs`; a run of a multi-estimator owner names its `estimator`. Every owner "
-              "and run accepts `enabled` (default `true`).", ""]
+              "`analyses.<family>.<estimator>.<run>: {options}`. Families and estimators are those of the "
+              "measurement catalog. A run name (letters, digits, `_` and `-`) is part of the measurement key; "
+              "`family.estimator.run` is the measurement's path, used by derived parents, burial and publication. "
+              "Every family and run accepts `enabled` (default `true`). A family's `defaults` sets options for "
+              "every run of its estimators that declare the key and do not set it: run > family default > "
+              "estimator default. A default no run takes, or that a taking run refuses, is an error. Any "
+              "atom-selection option may be a quoted `\"@name\"` of `selections`; `{}` is a complete run when "
+              "defaults supply its required options. "
+              + ", ".join(f"`{name}`" for name in SHARED_ESTIMATORS)
+              + " are contact estimators also configured under `hydrogen_bonds`, where hydrogen bonds qualify "
+              "the partners; a canonical estimator/run pair is configured once across families.", "",
+              "Family keys:", "", table(FAMILY_KEYS), ""]
     by_estimator = {item["estimator"]: item for item in data["measurements"]}
     for name, entry in ANALYSES.items():
         lines += [f"### `analyses.{name}`", "", entry.help + ".", ""]
-        owner_keys = {key: option for key, option in entry.options.items() if key != "enabled"}
-        if owner_keys:
-            lines += ["Owner keys:", "", table(owner_keys), ""]
         for estimator, options in entry.estimators.items():
             item = by_estimator[estimator]
             inference = (f"saved inference: `{item['inference']}`; compositions: "
                          + ", ".join(f"`{name}`" for name in item["compositions"]) if item["inference"]
                          else f"saved inference unavailable: {item['unavailable']}")
             lines += [f"#### `{estimator}`", "", f"{item['units']}; {inference}.", "", table(options), ""]
-    lines += ["## Saved inference availability", "", "| Estimator | Owner | Adapter or reason |", "|---|---|---|",
-              *[f"| `{item['estimator']}` | `{item['owner']}` | "
+    lines += ["## Saved inference availability", "", "| Estimator | Families | Adapter or reason |", "|---|---|---|",
+              *[f"| `{item['estimator']}` | {', '.join(f'`{name}`' for name in item['configured_in'])} | "
                 f"{'`' + item['inference'] + '`' if item['inference'] else item['unavailable']} |"
                 for item in data["measurements"]],
               "", "## Publication", "",
-              "Choose one section per generation. `systems` defaults to every configured system, labelled and "
-              "colored from `systems.<name>`.", ""]
+              "`publication: {formats: [pdf, svg]}` draws every configured measurement's baseline figure from its "
+              "saved result shape: `structural_profile` for RMSF, SASA and burial; `pair_atlas` for exact pairs; "
+              "`sequence_profile` for residue profiles; `scalar_forest` for one value per group; "
+              "`category_estimates` for discrete groups; otherwise the saved axis's default profile. Temporal "
+              "histories and 3D maps are drawn only on request. `systems` defaults to every configured system, "
+              "labelled and colored from `systems.<name>`; one system draws estimates without contrasts. The "
+              "publication receipt records why each measurement is drawn, skipped or unsupported; the exact "
+              "numerical export always holds every record.", ""]
     for name, options in PUBLICATION.items():
         lines += [f"### `{name}`", "", table(options), ""]
-    lines += ["### Saved figures (`saved_publication.figures[]`)", "", table(FIGURE), "",
-              "### Compositions", "", "| Composition | Section | Family | Result shapes | Default | Draws |",
+    lines += ["### Figure overrides (`publication.figures.<family.estimator.run>`)", "",
+              "Each value is one override, or a list of overrides for several distinct figures of one measurement "
+              "(for example `structural_profile` and `sequence_profile` of one RMSF run); each entry must draw a "
+              "distinct figure. `slices`, `history`, `category_order`, `pair_order` and `connectivity` imply "
+              "their figure family.", "", table(FIGURE), "",
+              "### Compositions", "", "| Composition | Route | Family | Result shapes | Default | Draws |",
               "|---|---|---|---|---|---|",
-              *[f"| `{item['id']}` | `{item['section']}` | {item['family']} | {', '.join(item['geometries'])} | "
+              *[f"| `{item['id']}` | {item['route']} | {item['family']} | {', '.join(item['geometries'])} | "
                 f"{'yes' if item['default'] else '—'} | {item['summary']}"
                 f"{' Only ' + ', '.join(f'`{name}`' for name in item['estimators']) + '.' if item['estimators'] else ''} |"
                 for item in data["compositions"]],
-              "", "### Style (`<publication>.style`)", "",
+              "", "### Style (`publication.style`)", "",
               table({name: Option(f"Range {bounds['range'][0]}–{bounds['range'][1]}", "number",
                                   bounds["default"]) for name, bounds in data["style"].items()}),
               "", f"Output formats: {', '.join(f'`{item}`' for item in data['formats'])}.", ""]
@@ -127,22 +146,33 @@ def reference():
 
 
 def _bind(cfg, base, requests):
-    """Topology preflight: resolve every selection, population and fit reference on each distinct topology."""
-    from .config.runs import bind_measurement_selections
-    from .pipeline.runner import (_universe, burial_requests, check_populations, fit_reference, frame_requests,
-                                  replicas, species_anchors)
+    """Topology preflight: census, selections and fit references on each distinct topology.
+
+    Every replica's population census is derived from its topology and held
+    to its system's sibling replicas and to any declared composition. No
+    trajectory is opened.
+    """
+    from .config.runs import bind_measurement_selections, measurement_path
+    from .core.census import describe_census
+    from .core.sampling import describe, is_physical
+    from .config.normalize import fit_library
+    from .pipeline.runner import (_universe, burial_requests, check_system_censuses, configured_sampling,
+                                  fit_reference, frame_requests, replicas, request_fits, topology_census)
 
     measured = frame_requests(requests) + burial_requests(requests)
-    fitted = any(request.coordinate_role == "fitted" for request in measured)
-    seen, references = set(), set()
+    paths = {request.key: measurement_path(request) for request in measured}
+    names = request_fits(cfg)
+    used_fits = sorted({names[request.key.estimator_id, request.key.run_id] for request in measured
+                        if request.coordinate_role == "fitted"})
+    fits = fit_library(cfg)
+    seen, references, censuses = {}, {}, {}
     for inputs in replicas(cfg, base):
-        system = inputs.key[1]
+        system = inputs.key[0]
         where = f"systems.{system} ({inputs.topology.name})"
         if (system, inputs.topology) not in seen:
-            seen.add((system, inputs.topology))
             topology = _universe(inputs.topology)
-            anchors = species_anchors(cfg, topology)
-            check_populations(cfg, system, anchors, where)
+            anchors, census = topology_census(cfg, system, topology, where)
+            seen[system, inputs.topology] = census
             try:
                 _, bound = bind_measurement_selections(topology, measured, species_anchors=anchors)
             except ValueError as exc:
@@ -150,29 +180,90 @@ def _bind(cfg, base, requests):
                 chains = sorted(set(getattr(topology.atoms, "chainIDs", ())) or set(topology.segments.segids))
                 raise ValueError(f"{where}: {exc}. Topology residue names: {', '.join(residues)}; "
                                  f"chains/segments: {', '.join(map(str, chains))}") from exc
-            print(f"{where}: {topology.atoms.n_atoms} atoms; populations "
-                  + (", ".join(f"{name}={len(atoms)}" for name, atoms in (anchors or {}).items()) or "none"))
+            print(f"{where}: {topology.atoms.n_atoms} atoms; populations {describe_census(census)}")
             for key, receipt in bound.items():
                 counts = ", ".join(f"{item.selection.id}={len(item.atom_indices)}" for item in receipt.selections)
-                print(f"  {key.estimator_id}/{key.run_id}: {counts}")
-        if fitted and (inputs.topology, inputs.fit_reference) not in references:
-            references.add((inputs.topology, inputs.fit_reference))
-            fit = fit_reference(cfg, _universe(inputs.topology), inputs.fit_reference)
-            print(f"  fit: {len(fit.atom_indices)} sites on "
-                  f"{inputs.fit_reference.name if inputs.fit_reference else 'topology coordinates'}")
+                print(f"  {paths[key]}: {counts}")
+        censuses[inputs.key] = seen[system, inputs.topology]
+        for name in used_fits:
+            references.setdefault((name, inputs.topology, inputs.fit_references[name]), None)
+    check_system_censuses(censuses)
+    for name, topology, reference in references:
+        fit = fit_reference(fits[name]["selection"], _universe(topology), reference, f"fits.{name}")
+        print(f"fits.{name}: {len(fit.atom_indices)} sites of {topology.name} on "
+              f"{reference.name if reference else 'topology coordinates'}")
+    sampling = configured_sampling(cfg)
+    print(f"sampling: {describe(sampling)}"
+          + ("; resolved per replica on its stored trajectory timestamps at execution (no trajectory is read "
+             "here)" if is_physical(sampling) else ""))
+    signatures = {}
+    for replica, census in censuses.items():
+        for species, entry in census["species"].items():
+            if entry["signature"]:
+                signatures.setdefault(species, {}).setdefault(entry["signature"], set()).add(replica[0])
+    for species, found in sorted(signatures.items()):
+        if len(found) > 1:
+            print(f"note: populations.{species} binds different molecule types in systems "
+                  + "; ".join(", ".join(sorted(names)) for names in found.values())
+                  + " (a legitimate difference only if the molecules really differ)")
+
+
+def resolve(path, cfg, requests, output, *, receipt=None):
+    """Write the explicit form of ``cfg`` beside ``path``, and optionally its resolution receipt.
+
+    Nothing is written unless the explicit form passes the document check and
+    requests exactly the same canonical measurements as the source; neither
+    file may already exist.
+    """
+    import yaml
+
+    from .config import _ConfigLoader, resolve_config
+    from .config.options import check_document
+    from .config.resolution import explicit_config, resolution_receipt
+
+    path = Path(path)
+    base = path.resolve().parent
+    targets = [Path(output).absolute(), *([Path(receipt).absolute()] if receipt else [])]
+    for target in targets:
+        if target.parent.resolve() != base:
+            raise ValueError(f"{target.name}: resolution output must be beside the configuration so its relative "
+                             "paths keep their meaning")
+        if target.exists():
+            raise FileExistsError(f"{target} exists; resolution never replaces a file")
+    explicit = explicit_config(cfg, requests)
+    check_document(explicit)
+    if resolve_config(copy.deepcopy(explicit)) != requests:
+        raise ValueError("The explicit configuration would request different measurements; nothing was written")
+    source = path.read_text(encoding="utf-8")
+    text = (f"# Explicit form of {path.name}, written by mdscope resolve: selections expanded, defaults stated,\n"
+            "# backend versions pinned. It requests the same measurements as its source.\n"
+            + yaml.safe_dump(explicit, sort_keys=False, allow_unicode=True))
+    documents = {targets[0]: text}
+    if receipt:
+        authored = yaml.load(source, Loader=_ConfigLoader) or {}
+        record = resolution_receipt(authored, cfg, explicit, requests, source=(path.name, source),
+                                    resolved=(targets[0].name, text))
+        documents[targets[1]] = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
+    for target, content in documents.items():
+        with target.open("x", encoding="utf-8") as handle:
+            handle.write(content)
+        print(target)
 
 
 def plan(cfg, requests):
     """Exact named-run readback: one row per canonical request."""
+    from .config.runs import measurement_path
     from .statistics.dispatch import inference_availability
 
+    paths = {request.key: measurement_path(request) for request in requests}
     rows = []
     for request in requests:
         adapter, reason = inference_availability(request.key.estimator_id)
-        rows.append({"estimator_id": request.key.estimator_id, "run_id": request.key.run_id,
+        rows.append({"measurement": paths[request.key],
+                     "estimator_id": request.key.estimator_id, "run_id": request.key.run_id,
                      "scientific_id": request.key.scientific_id, "coordinates": request.coordinate_role,
                      "grouping": list(request.grouping),
-                     "depends_on": [f"{key.estimator_id}/{key.run_id}" for key in request.dependencies],
+                     "depends_on": [paths[key] for key in request.dependencies],
                      "inference": adapter or f"unavailable: {reason}"})
     return rows
 
@@ -217,51 +308,66 @@ def statistics(cfg, base, requests, destination, *, log=print):
         raise ValueError("No configured run has saved inference; mdscope catalog lists availability")
     saved_sources(cfg, base, requests, (), budget_bytes=budget)  # every replica's receipt and sample
     stored = {request.key for request in frame_requests(requests) + burial_requests(requests)}
-    project = cfg["project"]["name"]
     contrast = setting(cfg, "statistics", "contrast")
-    contrast = tuple((project, system) for system in contrast) if contrast else None
-    fit = cfg.get("fit")
-    references = sorted({str(item.get("fit_reference", fit.get("reference", "topology")))
-                         for spec in cfg["systems"].values() for item in spec["replicas"].values()}) if fit else ()
-    fit_definition = f"{fit['selection']} @ {', '.join(references)}" if fit else None
+    contrast = tuple(contrast) if contrast else None
+    alignments = alignment_provenance(cfg, requests)
 
     def records():
         for request in supported:
             log(f"inferring {request.key.estimator_id}/{request.key.run_id}")
             keys = {request.key, *request.dependencies} & stored
             sources, remaining = saved_sources(cfg, base, requests, keys, budget_bytes=budget)
+            alignment = alignments.get(request.key)
+            # The fit's scientific content, never its name, enters the inference identity.
+            definition = (f"{alignment['selection']} @ {', '.join(sorted(set(alignment['references'].values())))}"
+                          if alignment else None)
             yield from infer_configured(
                 request, sources, policy, parents=tuple(by_key[key] for key in request.dependencies),
-                contrast=contrast, budget_bytes=remaining, fit_definition=fit_definition)
+                contrast=contrast, budget_bytes=remaining, fit_definition=definition)
             del sources
 
-    return write_statistics(destination, records(), unavailable=unavailable)
+    return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments)
+
+
+def alignment_provenance(cfg, requests):
+    """The alignment of every fitted request: its fit's name, exact selection and each replica's reference."""
+    from .config.runs import measurement_path
+    from .pipeline.runner import fit_definition, request_fits
+
+    names = request_fits(cfg)
+    alignments = {}
+    for request in requests:
+        if request.coordinate_role != "fitted":
+            continue
+        name = names[request.key.estimator_id, request.key.run_id]
+        definitions = {f"{system}/{replica}": fit_definition(cfg, (system, replica), name)
+                       for system, spec in cfg["systems"].items() for replica in spec["replicas"]}
+        alignments[request.key] = {
+            "measurement": measurement_path(request), "fit": name, "selection": next(iter(definitions.values()))["selection"],
+            "references": {replica: item["reference"] or "topology coordinates"
+                           for replica, item in definitions.items()}}
+    return alignments
 
 
 def publication(cfg, requests):
     """Resolve the publication section and refuse figures no statistics generation can hold.
 
-    A figure must name a configured run whose estimator has saved inference
-    and a composition able to draw it; both are reported before any record
-    is read.
+    An override must name a configured run whose estimator has saved
+    inference; its composition is checked against the composition authority.
+    Both are reported before any record is read.
     """
     from .config.reporting import publication_config
-    from .contracts.reporting import section_draws
     from .statistics.dispatch import inference_availability
 
     resolved, budget = publication_config(cfg, requests)
-    (section, spec), = resolved.items()
-    for index, figure in enumerate(spec.get("figures", ())):
-        estimator, run = figure["measurement"]["estimator_id"], figure["measurement"]["run_id"]
-        adapter, reason = inference_availability(estimator)
-        if adapter is None:
-            raise ValueError(f"{section}.figures[{index}]: {estimator}/{run} cannot be published: {reason}")
-        if not section_draws(section, estimator):
-            raise ValueError(f"{section}.figures[{index}]: no {section} composition draws {estimator}")
+    for figure in resolved["publication"]["figures"]:
+        adapter, reason = inference_availability(figure["measurement"]["estimator_id"])
+        if adapter is None and figure.get("enabled", True):
+            raise ValueError(f"publication.figures.{figure['path']} cannot be published: {reason}")
     return resolved, budget
 
 
-def publish(cfg, requests, statistics_root, destination, attestation=None):
+def publish(cfg, requests, statistics_root, destination):
     """Publish one generation from saved statistics only."""
     from .reporting.production import publish_project
 
@@ -273,7 +379,7 @@ def publish(cfg, requests, statistics_root, destination, attestation=None):
         raise FileNotFoundError(f"{statistics_root} is not a statistics generation (no manifest.json); "
                                 "run mdscope statistics first")
     return publish_project(resolved, statistics_root, destination, budget_bytes=budget,
-                           attestation=attestation, measurement_context=requests)
+                           measurement_context=requests)
 
 
 def _parser():
@@ -283,9 +389,11 @@ def _parser():
     item.add_argument("--json", action="store_true")
     commands.add_parser("schema", help="print the configuration JSON Schema (editor completion)")
     commands.add_parser("reference", help="print the configuration and publication reference")
-    item = commands.add_parser("resolve", help="pin omitted backend versions in a new study YAML")
+    item = commands.add_parser("resolve", help="write the explicit form of a study: expanded selections, applied "
+                                               "defaults, fits and pinned backends")
     item.add_argument("config")
-    item.add_argument("--output", required=True, help="new resolved YAML in the same directory as config")
+    item.add_argument("--output", required=True, help="new explicit YAML in the same directory as config")
+    item.add_argument("--receipt", help="also write a new JSON resolution receipt: where each value came from")
     for name, text in (("validate", "check a configuration; --bind also resolves selections on topologies"),
                        ("plan", "print every configured measurement with its exact identity")):
         item = commands.add_parser(name, help=text)
@@ -298,13 +406,11 @@ def _parser():
     item.add_argument("--system", action="append", help="limit to these systems")
     item = commands.add_parser("statistics", help="infer saved statistics from published evidence")
     item.add_argument("config")
-    item.add_argument("--output", help="new statistics directory (default <project.output>/statistics)")
+    item.add_argument("--output", help="new statistics directory (default <output>/statistics)")
     item = commands.add_parser("publish", help="publish figures and exact exports from saved statistics")
     item.add_argument("config")
     item.add_argument("--statistics", required=True, help="a statistics generation")
     item.add_argument("--output", required=True, help="new publication directory")
-    item.add_argument("--attestation", nargs=2, metavar=("MANIFEST_SHA256", "RECIPE"),
-                      help="resampling recipe of a version 2 statistics generation")
     return parser
 
 
@@ -324,7 +430,7 @@ def main(argv=None):
                 print("\ncompositions:")
                 for item in data["compositions"]:
                     default = " (default)" if item["default"] else ""
-                    print(f"  {item['id']:<20} {item['section']:<24} {item['family']:<12} "
+                    print(f"  {item['id']:<20} {item['route']:<11} {item['family']:<12} "
                           f"{', '.join(item['geometries'])}{default}")
                 print(f"\nformats: {', '.join(data['formats'])}")
                 print("style: " + ", ".join(f"{name}={value['default']} {value['range']}"
@@ -340,23 +446,13 @@ def main(argv=None):
             return 0
         cfg, base, requests = _load(args.config, args.command)
         if args.command == "resolve":
-            import yaml
-
-            output = Path(args.output).absolute()
-            if output.parent.resolve() != base:
-                raise ValueError("Resolved YAML must be beside the original configuration to preserve relative paths")
-            content = yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
-            with output.open("x", encoding="utf-8") as handle:
-                handle.write(content)
-            print(output)
+            resolve(args.config, cfg, requests, args.output, receipt=args.receipt)
             return 0
         if args.command == "validate":
             print(f"{args.config}: {len(cfg.get('systems', {}))} systems, "
                   f"{sum(len(s['replicas']) for s in cfg.get('systems', {}).values())} replicas, "
                   f"{len(requests)} measurements")
-            from .contracts.reporting import PUBLICATION_SECTIONS
-
-            if any(name in cfg for name in PUBLICATION_SECTIONS):
+            if "publication" in cfg:
                 publication(cfg, requests)
             if args.bind:
                 _bind(cfg, base, requests)
@@ -368,10 +464,10 @@ def main(argv=None):
             if args.json:
                 print(json.dumps(rows, indent=2, ensure_ascii=False))
             else:
-                width = max((len(f"{row['estimator_id']}/{row['run_id']}") for row in rows), default=0)
+                width = max((len(row["measurement"]) for row in rows), default=0)
                 for row in rows:
                     depends = f" ← {', '.join(row['depends_on'])}" if row["depends_on"] else ""
-                    print(f"{row['estimator_id'] + '/' + row['run_id']:<{width}}  {row['scientific_id'][:12]}  "
+                    print(f"{row['measurement']:<{width}}  {row['scientific_id'][:12]}  "
                           f"{row['coordinates']:<20} {'×'.join(row['grouping'])}{depends}  [{row['inference']}]")
             return 0
         if args.command == "execute":
@@ -388,8 +484,7 @@ def main(argv=None):
             print(destination)
             return 0
         if args.command == "publish":
-            attestation = tuple(args.attestation) if args.attestation else None
-            publish(cfg, requests, Path(args.statistics), Path(args.output), attestation)
+            publish(cfg, requests, Path(args.statistics), Path(args.output))
             print(args.output)
             return 0
     except (ConfigError, ValueError, FileExistsError, FileNotFoundError) as exc:

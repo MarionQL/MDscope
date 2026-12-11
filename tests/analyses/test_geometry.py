@@ -11,7 +11,7 @@ import pytest
 from mdscope.analyses.geometry import dihedral, nearest_distance, projected_displacement, signed_crossing
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState, PhysicalWindow
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import iter_evidence
 from mdscope.core.molecules import residue_number
 from mdscope.core.periodic import RECONSTRUCTION, PeriodicCell, SelectionImage
@@ -19,7 +19,9 @@ from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.statistics.circular import circular_mean, circular_offsets
 from mdscope.statistics.dispatch import infer_configured
+from tests.system_definitions import census_definition
 from mdscope.statistics.scalar import infer_scalar, ordered_contrast
+from analysis_runs import nested
 
 
 def test_exact_periodic_geometry_and_degeneracy():
@@ -58,12 +60,12 @@ def test_skew_minimum_image_against_exhaustive_images():
 def test_circular_scalar_canonical_draws_and_reversal():
     assert circular_mean(np.array([179., -179.])) == -180
     assert np.isnan(circular_mean(np.array([0., 180.])))
-    request, = measurement_requests({"analyses": {"geometry": {"runs": {"turn": {
-        "estimator": "dihedral_angle", "sites": [f"index {i}" for i in range(4)],
+    request, = measurement_requests({"analyses": {"geometry": {"dihedral_angle": {"turn": {
+        "sites": [f"index {i}" for i in range(4)],
     }}}}})
-    systems = (("p", "left"), ("q", "right"))
+    systems = ("left", "right")
     times = np.arange(48, dtype=float)
-    series = [((*system, str(replica)), times, np.full(len(times), constant), np.zeros(len(times), np.uint8),
+    series = [((system, str(replica)), times, np.full(len(times), constant), np.zeros(len(times), np.uint8),
                f"grid-{system}-{replica}", f"receipt-{system}-{replica}")
               for system, angle in zip(systems, [179., -179.])
               for replica, constant in enumerate([angle - .25, angle + .25])]
@@ -81,14 +83,14 @@ def test_circular_scalar_canonical_draws_and_reversal():
 
 
 def _series(systems, replica_values, times=np.arange(48, dtype=float)):
-    return [((*system, str(replica)), times, np.asarray(values(times), dtype=float), np.zeros(len(times), np.uint8),
+    return [((system, str(replica)), times, np.asarray(values(times), dtype=float), np.zeros(len(times), np.uint8),
              f"grid-{system}-{replica}", f"receipt-{system}-{replica}")
             for system, replicas in zip(systems, replica_values) for replica, values in enumerate(replicas)]
 
 
 def _circular_rows(series, systems, contrast=None):
-    request, = measurement_requests({"analyses": {"geometry": {"runs": {"turn": {
-        "estimator": "dihedral_angle", "sites": [f"index {i}" for i in range(4)],
+    request, = measurement_requests({"analyses": {"geometry": {"dihedral_angle": {"turn": {
+        "sites": [f"index {i}" for i in range(4)],
     }}}}})
     return list(infer_scalar(request.key, ("turn",), "°", PhysicalWindow(0, 47), series,
                              InferencePolicy(draws=64, block_frames=2), "circular-oracle", contrast, circular=True))
@@ -102,7 +104,7 @@ def test_circular_wrapped_arc_ambiguous_resultant_and_exact_reversal():
     assert circular_offsets(0., np.array([1., np.nan])) is None
     assert circular_offsets(0., np.array([180.])) is None
     # A single system whose frames alternate across the branch cut keeps a short arc at -180.
-    systems = (("p", "left"), ("q", "right"))
+    systems = ("left", "right")
     alternating = [lambda t, a=a: np.where(t % 2, a, -a) for a in (179.5, 178.5)]
     row = _circular_rows(_series(systems[:1], [alternating]), systems[:1])[-1]
     assert row.value == pytest.approx(-180)
@@ -206,9 +208,9 @@ def test_geometry_reconstructs_wrapped_bonded_selection(tmp_path):
         "center": {"estimator": "endpoint_distance", "sites": ["index 0:8", "index 9"]},
         "stretched": {"estimator": "endpoint_distance", "sites": ["index 10 11", "index 9"]},
     }
-    requests = measurement_requests({"analyses": {"geometry": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("geometry", runs)})
     assert all(dict(request.criterion_values)["reconstruction"] == f'"{RECONSTRUCTION}"' for request in requests)
-    replica = ("fixture", "system", "replica")
+    replica = ("system", "replica")
     plan = plan_replica(requests, topology, tmp_path, replica=replica, trajectory_id="bonded")
 
     def opener():
@@ -252,9 +254,9 @@ def test_geometry_options_follow_the_approved_scope():
                        ({"estimator": "projected_endpoint_displacement", "sites": ["index 0", "index 1"],
                          "planar": 1}, "planar must be true or false")):
         with pytest.raises(ValueError, match=match):
-            measurement_requests({"analyses": {"geometry": {"runs": {"bad": run}}}})
-    atom, = measurement_requests({"analyses": {"geometry": {"runs": {"ok": {
-        "estimator": "endpoint_distance", "sites": ["index 0", "index 1"], "endpoints": ["atom", "atom"]}}}}})
+            measurement_requests({"analyses": nested("geometry", {"bad": run})})
+    atom, = measurement_requests({"analyses": {"geometry": {"endpoint_distance": {"ok": {
+        "sites": ["index 0", "index 1"], "endpoints": ["atom", "atom"]}}}}})
     assert "reconstruction" not in dict(atom.criterion_values)
 
 
@@ -276,10 +278,10 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
                  "budget_bytes": 256},
         "absent": {"estimator": "minimum_distance_proximity", "sites": ["index 99", "index 9"]},
     }
-    requests = measurement_requests({"analyses": {"geometry": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("geometry", runs)})
     bad = {**runs["state"], "bins": [["gap", -179, 180]]}
     with pytest.raises(ValueError, match="bins must partition"):
-        measurement_requests({"analyses": {"geometry": {"runs": {"bad": bad}}}})
+        measurement_requests({"analyses": nested("geometry", {"bad": bad})})
     topology = mda.Universe.empty(11, n_residues=11, atom_resindex=np.arange(11), trajectory=True)
     topology.add_TopologyAttr("names", ["X"] * 11)
     topology.add_TopologyAttr("resnames", ["RES"] * 11)
@@ -287,7 +289,7 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
     topology.add_TopologyAttr("masses", [1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1])
     coords = np.array([[9, 0, 0], [1, 3, 4], [0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, -1],
                        [0, 2, -1], [9.7, 5, 5], [.2, 0, 5], [4.2, 5, 5], [.2, 5, 5]], dtype=np.float32)
-    replica = ("fixture", "system", "replica")
+    replica = ("system", "replica")
     plan = plan_replica(requests, topology, tmp_path, replica=replica, trajectory_id="geometry")
 
     def opener():
@@ -335,7 +337,7 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
     assert values["state"] == [0, 1]
 
     # The projected saved routes preserve every analytic group and excluded frame.
-    system = SystemDefinition((("RES", 11),), "fixture", "reference")
+    system = census_definition((("RES", 11),))
     for request in requests:
         key = request.key
         source = ReplicaSource(evidence_root(tmp_path, key), manifests[key].binding, system)
@@ -381,8 +383,8 @@ def test_orientation_and_crossing_from_principal_axes_and_site_references(tmp_pa
                       "vector": "principal", "endpoints": ["cog", "cog"]},
             "frame": {"estimator": "relative_position", "sites": ["index 6:11", "index 0:5"],
                       "frame": [["normal", [0, 0, 2]], ["along", [1, 0, 0]]]}}
-    requests = measurement_requests({"analyses": {"geometry": {"runs": runs}}})
-    replica = ("fixture", "system", "replica")
+    requests = measurement_requests({"analyses": nested("geometry", runs)})
+    replica = ("system", "replica")
     plan = plan_replica(requests, topology, tmp_path, replica=replica, trajectory_id="axes")
 
     def opener():
@@ -420,8 +422,8 @@ def _labelled_topology(prefix):
 
 def test_resources_stay_outside_identity_and_groups_use_canonical_residues(tmp_path):
     def request(budget):
-        return measurement_requests({"analyses": {"geometry": {"runs": {"near": {
-            "estimator": "minimum_distance_proximity", "sites": ["resname RES and resid 5", "resname RES and resid 6"],
+        return measurement_requests({"analyses": {"geometry": {"minimum_distance_proximity": {"near": {
+            "sites": ["resname RES and resid 5", "resname RES and resid 6"],
             "budget_bytes": budget}}}}})
 
     small, = request(256)
@@ -432,7 +434,7 @@ def test_resources_stay_outside_identity_and_groups_use_canonical_residues(tmp_p
     groups = []
     for prefix in (0, 3):
         plan = plan_replica((small,), _labelled_topology(prefix), tmp_path / str(prefix),
-                            replica=("fixture", "system", str(prefix)), trajectory_id="labels")
+                            replica=("system", str(prefix)), trajectory_id="labels")
         observer, = build_observers(plan)
         groups.append(observer.groups)
     # Independently built topologies with different local indices correspond by biological identity.
@@ -442,7 +444,7 @@ def test_resources_stay_outside_identity_and_groups_use_canonical_residues(tmp_p
     ambiguous.add_TopologyAttr("chainIDs", ["A"] * 4)
     ambiguous.add_TopologyAttr("resids", [5, 5, 5, 6])
     ambiguous.add_TopologyAttr("resnames", ["RES"] * 4)
-    plan = plan_replica((small,), ambiguous, tmp_path / "ambiguous", replica=("fixture", "system", "x"),
+    plan = plan_replica((small,), ambiguous, tmp_path / "ambiguous", replica=("system", "x"),
                         trajectory_id="labels")
     with pytest.raises(ValueError, match="Residue identity A:RES:5 is not unique"):
         build_observers(plan)

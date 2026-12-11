@@ -16,8 +16,9 @@ from mdscope.core.evidence_io import iter_evidence
 from mdscope.core.periodic import PeriodicCell
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
+from analysis_runs import nested
 
-REPLICA = ("p", "s", "r")
+REPLICA = ("s", "r")
 OBSERVED, ABSENT, MISSING = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                              ObservationState.MISSING_OBSERVATION)
 ROLES = {"hydrogens": "name H HG HW", "acceptors": "name O OD OW"}
@@ -54,7 +55,7 @@ def _topology(bonds=((0, 1), (2, 3), (4, 6), (5, 6), (7, 8), (7, 9), (10, 11), (
 
 
 def _plan(tmp_path, runs, topo):
-    requests = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("hydrogen_bonds", runs)})
     return plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="hbonds", species_anchors=ANCHORS)
 
 
@@ -257,7 +258,7 @@ def _mixed_chemistry():
 
 
 def _single_frame(tmp_path, topo, anchors, frame, runs):
-    requests = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": runs}}})
+    requests = measurement_requests({"analyses": nested("hydrogen_bonds", runs)})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="mixed", species_anchors=anchors)
     manifests = streaming.run_replica(
         plan, build_observers(plan), lambda: topo.copy().load_new(np.asarray([frame], float), format=MemoryReader,
@@ -414,11 +415,11 @@ def test_water_bridges_need_two_donated_hydrogens_from_the_shared_detector(tmp_p
         frame(water[0] + tilt, [20, 10, 10], [21, 10, 10], water[0] + tilt * [1, -1, 1]),
         # 2: SER N-H donates to the water, which donates to GLY: one-sided, not a water bridge.
         frame([5.8, 10, 10], [7.1, 10, 10], [8.1, 10, 10], water[0] + 2.9 * along)]
-    common = {"estimator": "shared_entity_bridge_occupancy", "left": "chainID A", "right": "resname SOL",
-              "cutoff_A": 3.5, "axis_kinds": ["residue", "molecular_type"]}
-    config = {"hydrogen_bonds": {"runs": {"water": {**common, "hydrogens": "name H HW",
-                                                    "acceptors": "name O OW"}}},
-              "contacts": {"runs": {"geometric": common}}}
+    common = {"left": "chainID A", "right": "resname SOL", "cutoff_A": 3.5, "axis_kinds": ["residue", "molecular_type"]}
+    # One estimator in two chemistries: H-bond-qualified water bridges and geometric bridges.
+    config = {"hydrogen_bonds": {"shared_entity_bridge_occupancy": {"water": {
+                  **common, "hydrogens": "name H HW", "acceptors": "name O OW"}}},
+              "contacts": {"shared_entity_bridge_occupancy": {"geometric": common}}}
     requests = measurement_requests({"analyses": config})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="bridges",
                         species_anchors={"SOL": np.array([6])})
@@ -482,11 +483,11 @@ def test_unverified_roles_are_refused_before_frames(tmp_path):
     with pytest.raises(ValueError, match="same population"):
         build_observers(plan)
     with pytest.raises(ValueError, match="hydrogen_bond"):
-        measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {"x": _spec("hydrogen_bond_count",
-                                                                                  chemistry="geometric")}}}})
+        measurement_requests({"analyses": nested("hydrogen_bonds", {"x": _spec("hydrogen_bond_count",
+                                                                               chemistry="geometric")})})
     with pytest.raises(ValueError, match="angle_deg"):
-        measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {"x": _spec("hydrogen_bond_count",
-                                                                                  angle_deg=180)}}}})
+        measurement_requests({"analyses": nested("hydrogen_bonds", {"x": _spec("hydrogen_bond_count",
+                                                                               angle_deg=180)})})
 
 
 def test_invalid_frames_stay_missing_and_resume_matches(tmp_path, monkeypatch):
@@ -603,7 +604,7 @@ def _construction_peak(tmp_path, n, runs, budget):
     topo.add_TopologyAttr("chainIDs", ["W"] * 2 * n)
     for spec in runs.values():
         spec.update(hydrogens="name HW", acceptors="name OW", budget_bytes=budget)
-    plan = plan_replica(measurement_requests({"analyses": {"hydrogen_bonds": {"runs": runs}}}), topo, tmp_path,
+    plan = plan_replica(measurement_requests({"analyses": nested("hydrogen_bonds", runs)}), topo, tmp_path,
                         replica=REPLICA, trajectory_id="construction")
     tracemalloc.start()
     try:

@@ -15,6 +15,7 @@ import pytest
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
 from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence, write_evidence
+from analysis_runs import nested
 
 OBSERVED, ABSENT, MISSING = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                              ObservationState.MISSING_OBSERVATION)
@@ -24,8 +25,8 @@ FRAMES, STRIPE = 8, 4
 
 
 def _request(estimator, **options):
-    request, = measurement_requests({"analyses": {"contacts": {"runs": {"run": {
-        "estimator": estimator, "left": "name CA", "right": "resname SOL SOD", "cutoff_A": 4., **options}}}}})
+    request, = measurement_requests({"analyses": nested("contacts", {"run": {
+        "estimator": estimator, "left": "name CA", "right": "resname SOL SOD", "cutoff_A": 4., **options}})})
     return request
 
 
@@ -38,7 +39,7 @@ def _batches(request, groups, roles, stripe=STRIPE, valid=None, order="stripe"):
     for start in range(0, FRAMES, stripe):
         frames = slice(start, start + stripe)
         n = len(range(FRAMES)[frames])
-        grid = FrameGrid(("project", "apo", "1"), np.arange(start, start + n), np.arange(start, start + n),
+        grid = FrameGrid(("apo", "1"), np.arange(start, start + n), np.arange(start, start + n),
                          np.arange(start, start + n) * 2., valid[frames], identity, "source", "trajectory")
         for role, (values, state) in roles.items():
             unit = UNITS.get(role, "molecules")
@@ -226,7 +227,7 @@ def _role_major(groups, frames, *, contradiction=False):
                        axis_groups=[[], ["SOL"]])
     identity = "a" * 64
     binding = EvidenceBinding(request.key, identity, identity, identity, True, request.grouping)
-    grid = FrameGrid(("project", "apo", "1"), np.arange(frames), np.arange(frames), np.arange(frames) * 2.,
+    grid = FrameGrid(("apo", "1"), np.arange(frames), np.arange(frames), np.arange(frames) * 2.,
                      np.ones(frames, bool), identity, "source", "trajectory")
     keys = tuple((f"A{i}", "SOL") for i in range(groups))
     state = np.full((frames, groups), OBSERVED, np.uint8)
