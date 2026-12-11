@@ -33,14 +33,16 @@ options:
 ## resolve
 
 ```text
-usage: mdscope resolve [-h] --output OUTPUT config
+usage: mdscope resolve [-h] --output OUTPUT [--receipt RECEIPT] config
 
 positional arguments:
   config
 
 options:
-  -h, --help       show this help message and exit
-  --output OUTPUT  new resolved YAML in the same directory as config
+  -h, --help         show this help message and exit
+  --output OUTPUT    new explicit YAML in the same directory as config
+  --receipt RECEIPT  also write a new JSON resolution receipt: where each value came
+                     from
 ```
 
 ## validate

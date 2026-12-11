@@ -11,6 +11,7 @@ no inference.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import sys
 from dataclasses import asdict
@@ -207,6 +208,48 @@ def _bind(cfg, base, requests):
                   + " (a legitimate difference only if the molecules really differ)")
 
 
+def resolve(path, cfg, requests, output, *, receipt=None):
+    """Write the explicit form of ``cfg`` beside ``path``, and optionally its resolution receipt.
+
+    Nothing is written unless the explicit form passes the document check and
+    requests exactly the same canonical measurements as the source; neither
+    file may already exist.
+    """
+    import yaml
+
+    from .config import _ConfigLoader, resolve_config
+    from .config.options import check_document
+    from .config.resolution import explicit_config, resolution_receipt
+
+    path = Path(path)
+    base = path.resolve().parent
+    targets = [Path(output).absolute(), *([Path(receipt).absolute()] if receipt else [])]
+    for target in targets:
+        if target.parent.resolve() != base:
+            raise ValueError(f"{target.name}: resolution output must be beside the configuration so its relative "
+                             "paths keep their meaning")
+        if target.exists():
+            raise FileExistsError(f"{target} exists; resolution never replaces a file")
+    explicit = explicit_config(cfg, requests)
+    check_document(explicit)
+    if resolve_config(copy.deepcopy(explicit)) != requests:
+        raise ValueError("The explicit configuration would request different measurements; nothing was written")
+    source = path.read_text(encoding="utf-8")
+    text = (f"# Explicit form of {path.name}, written by mdscope resolve: selections expanded, defaults stated,\n"
+            "# backend versions pinned. It requests the same measurements as its source.\n"
+            + yaml.safe_dump(explicit, sort_keys=False, allow_unicode=True))
+    documents = {targets[0]: text}
+    if receipt:
+        authored = yaml.load(source, Loader=_ConfigLoader) or {}
+        record = resolution_receipt(authored, cfg, explicit, requests, source=(path.name, source),
+                                    resolved=(targets[0].name, text))
+        documents[targets[1]] = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
+    for target, content in documents.items():
+        with target.open("x", encoding="utf-8") as handle:
+            handle.write(content)
+        print(target)
+
+
 def plan(cfg, requests):
     """Exact named-run readback: one row per canonical request."""
     from .config.runs import measurement_path
@@ -346,9 +389,11 @@ def _parser():
     item.add_argument("--json", action="store_true")
     commands.add_parser("schema", help="print the configuration JSON Schema (editor completion)")
     commands.add_parser("reference", help="print the configuration and publication reference")
-    item = commands.add_parser("resolve", help="pin omitted backend versions in a new study YAML")
+    item = commands.add_parser("resolve", help="write the explicit form of a study: expanded selections, applied "
+                                               "defaults, fits and pinned backends")
     item.add_argument("config")
-    item.add_argument("--output", required=True, help="new resolved YAML in the same directory as config")
+    item.add_argument("--output", required=True, help="new explicit YAML in the same directory as config")
+    item.add_argument("--receipt", help="also write a new JSON resolution receipt: where each value came from")
     for name, text in (("validate", "check a configuration; --bind also resolves selections on topologies"),
                        ("plan", "print every configured measurement with its exact identity")):
         item = commands.add_parser(name, help=text)
@@ -401,15 +446,7 @@ def main(argv=None):
             return 0
         cfg, base, requests = _load(args.config, args.command)
         if args.command == "resolve":
-            import yaml
-
-            output = Path(args.output).absolute()
-            if output.parent.resolve() != base:
-                raise ValueError("Resolved YAML must be beside the original configuration to preserve relative paths")
-            content = yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True)
-            with output.open("x", encoding="utf-8") as handle:
-                handle.write(content)
-            print(output)
+            resolve(args.config, cfg, requests, args.output, receipt=args.receipt)
             return 0
         if args.command == "validate":
             print(f"{args.config}: {len(cfg.get('systems', {}))} systems, "

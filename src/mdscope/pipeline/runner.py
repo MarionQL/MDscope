@@ -39,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..config.normalize import analysis_runs, fit_library, population_anchors
+from ..config.normalize import analysis_runs, fit_definition, fit_library, population_anchors
 from ..config.options import DEFAULT_OUTPUT, setting
 from ..core.sampling import (canonical_request, describe, describe_resolution, frame_slice, is_physical,
                              resolve, time_grid)
@@ -294,13 +294,6 @@ def fit_reference(selection, topology, reference_path, where="fit"):
 def request_fits(cfg):
     """The fit each RMSD or RMSF run names: ``(estimator, run) → fit name``."""
     return {(run.estimator, run.name): run.options["fit"] for run in analysis_runs(cfg) if "fit" in run.options}
-
-
-def fit_definition(cfg, replica, name):
-    """One named fit on one replica, as its receipt records it: exact selection and reference (null: topology)."""
-    item = cfg["systems"][replica[0]]["replicas"][replica[1]]
-    reference = (item.get("fit_references") or {}).get(name, cfg["fits"][name].get("reference"))
-    return {"selection": fit_library(cfg)[name]["selection"], "reference": reference}
 
 
 def _fixed(request):

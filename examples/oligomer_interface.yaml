@@ -35,21 +35,45 @@ systems:
       r2:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/mutant_r2.xtc
+selections:
+  chain_a: chainID A and protein
+  chain_b: chainID B and protein
+  ca: protein and name CA
+  ca_a: chainID A and name CA
+  ca_b: chainID B and name CA
+# Three alignments measured in one trajectory pass. Both systems share one reference so that
+# RMSD contrasts compare the same fit and measured sites.
 fits:
-  protein_ca:
+  complex_ca:
     # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
-    selection: protein and name CA
+    selection: "@ca"
+    # @option Reference coordinates in topology atom order; defaults to each replica's topology coordinates (replicas.<name>.fit_references overrides it per replica).
+    reference: inputs/dimer_reference.pdb
+  chain_a_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: "@ca_a"
+    # @option Reference coordinates in topology atom order; defaults to each replica's topology coordinates (replicas.<name>.fit_references overrides it per replica).
+    reference: inputs/dimer_reference.pdb
+  chain_b_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: "@ca_b"
+    # @option Reference coordinates in topology atom order; defaults to each replica's topology coordinates (replicas.<name>.fit_references overrides it per replica).
+    reference: inputs/dimer_reference.pdb
 analyses:
   structure:
+    # @option Shared run options of this family: run > family default > estimator default; each key must be an option some configured run of the family takes from it.
+    defaults:
+      # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+      fit: complex_ca
     sasa:
       monomer:
         # @option Atoms whose surface is measured. Required.
-        target_selection: chainID A and protein
+        target_selection: "@chain_a"
         # @option Atoms that occlude the target; defaults to the target.
-        occluder_selection: chainID A and protein
+        occluder_selection: "@chain_a"
       interface:
         # @option Atoms whose surface is measured. Required.
-        target_selection: chainID A and protein
+        target_selection: "@chain_a"
         # @option Atoms that occlude the target; defaults to the target.
         occluder_selection: protein
     sasa_burial:
@@ -59,17 +83,29 @@ analyses:
         # @option The SASA run of the same target in its environment: a path structure.sasa.<run>. Required.
         environment: structure.sasa.interface
     rmsd:
-      core:
+      complex:
         # @option Atoms measured. Required.
-        selection: protein and name CA
+        selection: "@ca"
+      chain_a:
+        # @option Atoms measured. Required.
+        selection: "@ca_a"
         # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
-        fit: protein_ca
+        fit: chain_a_ca
+      chain_b:
+        # @option Atoms measured. Required.
+        selection: "@ca_b"
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: chain_b_ca
+      # Chain B measured in chain A's frame: how B moves relative to A.
+      b_relative_to_a:
+        # @option Atoms measured. Required.
+        selection: "@ca_b"
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: chain_a_ca
     rmsf:
       backbone:
         # @option Atoms measured. Required.
-        selection: protein and name CA
-        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
-        fit: protein_ca
+        selection: "@ca"
   geometry:
     signed_axis_crossing_angle:
       crossing:
@@ -77,8 +113,8 @@ analyses:
         vector: principal
         # @option Ordered site selections. Required.
         sites:
-          - chainID A and name CA
-          - chainID B and name CA
+          - "@ca_a"
+          - "@ca_b"
         # @option Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for torsions. Choices: atom, cog, com.
         endpoints:
           - cog
@@ -87,17 +123,19 @@ analyses:
       separation:
         # @option Ordered site selections. Required.
         sites:
-          - chainID A and name CA
-          - chainID B and name CA
+          - "@ca_a"
+          - "@ca_b"
   contacts:
+    # @option Shared run options of this family: run > family default > estimator default; each key must be an option some configured run of the family takes from it.
+    defaults:
+      # @option Contact distance in Å. Required.
+      cutoff_A: 4.5
     contact_occupancy:
       interface:
         # @option Reference or target atoms. Required.
-        left: chainID A and protein
+        left: "@chain_a"
         # @option Partner atoms. Required.
-        right: chainID B and protein
-        # @option Contact distance in Å. Required.
-        cutoff_A: 4.5
+        right: "@chain_b"
       salt:
         # @option Reference or target atoms. Required.
         left: chainID A and resname ARG LYS and name NZ NH*
@@ -111,9 +149,9 @@ analyses:
     hydrogen_bond_occupancy:
       interface:
         # @option Donor-side reference atoms. Required.
-        left: chainID A and protein
+        left: "@chain_a"
         # @option Partner atoms. Required.
-        right: chainID B and protein
+        right: "@chain_b"
         # @option Hydrogens, each bonded to its donor. Required.
         hydrogens: chainID A and protein and name H*
         # @option Acceptor atoms. Required.
@@ -133,7 +171,7 @@ statistics:
     - dimer
     - mutant
 publication:
-  # Baseline figures: a pair atlas for interface contacts, structural profiles for burial and the
-  # survival function's profile. No overrides are needed.
+  # Baseline figures: RMSD forests, a pair atlas for interface contacts, structural profiles for
+  # burial and RMSF, and the survival function's profile. No overrides are needed.
   # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
   formats: [pdf, svg]

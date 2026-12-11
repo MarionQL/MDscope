@@ -122,6 +122,14 @@ def fit_library(cfg):
     return fits
 
 
+def fit_definition(cfg, replica, name):
+    """One named fit on one replica ``(system, replica)``, as its receipt records it: exact selection and
+    reference by precedence ``replicas.<r>.fit_references`` > ``fits.<name>.reference`` > null (topology)."""
+    item = cfg["systems"][replica[0]]["replicas"][replica[1]]
+    reference = (item.get("fit_references") or {}).get(name, cfg["fits"][name].get("reference"))
+    return {"selection": fit_library(cfg)[name]["selection"], "reference": reference}
+
+
 def _unknown_fit(name, fits, where):
     from difflib import get_close_matches
 

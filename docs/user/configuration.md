@@ -3,23 +3,42 @@
 ```mermaid
 flowchart LR
     Y[Study YAML] --> S[systems → replicas → source files]
-    Y --> B[populations, selections, frames, fit]
-    Y --> A[analyses → owner → named runs]
+    Y --> B[populations, selections, frames, fits]
+    Y --> A[analyses → family → estimator → named run]
     Y --> I[statistics → window, support, contrast]
-    Y --> P[publication → systems, figures, style]
+    Y --> P[publication → baseline figures and overrides]
     Y --> E[execution → chunks and budgets]
+```
+
+The smallest study names one system, its replicas and one measurement:
+
+```yaml
+systems:
+  control:
+    topology: inputs/control.pdb
+    replicas:
+      r1: {trajectory: inputs/control-r1.xtc}
+      r2: {trajectory: inputs/control-r2.xtc}
+fits:
+  chain_a_ca: {selection: chainID A and name CA}
+analyses:
+  structure:
+    rmsd:
+      backbone: {selection: chainID A and name CA, fit: chain_a_ca}
 ```
 
 | Setting | What to specify |
 |---|---|
-| System identity | Stable system name, chemistry and condition. Labels and colors are presentation settings. |
-| Replicas | Independent simulations. Each has its own trajectory and can override the system topology, including replica-specific solvent counts. |
-| Populations | One selected anchor per molecule. Declare counts, including zero for a configured absent species. |
-| Named runs | Use descriptive names for distinct cutoffs, selections or other scientific settings. Names contribute to identity. |
-| Frames | Select source frame indices with `frames.start`, `stop` (exclusive) and `stride`. Statistics windows refer to physical time in ps. |
-| Fit | Choose corresponding atoms and an optional reference. The reference must preserve unambiguous chain, residue and atom correspondence. |
-| MSD | Set the replica's validated unwrapped `msd_trajectory` with matching atoms and frame times. |
-| Publication | `publication` draws a baseline figure for every measurement; `publication.figures.<family.estimator.run>` overrides one. |
+| `output` | Results directory, relative to the YAML file (default `mdscope_results`). |
+| `systems` | Stable system names. A system names its topology, or each replica names its own; `composition` optionally asserts population counts against the census each topology binds. `label` and `color` are presentation only. |
+| Replicas | Independent simulations under `systems.<name>.replicas`. Each has a trajectory and may override the topology, the unwrapped `msd_trajectory` and `fit_references`, including replica-specific solvent counts. |
+| `populations` | One anchor atom per molecule of each species. A count of zero under `composition` declares an absent species. |
+| `selections` | A named library of MDAnalysis expressions. Any atom-selection option, fit selection or population anchor may be the quoted reference `"@name"`; references are expanded before identity, so renaming one changes nothing. |
+| `analyses` | `family.estimator.run` (for example `contacts.contact_occupancy.dimer`). Run names are part of each measurement's identity and its path. A family's `defaults` fill options its runs omit: run > family default > estimator default. |
+| `frames` | Source-frame indices (`unit: frame`, the default) or physical time (`unit: ps` or `ns`), with an exclusive `stop` and a `stride`. Physical times are resolved per replica on stored trajectory timestamps. |
+| `fits` | Named alignments `{selection, reference}`. Each RMSD and RMSF run names one with `fit: <name>`. Reference precedence: `replicas.<r>.fit_references.<name>` > `fits.<name>.reference` > topology coordinates. |
+| Bins | Density and RDF runs take regular `bins: {start, stop, width}` in Å (per axis for 2D and 3D grids), or explicit `edges_A`; never both. |
+| `publication` | Draws a baseline figure for every measurement. `publication.figures.<family.estimator.run>` overrides one. See [publication](publication.md). |
 
 ```mermaid
 flowchart LR
@@ -29,13 +48,37 @@ flowchart LR
     R2 --> F2[Ordered frames]
 ```
 
-| Example | Use |
-|---|---|
-| [Starter](../../examples/starter.yaml) | One active Cα RMSD run, with optional analyses commented out |
-| [Complete catalog example](../../examples/estimator_reference.yaml) | Schema and planning coverage for every estimator |
-| [Domain-specific examples](../../examples) | Patterns for soluble proteins, oligomers and membranes |
+## Examples at three levels
+
+| Level | Example | Use |
+|---|---|---|
+| Minimal | [Starter](../../examples/starter.yaml) | One active Cα RMSD run, with optional analyses commented out |
+| Realistic | [Membrane composition](../../examples/membrane_composition.yaml), [syndecan-4 and glycolipids](../../examples/sdc4_glycolipids.yaml), [oligomer interface](../../examples/oligomer_interface.yaml), [soluble PDZ](../../examples/soluble_pdz.yaml) | Domain studies with named selections, family defaults, several fits and publication overrides |
+| Complete | [Every estimator](../../examples/estimator_reference.yaml) and its [explicit form](../../examples/estimator_reference.explicit.yaml) | Every estimator, then the same study with every selection expanded and every default stated |
 
 Replace paths, molecule counts and selectors. Use `mdscope validate study.yaml --bind` to check selections against the configured topologies. Use the [option reference](../reference/configuration.md) for omitted defaults.
+
+## Resolve the explicit form
+
+```bash
+mdscope resolve study.yaml --output study.explicit.yaml --receipt study.resolution.json
+```
+
+`resolve` writes a new YAML beside the original that requests exactly the same measurements. In that YAML:
+
+- every `"@name"` reference is expanded and `selections` is dropped;
+- family `defaults` are written into the runs that take them;
+- every omitted option with a declared default is stated where the run uses it;
+- omitted DSSP backend versions are pinned.
+
+The optional receipt records:
+
+- every measurement's path, scientific identity, options and dependencies;
+- where each option came from: the run, a family default or an estimator default;
+- each fit's reference per replica, and where that reference came from;
+- the DSSP pins and the canonical sampling request.
+
+Neither file can replace an existing file, and nothing is written unless the explicit form requests the same measurements. Resolution reads no topology or trajectory. The topology census, bound atom identities and physical sampling grids are recorded in each replica's `inputs.json` by `validate --bind` and `execute`. The explicit form reuses its source's evidence and statistics unchanged.
 
 ### Associate the schema
 
@@ -58,10 +101,10 @@ The schema supplies field and choice completion. Bound validation also checks mo
 Omit `backend_version` from enabled DSSP runs to discover the installed version automatically. Remove illustrative version pins when adapting templates.
 
 ```bash
-mdscope resolve study.yaml --output study.resolved.yaml
+mdscope resolve study.yaml --output study.explicit.yaml
 ```
 
-The command writes a new YAML beside the original, preserving relative paths and the exact version in each active DSSP request. It never replaces an existing file. Keep your commented original for editing and the resolved YAML for execution, saved statistics and publication.
+The explicit YAML keeps relative paths and records the exact version in each active DSSP request. Keep your commented original for editing, and the explicit YAML for execution, saved statistics and publication.
 
 | Configuration | Behavior |
 |---|---|
