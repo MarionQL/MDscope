@@ -27,6 +27,8 @@ analyses:
       order: {carbons: 'name C1 C2', leaflets: dynamic}
     thickness:
       thick: {}
+    bilayer_normal:
+      normal: {}
     signed_surface_distance:
       depth: {target: 'protein', surface: upper, sign: outward}
 """))}
@@ -144,6 +146,31 @@ def test_scalar_membrane_estimates_average_observed_frames(tmp_path):
     assert absent.value is None and absent.observation_status == ObservationState.ABSENT_POPULATION
     lys, = [r for r in records if r.group == ("A:LYS:12", "upper") and r.replica == (SYSTEMS[0], "1")]
     assert lys.value == pytest.approx(4 + .55)
+
+
+def test_leaflet_normal_deviation_averages_observed_frames_per_leaflet(tmp_path):
+    rng = np.random.default_rng(17)
+    leaflets = (("lower",), ("upper",))
+    sources, expected = {}, {}
+    for side, system in enumerate(SYSTEMS):
+        for number in (1, 2):
+            deviation = rng.normal((4 + 2 * side, 6 + 2 * side), .5, (30, 2))
+            fitted = np.tile([30, 34], (30, 1))
+            replica, source = saved(tmp_path, REQUESTS["normal"], system, number, leaflets, {
+                "normal_deviation": ("°", deviation), "fitted_anchor_count": ("anchors", fitted),
+                "leaflet_anchor_count": ("anchors", np.full((30, 2), 36))}, missing=(5,))
+            sources[replica] = source
+            for column, leaflet in enumerate(leaflets):
+                expected[replica, leaflet] = np.delete(deviation[:, column], 5).mean()
+    records = list(infer_membrane(REQUESTS["normal"], sources, POLICY, contrast=SYSTEMS))
+    for (replica, leaflet), value in expected.items():
+        record, = [r for r in records if r.replica == replica and r.group == leaflet]
+        assert record.value == pytest.approx(value) and record.units == "°"
+    for leaflet in leaflets:
+        system = {s: np.mean([v for (r, g), v in expected.items() if r[0] == s and g == leaflet]) for s in SYSTEMS}
+        contrast, = [r for r in records if r.record_kind == "contrast" and r.group == leaflet]
+        assert contrast.value == pytest.approx(system[SYSTEMS[1]] - system[SYSTEMS[0]])
+        assert contrast.reference_system == SYSTEMS[0]
 
 
 def test_membrane_inference_refuses_other_estimators_and_unnamed_contrasts(tmp_path):

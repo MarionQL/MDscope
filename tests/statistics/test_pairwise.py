@@ -620,6 +620,37 @@ def test_coordination_products_and_bridges_reach_inference_with_shape_aware_scre
             assert (rows["system", X].confidence_interval is None) == (status[group] == "screened")
 
 
+def test_contact_counts_and_neighbors_per_entity_reach_inference(tmp_path):
+    contact = {"right": "resname SOL", "cutoff_A": 3.}
+    runs = {"count": {"estimator": "contact_count", "left": "chainID A", **contact,
+                      "axis_kinds": ["residue", "molecular_type"]},
+            "atoms": {"estimator": "atom_pair_contact_count", "left": "chainID A", **contact,
+                      "axis_kinds": ["residue", "molecular_type"]},
+            "neighbors": {"estimator": "contact_neighbors_per_entity", "left": "resname GLY", **contact,
+                          "axis_kinds": ["molecular_type", "molecular_type"]}}
+    w1 = {(X, "1"): [1, 1, 0, 1, 0, 1, 1, 0, 1, 0], (X, "2"): [0, 1, 1, 0, 1, 1, 0, 1, 1, 0],
+          (Y, "1"): [0, 1, 0, 0, 0, 0, 1, 0, 0, 0], (Y, "2"): [1, 0, 0, 0, 0, 0, 0, 0, 1, 0]}
+    w2 = {replica: [1] * 5 + [0] * 5 for replica in w1}
+    built = {replica: solvated_replica(tmp_path, replica, w1[replica], w2[replica], runs, species=("GLY", "SOL"))
+             for replica in w1}
+    mean = {replica: (np.mean(w1[replica]), np.mean(w2[replica])) for replica in w1}
+    # One atom per glycine and water: W1 meets glycines 1 and 2, W2 glycine 3, so physical and atom pair
+    # counts agree per residue; each of the three glycines counts its SOL neighbours.
+    expected = {("count", ("A:GLY:1", "SOL")): lambda a, b: a, ("count", ("A:GLY:3", "SOL")): lambda a, b: b,
+                ("atoms", ("A:GLY:2", "SOL")): lambda a, b: a, ("atoms", ("A:GLY:3", "SOL")): lambda a, b: b,
+                ("neighbors", ("GLY", "SOL")): lambda a, b: (2 * a + b) / 3}
+    for (run_id, group), f in expected.items():
+        request = built[(X, "1")][run_id][0]
+        rows = {(r.record_kind, r.replica or r.system): r for r in _by_group(infer_pairwise(
+            request, {replica: run[run_id][1] for replica, run in built.items()}, POLICY, contrast=(X, Y)))[group]}
+        for replica in w1:
+            assert rows["replica", replica].value == pytest.approx(f(*mean[replica]))
+        systems = {s: np.mean([f(*mean[r]) for r in w1 if r[0] == s]) for s in (X, Y)}
+        assert rows["contrast", Y].value == pytest.approx(systems[Y] - systems[X])
+        assert rows["system", X].confidence_interval is not None
+        assert rows["system", X].units == estimator_definition(request.key.estimator_id).units
+
+
 PER_REFERENCE, = measurement_requests({"analyses": {"hydrogen_bonds": {"hbonds_per_reference_entity": {"r": {
     "left": "all", "right": "all", **{k: HBONDS[k] for k in (
         "hydrogens", "acceptors")}, "axis_kinds": ["molecular_type", "molecular_type"]}}}}})
