@@ -7,22 +7,17 @@
 output: results
 systems:
   with_gm3:
-    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/sdc4_gm3.pdb
-    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
+    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population.
     composition:
-      SDC4: 2
       POPC: 280
       GM3: 20
-    # @option Force field and chemistry identifier shared by the system's replicas. Required.
-    chemistry: charmm36m
-    # @option Experimental condition identifier. Required.
-    condition: glycolipid-bilayer
-    # @option Display label in publications (presentation only).
+    # @option Display label in publications; defaults to the system name (presentation only).
     label: SDC4 + GM3
-    # @option Display condition role (presentation only). Choices: with_glycolipids, without_glycolipids.
-    role: with_glycolipids
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
+    color: "#006971"
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -31,21 +26,17 @@ systems:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/sdc4_gm3_r2.xtc
   without_gm3:
-    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/sdc4.pdb
-    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
+    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population.
     composition:
-      SDC4: 2
       POPC: 300
-    # @option Force field and chemistry identifier shared by the system's replicas. Required.
-    chemistry: charmm36m
-    # @option Experimental condition identifier. Required.
-    condition: plain-bilayer
-    # @option Display label in publications (presentation only).
+      GM3: 0
+    # @option Display label in publications; defaults to the system name (presentation only).
     label: SDC4
-    # @option Display condition role (presentation only). Choices: with_glycolipids, without_glycolipids.
-    role: without_glycolipids
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
+    color: "#AA4B26"
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.

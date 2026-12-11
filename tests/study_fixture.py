@@ -21,21 +21,15 @@ output: results
 systems:
   plain:
     topology: plain.pdb
-    composition: {{DPPC: 36, POPC: 36, peptide: 1}}
-    chemistry: synthetic-lattice-v1
-    condition: plain
+    composition: {{DPPC: 36, POPC: 36}}
     label: Plain
-    role: without_glycolipids
+    color: "#AA4B26"
     replicas:
-      r1: {{trajectory: plain_r1.xtc}}
+      r1: {{trajectory: plain_r1.xtc, label: Replicate 1}}
       r2: {{trajectory: plain_r2.xtc}}
   enriched:
     topology: enriched.pdb
-    composition: {{DPPC: 36, POPC: 36, peptide: 1}}
-    chemistry: synthetic-lattice-v1
-    condition: enriched
     label: Enriched
-    role: with_glycolipids
     replicas:
       r1: {{trajectory: enriched_r1.xtc}}
       r2: {{trajectory: enriched_r2.xtc}}

@@ -13,7 +13,7 @@ from mdscope.config.runs import measurement_requests
 from mdscope.contracts.measurements import DSSP_STATES, GapPolicy
 from mdscope.contracts.outputs import (EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState,
                                        PhysicalWindow)
-from mdscope.contracts.statistics import ConditionalSupport, InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import ConditionalSupport, InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import load_evidence_manifest, write_evidence
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import evidence_root
@@ -24,6 +24,7 @@ from mdscope.statistics.manifest import write_statistics
 from mdscope.statistics.scalar import ordered_contrast
 
 from coordination_fixture import publish_replica, solvated_replica
+from tests.system_definitions import census_definition
 
 OBSERVED, ABSENT, MISSING, INVALID = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                                       ObservationState.MISSING_OBSERVATION, ObservationState.INVALID_DENOMINATOR)
@@ -414,7 +415,7 @@ def _synthetic(tmp_path, request, replica, role, unit, groups, values, state, id
                      "trajectory")
     batch = EvidenceBatch(binding, grid, role, unit, groups, values, state, state == OBSERVED)
     write_evidence(root, (batch,), request, encoding="npy")
-    return ReplicaSource(root, binding, SystemDefinition((("protein", 1),), "fixture", replica[0]))
+    return ReplicaSource(root, binding, census_definition(binding.marker_population))
 
 
 DSSP_RUNS = {"dssp": {"runs": {"backbone": {"selection": "all", "backend_version": "4.4.0"}}},
@@ -697,7 +698,7 @@ def test_interrupted_parent_publication_is_refused_then_resumed_records_match(tm
     request, source = built[(X, "1")]["pairs"]
     stale = {**built, replica: {"pairs": (request, replace(
         source, root=evidence_root(tmp_path / "resumed" / "-".join(replica), request.key),
-        system=replace(source.system, condition=replica[0])))}}
+        system=source.system))}}
     with pytest.raises((ValueError, FileNotFoundError)):
         _episodes(REQUESTS["rmst"], stale)
     # Resuming publishes exactly the uninterrupted evidence, so every derived record matches.
@@ -791,7 +792,7 @@ def _contact_sources(tmp_path, presence, stripe=1000, times=None, publish=None):
                 yield EvidenceBatch(binding, grid, "pair_eligibility", "eligibility", groups, support, state, support)
 
         write_evidence(root, batches(), CONTACTS, encoding="npy", max_part_bytes=1 << 16)
-        sources[replica] = ReplicaSource(root, binding, SystemDefinition((("protein", 1),), "fixture", replica[0]))
+        sources[replica] = ReplicaSource(root, binding, census_definition(binding.marker_population))
     return sources
 
 
@@ -1259,7 +1260,7 @@ def _identity_sources(tmp_path, labels, frames, stripe, replicas=None):
 
             root = tmp_path / "-".join(replica)
             write_evidence(root, batches(), CONTACTS, encoding="npy", max_part_bytes=1 << 16)
-            sources[replica] = ReplicaSource(root, binding, SystemDefinition((("protein", 1),), "fixture", replica[0]))
+            sources[replica] = ReplicaSource(root, binding, census_definition(binding.marker_population))
     return sources
 
 

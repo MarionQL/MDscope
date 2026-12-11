@@ -8,8 +8,9 @@ import yaml
 
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import write_evidence
+from tests.system_definitions import census_definition
 from mdscope.statistics.membrane import infer_membrane, order_influence, order_quotient
 
 OBSERVED, MISSING = ObservationState.OBSERVED, ObservationState.MISSING_OBSERVATION
@@ -45,7 +46,7 @@ def saved(tmp_path, request, system, number, groups, roles, missing=()):
     root = tmp_path / request.key.run_id / "-".join(replica)
     write_evidence(root, (EvidenceBatch(binding, grid, role, unit, groups, np.where(observed, values, 0), state,
                                         observed) for role, (unit, values) in roles.items()), request, encoding="npy")
-    return replica, ReplicaSource(root, binding, SystemDefinition(COMPOSITION, "fixture", system))
+    return replica, ReplicaSource(root, binding, census_definition(COMPOSITION))
 
 
 def order_fixture(tmp_path, n=40):

@@ -11,13 +11,14 @@ import pytest
 from mdscope.analyses.displacement import fit_diffusion, multi_origin_msd
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core import evidence_io
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.statistics.displacement import infer_displacement
 from mdscope.statistics.manifest import write_statistics
 from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
+from tests.system_definitions import census_definition
 from tests.core.test_evidence_bounds import _forge, _resign_manifest
 
 REPLICA = ("one", "r1")
@@ -73,8 +74,7 @@ def run(reqs, root, *, replica=REPLICA, opener=trajectory, alternate=None, chunk
 
 
 def source(root, req, binding, system):
-    return ReplicaSource(evidence_root(root, req.key), binding, SystemDefinition((("alpha", 2), ("beta", 2)),
-                                                                                "synthetic", system))
+    return ReplicaSource(evidence_root(root, req.key), binding, census_definition((("alpha", 2), ("beta", 2))))
 
 
 def saved(root, req, planned):
@@ -336,7 +336,7 @@ def wide_source(root, *, n=192, count=96, segmented=False, replica=REPLICA, esti
                                                            dimensions=boxes, dt=1.),
                           root, chunk_frames=32 if segmented else 8, encoding="npy")
     manifest_source = ReplicaSource(evidence_root(root, config.key), planned.bindings[config.key],
-                                    SystemDefinition((("lipid", count),), "synthetic", "wide"))
+                                    census_definition((("lipid", count),)))
     return config, {replica: manifest_source}, speeds[:count // 2]
 
 

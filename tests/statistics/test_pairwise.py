@@ -13,7 +13,7 @@ import pytest
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.measurements import estimator_definition
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState, PhysicalWindow
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, write_evidence
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
@@ -24,6 +24,7 @@ from mdscope.statistics.scalar import ordered_contrast
 from mdscope.statistics.selection import occupancy_union
 
 from coordination_fixture import solvated_replica
+from tests.system_definitions import census_definition
 
 OBSERVED, ABSENT, MISSING = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
                              ObservationState.MISSING_OBSERVATION)
@@ -98,11 +99,12 @@ def _write(tmp_path, replica, column):
                              state, support, sparse_indices=sparse, omitted_zero=True),
                EvidenceBatch(binding, grid, "pair_eligibility", "eligibility", groups, support, state, support))
     write_evidence(root, batches, COUNT, encoding="npy")
-    return replica, ReplicaSource(root, binding, _system(replica))
+    return replica, ReplicaSource(root, binding, census_definition(binding.marker_population))
 
 
-def _system(replica, chemistry="fixture"):
-    return SystemDefinition((("protein", 1),), chemistry, f"condition {replica[0]}")
+def _system(binding, extra=None):
+    """The census the binding attests; ``extra`` adds an unbound species, making another definition."""
+    return census_definition({**dict(binding.marker_population), **(extra or {})})
 
 
 def _sources(tmp_path):
@@ -204,7 +206,7 @@ def test_budget_and_identity_refusals(tmp_path):
     with pytest.raises(ValueError, match="independent systems"):
         list(infer_pairwise(COUNT, sources, POLICY, contrast=(X, X)))
     key = (X, "2")
-    sources[key] = replace(sources[key], system=_system(key, "another chemistry"))
+    sources[key] = replace(sources[key], system=_system(sources[key].binding, {"POPC": 0}))
     with pytest.raises(ValueError, match="Incompatible scientific replica definitions"):
         list(infer_pairwise(COUNT, sources, POLICY))
     # Composition enrichment is a categorical matched-reference fold, not a pair or coordination product.
@@ -252,7 +254,7 @@ def _hbond_replica(tmp_path, replica, pattern, *, acceptor_first=False, resids=(
 
     manifests = streaming.run_replica(plan, build_observers(plan), reader, root, chunk_frames=4, encoding="npy")
     return {key.run_id: (requests[[r.key for r in requests].index(key)],
-                         ReplicaSource(evidence_root(root, key), manifest.binding, _system(replica)))
+                         ReplicaSource(evidence_root(root, key), manifest.binding, _system(manifest.binding)))
             for key, manifest in manifests.items()}
 
 
@@ -323,7 +325,6 @@ WATER_CENTERS = {"on": [[0, 0, 0], [2.9, 0, 0], [2.9, 10, 6], [5.8, 0, 0], [0, 1
                  "off": [[0, 0, 0], [2.9, 0, 8], [2.9, 10, 6], [5.8, 0, -8], [0, 10, 0]]}
 WATER_CENTERS["on"][2] = [2.9, 10, 0]
 WATERS = {"hydrogens": "name H1 H2", "acceptors": "name O"}
-WATER_SYSTEM = SystemDefinition((("SOL", 3), ("TIP", 2)), "fixture water", "water")
 
 
 def _water_replica(tmp_path, replica, pattern, runs):
@@ -349,7 +350,7 @@ def _water_replica(tmp_path, replica, pattern, runs):
     manifests = streaming.run_replica(plan, build_observers(plan), reader, root, chunk_frames=5, encoding="npy")
     return {key.run_id: (next(r for r in requests if r.key == key),
                          ReplicaSource(evidence_root(root, key), manifest.binding,
-                                       replace(WATER_SYSTEM, condition=replica[0])))
+                                       census_definition(manifest.binding.marker_population)))
             for key, manifest in manifests.items()}
 
 
@@ -461,7 +462,7 @@ def _enrichment_sources(tmp_path, counts, possible):
                 batches.append(EvidenceBatch(binding, grid, role, unit, GROUPS, payload[role], state, support))
         root = tmp_path / "-".join(replica)
         write_evidence(root, batches, request, encoding="npy")
-        sources[replica] = ReplicaSource(root, binding, _system(replica))
+        sources[replica] = ReplicaSource(root, binding, _system(binding))
     return request, sources
 
 
@@ -651,7 +652,7 @@ def _wide_replica(tmp_path, replica, n, groups, seed):
 
     root = tmp_path / "-".join(replica)
     write_evidence(root, batches(), PER_REFERENCE, encoding="npy", max_part_bytes=1 << 17)
-    return replica, ReplicaSource(root, binding, _system(replica))
+    return replica, ReplicaSource(root, binding, census_definition(binding.marker_population))
 
 
 def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monkeypatch):

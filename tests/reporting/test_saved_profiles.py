@@ -31,8 +31,8 @@ def record(key, group, coordinate, value, *, system=A, reference=None, units="Fr
 
 def config(*figures, **options):
     return {"saved_publication": {
-        "systems": [{"system": "A", "role": "without_glycolipids"},
-                    {"system": "B", "role": "with_glycolipids"}],
+        "systems": [{"system": "A", "color": "#AA4B26"},
+                    {"system": "B", "color": "#006971"}],
         "formats": ["svg"], "figures": list(figures), **options,
     }}
 

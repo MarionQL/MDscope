@@ -6,21 +6,13 @@
 output: results
 systems:
   dimer:
-    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/dimer.pdb
-    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
-    composition:
-      helix: 2
-      POPC: 256
-    # @option Force field and chemistry identifier shared by the system's replicas. Required.
-    chemistry: charmm36m
-    # @option Experimental condition identifier. Required.
-    condition: dimer
-    # @option Display label in publications (presentation only).
+    # @option Display label in publications; defaults to the system name (presentation only).
     label: Dimer
-    # @option Display color #RRGGBB when no role is given (presentation only).
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: '#4c6a92'
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -29,21 +21,13 @@ systems:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/dimer_r2.xtc
   mutant:
-    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/mutant.pdb
-    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
-    composition:
-      helix: 2
-      POPC: 256
-    # @option Force field and chemistry identifier shared by the system's replicas. Required.
-    chemistry: charmm36m
-    # @option Experimental condition identifier. Required.
-    condition: interface-mutant
-    # @option Display label in publications (presentation only).
+    # @option Display label in publications; defaults to the system name (presentation only).
     label: Mutant
-    # @option Display color #RRGGBB when no role is given (presentation only).
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: '#a35d3d'
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.

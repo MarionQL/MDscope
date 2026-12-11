@@ -225,7 +225,11 @@ class FigurePlan:
     composition: str = ""
 
 
-SCALAR_CONDITION_COLORS = {"with_glycolipids": "#006971", "without_glycolipids": "#AA4B26"}
+# Default system colors, assigned in configured system order to systems without an explicit color. The
+# first two are the colors earlier examples gave their two systems; the rest follow Paul Tol's muted
+# scheme, distinguishable under common color-vision deficiencies. Beyond eight systems colors repeat, and
+# explicit colors or labels distinguish them.
+SYSTEM_PALETTE = ("#006971", "#AA4B26", "#332288", "#CC6677", "#117733", "#882255", "#88CCEE", "#999933")
 NEUTRAL_INTERVAL_COLOR = "#9EAFB6"
 
 
@@ -266,3 +270,16 @@ class SavedFigurePlan(FigurePlan):
     pair_order: tuple[tuple[str, ...], ...] = ()
     pair_sequence: tuple[tuple[tuple[str, str, int], ...], ...] = ()
     measurement: MeasurementKey | None = None
+
+
+def replica_label(systems, replica):
+    """Display label of a replica key: its configured label, else the replica name."""
+    return getattr(systems, "replicas", {}).get(tuple(replica), replica[1])
+
+
+class SystemPresentation(dict):
+    """System name → ``(label, color)``, with replica labels for replica-level series (presentation only)."""
+
+    def __init__(self, systems, replicas=None):
+        super().__init__(systems)
+        self.replicas = dict(replicas or {})

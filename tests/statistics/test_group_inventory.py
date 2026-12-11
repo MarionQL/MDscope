@@ -7,9 +7,10 @@ import pytest
 
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
+from tests.system_definitions import census_definition
 from mdscope.statistics.dispatch import group_inventory, infer_configured
 
 REQUEST, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
@@ -46,7 +47,7 @@ def _replica(root, replica, *, sterol, declared=("lipid", "sterol"), lipid="lipi
                 chunk_frames=4, encoding="npy")
     composition = ((lipid, 2), ("sterol", 1)) if sterol else ((lipid, 2),)
     return ReplicaSource(evidence_root(root, REQUEST.key), plan.bindings[REQUEST.key],
-                         SystemDefinition(composition, "whole bonded lipid", replica[0]))
+                         census_definition(composition))
 
 
 def _records(sources):

@@ -8,7 +8,7 @@ import pytest
 from mdscope.analyses.structure.burial import publish_burial
 from mdscope.config.runs import bind_measurement_selections, measurement_requests
 from mdscope.contracts.outputs import EvidenceBinding, ObservationState
-from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import ReplicaSource
 from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
@@ -16,6 +16,7 @@ from mdscope.reporting.production import publish_project
 from mdscope.reporting.prepare import contiguous_segments
 from mdscope.statistics.manifest import write_statistics
 from mdscope.statistics.rmsf import infer_rmsf
+from tests.system_definitions import census_definition
 from mdscope.statistics.surface import infer_surface
 
 
@@ -80,7 +81,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
                 sources = {
                     r: ReplicaSource(derived if request == burial else evidence_root(root, request.key),
                                      binding if request == burial else plan.bindings[request.key],
-                                     SystemDefinition((("protein", 1),), "fixture chemistry", r[1]))
+                                     census_definition((("protein", 1),)))
                     for r, (root, plan, binding, derived) in tables.items()}
                 if request == rmsf:
                     yield from infer_rmsf(request, sources, group, contrast=systems,
@@ -149,7 +150,7 @@ def _lipid_system(root, request, replica, *, sterol, names=("C1", "C2")):
                 chunk_frames=3, encoding="npy")
     composition = (("lipid", 2), ("sterol", 1)) if sterol else (("lipid", 2),)
     return ReplicaSource(evidence_root(root, request.key), plan.bindings[request.key],
-                         SystemDefinition(composition, "whole bonded lipid", replica[0]))
+                         census_definition(composition))
 
 
 def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):

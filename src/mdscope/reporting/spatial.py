@@ -18,7 +18,7 @@ from matplotlib.patches import FancyArrowPatch
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 
-from ..contracts.reporting import COMPOSITIONS, NEUTRAL_INTERVAL_COLOR
+from ..contracts.reporting import COMPOSITIONS, NEUTRAL_INTERVAL_COLOR, replica_label
 from .interpretation import (POINTWISE_KEY, biological_label, figure_key, group_label, interval_note, panel_label,
                              quantity_axis, unavailable_reason)
 from .layout import (CATEGORIES_PER_PAGE, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page, category_page,
@@ -44,7 +44,8 @@ def _ordered_panel(ax, series, systems, *, step, contrast, style):
         xs = np.asarray(prepared.coordinates)
         ys = np.asarray([r.value if r is not None and visible(r) else np.nan for r in records])
         color = systems[target][1]
-        label = panel_label((target, reference), systems) + (f" · {'/'.join(replica)}" if replica else "")
+        label = panel_label((target, reference), systems) + (f" · {replica_label(systems, replica)}"
+                                                             if replica else "")
         if not np.isfinite(ys).any():
             ax.plot([], [], color=color, label=f"{label} (unavailable)")
         for index, segment in enumerate(_runs(np.isfinite(ys))):

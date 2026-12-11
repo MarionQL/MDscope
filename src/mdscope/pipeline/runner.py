@@ -14,7 +14,11 @@ and planning refuses the existing evidence, leaving it in place. Each replica
 directory keeps ``inputs.json``, the receipt of what its evidence was made
 from: every input's digest with the filesystem receipt it was computed
 under (resolved path, size, modification and status-change times, inode,
-device), the configured frames, the fit and the fixed leaflet cohort. A
+device), the topology census of the configured populations
+(``core.census``), the configured frames, the fit and the fixed leaflet
+cohort. Before anything is written, a topology-only preflight derives every
+selected replica's census and refuses replicas of one system that bind
+different molecular populations (``census_preflight``). A
 digest is reused while that filesystem receipt is unchanged, so replaying a
 study hashes nothing and opens no trajectory; any write, replacement, copy or
 move of the file changes the receipt and the file is hashed again (one
@@ -155,42 +159,86 @@ def read_receipt(root, *, budget_bytes=16 << 20):
     return receipt
 
 
-def species_anchors(cfg, topology):
-    """Bound anchor atoms of each configured population on one topology."""
-    return {species: topology.select_atoms(expression).indices
-            for species, expression in (cfg.get("populations") or {}).items()} or None
+def species_anchors(cfg, topology, where=""):
+    """Bound anchor atoms of each configured population on one topology; ``None`` without populations."""
+    from ..core.census import resolve_anchors
+
+    return resolve_anchors(topology, cfg.get("populations") or {}, where) or None
 
 
-def check_populations(cfg, system, anchors, where):
-    """Every configured population must bind exactly its declared count of anchors.
+def topology_census(cfg, system, topology, where):
+    """Anchors and the checked molecular census of the configured populations on one topology.
 
-    A species missing from the system's composition must bind none (a valid
-    absent population); a declared positive count that binds no anchor, or a
-    different number, is refused before anything is measured.
+    The census comes from topology binding alone (``core.census``) and must
+    meet ``systems.<name>.composition`` where that asserts counts.
     """
-    composition = cfg["systems"][system]["composition"]
-    for species, atoms in (anchors or {}).items():
-        if len(atoms) != composition.get(species, 0):
-            raise ValueError(f"{where}: populations.{species} selects {len(atoms)} anchors, but "
-                             f"systems.{system}.composition declares {composition.get(species, 0)}")
+    from ..core.census import check_census, population_census
+
+    anchors = species_anchors(cfg, topology, f"{where}: ")
+    census = population_census(topology, anchors or {}, f"{where}: ")
+    check_census(census, cfg["systems"][system].get("composition"), system, where)
+    return anchors, census
 
 
-def _scientific_system_receipt(cfg, system):
-    """Project declared scientific metadata, including zero for each absent anchor population."""
-    spec = cfg["systems"][system]
-    composition = dict.fromkeys(cfg.get("populations") or {}, 0)
-    composition.update(spec["composition"])
-    return {"composition": composition, "chemistry": spec["chemistry"], "condition": spec["condition"]}
+def check_system_censuses(censuses):
+    """Every replica of one system must bind an equal census: equal counts and molecular signatures.
+
+    ``censuses`` maps replica keys to censuses. Systems may differ, and
+    replicas may differ in molecules no population names (solvent, ions).
+    """
+    from ..core.census import describe_census
+
+    first = {}
+    for replica, census in censuses.items():
+        reference = first.setdefault(replica[0], (replica, census))
+        if census != reference[1]:
+            other, expected = reference
+            counts = describe_census(census) if census["species"] != expected["species"] else ""
+            raise ValueError(
+                f"Replicas {'/'.join(other)} and {'/'.join(replica)} of system {replica[0]} bind different "
+                "molecular populations: " + (f"{describe_census(expected)} versus {counts}" if counts and
+                                             describe_census(expected) != counts else
+                                             "equal counts but different molecular signatures or topology "
+                                             f"attributes ({', '.join(expected['attributes'])} versus "
+                                             f"{', '.join(census['attributes'])})")
+                + ". Replicas of one system must share their scientific definition; use separate systems for "
+                "different molecular compositions")
 
 
-def _check_scientific_system(saved, configured, where):
-    """Refuse reuse when a configured scientific system differs from its attested definition."""
-    if not isinstance(saved, dict):
-        raise ValueError(f"{where}: invalid scientific system in the saved input receipt")
-    for field, value in configured.items():
-        if saved.get(field) != value:
-            raise ValueError(f"{where}: configured {field} differs from the saved scientific system; "
-                             "use a separate output generation for changed scientific inputs")
+def census_preflight(cfg, base, systems=None, *, log=None):
+    """Topology-only census of every replica of the selected systems, checked before anything is written.
+
+    A replica whose receipt attests the same topology bytes (unchanged
+    filesystem receipt) and population selections reuses its saved census;
+    others parse their topology once. No trajectory is opened.
+    """
+    censuses, by_topology = {}, {}
+    for inputs in replicas(cfg, base, systems):
+        label = "/".join(inputs.key)
+        previous = read_receipt(replica_root(cfg, base, *inputs.key)) or {}
+        try:
+            current = _filesystem_receipt(inputs.topology.resolve())
+        except FileNotFoundError:
+            raise ValueError(f"{label}: topology {inputs.topology} does not exist") from None
+        saved = previous.get("sources", {}).get("topology") or {}
+        if (saved.get("receipt") == current and previous.get("populations") == (cfg.get("populations") or {})
+                and "census" in previous):
+            census = previous["census"]
+            from ..core.census import check_census
+
+            check_census(census, cfg["systems"][inputs.key[0]].get("composition"), inputs.key[0], label)
+        else:
+            key = (inputs.key[0], str(inputs.topology.resolve()))
+            if key not in by_topology:
+                by_topology[key] = topology_census(cfg, inputs.key[0], _universe(inputs.topology), label)[1]
+            census = by_topology[key]
+        censuses[inputs.key] = census
+        if log is not None:
+            from ..core.census import describe_census
+
+            log(f"{label}: populations {describe_census(census)}")
+    check_system_censuses(censuses)
+    return censuses
 
 
 def fit_reference(cfg, topology, reference_path):
@@ -267,7 +315,7 @@ def burial_requests(requests):
     return tuple(request for request in requests if request.key.estimator_id == "sasa_burial")
 
 
-def plan_study_replica(cfg, base, requests, inputs):
+def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
     """Attest, bind and plan one replica; returns ``(plan, topology, open_trajectory, open_msd, root, receipt)``.
 
     Nothing is written. Every existing measurement of the replica must be
@@ -275,14 +323,12 @@ def plan_study_replica(cfg, base, requests, inputs):
     """
     topology = _universe(inputs.topology)
     measured = frame_requests(requests)
-    anchors = species_anchors(cfg, topology)
     label = "/".join(inputs.key)
-    check_populations(cfg, inputs.key[0], anchors, label)
+    anchors, census = topology_census(cfg, inputs.key[0], topology, label)
+    if expected_census is not None and census != expected_census:
+        raise ValueError(f"{label}: the topology census changed since the preflight; run again")
     root = replica_root(cfg, base, *inputs.key)
     previous = read_receipt(root) or {}
-    system = _scientific_system_receipt(cfg, inputs.key[0])
-    if "system" in previous:
-        _check_scientific_system(previous["system"], system, label)
     sources = previous.get("sources", {})
     attested = {"topology": attest_input(inputs.topology, sources.get("topology")),
                 "trajectory": attest_input(inputs.trajectory, sources.get("trajectory")),
@@ -311,7 +357,7 @@ def plan_study_replica(cfg, base, requests, inputs):
     receipt = {
         "version": RECEIPT_VERSION, "replica": list(inputs.key), "topology_id": plan.table.topology_id,
         "sources": attested, "source_declarations": inputs.source_declarations,
-        "populations": cfg.get("populations") or {}, "grouping_id": plan.table.grouping_id, "system": system,
+        "populations": cfg.get("populations") or {}, "grouping_id": plan.table.grouping_id, "census": census,
         "frames": list(plan.frames), "source_id": plan.source_id,
         "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
         "fit": ({**fit_definition(cfg, inputs.key), "fit_reference_id": plan.fit_reference_id,
@@ -365,8 +411,10 @@ def execute(cfg, base, requests, *, systems=None, log=print):
     burials = burial_requests(requests)
     chunk, encoding = setting(cfg, "execution", "chunk_frames"), setting(cfg, "execution", "encoding")
     summary = []
+    censuses = census_preflight(cfg, base, systems, log=log)
     for inputs in replicas(cfg, base, systems):
-        plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(cfg, base, requests, inputs)
+        plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(
+            cfg, base, requests, inputs, censuses[inputs.key])
         root.mkdir(parents=True, exist_ok=True)
         atomic_json(root / RECEIPT, receipt)
         del receipt
@@ -421,6 +469,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
     the existing evidence. No original input is opened for saved inference.
     """
     from ..contracts.statistics import ReplicaSource, SystemDefinition
+    from ..core.census import check_census
     from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
 
     by_key = {request.key: request for request in requests}
@@ -428,7 +477,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
     measured = tuple(request for request in frame_requests(requests) + burials if request.key in keys)
     frames = configured_frames(cfg)
     populations = cfg.get("populations") or {}
-    sources, remaining = {}, budget_bytes
+    sources, remaining, saved_censuses = {}, budget_bytes, {}
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)
         root = replica_root(cfg, base, *inputs.key)
@@ -439,7 +488,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
         if receipt.get("replica") != list(inputs.key):
             raise ValueError(f"{label} cannot use an input receipt for another replica")
         declarations = receipt.get("source_declarations")
-        if declarations is None or not {"populations", "grouping_id", "system"} <= receipt.keys():
+        if declarations is None or not {"populations", "grouping_id", "census"} <= receipt.keys():
             raise ValueError(f"{label} needs a fresh input receipt; run mdscope execute to attest the saved inputs")
         for name, declared in inputs.source_declarations.items():
             if declarations.get(name) != declared:
@@ -447,7 +496,8 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
                                  "run mdscope execute to attest the configured inputs")
         if receipt["populations"] != populations:
             raise ValueError(f"{label} configured population anchor selections differ from the saved inputs")
-        _check_scientific_system(receipt["system"], _scientific_system_receipt(cfg, inputs.key[0]), label)
+        check_census(receipt["census"], cfg["systems"][inputs.key[0]].get("composition"), inputs.key[0], label)
+        saved_censuses[inputs.key] = receipt["census"]
         attested = receipt["sources"]
         for name in inputs.source_declarations:
             source = attested[name]
@@ -458,8 +508,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
         if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:
             raise ValueError(f"{label} was executed with frames {receipt['frames']}, not the configured "
                              f"{list(frames)}; run mdscope execute to plan the configured sample")
-        spec = cfg["systems"][inputs.key[0]]
-        system = SystemDefinition(tuple(spec["composition"].items()), spec["chemistry"], spec["condition"])
+        system = SystemDefinition.from_census(receipt["census"])
         for request in measured:
             run = f"{request.key.estimator_id}/{request.key.run_id}"
             where = f"{label}: {run}"
@@ -507,4 +556,5 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
             del manifest
         # Release the receipt, including references into it, before decoding the next.
         del receipt, declarations, attested
+    check_system_censuses(saved_censuses)
     return sources, remaining

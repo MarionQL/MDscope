@@ -216,7 +216,7 @@ def test_presentation_regeneration_reads_no_trajectory_and_infers_nothing(study,
      "needs leaflets .*dynamic, fixed"),
     ({"statistic": {}}, "did you mean 'statistics'"),
     ({"statistics": {"contrast": ["plain", "missing"]}}, "two different configured systems"),
-    ({"populations": {"CHOL": "resname CHOL"}}, "populations does not use 'CHOL'"),
+    ({"populations": {"CHOL": "resname CHOL"}}, "systems.plain.composition does not use 'DPPC', 'POPC'; it accepts CHOL"),
     ({"saved_publication": {"figures": [{"measurement": {"estimator_id": "lipid_order", "run_id": "order"},
                                          "colour": "red"}]}}, "did you mean 'color'|does not use 'colour'"),
 ])

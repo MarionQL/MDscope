@@ -1,19 +1,18 @@
 """Shared coordination integration fixture: two waters meeting three glycine sites through the real pipeline."""
 
-from dataclasses import replace
 
 import MDAnalysis as mda
 from MDAnalysis.coordinates.memory import MemoryReader
 import numpy as np
 
 from mdscope.config.runs import measurement_requests
-from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import ReplicaSource
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
+from tests.system_definitions import census_definition
 
 # W1 within 3 Å of residues 1 and 2 (or far); W2 within 3 Å of residue 3 (or far).
 SITES = {"W1": ([2, 0, 0], [2, 0, 8]), "W2": ([12, 12, 14], [12, 12, 20])}
-CONTACT_SYSTEM = SystemDefinition((("protein", 1), ("SOL", 2)), "fixture solvent", "water")
 
 
 def solvated_replica(tmp_path, replica, w1, w2, runs, *, derived=None):
@@ -49,5 +48,5 @@ def publish_replica(tmp_path, replica, waters, runs, *, derived=None):
     manifests = streaming.run_replica(plan, build_observers(plan), reader, root, chunk_frames=5, encoding="npy")
     return {key.run_id: (requests[[r.key for r in requests].index(key)],
                          ReplicaSource(evidence_root(root, key), manifest.binding,
-                                       replace(CONTACT_SYSTEM, condition=replica[0])))
+                                       census_definition(manifest.binding.marker_population)))
             for key, manifest in manifests.items()}

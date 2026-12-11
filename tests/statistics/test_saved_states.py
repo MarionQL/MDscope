@@ -5,8 +5,9 @@ import pytest
 
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import write_evidence
+from tests.system_definitions import census_definition
 from mdscope.statistics.dispatch import infer_configured
 
 SYSTEMS = ("A", "B")
@@ -24,7 +25,7 @@ def saved_states(root, request, role, unit, replica, groups, values, observed):
     root = root / "-".join(replica)
     write_evidence(root, (EvidenceBatch(binding, grid, role, unit, groups, values, state, observed),),
                    request, encoding="npy")
-    return ReplicaSource(root, binding, SystemDefinition((("target", 1),), "fixture", replica[0]))
+    return ReplicaSource(root, binding, census_definition((("target", 1),)))
 
 
 def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
@@ -140,8 +141,7 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_f
     from dataclasses import asdict
 
     setup = {"saved_publication": {
-        "systems": [{"system": s, "role": role} for s, role in
-                    zip(SYSTEMS, ("without_glycolipids", "with_glycolipids"))],
+        "systems": [{"system": s, "color": color} for s, color in zip(SYSTEMS, ("#AA4B26", "#006971"))],
         "figures": [{"measurement": asdict(request.key), "family": "profile"}], "formats": ["png", "svg"],
     }}
     (tmp_path / "publication.yaml").write_text(json.dumps(setup, indent=2) + "\n")

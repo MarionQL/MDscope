@@ -128,22 +128,27 @@ def reference():
 
 
 def _bind(cfg, base, requests):
-    """Topology preflight: resolve every selection, population and fit reference on each distinct topology."""
+    """Topology preflight: census, selections and fit references on each distinct topology.
+
+    Every replica's population census is derived from its topology and held
+    to its system's sibling replicas and to any declared composition. No
+    trajectory is opened.
+    """
     from .config.runs import bind_measurement_selections
-    from .pipeline.runner import (_universe, burial_requests, check_populations, fit_reference, frame_requests,
-                                  replicas, species_anchors)
+    from .core.census import describe_census
+    from .pipeline.runner import (_universe, burial_requests, check_system_censuses, fit_reference,
+                                  frame_requests, replicas, topology_census)
 
     measured = frame_requests(requests) + burial_requests(requests)
     fitted = any(request.coordinate_role == "fitted" for request in measured)
-    seen, references = set(), set()
+    seen, references, censuses = {}, {}, {}
     for inputs in replicas(cfg, base):
         system = inputs.key[0]
         where = f"systems.{system} ({inputs.topology.name})"
         if (system, inputs.topology) not in seen:
-            seen.add((system, inputs.topology))
             topology = _universe(inputs.topology)
-            anchors = species_anchors(cfg, topology)
-            check_populations(cfg, system, anchors, where)
+            anchors, census = topology_census(cfg, system, topology, where)
+            seen[system, inputs.topology] = census
             try:
                 _, bound = bind_measurement_selections(topology, measured, species_anchors=anchors)
             except ValueError as exc:
@@ -151,16 +156,28 @@ def _bind(cfg, base, requests):
                 chains = sorted(set(getattr(topology.atoms, "chainIDs", ())) or set(topology.segments.segids))
                 raise ValueError(f"{where}: {exc}. Topology residue names: {', '.join(residues)}; "
                                  f"chains/segments: {', '.join(map(str, chains))}") from exc
-            print(f"{where}: {topology.atoms.n_atoms} atoms; populations "
-                  + (", ".join(f"{name}={len(atoms)}" for name, atoms in (anchors or {}).items()) or "none"))
+            print(f"{where}: {topology.atoms.n_atoms} atoms; populations {describe_census(census)}")
             for key, receipt in bound.items():
                 counts = ", ".join(f"{item.selection.id}={len(item.atom_indices)}" for item in receipt.selections)
                 print(f"  {key.estimator_id}/{key.run_id}: {counts}")
+        censuses[inputs.key] = seen[system, inputs.topology]
         if fitted and (inputs.topology, inputs.fit_reference) not in references:
-            references.add((inputs.topology, inputs.fit_reference))
-            fit = fit_reference(cfg, _universe(inputs.topology), inputs.fit_reference)
-            print(f"  fit: {len(fit.atom_indices)} sites on "
-                  f"{inputs.fit_reference.name if inputs.fit_reference else 'topology coordinates'}")
+            references[inputs.topology, inputs.fit_reference] = None
+    check_system_censuses(censuses)
+    for topology, reference in references:
+        fit = fit_reference(cfg, _universe(topology), reference)
+        print(f"fit: {len(fit.atom_indices)} sites of {topology.name} on "
+              f"{reference.name if reference else 'topology coordinates'}")
+    signatures = {}
+    for replica, census in censuses.items():
+        for species, entry in census["species"].items():
+            if entry["signature"]:
+                signatures.setdefault(species, {}).setdefault(entry["signature"], set()).add(replica[0])
+    for species, found in sorted(signatures.items()):
+        if len(found) > 1:
+            print(f"note: populations.{species} binds different molecule types in systems "
+                  + "; ".join(", ".join(sorted(names)) for names in found.values())
+                  + " (a legitimate difference only if the molecules really differ)")
 
 
 def plan(cfg, requests):

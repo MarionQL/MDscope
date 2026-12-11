@@ -11,7 +11,7 @@ import pytest
 from mdscope.analyses.geometry import dihedral, nearest_distance, projected_displacement, signed_crossing
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState, PhysicalWindow
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import iter_evidence
 from mdscope.core.molecules import residue_number
 from mdscope.core.periodic import RECONSTRUCTION, PeriodicCell, SelectionImage
@@ -19,6 +19,7 @@ from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.statistics.circular import circular_mean, circular_offsets
 from mdscope.statistics.dispatch import infer_configured
+from tests.system_definitions import census_definition
 from mdscope.statistics.scalar import infer_scalar, ordered_contrast
 
 
@@ -335,7 +336,7 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
     assert values["state"] == [0, 1]
 
     # The projected saved routes preserve every analytic group and excluded frame.
-    system = SystemDefinition((("RES", 11),), "fixture", "reference")
+    system = census_definition((("RES", 11),))
     for request in requests:
         key = request.key
         source = ReplicaSource(evidence_root(tmp_path, key), manifests[key].binding, system)

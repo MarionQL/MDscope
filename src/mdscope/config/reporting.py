@@ -8,7 +8,7 @@ import re
 
 from ..contracts.measurements import MeasurementKey, estimator_definition
 
-from ..contracts.reporting import (COMPOSITIONS, FAMILY_OPTIONS, OUTPUT_FORMATS, SCALAR_CONDITION_COLORS,
+from ..contracts.reporting import (COMPOSITIONS, FAMILY_OPTIONS, OUTPUT_FORMATS, SYSTEM_PALETTE, SystemPresentation,
                                    figure_style, require_composition)
 
 
@@ -20,11 +20,12 @@ def scalar_publication_plan(cfg, *, section="scalar_publication"):
         key = item["system"]
         if not isinstance(key, str) or not key or key in systems:
             raise ValueError("Publication needs unique system names")
-        label, role = item.get("label", key), item.get("role")
-        color = SCALAR_CONDITION_COLORS.get(role, item.get("color"))
+        label, color = item.get("label", key), item.get("color")
         if not isinstance(label, str) or not label or not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-            raise ValueError("Publication needs a display label and condition role or hex color")
+            raise ValueError("Publication needs a display label and hex color for every system")
         systems[key] = (label, color)
+    systems = SystemPresentation(systems, {(system, replica): label for system, replica, label in
+                                           spec.get("replica_labels", ()) if system in systems})
     if len(systems) < 2 or len({label for label, _ in systems.values()}) != len(systems):
         raise ValueError("Publication needs at least two systems with distinct display labels")
     formats = tuple(spec.get("formats", ("pdf", "svg")))
@@ -221,11 +222,34 @@ def _connectivity_selection(spec):
     return ConnectivitySelection(tuple(tracks), spec["local_separation"], threshold)
 
 
+def system_presentation(cfg):
+    """Display label and color of every configured system, and labels of labelled replicas.
+
+    A system without a label shows its name. Systems without a color take
+    ``SYSTEM_PALETTE`` colors in configured system order, skipping colors
+    other systems set explicitly, so a system keeps its color in every
+    publication subset and order.
+    Presentation never enters a measurement, evidence or statistics identity.
+    """
+    explicit = {definition["color"].upper() for definition in cfg["systems"].values() if "color" in definition}
+    palette = [color for color in SYSTEM_PALETTE if color.upper() not in explicit] or list(SYSTEM_PALETTE)
+    systems, replicas, index = {}, {}, 0
+    for system, definition in cfg["systems"].items():
+        color = definition.get("color")
+        if color is None:
+            color, index = palette[index % len(palette)], index + 1
+        systems[system] = (definition.get("label", system), color)
+        for replica, item in definition["replicas"].items():
+            if "label" in item:
+                replicas[system, replica] = item["label"]
+    return SystemPresentation(systems, replicas)
+
+
 def publication_config(cfg, requests):
     """The configured publication section in ``publish_project``'s resolved form.
 
     Systems are published in the section's order (default: every configured
-    system) with their display label and condition role or color. Each
+    system) with their display label and color (``system_presentation``). Each
     figure names its measurement by estimator and run; the exact key comes
     from the configured requests, so a stale scientific identity cannot be
     published. Returns ``(publication cfg, budget_bytes or None)``.
@@ -239,18 +263,10 @@ def publication_config(cfg, requests):
         raise ValueError(f"Add one of {', '.join(PUBLICATION_SECTIONS)} to publish")
     name, = sections
     spec = dict(cfg[name])
-    systems = []
-    for system in spec.get("systems") or list(cfg["systems"]):
-        definition = cfg["systems"][system]
-        entry = {"system": system, "label": definition.get("label", system)}
-        if "role" in definition:
-            entry["role"] = definition["role"]
-        elif "color" in definition:
-            entry["color"] = definition["color"]
-        else:
-            raise ValueError(f"systems.{system} needs a role ({', '.join(SCALAR_CONDITION_COLORS)}) or a color "
-                             "to be published")
-        systems.append(entry)
+    presentation = system_presentation(cfg)
+    systems = [{"system": system, "label": presentation[system][0], "color": presentation[system][1]}
+               for system in spec.get("systems") or list(cfg["systems"])]
+    spec["replica_labels"] = [[*replica, label] for replica, label in presentation.replicas.items()]
     keys = {(request.key.estimator_id, request.key.run_id): request.key for request in requests}
     figures = []
     for index, figure in enumerate(spec.get("figures", ())):

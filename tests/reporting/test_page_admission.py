@@ -11,8 +11,8 @@ from tests.reporting.test_saved_profiles import A, B, config, figure, record
 
 STYLED = {"font_size": 14, "small_font_size": 12, "line_scale": 2, "size_scale": 1.5}
 OVERSIZED = {"dpi": 600, "size_scale": 3}
-SYSTEMS = [{"system": "A", "role": "without_glycolipids"},
-           {"system": "B", "role": "with_glycolipids"}]
+SYSTEMS = [{"system": "A", "color": "#AA4B26"},
+           {"system": "B", "color": "#006971"}]
 
 
 def _scalar(root):

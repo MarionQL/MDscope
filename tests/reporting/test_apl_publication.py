@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from mdscope.config.runs import measurement_requests
-from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import ReplicaSource
 from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
@@ -21,6 +21,7 @@ from mdscope.reporting.prepare import plan_figures, prepare_figure
 from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
 from mdscope.reporting.render import interval_color
 from mdscope.statistics import dispatch
+from tests.system_definitions import census_definition
 from mdscope.statistics.manifest import write_statistics
 
 YAML = """
@@ -31,8 +32,8 @@ analyses:
 scalar_publication:
   formats: [pdf, svg]
   systems:
-    - {system: plain, label: Plain, role: without_glycolipids}
-    - {system: enriched, label: Enriched, role: with_glycolipids}
+    - {system: plain, label: Plain, color: "#AA4B26"}
+    - {system: enriched, label: Enriched, color: "#006971"}
   compositions:
     membrane:
       - [area_per_lipid, default, lower]
@@ -67,7 +68,7 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
 
             run_replica(plan, build_observers(plan), open_trajectory, output, chunk_frames=16, encoding="npy")
             saved[replica] = ReplicaSource(evidence_root(output, request.key), plan.bindings[request.key],
-                                           SystemDefinition((("LIP", 5),), "fixture chemistry", system))
+                                           census_definition((("LIP", 5),)))
 
     statistics_root = tmp_path / "statistics"
     records = list(dispatch.infer_measurement(request, saved, contrast=systems))

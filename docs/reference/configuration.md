@@ -8,7 +8,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 
 | Section | Meaning |
 |---|---|
-| `systems` | Independent systems: name → topology, composition, chemistry, condition, replicas |
+| `systems` | Independent systems: name → topology, replicas and optional composition, label and color |
 | `populations` | Molecular species → one anchor atom per molecule, e.g. {POPC: 'resname POPC and name P'} |
 | `analyses` | Measurements: owner → named runs |
 | `scalar_publication` | One section per publication generation (choose at most one) |
@@ -73,14 +73,11 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `topology` | Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology | — | — |
-| `composition` | Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0} | required | — |
-| `chemistry` | Force field and chemistry identifier shared by the system's replicas | required | — |
-| `condition` | Experimental condition identifier | required | — |
-| `label` | Display label in publications (presentation only) | — | — |
-| `role` | Display condition role (presentation only) | — | `with_glycolipids`, `without_glycolipids` |
-| `color` | Display color #RRGGBB when no role is given (presentation only) | — | — |
-| `replicas` | Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference} | required | — |
+| `topology` | Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology | — | — |
+| `composition` | Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population | — | — |
+| `label` | Display label in publications; defaults to the system name (presentation only) | — | — |
+| `color` | Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only) | — | — |
+| `replicas` | Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label} | required | — |
 
 ### `systems.<name>.replicas.<name>`
 
@@ -90,6 +87,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `topology` | This replica's own topology (e.g. a different solvent count); defaults to systems.<name>.topology | — | — |
 | `msd_trajectory` | Unwrapped trajectory for displacement runs; defaults to trajectory | — | — |
 | `fit_reference` | This replica's fit reference coordinates in its topology's atom order; defaults to fit.reference | — | — |
+| `label` | Display label of replica-level outputs; defaults to the replica name (presentation only) | — | — |
 
 ## Analyses
 

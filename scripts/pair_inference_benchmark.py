@@ -73,8 +73,9 @@ def write_fixture(root, *, groups, replicas, frames, qualified, seed):
                                      support))
             path = root / "-".join(replica)
             write_evidence(path, batches, REQUEST, encoding="npy")
-            sources[replica] = ReplicaSource(path, binding, SystemDefinition((("protein", 1),), "benchmark",
-                                                                             system))
+            # Synthetic evidence has no topology: one protein with a fixed synthetic signature.
+            sources[replica] = ReplicaSource(path, binding, SystemDefinition((("protein", 1, "0" * 64),),
+                                                                             ("names",)))
     return sources
 
 

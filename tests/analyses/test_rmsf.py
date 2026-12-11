@@ -9,9 +9,10 @@ import pytest
 
 from mdscope.analyses.structure.rmsf import residue_rmsf
 from mdscope.config.runs import measurement_requests
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
+from tests.system_definitions import census_definition
 from mdscope.statistics.rmsf import infer_rmsf
 
 
@@ -61,7 +62,7 @@ def test_saved_aligned_rmsf_chain_profiles_and_temporal_ci(tmp_path):
         assert system.value == pytest.approx(value) and system.confidence_interval is None
 
 
-PROTEIN = SystemDefinition((("protein", 1),), "fixture chemistry", "fixture condition")
+PROTEIN = census_definition((("protein", 1),))
 
 
 def _rmsf_replica(root, request, replica, amplitude, *, offset=0., resname="GLY", fit_positions=None, leading=0,
@@ -87,7 +88,7 @@ def _rmsf_replica(root, request, replica, amplitude, *, offset=0., resname="GLY"
                 lambda: topology.copy().load_new(xyz, format=MemoryReader, dt=1.), root,
                 chunk_frames=16, encoding="npy")
     return ReplicaSource(evidence_root(root, request.key), plan.bindings[request.key],
-                         SystemDefinition((("protein", 1),), "fixture chemistry", replica[0]))
+                         census_definition((("protein", 1),)))
 
 
 GROUP = ("A", "A:GLY:2")

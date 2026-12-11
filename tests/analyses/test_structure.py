@@ -15,6 +15,7 @@ from mdscope.contracts.outputs import ObservationState
 from mdscope.core.evidence_io import iter_evidence
 from mdscope.core.periodic import PeriodicCell, SelectionImage
 from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
+from tests.system_definitions import census_definition
 from mdscope.pipeline.streaming import run_replica
 
 ROTATED = np.array([[5, -3, 4], [5, -1, 4], [4, -3, 4], [5, -3, 5], [5, -3, 8.]])
@@ -237,10 +238,10 @@ def test_fitted_and_gyration_reconstruct_wrapped_bonded_sites(tmp_path):
     assert float(rg[1]) == pytest.approx(float(rg[0]))
     assert states[2] == ObservationState.MISSING_OBSERVATION
 
-    from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+    from mdscope.contracts.statistics import ReplicaSource
     from mdscope.statistics.dispatch import infer_configured
 
-    system = SystemDefinition((("molecule", 1),), "fixture", "reference")
+    system = census_definition((("molecule", 1),))
     distances = np.linalg.norm(ROTATED[:, None] - ROTATED[None, :], axis=2)
     trace = np.mean(distances ** 2) / 2
     covariance = np.cov(ROTATED, rowvar=False, bias=True)
@@ -393,10 +394,10 @@ def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path)
         assert unwrapped == image
         assert unwrapped.count("E") >= 3, f"chain {chain} must pair across chains: {unwrapped}"
 
-    from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+    from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
     from mdscope.statistics.dispatch import infer_configured
 
-    system = SystemDefinition((("chain", 2),), "fixture", "sheet")
+    system = census_definition((("chain", 2),))
     source = ReplicaSource(evidence_root(tmp_path, request.key), manifest.binding, system)
     with pytest.MonkeyPatch.context() as patch:
         def forbid_backend(*args, **kwargs):
@@ -411,7 +412,7 @@ def test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images(tmp_path)
 
 @pytest.mark.parametrize("variant", ["equivalent", "fit", "measurement", "ambiguous"])
 def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path, monkeypatch, variant):
-    from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+    from mdscope.contracts.statistics import ReplicaSource
     from mdscope.core.provenance import file_digest
     from mdscope.statistics.dispatch import infer_configured
 
@@ -442,7 +443,7 @@ def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path
                                 lambda: topology.copy().load_new(xyz[None], format=MemoryReader),
                                 root, chunk_frames=1, encoding="npy")
         sources[replica] = ReplicaSource(evidence_root(root, request.key), manifests[request.key].binding,
-                                         SystemDefinition((("peptide", 1),), "fixture", str(index)))
+                                         census_definition((("peptide", 1),)))
     before = {path: file_digest(path) for path in tmp_path.rglob("*") if path.is_file()}
     monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved RMSD opened raw inputs"))
     if variant == "equivalent":

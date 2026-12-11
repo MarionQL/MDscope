@@ -169,9 +169,6 @@ def test_yaml_loader_rejects_literal_duplicate_runs_and_preserves_merges(tmp_pat
 systems:
   sample:
     topology: topology.pdb
-    composition: {protein: 1}
-    chemistry: fixture
-    condition: fixture
     replicas: {r1: {trajectory: replica.dcd}}
 """
     path = tmp_path / "named.yaml"

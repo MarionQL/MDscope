@@ -22,7 +22,7 @@ from difflib import get_close_matches
 from math import isfinite
 
 from ..contracts.measurements import DSSP_STATES
-from ..contracts.reporting import (COMPOSITIONS, FAMILY_OPTIONS, OUTPUT_FORMATS, SCALAR_CONDITION_COLORS, STYLE_LIMITS,
+from ..contracts.reporting import (COMPOSITIONS, FAMILY_OPTIONS, OUTPUT_FORMATS, STYLE_LIMITS,
                                    FigureStyle)
 
 
@@ -69,19 +69,24 @@ AXIS = ("x", "y", "z")
 MiB = 1 << 20
 
 DEFAULT_OUTPUT = "mdscope_results"
+# System keys removed by #406, with the migration each refusal names.
+REMOVED_SYSTEM_KEYS = {
+    "chemistry": "the topology census and input identities record what a replica binds; delete the key",
+    "condition": "the system name identifies the group; delete the key",
+    "role": "set an optional quoted color \"#RRGGBB\", or omit it for the stable default palette",
+}
 # Top-level scalar settings.
 SCALARS = {"output": Option("Results directory, relative to the YAML file", "path", DEFAULT_OUTPUT)}
 # Top-level sections other than ``systems``, ``analyses`` and publication.
 SYSTEM = {
-    "topology": Option("Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default "
-                       "of every replica without its own topology", "path"),
-    "composition": _required("Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}", "mapping"),
-    "chemistry": _required("Force field and chemistry identifier shared by the system's replicas", "text"),
-    "condition": _required("Experimental condition identifier", "text"),
-    "label": Option("Display label in publications (presentation only)", "text"),
-    "role": Option("Display condition role (presentation only)", "choice", None, tuple(SCALAR_CONDITION_COLORS)),
-    "color": Option("Display color #RRGGBB when no role is given (presentation only)", "text"),
-    "replicas": _required("Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}",
+    "topology": Option("Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to "
+                       "the YAML; the default of every replica without its own topology", "path"),
+    "composition": Option("Expected molecule counts of configured populations, asserted against the census each "
+                          "topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population", "mapping"),
+    "label": Option("Display label in publications; defaults to the system name (presentation only)", "text"),
+    "color": Option("Display color \"#RRGGBB\" (quoted in YAML); defaults to a stable palette color "
+                    "(presentation only)", "text"),
+    "replicas": _required("Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}",
                           "mapping"),
 }
 REPLICA = {
@@ -91,6 +96,8 @@ REPLICA = {
     "msd_trajectory": Option("Unwrapped trajectory for displacement runs; defaults to trajectory", "path"),
     "fit_reference": Option("This replica's fit reference coordinates in its topology's atom order; defaults to "
                             "fit.reference", "path"),
+    "label": Option("Display label of replica-level outputs; defaults to the replica name (presentation only)",
+                    "text"),
 }
 FRAMES = {
     "start": _count("First sampled frame", 0, minimum=0),
@@ -412,7 +419,7 @@ SECTIONS = {
 # Sections whose keys are user names: systems, populations (species → anchor
 # selection) and analyses (owners above).
 NAMED_SECTIONS = {
-    "systems": "Independent systems: name → topology, composition, chemistry, condition, replicas",
+    "systems": "Independent systems: name → topology, replicas and optional composition, label and color",
     "populations": "Molecular species → one anchor atom per molecule, e.g. {POPC: 'resname POPC and name P'}",
     "analyses": "Measurements: owner → named runs",
 }
@@ -562,6 +569,9 @@ def check_document(raw):
             check_mapping(options, raw[name], name)
     for system, spec in _mapping(raw.get("systems", {}), "systems").items():
         where = f"systems.{system}"
+        for key, reason in REMOVED_SYSTEM_KEYS.items():
+            if isinstance(spec, dict) and key in spec:
+                raise ValueError(f"{where}.{key} was removed (#406): {reason}")
         check_mapping(SYSTEM, spec, where)
         for replica, item in spec["replicas"].items():
             check_mapping(REPLICA, item, f"{where}.replicas.{replica}")

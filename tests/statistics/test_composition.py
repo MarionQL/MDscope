@@ -8,9 +8,10 @@ import pytest
 
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import write_evidence
 from mdscope.statistics import common
+from tests.system_definitions import census_definition
 from mdscope.statistics.composition import infer_composition
 
 REQUEST, = measurement_requests({"analyses": {"contacts": {"runs": {"shell": {
@@ -40,7 +41,7 @@ def saved(tmp_path, system, number, local, available, missing=()):
     write_evidence(root, (EvidenceBatch(binding, grid, role, "molecules", tuple((t, "contact") for t in TYPES),
                                         values.astype(np.int64), state, observed)
                           for role, values in totals.items()), REQUEST, encoding="npy")
-    return replica, ReplicaSource(root, binding, SystemDefinition((("protein", 1),), "fixture", system))
+    return replica, ReplicaSource(root, binding, census_definition(binding.marker_population))
 
 
 def pooled_fold(local, available, column, keep):

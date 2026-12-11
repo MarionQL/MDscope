@@ -213,11 +213,15 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                 or file_digest(statistics_root / "records.jsonl") != statistics_digest):
             raise ValueError("Saved statistics changed during publication")
         atomic_json(stage / "manifest.json", {
-            "version": 1, "complete": True, "statistics_manifest_sha256": manifest_digest,
+            # Version 2 names systems by their configured names and records replica labels (#406).
+            "version": 2, "complete": True, "statistics_manifest_sha256": manifest_digest,
             "statistics_records_sha256": statistics_digest,
             "mode": mode, "style": asdict(style), "figures": figures, "not_drawn": not_drawn,
             "sequence_annotations": annotations,
-            "systems": [{"system": key, "label": label, "color": color} for key, (label, color) in systems.items()],
+            "systems": [{"system": key, "label": label, "color": color,
+                         "replicas": {replica: name for (system, replica), name in
+                                      getattr(systems, "replicas", {}).items() if system == key}}
+                        for key, (label, color) in systems.items()],
             "artifacts": {path.name: file_digest(path) for path in generated},
         })
         stage.rename(destination)

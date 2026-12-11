@@ -8,16 +8,9 @@ output: starter-results
 
 systems:
   control:
-    # @option Topology with coordinates (PDB, GRO, PSF+coordinates …), relative to the YAML; the default of every replica without its own topology.
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/control.pdb
-    # @option Nonnegative molecular counts, e.g. {SDC4: 2, POPC: 200, GM1: 0}. Required.
-    composition:
-      protein: 1
-    # @option Force field and chemistry identifier shared by the system's replicas. Required.
-    chemistry: replace-with-force-field
-    # @option Experimental condition identifier. Required.
-    condition: control
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference}. Required.
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_reference, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.

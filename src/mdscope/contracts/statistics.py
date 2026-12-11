@@ -160,27 +160,42 @@ class StatisticalRecord:
 
 @dataclass(frozen=True)
 class SystemDefinition:
-    """Configured scientific identity of one independent system.
+    """Topology-derived molecular identity shared by every replica of one system (#406).
 
-    ``composition`` names each molecular species with its count. ``chemistry``
-    and ``condition`` are explicit immutable identifiers of force field,
-    chemistry and experimental conditions. Every replica of one system must
-    carry an equal definition, and a bound molecular population must agree
-    with the declared composition.
+    ``census`` holds ``(species, count, signature)`` for every configured
+    population, zero counts included: the number of bonded molecules its
+    anchors bind and the digest of that molecule type (``None`` when absent).
+    ``attributes`` names the per-atom topology attributes the signatures
+    record. Both come from topology binding (``core.census``), never from
+    declared values. Every replica of one system must carry an equal
+    definition; solvent and other unconfigured molecules may differ.
     """
 
-    composition: tuple[tuple[str, int], ...]
-    chemistry: str
-    condition: str
+    census: tuple[tuple[str, int, str | None], ...]
+    attributes: tuple[str, ...]
 
     def __post_init__(self):
-        composition = tuple(sorted(self.composition))
-        if (not composition or len(dict(composition)) != len(composition)
-                or any(type(name) is not str or not name or type(n) is not int or n <= 0
-                       for name, n in composition)
-                or any(type(text) is not str or not text.strip() for text in (self.chemistry, self.condition))):
-            raise ValueError("A system definition needs positive species counts, chemistry and condition")
-        object.__setattr__(self, "composition", composition)
+        census = tuple(sorted(tuple(entry) for entry in self.census))
+        if (len({name for name, _, _ in census}) != len(census)
+                or any(type(name) is not str or not name or type(n) is not int or n < 0
+                       or (signature is None) != (n == 0)
+                       or signature is not None and (type(signature) is not str or len(signature) != 64)
+                       for name, n, signature in census)
+                or any(type(name) is not str or not name for name in self.attributes)):
+            raise ValueError("A system definition needs a molecular census of unique species with nonnegative "
+                             "counts and a signature for every present species")
+        object.__setattr__(self, "census", census)
+        object.__setattr__(self, "attributes", tuple(sorted(self.attributes)))
+
+    @classmethod
+    def from_census(cls, census):
+        """The definition of a ``core.census.population_census`` result or its saved receipt."""
+        return cls(tuple((name, entry["count"], entry["signature"]) for name, entry in census["species"].items()),
+                   tuple(census["attributes"]))
+
+    def counts(self):
+        """``{species: count}`` of every configured population."""
+        return {name: n for name, n, _ in self.census}
 
 
 @dataclass(frozen=True)

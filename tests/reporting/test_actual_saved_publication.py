@@ -7,7 +7,7 @@ import pytest
 
 from mdscope.analyses.structure.dssp import dssp_fractions
 from mdscope.contracts.measurements import DSSP_STATES
-from mdscope.contracts.statistics import ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import ReplicaSource
 from mdscope.pipeline.observers import evidence_root
 from mdscope.reporting.production import publish_project
 from mdscope.statistics.derived import infer_paired
@@ -16,6 +16,7 @@ from mdscope.statistics.pairwise import infer_pairwise
 from tests.analyses import test_displacement as motion
 from tests.analyses import test_distributions as distribution
 from tests.reporting.test_saved_profiles import figure, manifest
+from tests.system_definitions import census_definition
 from tests.statistics.test_derived import POLICY, REQUESTS, X, Y, _build, _dssp_sasa, _episodes, _paired, _sources
 
 
@@ -132,7 +133,7 @@ def test_actual_distribution_and_displacement_publication(tmp_path_factory):
         density_root = root / f"density-{index}"
         plan, _ = distribution.stream((density,), density_root, xyz=xyz, replica=replica)
         densities[replica] = ReplicaSource(evidence_root(density_root, density.key), plan.bindings[density.key],
-                                          SystemDefinition((("fixture", 1),), "water fixture", system))
+                                          census_definition((("fixture", 1),)))
         motion_root = root / f"motion-{index}"
         plan, _ = motion.run((msd, history), motion_root, replica=replica,
                              opener=lambda: motion.trajectory(speed=index + 1))
@@ -197,7 +198,7 @@ def test_ordered_connectivity_from_saved_local_long_and_cross_chain_contacts(tmp
             xyz, format=MemoryReader, dimensions=np.tile([30, 30, 30, 90, 90, 90], (10, 1))), raw,
             chunk_frames=5, encoding="npy")
         sources[replica] = ReplicaSource(evidence_root(raw, request.key), planned.bindings[request.key],
-                                         SystemDefinition((("protein", 1),), "synthetic two-chain peptide", system))
+                                         census_definition((("protein", 1),)))
     rows = tuple(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
     groups = (("A:ALA:1", "A:SER:2"), ("A:ALA:1", "A:LEU:8"), ("A:ALA:1", "B:TYR:4"))
     contrasts = {row.group: row.value for row in rows if row.record_kind == "contrast"}

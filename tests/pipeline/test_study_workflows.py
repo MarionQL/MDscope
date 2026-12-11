@@ -149,7 +149,7 @@ def test_replica_topology_override_with_more_solvent_and_ordered_fit_reference(t
     capsys.readouterr()
     assert run("validate", config, "--bind") == 0
     out = capsys.readouterr().out
-    assert "enriched_solvated.pdb): 592 atoms" in out and "fit: 3 sites on reference_solvated.pdb" in out
+    assert "enriched_solvated.pdb): 592 atoms" in out and "fit: 3 sites of enriched_solvated.pdb on reference_solvated.pdb" in out
     assert run("execute", config) == 0 and run("statistics", config) == 0
     receipts = {replica: json.loads((root / f"results/replicas/enriched/{replica}/inputs.json").read_text())
                 for replica in ("r1", "r2")}
@@ -157,6 +157,36 @@ def test_replica_topology_override_with_more_solvent_and_ordered_fit_reference(t
     records = [json.loads(line) for line in (root / "results/statistics/records.jsonl").read_text().splitlines()]
     rmsf = [row for row in records if row["measurement"]["estimator_id"] == "rmsf" and row["record_kind"] == "system"]
     assert {row["system"] for row in rmsf} == {"plain", "enriched"}
+    assert receipts["r1"]["census"] == receipts["r2"]["census"]
+
+
+def test_replicas_binding_different_populations_are_refused_before_any_write(tmp_path, capsys):
+    """Replica topologies that bind another molecular census are refused topology-only, before writing (#406)."""
+    config = write_study(tmp_path)
+    lines = (tmp_path / "enriched.pdb").read_text().splitlines()
+    atoms = [line.startswith(("ATOM", "HETATM")) for line in lines]
+    # Every POPC's H1A renamed: equal counts, another molecule type for one replica.
+    renamed = [line[:12] + " H1X" + line[16:] if atom and line[17:21] == "POPC" and line[12:16] == " H1A" else line
+               for line, atom in zip(lines, atoms)]
+    (tmp_path / "enriched_renamed.pdb").write_text("\n".join(renamed) + "\n")
+    # One POPC relabelled DPPC: its anchor now marks a molecule of another type within DPPC.
+    resid = next(line[22:26] for line, atom in zip(lines, atoms) if atom and line[17:21] == "POPC")
+    relabelled = [line.replace("POPC", "DPPC") if atom and line[17:21] == "POPC" and line[22:26] == resid else line
+                  for line, atom in zip(lines, atoms)]
+    (tmp_path / "enriched_relabelled.pdb").write_text("\n".join(relabelled) + "\n")
+    cases = {"enriched_renamed.pdb": "Replicas enriched/r1 and enriched/r2 of system enriched bind different "
+                                     "molecular populations: equal counts but different molecular signatures",
+             "enriched_relabelled.pdb": "populations.DPPC anchors 2 different molecule types (36, 1 molecules)"}
+    original = config.read_text()
+    for topology, message in cases.items():
+        config.write_text(original)
+        edit(config, lambda cfg: cfg["systems"]["enriched"]["replicas"]["r2"].update(topology=topology))
+        capsys.readouterr()
+        assert run("validate", config, "--bind") == 2
+        assert message in capsys.readouterr().err
+        assert run("execute", config) == 2
+        assert message in capsys.readouterr().err
+        assert not (tmp_path / "results").exists()
 
 
 def test_equal_size_reordered_fit_reference_is_refused(tmp_path, capsys):
@@ -173,17 +203,26 @@ def test_equal_size_reordered_fit_reference_is_refused(tmp_path, capsys):
 
 
 def test_declared_population_without_anchors_is_refused(tmp_path, capsys):
+    """A selection that binds nothing is absence only where the composition declares it (#406)."""
     config = write_study(tmp_path)
-
-    def declare(cfg):
-        for system in cfg["systems"].values():
-            system["composition"]["CHOL"] = 5
-        cfg["populations"]["CHOL"] = "resname CHOL and name O3"
-
-    edit(config, declare)
+    edit(config, lambda cfg: cfg["populations"].update(CHOL="resname CHOL and name O3"))
     capsys.readouterr()
     assert run("validate", config, "--bind") == 2
-    assert "populations.CHOL selects 0 anchors, but systems.plain.composition declares 5" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "populations.CHOL binds no anchor" in error and "composition: {CHOL: 0}" in error
+    edit(config, lambda cfg: cfg["systems"]["plain"]["composition"].update(CHOL=5))
+    assert run("validate", config, "--bind") == 2
+    assert "populations.CHOL binds 0 molecules, but systems.plain.composition expects 5" in capsys.readouterr().err
+
+    def absent(cfg):
+        for system in cfg["systems"].values():
+            system.setdefault("composition", {})["CHOL"] = 0
+
+    edit(config, absent)
+    assert run("validate", config, "--bind") == 0
+    out = capsys.readouterr().out
+    assert "systems.plain (plain.pdb): 582 atoms; populations CHOL=0, DPPC=36, POPC=36" in out
+    assert not (tmp_path / "results").exists()
 
 
 def _burial(root, replica="plain/r1"):
@@ -416,14 +455,13 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
 
 def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path, monkeypatch, capsys):
     config = write_study(tmp_path)
-    # The study must declare the species in at least one system. Replace
-    # plain's DPPC with a different synthetic lipid while enriched keeps DPPC.
+    # Replace plain's DPPC with a different synthetic lipid while enriched keeps DPPC.
     topology = tmp_path / "plain.pdb"
     topology.write_text(topology.read_text().replace("DPPC", "DSPC"))
 
     def with_absence(cfg):
-        composition = cfg["systems"]["plain"]["composition"]
-        composition["DSPC"] = composition.pop("DPPC")
+        cfg["systems"]["plain"]["composition"] = {"DSPC": 36, "DPPC": 0, "POPC": 36}
+        cfg["systems"]["enriched"]["composition"] = {"DSPC": 0}
         cfg["populations"]["DSPC"] = "resname DSPC and name P"
         cfg["analyses"] = {"membrane": {"headgroup_selection": "name P"}}
         cfg.pop("fit")
@@ -431,6 +469,9 @@ def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path,
 
     edit(config, with_absence)
     assert run("execute", config) == 0
+    receipt = json.loads((tmp_path / "results/replicas/plain/r1/inputs.json").read_text())
+    assert {name: entry["count"] for name, entry in receipt["census"]["species"].items()} == {
+        "DPPC": 0, "DSPC": 36, "POPC": 36}
     before = digests(tmp_path)
     for path in (*tmp_path.glob("*.pdb"), *tmp_path.glob("*.xtc")):
         path.unlink()
@@ -442,7 +483,7 @@ def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path,
     capsys.readouterr()
     refused = tmp_path / "refused"
     assert run("statistics", config, "--output", refused) == 2
-    assert "composition differs from the saved scientific system" in capsys.readouterr().err
+    assert "populations.DPPC binds 0 molecules, but systems.plain.composition expects 5" in capsys.readouterr().err
     assert not refused.exists()
     assert digests(tmp_path) == before
 
@@ -457,18 +498,24 @@ def test_saved_generation_requires_scientific_system_ids_but_allows_presentation
     assert run("statistics", study, "--output", valid) == 0
     original = study.read_text()
     refused = root / "refused"
-    for field in ("chemistry", "condition"):
+    for field in ("chemistry", "condition", "role"):
         study.write_text(original)
         edit(study, lambda cfg: cfg["systems"]["plain"].update({field: "different"}))
         capsys.readouterr()
         assert run("statistics", study, "--output", refused) == 2
-        assert f"{field} differs from the saved scientific system" in capsys.readouterr().err
+        assert f"systems.plain.{field} was removed (#406)" in capsys.readouterr().err
         assert not refused.exists()
+    study.write_text(original)
+    edit(study, lambda cfg: cfg["systems"]["plain"]["composition"].update(POPC=35))
+    assert run("statistics", study, "--output", refused) == 2
+    assert "populations.POPC binds 36 molecules, but systems.plain.composition expects 35" in capsys.readouterr().err
+    assert not refused.exists()
 
     def restyle(cfg):
         plain = cfg["systems"]["plain"]
-        plain.pop("role")
         plain.update(label="Renamed plain", color="#224466")
+        plain["replicas"]["r1"]["label"] = "First"
+        cfg["systems"]["enriched"].update(label="Renamed enriched")
 
     study.write_text(original)
     edit(study, restyle)
@@ -477,8 +524,9 @@ def test_saved_generation_requires_scientific_system_ids_but_allows_presentation
     assert (restyled / "records.jsonl").read_bytes() == (valid / "records.jsonl").read_bytes()
     assert run("publish", study, "--statistics", restyled, "--output", root / "published") == 0
     published = json.loads((root / "published" / "manifest.json").read_text())
-    assert next(item for item in published["systems"] if item["system"] == "plain") == {
-        "system": "plain", "label": "Renamed plain", "color": "#224466"}
+    assert published["systems"] == [
+        {"system": "plain", "label": "Renamed plain", "color": "#224466", "replicas": {"r1": "First"}},
+        {"system": "enriched", "label": "Renamed enriched", "color": "#006971", "replicas": {}}]
     assert digests(root) == before
 
 
