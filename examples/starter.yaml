@@ -22,7 +22,7 @@ systems:
 # Sampling and alignment
 # stop is a source-frame index, exclusive. Remove it to use all frames.
 frames:
-  # @option Exclusive last frame, after start; null reads to the end.
+  # @option Exclusive end: frame index or time, after start; null reads to the end.
   stop: 100
 fit:
   # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.

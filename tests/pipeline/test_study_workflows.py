@@ -277,7 +277,8 @@ def test_changed_sampling_refuses_saved_statistics(study, tmp_path, capsys):
     edit(study, lambda cfg: cfg.update(frames={"stride": 2}))
     capsys.readouterr()
     assert run("statistics", study, "--output", tmp_path / "second") == 2
-    assert "was executed with frames [0, None, 1], not the configured [0, None, 2]" in capsys.readouterr().err
+    assert ("was executed with frames 0 to the end, every frame, not the configured frames 0 to the end, "
+            "every 2 frames" in capsys.readouterr().err)
     assert not (tmp_path / "second").exists()
     # Planning the new sample refuses the existing evidence rather than replacing it.
     assert run("execute", study) == 2

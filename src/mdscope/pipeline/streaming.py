@@ -200,6 +200,12 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None)
             time = float(ts.time)
             if not np.isfinite(time) or (last_time is not None and time <= last_time):
                 raise ValueError(f"Frame {sources[row]} time {time} ps does not follow {last_time} ps")
+            if plan.sample_times is not None:
+                first, interval, tolerance = plan.sample_times
+                expected = first + int(ordinals[row]) * interval
+                if abs(time - expected) > tolerance:
+                    raise ValueError(f"Frame {sources[row]} time {time} ps is off the resolved physical sampling "
+                                     f"grid ({expected} ps); the trajectory changed or its timestamps are irregular")
             last_time = times[row] = time
             positions = ts.positions.view()
             positions.flags.writeable = False

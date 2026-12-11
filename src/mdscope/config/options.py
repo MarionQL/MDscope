@@ -110,9 +110,14 @@ REPLICA = {
                     "text"),
 }
 FRAMES = {
-    "start": _count("First sampled frame", 0, minimum=0),
-    "stop": _count("Exclusive last frame, after start; null reads to the end", nullable=True),
-    "stride": _count("Sample every stride-th frame", 1),
+    "unit": Option("Unit of start, stop and stride: frame (source-frame indices) or physical time (ps, ns) on "
+                   "the trajectory's stored timestamps", "choice", "frame", ("frame", "ps", "ns")),
+    "start": Option("First sampled frame index, or the time of the first stored frame sampled (at or after "
+                    "it); omitted: the first frame", "number", minimum=0, nullable=True),
+    "stop": Option("Exclusive end: frame index or time, after start; null reads to the end", "number",
+                   nullable=True),
+    "stride": Option("Frames between samples, or the sampling interval in time (a whole number of stored "
+                     "intervals); omitted: every stored frame", "number", minimum=0, exclusive=True, nullable=True),
 }
 EXECUTION = {
     "chunk_frames": _count("Frames per evidence chunk (resources only)", 100),
@@ -683,6 +688,9 @@ def json_schema():
         "properties": {
             **{name: leaf(option) for name, option in SCALARS.items()},
             **{name: mapping(options) for name, options in SECTIONS.items()},
+            "frames": {**mapping(FRAMES), "if": {"properties": {"unit": {"enum": ["ps", "ns"]}}, "required": ["unit"]},
+                       "else": {"description": "Frame indices are integers",
+                                "properties": {key: {"type": ["integer", "null"]} for key in ("start", "stop", "stride")}}},
             "systems": {"type": "object", "description": NAMED_SECTIONS["systems"], "additionalProperties": mapping(
                 SYSTEM, {"replicas": {"type": "object", "minProperties": 1, "additionalProperties": replica}})},
             "populations": {"type": "object", "description": NAMED_SECTIONS["populations"],

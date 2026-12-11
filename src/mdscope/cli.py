@@ -143,8 +143,9 @@ def _bind(cfg, base, requests):
     """
     from .config.runs import bind_measurement_selections, measurement_path
     from .core.census import describe_census
-    from .pipeline.runner import (_universe, burial_requests, check_system_censuses, fit_reference,
-                                  frame_requests, replicas, topology_census)
+    from .core.sampling import describe, is_physical
+    from .pipeline.runner import (_universe, burial_requests, check_system_censuses, configured_sampling,
+                                  fit_reference, frame_requests, replicas, topology_census)
 
     measured = frame_requests(requests) + burial_requests(requests)
     paths = {request.key: measurement_path(request) for request in measured}
@@ -176,6 +177,10 @@ def _bind(cfg, base, requests):
         fit = fit_reference(cfg, _universe(topology), reference)
         print(f"fit: {len(fit.atom_indices)} sites of {topology.name} on "
               f"{reference.name if reference else 'topology coordinates'}")
+    sampling = configured_sampling(cfg)
+    print(f"sampling: {describe(sampling)}"
+          + ("; resolved per replica on its stored trajectory timestamps at execution (no trajectory is read "
+             "here)" if is_physical(sampling) else ""))
     signatures = {}
     for replica, census in censuses.items():
         for species, entry in census["species"].items():

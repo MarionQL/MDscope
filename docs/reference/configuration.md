@@ -26,9 +26,10 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `start` | First sampled frame | `0` | — |
-| `stop` | Exclusive last frame, after start; null reads to the end | — | — |
-| `stride` | Sample every stride-th frame | `1` | — |
+| `unit` | Unit of start, stop and stride: frame (source-frame indices) or physical time (ps, ns) on the trajectory's stored timestamps | `"frame"` | `frame`, `ps`, `ns` |
+| `start` | First sampled frame index, or the time of the first stored frame sampled (at or after it); omitted: the first frame | — | — |
+| `stop` | Exclusive end: frame index or time, after start; null reads to the end | — | — |
+| `stride` | Frames between samples, or the sampling interval in time (a whole number of stored intervals); omitted: every stored frame | — | — |
 
 ### `execution`
 

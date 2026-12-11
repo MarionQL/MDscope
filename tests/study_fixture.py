@@ -77,8 +77,12 @@ saved_publication:
 """
 
 
-def write_study(root, *, style="{}", composition="category_estimates", peptide_targets=TARGETS):
-    """Write topologies, trajectories and ``study.yaml``; returns the configuration path."""
+def write_study(root, *, style="{}", composition="category_estimates", peptide_targets=TARGETS,
+                times=lambda system, replica, index: 10. * index):
+    """Write topologies, trajectories and ``study.yaml``; returns the configuration path.
+
+    ``times(system, replica, index)`` is each stored frame's timestamp in ps.
+    """
     root = Path(root)
     peptide_targets = np.asarray(peptide_targets, dtype=float)
     root.mkdir(parents=True, exist_ok=True)
@@ -108,7 +112,7 @@ def write_study(root, *, style="{}", composition="category_estimates", peptide_t
                 for index, positions in enumerate(xyz):
                     topology.atoms.positions = positions
                     topology.dimensions = BOX
-                    topology.trajectory.ts.time = 10. * index
+                    topology.trajectory.ts.time = times(system, replica, index)
                     writer.write(topology.atoms)
     # One shared fit reference in topology atom order, so RMSF compares systems on one frame.
     shutil.copyfile(root / "plain.pdb", root / "reference.pdb")

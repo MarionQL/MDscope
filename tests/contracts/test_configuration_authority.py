@@ -38,6 +38,11 @@ CASES = [
     (_regular_heads({"start": 0, "stop": 2, "width": 1, "count": 2}), False),
     (_set(("frames", "stop"), None), True),          # documented nullable setting
     (_set(("frames", "stride"), 0), False),
+    (_set(("frames", "start"), 1.5), False),         # frame indices are integers
+    (_set(("frames", "start"), -1), False),
+    (_set(("frames", "unit"), "us"), False),
+    (_set(("frames", "unit"), "ns"), True),
+    (lambda cfg: cfg.update(frames={"unit": "ns", "start": 0.5, "stride": 0.02}), True),
     (_set(("execution", "chunk_frames"), 0), False),
     (_set(("statistics", "budget_bytes"), 100), False),
     (_set(("statistics", "window_ps"), None), True),

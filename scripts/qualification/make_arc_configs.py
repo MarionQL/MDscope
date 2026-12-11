@@ -8,7 +8,7 @@ import yaml
 
 from mdscope.config import load_config, resolve_config
 from mdscope.core.provenance import file_digest
-from mdscope.pipeline.runner import configured_frames, replicas
+from mdscope.pipeline.runner import configured_sampling, replicas
 
 
 def rebase(mapping, keys, source_base):
@@ -77,7 +77,7 @@ def make_configs(approved, destination, replicas_by_system):
     expected = resolve_config(initial)
     if resolve_config(left) != expected or resolve_config(right) != expected:
         raise ValueError("Generated configurations changed the approved scientific requests")
-    if configured_frames(left) != configured_frames(initial) or configured_frames(right) != configured_frames(initial):
+    if not configured_sampling(left) == configured_sampling(right) == configured_sampling(initial):
         raise ValueError("Generated configurations changed the approved frame sampling")
     for top, rep in zip(replicas(left, destination), replicas(right, destination), strict=True):
         if (top.key, top.topology, top.fit_reference) != (rep.key, rep.topology, rep.fit_reference):

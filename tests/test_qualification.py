@@ -8,7 +8,7 @@ import yaml
 
 from mdscope import cli
 from mdscope.config import load_config, resolve_config
-from mdscope.pipeline.runner import configured_frames, replicas
+from mdscope.pipeline.runner import configured_sampling, replicas
 from scripts.qualification.make_arc_configs import make_configs
 from scripts.qualification.topology_audit import hydrophobic_names, matches
 from tests.study_fixture import write_study
@@ -31,7 +31,7 @@ def test_arc_configs_preserve_science_and_resolve_overrides(tmp_path):
     assert left["statistics"] == right["statistics"] == cfg["statistics"]
     assert left["populations"] == right["populations"] == cfg["populations"]
     assert resolve_config(left) == resolve_config(right) == resolve_config(cfg)
-    assert configured_frames(left) == configured_frames(right) == (3, 39, 2)
+    assert configured_sampling(left) == configured_sampling(right) == {"unit": "frame", "start": 3, "stop": 39, "stride": 2}
     assert left["output"] != right["output"]
     dry, staged = (list(replicas(config, destination)) for config in (left, right))
     assert [(item.key, item.topology, item.fit_reference) for item in dry] == [

@@ -45,9 +45,9 @@ systems:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/sdc4_r2.xtc
 frames:
-  # @option First sampled frame. Default: 0.
+  # @option First sampled frame index, or the time of the first stored frame sampled (at or after it); omitted: the first frame.
   start: 0
-  # @option Sample every stride-th frame. Default: 1.
+  # @option Frames between samples, or the sampling interval in time (a whole number of stored intervals); omitted: every stored frame.
   stride: 10
 fit:
   # @option Atoms each frame is superposed onto before fitted measurements (RMSD, RMSF). Required.

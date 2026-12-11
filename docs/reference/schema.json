@@ -14,25 +14,73 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "start": {
-          "description": "First sampled frame",
-          "type": "integer",
-          "minimum": 0,
-          "default": 0
+        "unit": {
+          "description": "Unit of start, stop and stride: frame (source-frame indices) or physical time (ps, ns) on the trajectory's stored timestamps",
+          "enum": [
+            "frame",
+            "ps",
+            "ns"
+          ],
+          "default": "frame"
         },
-        "stop": {
-          "description": "Exclusive last frame, after start; null reads to the end",
+        "start": {
+          "description": "First sampled frame index, or the time of the first stored frame sampled (at or after it); omitted: the first frame",
           "type": [
-            "integer",
+            "number",
             "null"
           ],
-          "minimum": 1
+          "minimum": 0
+        },
+        "stop": {
+          "description": "Exclusive end: frame index or time, after start; null reads to the end",
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "stride": {
-          "description": "Sample every stride-th frame",
-          "type": "integer",
-          "minimum": 1,
-          "default": 1
+          "description": "Frames between samples, or the sampling interval in time (a whole number of stored intervals); omitted: every stored frame",
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        }
+      },
+      "if": {
+        "properties": {
+          "unit": {
+            "enum": [
+              "ps",
+              "ns"
+            ]
+          }
+        },
+        "required": [
+          "unit"
+        ]
+      },
+      "else": {
+        "description": "Frame indices are integers",
+        "properties": {
+          "start": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stop": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stride": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
         }
       }
     },

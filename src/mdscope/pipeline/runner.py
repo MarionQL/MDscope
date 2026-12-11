@@ -41,6 +41,8 @@ import numpy as np
 
 from ..config.normalize import population_anchors
 from ..config.options import DEFAULT_OUTPUT, setting
+from ..core.sampling import (canonical_request, describe, describe_resolution, frame_slice, is_physical,
+                             resolve, time_grid)
 from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
 from .streaming import run_replica
 
@@ -111,9 +113,30 @@ def _universe(*paths):
     return mda.Universe(*map(str, paths))
 
 
-def configured_frames(cfg):
-    """The configured ``(start, stop, stride)`` sample of every replica."""
-    return tuple(setting(cfg, "frames", key) for key in ("start", "stop", "stride"))
+def configured_sampling(cfg):
+    """The canonical ``frames`` request shared by every replica (``core.sampling``)."""
+    return canonical_request(cfg.get("frames"))
+
+
+def resolve_sampling(request, trajectory_id, open_trajectory, previous, label):
+    """``(frames, sample_times, receipt)`` of one replica's sampling request.
+
+    Frame indices are the request itself. Physical time is resolved on the
+    trajectory's stored timestamps; a previous resolution of the same request
+    on the same attested trajectory is reused without reading it again.
+    """
+    if not is_physical(request):
+        return frame_slice(request), None, {"request": request}
+    if previous and previous.get("request") == request and previous.get("trajectory") == trajectory_id:
+        return tuple(previous["resolved"]["frames"]), tuple(previous["sample_times"]), previous
+    universe = open_trajectory()
+    try:
+        grid = time_grid(universe)
+    finally:
+        universe.trajectory.close()
+    frames, sample_times, report = resolve(request, grid, label)
+    return frames, sample_times, {"request": request, "trajectory": trajectory_id, "time_grid": grid.receipt(),
+                                  "resolved": report, "sample_times": list(sample_times)}
 
 
 def _filesystem_receipt(path):
@@ -345,21 +368,23 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
     if any(map(_fixed, measured)):
         basis = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
         cohort, cohort_receipt = leaflet_cohort(cfg, open_trajectory, anchors, basis, previous.get("leaflet_cohort"))
-    frames = configured_frames(cfg)
+    frames, sample_times, sampling = resolve_sampling(
+        configured_sampling(cfg), attested["trajectory"]["identity"], open_trajectory, previous.get("sampling"), label)
     reference_file = inputs.fit_reference.resolve() if fitted and inputs.fit_reference is not None else None
     reference_receipt = _filesystem_receipt(reference_file) if reference_file is not None else None
     plan = plan_replica(
         measured, topology, root, replica=inputs.key, trajectory_id=attested["trajectory"]["identity"],
         frames=slice(*frames), fit=fit_reference(cfg, topology, inputs.fit_reference) if fitted else None,
         species_anchors=anchors, leaflet_cohort=cohort,
-        msd_trajectory_id=attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else None)
+        msd_trajectory_id=attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else None,
+        sample_times=sample_times)
     if reference_file is not None and _filesystem_receipt(reference_file) != reference_receipt:
         raise ValueError(f"{reference_file} changed while the fit was resolved")
     receipt = {
         "version": RECEIPT_VERSION, "replica": list(inputs.key), "topology_id": plan.table.topology_id,
         "sources": attested, "source_declarations": inputs.source_declarations,
         "populations": population_anchors(cfg), "grouping_id": plan.table.grouping_id, "census": census,
-        "frames": list(plan.frames), "source_id": plan.source_id,
+        "frames": list(plan.frames), "sampling": sampling, "source_id": plan.source_id,
         "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
         "fit": ({**fit_definition(cfg, inputs.key), "fit_reference_id": plan.fit_reference_id,
                  "file_receipt": reference_receipt}
@@ -418,6 +443,8 @@ def execute(cfg, base, requests, *, systems=None, log=print):
             cfg, base, requests, inputs, censuses[inputs.key])
         root.mkdir(parents=True, exist_ok=True)
         atomic_json(root / RECEIPT, receipt)
+        if is_physical(receipt["sampling"]["request"]):
+            log(f"{'/'.join(inputs.key)}: {describe_resolution(receipt['sampling'])}")
         del receipt
         log(f"{'/'.join(inputs.key)}: {len(plan.ready)} ready, {len(plan.pending)} to produce")
         produced = run_replica(plan, build_observers(plan), open_trajectory, root, chunk_frames=chunk,
@@ -476,7 +503,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
     by_key = {request.key: request for request in requests}
     burials = burial_requests(requests)
     measured = tuple(request for request in frame_requests(requests) + burials if request.key in keys)
-    frames = configured_frames(cfg)
+    sampled = configured_sampling(cfg)
     populations = population_anchors(cfg)
     sources, remaining, saved_censuses = {}, budget_bytes, {}
     for inputs in replicas(cfg, base):
@@ -504,6 +531,17 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
             source = attested[name]
             _check_available_input(getattr(inputs, name), source["receipt"] if source else None, f"{label}: {name}")
         del source
+        sampling = receipt.get("sampling") or {}
+        if sampling.get("request") != sampled:
+            raise ValueError(f"{label} was executed with {describe(sampling.get('request'))}, not the configured "
+                             f"{describe(sampled)}; run mdscope execute to plan the configured sample")
+        if is_physical(sampled):
+            # Resolved on the attested trajectory's timestamps when it was executed.
+            if sampling.get("trajectory") != attested["trajectory"]["identity"]:
+                raise ValueError(f"{label} resolved its physical sampling on another trajectory; run mdscope execute")
+            frames = tuple(sampling["resolved"]["frames"])
+        else:
+            frames = frame_slice(sampled)
         expected_source = source_identity(attested["trajectory"]["identity"], frames)
         expected_msd = attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else expected_source
         if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:

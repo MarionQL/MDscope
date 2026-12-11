@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from ..core.sampling import canonical_request
 from ..errors import ConfigError, InputPathError
 from .options import PUBLICATION, check_document, unknown
 from .runs import _validate_path_component, measurement_requests, pin_dssp_versions
@@ -111,9 +112,7 @@ def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = Fal
         raise ValueError("A replica fit_reference needs the fit section (fit.selection)")
     if check_paths and raw.get("fit", {}).get("reference") and not (Path(base) / raw["fit"]["reference"]).exists():
         raise InputPathError(f"fit.reference does not exist: {raw['fit']['reference']}")
-    frames = raw.get("frames", {})
-    if frames.get("stop") is not None and frames["stop"] <= frames.get("start", 0):
-        raise ValueError("frames.stop must come after frames.start")
+    canonical_request(raw.get("frames"))
     statistics = raw.get("statistics", {})
     window = statistics.get("window_ps")
     if window is not None and (len(window) != 2 or not window[0] < window[1]):

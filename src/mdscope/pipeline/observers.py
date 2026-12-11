@@ -134,6 +134,9 @@ class ReplicaPlan:
     # ``table.anchor_indices``) when a fixed-cohort membrane run is configured.
     leaflet_cohort: tuple[str, NDArray[np.bool_]] | None = None
     msd_trajectory_id: str | None = None
+    # Physical-time sampling: (first_ps, interval_ps, tolerance_ps) every sampled
+    # frame's stored time must match (``core.sampling``); None for frame indices.
+    sample_times: tuple[float, float, float] | None = None
 
 
 def evidence_root(repout: Path, key: MeasurementKey) -> Path:
@@ -185,6 +188,7 @@ def plan_replica(
     replica: ReplicaKey, trajectory_id: str, frames: slice = slice(None),
     fit: FitReference | None = None, species_anchors: Mapping[str, NDArray[np.int64]] | None = None,
     leaflet_cohort: Mapping[str, object] | None = None, msd_trajectory_id: str | None = None,
+    sample_times: tuple[float, float, float] | None = None,
 ) -> ReplicaPlan:
     """Bind frame measurements to ``topology`` and classify their published evidence.
 
@@ -305,7 +309,7 @@ def plan_replica(
     keys = frozenset(bindings)
     return ReplicaPlan(tuple(replica), {request.key: request for request in frame_requests}, table, bound,
                        bindings, selection, source_id, fit, fit_reference_id, frozenset(ready), keys - ready, saved_grid,
-                       cohort, msd_trajectory_id)
+                       cohort, msd_trajectory_id, sample_times)
 
 
 def _leaflet_cohort(table, cohort):
