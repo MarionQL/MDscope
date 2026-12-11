@@ -25,9 +25,13 @@ Compare the Cα separation in Å. The forest shows the bootstrap interval for Pl
 [Exact numerical export](../assets/figures/bilayer.jsonl) · [Fixture configuration](../assets/figures/scalar_forest.yaml)
 
 ```yaml
-scalar_publication:
+publication:
   formats:
   - png
+  baseline: false
+  figures:
+    geometry.endpoint_distance.span:
+      composition: scalar_forest
 ```
 
 ### Structural profile
@@ -39,9 +43,13 @@ Compare fitted Cα fluctuations by residue on chain A.
 [Exact numerical export](../assets/figures/bilayer.jsonl) · [Fixture configuration](../assets/figures/structural_profile.yaml)
 
 ```yaml
-structural_publication:
+publication:
   formats:
   - png
+  baseline: false
+  figures:
+    structure.rmsf.backbone:
+      composition: structural_profile
 ```
 
 ### Category estimates
@@ -53,10 +61,13 @@ Compare signed C–H order by lipid type and leaflet.
 [Exact numerical export](../assets/figures/bilayer.jsonl) · [Fixture configuration](../assets/figures/category_estimates.yaml)
 
 ```yaml
-saved_publication:
+publication:
+  formats:
+  - png
+  baseline: false
   figures:
-  - measurement: membrane.lipid_order.order
-    composition: category_estimates
+    membrane.lipid_order.order:
+      composition: category_estimates
 ```
 
 ### Category contrasts
@@ -68,10 +79,13 @@ The compact view shows only direct differences.
 [Exact numerical export](../assets/figures/bilayer.jsonl) · [Fixture configuration](../assets/figures/category_contrasts.yaml)
 
 ```yaml
-saved_publication:
+publication:
+  formats:
+  - png
+  baseline: false
   figures:
-  - measurement: membrane.lipid_order.order
-    composition: category_contrasts
+    membrane.lipid_order.order:
+      composition: category_contrasts
 ```
 
 ### Ordered profile
@@ -83,10 +97,13 @@ The peaks locate headgroups along the box normal.
 [Exact numerical export](../assets/figures/bilayer.jsonl) · [Fixture configuration](../assets/figures/ordered_profile.yaml)
 
 ```yaml
-saved_publication:
+publication:
+  formats:
+  - png
+  baseline: false
   figures:
-  - measurement: distributions.density_1d.heads
-    composition: ordered_profile
+    distributions.density_1d.heads:
+      composition: ordered_profile
 ```
 
 ### Sequence profile
@@ -98,10 +115,13 @@ Each residue has its own pointwise interval. The displayed direct contrast inter
 [Exact numerical export](../assets/figures/bilayer.jsonl) · [Fixture configuration](../assets/figures/sequence_profile.yaml)
 
 ```yaml
-saved_publication:
+publication:
+  formats:
+  - png
+  baseline: false
   figures:
-  - measurement: structure.rmsf.backbone
-    composition: sequence_profile
+    structure.rmsf.backbone:
+      composition: sequence_profile
 ```
 
 ### Spatial map
@@ -113,10 +133,13 @@ The occupied bins locate the peptide in the projected xy plane.
 [Exact numerical export](../assets/figures/bilayer.jsonl) · [Fixture configuration](../assets/figures/spatial_map.yaml)
 
 ```yaml
-saved_publication:
+publication:
+  formats:
+  - png
+  baseline: false
   figures:
-  - measurement: distributions.density_2d.peptide_xy
-    composition: spatial_map
+    distributions.density_2d.peptide_xy:
+      composition: spatial_map
 ```
 
 ### Pair atlas
@@ -128,10 +151,13 @@ Peptide residues are compared with four nearby lower-leaflet anchors. Color in t
 [Exact numerical export](../assets/figures/bilayer.jsonl) · [Fixture configuration](../assets/figures/pair_atlas.yaml)
 
 ```yaml
-saved_publication:
+publication:
+  formats:
+  - png
+  baseline: false
   figures:
-  - measurement: contacts.contact_occupancy.peptide_pairs
-    composition: pair_atlas
+    contacts.contact_occupancy.peptide_pairs:
+      composition: pair_atlas
 ```
 
 ### Dssp sequence
@@ -143,10 +169,13 @@ Shading marks runs of adjacent pointwise intervals excluding zero. Hollow points
 [Exact numerical export](../assets/figures/dssp_sequence.jsonl) · [Fixture configuration](../assets/figures/dssp_sequence.yaml)
 
 ```yaml
-saved_publication:
+publication:
+  formats:
+  - png
+  baseline: false
   figures:
-  - measurement: structure.dssp.joined
-    composition: sequence_profile
+    structure.dssp.joined:
+      composition: sequence_profile
 ```
 
 ### Pair connectivity
@@ -158,25 +187,28 @@ Arrowheads retain pair direction. Dashed links mark unavailable intervals.
 [Exact numerical export](../assets/figures/pair_connectivity.jsonl) · [Fixture configuration](../assets/figures/pair_connectivity.yaml)
 
 ```yaml
-saved_publication:
+publication:
+  formats:
+  - png
+  baseline: false
   figures:
-  - measurement: contacts.contact_occupancy.ordered_demo
-    composition: pair_atlas
-    connectivity:
-      local_separation: 2
-      tracks:
-      - label: Chain A
-        nodes:
-        - id: A:ALA:1
-          position: 1
-        - id: A:SER:2
-          position: 2
-        - id: A:LEU:8
-          position: 8
-      - label: Chain B
-        nodes:
-        - id: B:TYR:4
-          position: 4
+    contacts.contact_occupancy.ordered_demo:
+      composition: pair_atlas
+      connectivity:
+        local_separation: 2
+        tracks:
+        - label: Chain A
+          nodes:
+          - id: A:ALA:1
+            position: 1
+          - id: A:SER:2
+            position: 2
+          - id: A:LEU:8
+            position: 8
+        - label: Chain B
+          nodes:
+          - id: B:TYR:4
+            position: 4
 ```
 
 ### Population diagnostics
@@ -188,10 +220,13 @@ Absent lipid populations appear as labeled panels. Hollow points show observed M
 [Exact numerical export](../assets/figures/population_diagnostics.jsonl) · [Fixture configuration](../assets/figures/population_diagnostics.yaml)
 
 ```yaml
-saved_publication:
+publication:
+  formats:
+  - png
+  baseline: false
   figures:
-  - measurement: displacement.multi_origin_msd.review_msd
-    composition: ordered_profile
+    displacement.multi_origin_msd.review_msd:
+      composition: ordered_profile
 ```
 
 <!-- END GENERATED figure gallery -->

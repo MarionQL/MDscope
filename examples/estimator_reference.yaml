@@ -480,13 +480,9 @@ statistics:
 #   window_ps: [100, 1000]  # Shared physical interval (ps); null uses shared coverage.
 #   block_frames: null     # Automatic from autocorrelation; explicit values count frames.
 #   contrast: [control, treated]  # Treated minus control; configure both systems first.
-# Choose at most one publication section. Presentation changes only require publish.
-# saved_publication:
+# Publication draws every measurement's baseline figure; presentation changes only require publish.
+# publication:
 #   formats: [png, svg]
 #   figures:
-#     - measurement: distributions.density_1d.density_1d
-#       composition: ordered_profile
-# scalar_publication:
-#   formats: [png]
-# structural_publication:
-#   formats: [png]
+#     distributions.density_1d.density_1d: {composition: ordered_profile}
+#     structure.rmsd.rmsd: {enabled: false}

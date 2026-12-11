@@ -119,8 +119,13 @@ def option_paths(config):
             if estimator in entry.estimators:
                 for name in runs:
                     yield (*parent, estimator, name), entry.estimators[estimator]
-    for index, _ in enumerate(config.get("saved_publication", {}).get("figures", [])):
-        yield ("saved_publication", "figures", index), FIGURE
+    for path, override in config.get("publication", {}).get("figures", {}).items():
+        parent = ("publication", "figures", path)
+        if isinstance(override, list):
+            for index, _ in enumerate(override):
+                yield (*parent, index), FIGURE
+        else:
+            yield parent, FIGURE
 
 
 def annotate_yaml(source, config):

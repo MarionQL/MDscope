@@ -171,7 +171,7 @@ statistics:
   contrast:
     - apo_like
     - variant
-structural_publication:
+publication:
   # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
   formats:
     - pdf

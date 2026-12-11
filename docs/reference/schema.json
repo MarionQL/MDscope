@@ -5168,7 +5168,7 @@
         }
       }
     },
-    "scalar_publication": {
+    "publication": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -5253,8 +5253,248 @@
           ],
           "minimum": 16
         },
+        "baseline": {
+          "description": "Draw every configured measurement's baseline figure from its saved result shape; false draws only the measurements named under figures",
+          "type": "boolean",
+          "default": true
+        },
+        "figures": {
+          "description": "Per-measurement overrides: family.estimator.run → {enabled, composition | family, slices, history, category_order, pair_order, connectivity}, or a list of them for several distinct figures of one measurement",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "description": "Draw this figure; false omits the measurement's baseline figure",
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "scientific_id": {
+                    "description": "The measurement's exact identity printed by mdscope plan; refused when stale",
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "composition": {
+                    "description": "Visual composition; defaults to the baseline composition of the saved result shape",
+                    "enum": [
+                      "scalar_forest",
+                      "structural_profile",
+                      "category_estimates",
+                      "category_contrasts",
+                      "ordered_profile",
+                      "sequence_profile",
+                      "spatial_map",
+                      "pair_atlas"
+                    ]
+                  },
+                  "family": {
+                    "description": "Figure family when no composition is named",
+                    "enum": [
+                      "scalar",
+                      "categorical",
+                      "profile",
+                      "pairwise"
+                    ]
+                  },
+                  "slices": {
+                    "description": "Physical slices [{axis, at}] of a map",
+                    "type": "array",
+                    "items": {
+                      "description": "One slice",
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "axis": {
+                          "description": "Map axis held fixed",
+                          "enum": [
+                            "x",
+                            "y",
+                            "z"
+                          ]
+                        },
+                        "at": {
+                          "description": "Physical coordinate in Å",
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "axis",
+                        "at"
+                      ]
+                    }
+                  },
+                  "history": {
+                    "description": "Draw the saved time history of a profile (supplementary; never a baseline figure)",
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "category_order": {
+                    "description": "Exact category group order",
+                    "type": "array",
+                    "items": {
+                      "description": "A group identity",
+                      "type": "array"
+                    }
+                  },
+                  "pair_order": {
+                    "description": "Two ordered exact pair axes",
+                    "type": "array"
+                  },
+                  "connectivity": {
+                    "description": "Pair connectivity tracks {tracks, local_separation, neutral_difference}",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "tracks": {
+                        "description": "Two ordered tracks [{label, nodes: [{id, position}]}]",
+                        "type": "array"
+                      },
+                      "local_separation": {
+                        "description": "Smallest sequence separation drawn as a long-range link",
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "neutral_difference": {
+                        "description": "Contrasts within this magnitude are drawn as neutral",
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "tracks",
+                      "local_separation"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "description": "Draw this figure; false omits the measurement's baseline figure",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "scientific_id": {
+                      "description": "The measurement's exact identity printed by mdscope plan; refused when stale",
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "composition": {
+                      "description": "Visual composition; defaults to the baseline composition of the saved result shape",
+                      "enum": [
+                        "scalar_forest",
+                        "structural_profile",
+                        "category_estimates",
+                        "category_contrasts",
+                        "ordered_profile",
+                        "sequence_profile",
+                        "spatial_map",
+                        "pair_atlas"
+                      ]
+                    },
+                    "family": {
+                      "description": "Figure family when no composition is named",
+                      "enum": [
+                        "scalar",
+                        "categorical",
+                        "profile",
+                        "pairwise"
+                      ]
+                    },
+                    "slices": {
+                      "description": "Physical slices [{axis, at}] of a map",
+                      "type": "array",
+                      "items": {
+                        "description": "One slice",
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "axis": {
+                            "description": "Map axis held fixed",
+                            "enum": [
+                              "x",
+                              "y",
+                              "z"
+                            ]
+                          },
+                          "at": {
+                            "description": "Physical coordinate in Å",
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "axis",
+                          "at"
+                        ]
+                      }
+                    },
+                    "history": {
+                      "description": "Draw the saved time history of a profile (supplementary; never a baseline figure)",
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "category_order": {
+                      "description": "Exact category group order",
+                      "type": "array",
+                      "items": {
+                        "description": "A group identity",
+                        "type": "array"
+                      }
+                    },
+                    "pair_order": {
+                      "description": "Two ordered exact pair axes",
+                      "type": "array"
+                    },
+                    "connectivity": {
+                      "description": "Pair connectivity tracks {tracks, local_separation, neutral_difference}",
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "tracks": {
+                          "description": "Two ordered tracks [{label, nodes: [{id, position}]}]",
+                          "type": "array"
+                        },
+                        "local_separation": {
+                          "description": "Smallest sequence separation drawn as a long-range link",
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "neutral_difference": {
+                          "description": "Contrasts within this magnitude are drawn as neutral",
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "tracks",
+                        "local_separation"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
         "mode": {
-          "description": "Combined or one figure per scalar",
+          "description": "Scalar forests: one combined page per named composition, or one figure per scalar",
           "enum": [
             "combined",
             "separate"
@@ -5262,301 +5502,8 @@
           "default": "combined"
         },
         "compositions": {
-          "description": "Named scalar compositions: name → exact scalar identities",
+          "description": "Named scalar forest compositions: name → exact scalar identities",
           "type": "object"
-        }
-      }
-    },
-    "structural_publication": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "systems": {
-          "description": "Ordered system names to publish; defaults to every configured system",
-          "type": "array",
-          "items": {
-            "description": "A configured system name",
-            "type": "string",
-            "pattern": "\\S"
-          }
-        },
-        "formats": {
-          "description": "Output formats",
-          "type": "array",
-          "items": {
-            "enum": [
-              "pdf",
-              "svg",
-              "png"
-            ]
-          },
-          "default": [
-            "pdf",
-            "svg"
-          ]
-        },
-        "style": {
-          "description": "Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale",
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "dpi": {
-              "description": "Figure dpi from 72 to 600",
-              "type": "integer",
-              "minimum": 72,
-              "maximum": 600,
-              "default": 160
-            },
-            "font_size": {
-              "description": "Figure font size from 5 to 24",
-              "type": "number",
-              "minimum": 5.0,
-              "maximum": 24.0,
-              "default": 10.0
-            },
-            "small_font_size": {
-              "description": "Figure small font size from 4 to 20",
-              "type": "number",
-              "minimum": 4.0,
-              "maximum": 20.0,
-              "default": 8.0
-            },
-            "line_scale": {
-              "description": "Figure line scale from 0.25 to 4",
-              "type": "number",
-              "minimum": 0.25,
-              "maximum": 4.0,
-              "default": 1.0
-            },
-            "marker_scale": {
-              "description": "Figure marker scale from 0.25 to 6",
-              "type": "number",
-              "minimum": 0.25,
-              "maximum": 6.0,
-              "default": 1.0
-            },
-            "size_scale": {
-              "description": "Figure size scale from 0.5 to 3",
-              "type": "number",
-              "minimum": 0.5,
-              "maximum": 3.0,
-              "default": 1.0
-            }
-          }
-        },
-        "budget_bytes": {
-          "description": "Publication read and page bound (resources only); null uses 128 MiB",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 16
-        },
-        "annotations": {
-          "description": "Sequence annotations: {sequence: [{kind, chain, label, …}]}",
-          "type": "object"
-        }
-      }
-    },
-    "saved_publication": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "systems": {
-          "description": "Ordered system names to publish; defaults to every configured system",
-          "type": "array",
-          "items": {
-            "description": "A configured system name",
-            "type": "string",
-            "pattern": "\\S"
-          }
-        },
-        "formats": {
-          "description": "Output formats",
-          "type": "array",
-          "items": {
-            "enum": [
-              "pdf",
-              "svg",
-              "png"
-            ]
-          },
-          "default": [
-            "pdf",
-            "svg"
-          ]
-        },
-        "style": {
-          "description": "Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale",
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "dpi": {
-              "description": "Figure dpi from 72 to 600",
-              "type": "integer",
-              "minimum": 72,
-              "maximum": 600,
-              "default": 160
-            },
-            "font_size": {
-              "description": "Figure font size from 5 to 24",
-              "type": "number",
-              "minimum": 5.0,
-              "maximum": 24.0,
-              "default": 10.0
-            },
-            "small_font_size": {
-              "description": "Figure small font size from 4 to 20",
-              "type": "number",
-              "minimum": 4.0,
-              "maximum": 20.0,
-              "default": 8.0
-            },
-            "line_scale": {
-              "description": "Figure line scale from 0.25 to 4",
-              "type": "number",
-              "minimum": 0.25,
-              "maximum": 4.0,
-              "default": 1.0
-            },
-            "marker_scale": {
-              "description": "Figure marker scale from 0.25 to 6",
-              "type": "number",
-              "minimum": 0.25,
-              "maximum": 6.0,
-              "default": 1.0
-            },
-            "size_scale": {
-              "description": "Figure size scale from 0.5 to 3",
-              "type": "number",
-              "minimum": 0.5,
-              "maximum": 3.0,
-              "default": 1.0
-            }
-          }
-        },
-        "budget_bytes": {
-          "description": "Publication read and page bound (resources only); null uses 128 MiB",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 16
-        },
-        "figures": {
-          "description": "Figures: {measurement: family.estimator.run, composition | family, …}",
-          "type": "array",
-          "items": {
-            "description": "One figure",
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "measurement": {
-                "description": "The configured measurement path family.estimator.run",
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
-              },
-              "scientific_id": {
-                "description": "The measurement's exact identity printed by mdscope plan; refused when stale",
-                "type": "string",
-                "pattern": "\\S"
-              },
-              "composition": {
-                "description": "Visual composition; defaults to the result shape's default",
-                "enum": [
-                  "category_estimates",
-                  "category_contrasts",
-                  "ordered_profile",
-                  "sequence_profile",
-                  "spatial_map",
-                  "pair_atlas"
-                ]
-              },
-              "family": {
-                "description": "Figure family when no composition is named",
-                "enum": [
-                  "categorical",
-                  "profile",
-                  "pairwise"
-                ]
-              },
-              "slices": {
-                "description": "Physical slices [{axis, at}] of a map",
-                "type": "array",
-                "items": {
-                  "description": "One slice",
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "axis": {
-                      "description": "Map axis held fixed",
-                      "enum": [
-                        "x",
-                        "y",
-                        "z"
-                      ]
-                    },
-                    "at": {
-                      "description": "Physical coordinate in Å",
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "axis",
-                    "at"
-                  ]
-                }
-              },
-              "history": {
-                "description": "Draw the saved time history of a profile",
-                "type": "boolean",
-                "default": false
-              },
-              "category_order": {
-                "description": "Exact category group order",
-                "type": "array",
-                "items": {
-                  "description": "A group identity",
-                  "type": "array"
-                }
-              },
-              "pair_order": {
-                "description": "Two ordered exact pair axes",
-                "type": "array"
-              },
-              "connectivity": {
-                "description": "Pair connectivity tracks {tracks, local_separation, neutral_difference}",
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "tracks": {
-                    "description": "Two ordered tracks [{label, nodes: [{id, position}]}]",
-                    "type": "array"
-                  },
-                  "local_separation": {
-                    "description": "Smallest sequence separation drawn as a long-range link",
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "neutral_difference": {
-                    "description": "Contrasts within this magnitude are drawn as neutral",
-                    "type": [
-                      "number",
-                      "null"
-                    ],
-                    "minimum": 0
-                  }
-                },
-                "required": [
-                  "tracks",
-                  "local_separation"
-                ]
-              }
-            },
-            "required": [
-              "measurement"
-            ]
-          }
         },
         "annotations": {
           "description": "Sequence annotations: {sequence: [{kind, chain, label, …}]}",
@@ -5567,10 +5514,7 @@
           "type": "string",
           "pattern": "\\S"
         }
-      },
-      "required": [
-        "figures"
-      ]
+      }
     }
   }
 }

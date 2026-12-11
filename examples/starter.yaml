@@ -56,7 +56,7 @@ analyses:
 # Set statistics.contrast to [reference, target] after adding a second system.
 # Missing support can limit intervals, especially in this short starter run.
 
-# Optional publication from saved statistics (choose only one section).
-# scalar_publication:
+# Optional publication from saved statistics: one baseline figure per measurement.
+# publication:
 #   formats:
 #     - svg

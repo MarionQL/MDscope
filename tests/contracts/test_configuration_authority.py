@@ -47,11 +47,11 @@ CASES = [
     (_set(("statistics", "budget_bytes"), 100), False),
     (_set(("statistics", "window_ps"), None), True),
     (_set(("statistics", "draws"), 2.5), False),
-    (_set(("saved_publication", "style"), {"dpi": 200}), True),
-    (_set(("saved_publication", "style"), {"dpi": 160.5}), False),   # DPI is an integer
-    (_set(("saved_publication", "style"), {"dpi": 100_000}), False),  # within its range
-    (_set(("saved_publication", "style"), {"line_scale": "wide"}), False),
-    (_set(("saved_publication", "budget_bytes"), None), True),
+    (_set(("publication", "style"), {"dpi": 200}), True),
+    (_set(("publication", "style"), {"dpi": 160.5}), False),   # DPI is an integer
+    (_set(("publication", "style"), {"dpi": 100_000}), False),  # within its range
+    (_set(("publication", "style"), {"line_scale": "wide"}), False),
+    (_set(("publication", "budget_bytes"), None), True),
     (_set(("analyses", "membrane", "lipid_order", "order", "enabled"), False), True),   # disabled run
     (_set(("analyses", "membrane", "enabled"), False), True),   # disabled family
     (_set(("analyses", "membrane", "lipid_order", "order"), True), False),
@@ -61,8 +61,9 @@ CASES = [
     (_set(("analyses", "structure", "sasa", "isolated", "probe_radius_A"), -1), False),
     (_set(("analyses", "structure", "estimator"), "sasa"), False),
     (_set(("analyses", "sasa"), {"isolated": {}}), False),
-    (_set(("saved_publication", "figures", 0, "measurement"), {"estimator_id": "lipid_order"}), False),
-    (_set(("saved_publication", "figures", 1, "slices"), [{"axis": "w", "at": 0}]), False),
+    (_set(("publication", "figures", "membrane.lipid_order.order", "measurement"), "membrane.lipid_order.order"),
+     False),   # the key names the measurement
+    (_set(("publication", "figures", "distributions.density_1d.heads", "slices"), [{"axis": "w", "at": 0}]), False),
     (_set(("analyses", "distributions", "density_1d", "heads", "edges_A"), "wide"), False),
     (_set(("analyses", "distributions", "density_1d", "heads", "bins"),
           {"z": {"start": 0, "stop": 2, "width": 1}}), False),     # bins and edges_A are exclusive
@@ -71,7 +72,20 @@ CASES = [
     (_set(("analyses", "structure", "rmsf", "defaults"), {}), False),   # reserved run name
     (_set(("analyses", "structure", "rmsf"), {}), False),               # an estimator names at least one run
     (_set(("analyses", "structure", "sasa_burial", "environment", "isolated"), "structure.sasa"), False),
-    (_set(("saved_publication", "figures", 0, "measurement"), "membrane.lipid_order"), False),
+    # One publication section (#406 S6): path-keyed overrides of automatic baseline figures
+    (_set(("publication", "figures", "membrane.lipid_order"), {}), False),          # not a measurement path
+    (_set(("publication", "figures", "membrane.lipid_order.order"), []), False),     # an empty list draws nothing
+    (_set(("publication", "figures", "membrane.lipid_order.order"), "contrasts"), False),
+    (_set(("publication", "figures", "membrane.lipid_order.order"), {"enabled": False}), True),
+    (_set(("publication", "figures", "membrane.lipid_order.order"), {"enabled": "no"}), False),
+    (_set(("publication", "figures", "membrane.lipid_order.order"),
+          [{"composition": "category_estimates"}, {"composition": "category_contrasts"}]), True),
+    (_set(("publication", "figures", "structure.rmsf.backbone"), {"composition": "lollipop"}), False),
+    (_set(("publication", "baseline"), False), True),
+    (_set(("publication", "baseline"), "auto"), False),
+    (_set(("publication", "systems"), ["plain"]), True),
+    (lambda cfg: cfg.update(saved_publication=cfg.pop("publication")), False),     # removed section
+    (lambda cfg: cfg.update(scalar_publication={"formats": ["svg"]}), False),
     (_set(("selections", "heads"), ""), False),
     (_set(("selections", "a b"), "name P"), False),
     # Named fits (#406 S5)

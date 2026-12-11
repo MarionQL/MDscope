@@ -199,15 +199,15 @@ def _saved_plans(request, keys, inventory, systems):
         if geometry != "unavailable":
             if geometry not in saved_geometries(definition.id):
                 raise ValueError(f"{definition.id} records resolve to undeclared {geometry} results")
-            chosen = default_composition("saved_publication", geometry)
+            chosen = default_composition("saved", geometry)
             if request.composition is not None:
                 if geometry not in require_composition(request.composition, request.family).geometries:
                     raise ValueError(f"{request.measurement.estimator_id}/{request.measurement.run_id} resolves to "
                                      f"saved {geometry} results, which composition {request.composition} cannot draw; "
-                                     f"use {default_composition('saved_publication', geometry)} or omit composition")
+                                     f"use {default_composition('saved', geometry)} or omit composition")
                 chosen = request.composition
         identity = (request, geometry, axes, slice_at)
-        if chosen and request.composition not in (None, default_composition("saved_publication", geometry)):
+        if chosen and request.composition not in (None, default_composition("saved", geometry)):
             identity += (chosen,)
         identifier = "saved_" + sha256(repr(identity).encode()).hexdigest()[:16]
         return SavedFigurePlan(identifier, request.family, tuple(members), systems, axes,

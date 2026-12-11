@@ -140,7 +140,7 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_f
     monkeypatch.setattr(spatial, "save_figure", capture)
     from dataclasses import asdict
 
-    setup = {"saved_publication": {
+    setup = {"publication": {"baseline": False,
         "systems": [{"system": s, "color": color} for s, color in zip(SYSTEMS, ("#AA4B26", "#006971"))],
         "figures": [{"measurement": asdict(request.key), "family": "profile"}], "formats": ["png", "svg"],
     }}

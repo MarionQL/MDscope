@@ -95,7 +95,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
     missing = [r for r in rows if r.measurement.estimator_id != "rmsf" and r.group == ("A", "A:ALA:5")]
     assert missing and all(r.value is None for r in missing)
     write_statistics(numerical, rows)
-    cfg = {"structural_publication": {
+    cfg = {"publication": {
         "formats": ["pdf", "svg", "png"],
         "systems": [{"system": s, "color": c}
                     for s, c in zip(systems, ("#AA4B26", "#006971"))],
@@ -121,7 +121,7 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
     from tests.reporting.test_saved_profiles import figure
 
     saved = tmp_path / "publication-saved"
-    publish_project({"saved_publication": {**cfg["structural_publication"], "formats": ["svg", "png"],
+    publish_project({"publication": {**cfg["publication"], "formats": ["svg", "png"], "baseline": False,
                                           "study_label": "Synthetic scientific demonstration",
                                           "figures": [figure(parents[1].key, "profile"), figure(rmsf.key, "profile")]}},
                     numerical, saved, measurement_context=requests)
@@ -174,8 +174,8 @@ def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
     assert lipid.value == pytest.approx(0, abs=1e-9)
     numerical = tmp_path / "statistics"
     write_statistics(numerical, tuple(rows))
-    cfg = {"structural_publication": {"systems": [{"system": s, "color": c}
-                                                  for s, c in zip(systems, ("#AA4B26", "#006971"))]}}
+    cfg = {"publication": {"systems": [{"system": s, "color": c}
+                                       for s, c in zip(systems, ("#AA4B26", "#006971"))]}}
     monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("The renderer must not open trajectories"))
     output = tmp_path / "publication"
     publish_project(cfg, numerical, output)

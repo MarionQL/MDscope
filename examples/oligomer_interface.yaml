@@ -132,12 +132,8 @@ statistics:
   contrast:
     - dimer
     - mutant
-saved_publication:
-  # @option Figures: {measurement: family.estimator.run, composition | family, …}. Required.
-  figures:
-                                                        # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-  - {measurement: contacts.contact_occupancy.interface, family: pairwise}
-                                                   # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-  - {measurement: structure.sasa_burial.interface, family: profile}
-                                                            # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-  - {measurement: derived.event_survival_function.survival, family: profile}
+publication:
+  # Baseline figures: a pair atlas for interface contacts, structural profiles for burial and the
+  # survival function's profile. No overrides are needed.
+  # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
+  formats: [pdf, svg]

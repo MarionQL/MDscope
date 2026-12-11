@@ -57,17 +57,15 @@ def digest(path):
 
 
 def gallery_text(receipt):
-    descriptions = {item["id"]: item for item in catalog()["compositions"]}
     lines = [BEGIN, ""]
     for name, example in receipt["figures"].items():
-        composition = descriptions[example["composition"]]
         link = f"../assets/figures/{name}.png"
         measurement = gallery_path(example["estimator"], example["run"])
-        settings = ({"figures": [{"measurement": measurement, "composition": example["composition"]}]}
-                    if composition["section"] == "saved_publication" else {"formats": ["png"]})
+        override = {"composition": example["composition"]}
         if name == "pair_connectivity":
-            settings["figures"][0]["connectivity"] = yaml.safe_load(example["connectivity"])
-        snippet = yaml.safe_dump({composition["section"]: settings}, sort_keys=False).rstrip()
+            override["connectivity"] = yaml.safe_load(example["connectivity"])
+        settings = {"formats": ["png"], "baseline": False, "figures": {measurement: override}}
+        snippet = yaml.safe_dump({"publication": settings}, sort_keys=False).rstrip()
         lines.extend((f"### {name.replace('_', ' ').capitalize()}", "", EXAMPLES[name][2], "",
                       f"[![{name.replace('_', ' ')}]({link})]({link})", "",
                       f"[Exact numerical export](../assets/figures/{example['export']}) · "
@@ -129,7 +127,7 @@ def fixture_bundles(work, run):
         "left": "chainID A and name CA", "right": "chainID L and resid 15 16 21 22 and name P",
         "cutoff_A": 22.0, "axis_kinds": ["residue", "residue"],
     }}}
-    original.pop("saved_publication")
+    original.pop("publication")
     config = study / "study.yaml"
     config.write_text(yaml.safe_dump(original, sort_keys=False), encoding="utf-8")
     cli = Path(sys.executable).with_name("mdscope")
@@ -141,18 +139,18 @@ def fixture_bundles(work, run):
     for name, (estimator, measurement_run, _) in EXAMPLES.items():
         if name in EXTRAS:
             continue
-        section = next(item["section"] for item in catalog()["compositions"] if item["id"] == name)
-        settings = {"formats": ["png"]}
-        if section == "saved_publication":
+        route = next(item["route"] for item in catalog()["compositions"] if item["id"] == name)
+        settings = {"formats": ["png"], "baseline": False,
+                    "figures": {gallery_path(estimator, measurement_run): {"composition": name}}}
+        if route == "saved":
             settings["study_label"] = "Synthetic lattice bilayer"
-            settings["figures"] = [{"measurement": gallery_path(estimator, measurement_run), "composition": name}]
         if name == "ordered_profile":
             settings.pop("study_label")
             settings["style"] = {"font_size": 8}
         if name == "spatial_map":
             settings["budget_bytes"] = 256 << 20
         config = study / f"{name}.yaml"
-        config.write_text(yaml.safe_dump({**original, section: settings}, sort_keys=False), encoding="utf-8")
+        config.write_text(yaml.safe_dump({**original, "publication": settings}, sort_keys=False), encoding="utf-8")
         bundle = study / name
         run(cli, "publish", config, "--statistics", stats, "--output", bundle)
         if digest(bundle / "records.jsonl") != digest(stats / "records.jsonl"):
@@ -202,7 +200,7 @@ def save_entry(assets, name, fixture, configuration, bundle, export):
              "configuration_sha256": digest(configuration)}
     if name == "pair_connectivity":
         entry["connectivity"] = yaml.safe_dump(
-            yaml.safe_load(configuration.read_bytes())["saved_publication"]["figures"][0]["connectivity"])
+            yaml.safe_load(configuration.read_bytes())["publication"]["figures"][0]["connectivity"])
     return entry
 
 

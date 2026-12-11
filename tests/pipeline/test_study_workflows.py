@@ -465,7 +465,7 @@ def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path,
         cfg["populations"]["DSPC"] = "resname DSPC and name P"
         cfg["analyses"] = {"membrane": {"area_per_lipid": {"default": {"anchors": "name P"}}}}
         cfg.pop("fits")
-        cfg.pop("saved_publication")
+        cfg.pop("publication")
 
     edit(config, with_absence)
     assert run("execute", config) == 0

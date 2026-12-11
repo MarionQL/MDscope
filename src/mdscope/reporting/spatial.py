@@ -410,5 +410,5 @@ def render_atlas(atlas, tiles, systems, *, formats, destination, budget_bytes, s
 
 
 if set(PAGE_COMPOSITIONS) | {"pair_atlas"} != {item.id for item in COMPOSITIONS.values()
-                                              if item.section == "saved_publication"}:
+                                              if item.route == "saved"}:
     raise RuntimeError("Every saved composition needs exactly one renderer in reporting/spatial.py")

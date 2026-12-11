@@ -13,9 +13,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `selections` | Named atom selections: name → MDAnalysis expression, or "@other" for another name; any atom selection option, fit or population anchor may be the quoted reference "@name" |
 | `fits` | Named structural alignments: name → {selection, reference}; every rmsd and rmsf run names one with fit: <name>, and a study without them needs none |
 | `analyses` | Measurements: family → estimator → run name → options |
-| `scalar_publication` | One section per publication generation (choose at most one) |
-| `structural_publication` | One section per publication generation (choose at most one) |
-| `saved_publication` | One section per publication generation (choose at most one) |
+| `publication` | Baseline figures for every measurement, with per-measurement overrides |
 
 ### Top-level keys
 

@@ -23,7 +23,7 @@ def _scalar(root):
                                                                           units="Å²/lipid"),
                  record(key, (leaflet,), (), b - a, system=B, reference=A, units="Å²/lipid")]
     write_statistics(root, rows)
-    return lambda style: {"scalar_publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
+    return lambda style: {"publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
 
 
 def _structural(root):
@@ -35,7 +35,7 @@ def _structural(root):
         rows += [record(key, group, (position,), a, units="Å"), record(key, group, (position,), b, system=B, units="Å"),
                  record(key, group, (position,), b - a, system=B, reference=A, units="Å")]
     write_statistics(root, rows)
-    return lambda style: {"structural_publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
+    return lambda style: {"publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
 
 
 def _pairwise(root):

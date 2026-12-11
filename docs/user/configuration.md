@@ -19,7 +19,7 @@ flowchart LR
 | Frames | Select source frame indices with `frames.start`, `stop` (exclusive) and `stride`. Statistics windows refer to physical time in ps. |
 | Fit | Choose corresponding atoms and an optional reference. The reference must preserve unambiguous chain, residue and atom correspondence. |
 | MSD | Set the replica's validated unwrapped `msd_trajectory` with matching atoms and frame times. |
-| Publication | Choose one publication section for a generation. |
+| Publication | `publication` draws a baseline figure for every measurement; `publication.figures.<family.estimator.run>` overrides one. |
 
 ```mermaid
 flowchart LR

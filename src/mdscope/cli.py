@@ -83,7 +83,7 @@ def reference():
         "## Top-level sections", "",
         "| Section | Meaning |", "|---|---|",
         *[f"| `{name}` | {help} |" for name, help in NAMED_SECTIONS.items()],
-        *[f"| `{name}` | One section per publication generation (choose at most one) |" for name in PUBLICATION],
+        "| `publication` | Baseline figures for every measurement, with per-measurement overrides |",
     ]
     lines += ["", "### Top-level keys", "", table(SCALARS)]
     for name, options in SECTIONS.items():
@@ -116,18 +116,28 @@ def reference():
                 f"{'`' + item['inference'] + '`' if item['inference'] else item['unavailable']} |"
                 for item in data["measurements"]],
               "", "## Publication", "",
-              "Choose one section per generation. `systems` defaults to every configured system, labelled and "
-              "colored from `systems.<name>`.", ""]
+              "`publication: {formats: [pdf, svg]}` draws every configured measurement's baseline figure from its "
+              "saved result shape: `structural_profile` for RMSF, SASA and burial; `pair_atlas` for exact pairs; "
+              "`sequence_profile` for residue profiles; `scalar_forest` for one value per group; "
+              "`category_estimates` for discrete groups; otherwise the saved axis's default profile. Temporal "
+              "histories and 3D maps are drawn only on request. `systems` defaults to every configured system, "
+              "labelled and colored from `systems.<name>`; one system draws estimates without contrasts. The "
+              "publication receipt records why each measurement is drawn, skipped or unsupported; the exact "
+              "numerical export always holds every record.", ""]
     for name, options in PUBLICATION.items():
         lines += [f"### `{name}`", "", table(options), ""]
-    lines += ["### Saved figures (`saved_publication.figures[]`)", "", table(FIGURE), "",
-              "### Compositions", "", "| Composition | Section | Family | Result shapes | Default | Draws |",
+    lines += ["### Figure overrides (`publication.figures.<family.estimator.run>`)", "",
+              "Each value is one override, or a list of overrides for several distinct figures of one measurement "
+              "(for example `structural_profile` and `sequence_profile` of one RMSF run); each entry must draw a "
+              "distinct figure. `slices`, `history`, `category_order`, `pair_order` and `connectivity` imply "
+              "their figure family.", "", table(FIGURE), "",
+              "### Compositions", "", "| Composition | Route | Family | Result shapes | Default | Draws |",
               "|---|---|---|---|---|---|",
-              *[f"| `{item['id']}` | `{item['section']}` | {item['family']} | {', '.join(item['geometries'])} | "
+              *[f"| `{item['id']}` | {item['route']} | {item['family']} | {', '.join(item['geometries'])} | "
                 f"{'yes' if item['default'] else '—'} | {item['summary']}"
                 f"{' Only ' + ', '.join(f'`{name}`' for name in item['estimators']) + '.' if item['estimators'] else ''} |"
                 for item in data["compositions"]],
-              "", "### Style (`<publication>.style`)", "",
+              "", "### Style (`publication.style`)", "",
               table({name: Option(f"Range {bounds['range'][0]}–{bounds['range'][1]}", "number",
                                   bounds["default"]) for name, bounds in data["style"].items()}),
               "", f"Output formats: {', '.join(f'`{item}`' for item in data['formats'])}.", ""]
@@ -299,23 +309,18 @@ def alignment_provenance(cfg, requests):
 def publication(cfg, requests):
     """Resolve the publication section and refuse figures no statistics generation can hold.
 
-    A figure must name a configured run whose estimator has saved inference
-    and a composition able to draw it; both are reported before any record
-    is read.
+    An override must name a configured run whose estimator has saved
+    inference; its composition is checked against the composition authority.
+    Both are reported before any record is read.
     """
     from .config.reporting import publication_config
-    from .contracts.reporting import section_draws
     from .statistics.dispatch import inference_availability
 
     resolved, budget = publication_config(cfg, requests)
-    (section, spec), = resolved.items()
-    for index, figure in enumerate(spec.get("figures", ())):
-        estimator, run = figure["measurement"]["estimator_id"], figure["measurement"]["run_id"]
-        adapter, reason = inference_availability(estimator)
-        if adapter is None:
-            raise ValueError(f"{section}.figures[{index}]: {estimator}/{run} cannot be published: {reason}")
-        if not section_draws(section, estimator):
-            raise ValueError(f"{section}.figures[{index}]: no {section} composition draws {estimator}")
+    for figure in resolved["publication"]["figures"]:
+        adapter, reason = inference_availability(figure["measurement"]["estimator_id"])
+        if adapter is None and figure.get("enabled", True):
+            raise ValueError(f"publication.figures.{figure['path']} cannot be published: {reason}")
     return resolved, budget
 
 
@@ -380,7 +385,7 @@ def main(argv=None):
                 print("\ncompositions:")
                 for item in data["compositions"]:
                     default = " (default)" if item["default"] else ""
-                    print(f"  {item['id']:<20} {item['section']:<24} {item['family']:<12} "
+                    print(f"  {item['id']:<20} {item['route']:<11} {item['family']:<12} "
                           f"{', '.join(item['geometries'])}{default}")
                 print(f"\nformats: {', '.join(data['formats'])}")
                 print("style: " + ", ".join(f"{name}={value['default']} {value['range']}"
@@ -410,9 +415,7 @@ def main(argv=None):
             print(f"{args.config}: {len(cfg.get('systems', {}))} systems, "
                   f"{sum(len(s['replicas']) for s in cfg.get('systems', {}).values())} replicas, "
                   f"{len(requests)} measurements")
-            from .contracts.reporting import PUBLICATION_SECTIONS
-
-            if any(name in cfg for name in PUBLICATION_SECTIONS):
+            if "publication" in cfg:
                 publication(cfg, requests)
             if args.bind:
                 _bind(cfg, base, requests)

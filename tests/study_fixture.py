@@ -68,13 +68,13 @@ analyses:
 fits:
   peptide: {{selection: "@peptide_ca", reference: reference.pdb}}
 statistics: {{draws: 200, min_effective: 4, min_blocks: 2, contrast: [enriched, plain]}}
-saved_publication:
+publication:
   study_label: Synthetic lattice bilayer
   formats: [svg]
   style: {style}
   figures:
-    - {{measurement: membrane.lipid_order.order, composition: {composition}}}
-    - {{measurement: distributions.density_1d.heads, family: profile}}
+    membrane.lipid_order.order: {{composition: {composition}}}
+    distributions.density_1d.heads: {{family: profile}}
 """
 
 

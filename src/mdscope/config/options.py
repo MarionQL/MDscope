@@ -136,6 +136,9 @@ REMOVED_KEYS = {
                "delete project",
     "fit": "define named alignments under fits: {<name>: {selection, reference}} and name one in every rmsd and "
            "rmsf run (fit: <name>)",
+    **{name: "use one publication section; it selects baseline figures automatically and takes per-measurement "
+             "overrides under publication.figures: {<family.estimator.run>: {composition, …}}"
+       for name in ("scalar_publication", "structural_publication", "saved_publication")},
 }
 REMOVED_REPLICA_KEYS = {
     "fit_reference": "set fit_references: {<fit name>: <path>} for each named fit this replica overrides",
@@ -160,14 +163,6 @@ _STYLE = {name: Option(f"Figure {name.replace('_', ' ')} from {lo:g} to {hi:g}",
                        "integer" if name == "dpi" else "number", getattr(FigureStyle(), name),
                        minimum=lo, maximum=hi)
           for name, (lo, hi) in STYLE_LIMITS.items()}
-_COMMON_PUBLICATION = {
-    "systems": Option("Ordered system names to publish; defaults to every configured system", "list",
-                      items=Option("A configured system name", "text")),
-    "formats": Option("Output formats", "list", ["pdf", "svg"], OUTPUT_FORMATS),
-    "style": Option("Common figure aesthetics: " + ", ".join(_STYLE), "mapping", fields=_STYLE),
-    "budget_bytes": _count("Publication read and page bound (resources only); null uses 128 MiB", nullable=True,
-                           minimum=16),
-}
 _SLICE = {"axis": _required("Map axis held fixed", "choice", AXIS), "at": _required("Physical coordinate in Å",
                                                                                      "number")}
 _CONNECTIVITY = {
@@ -177,33 +172,37 @@ _CONNECTIVITY = {
                                  minimum=0),
 }
 FIGURE = {
-    "measurement": _required("The configured measurement path family.estimator.run", "measurement"),
+    "enabled": Option("Draw this figure; false omits the measurement's baseline figure", "boolean", True),
     "scientific_id": Option("The measurement's exact identity printed by mdscope plan; refused when stale", "text"),
-    "composition": Option("Visual composition; defaults to the result shape's default", "choice", None,
-                          tuple(name for name, item in COMPOSITIONS.items() if item.section == "saved_publication")),
-    "family": Option("Figure family when no composition is named", "choice", None, tuple(FAMILY_OPTIONS)),
+    "composition": Option("Visual composition; defaults to the baseline composition of the saved result shape",
+                          "choice", None, tuple(COMPOSITIONS)),
+    "family": Option("Figure family when no composition is named", "choice", None,
+                     ("scalar", *FAMILY_OPTIONS)),
     "slices": Option("Physical slices [{axis, at}] of a map", "list",
                      items=Option("One slice", "mapping", fields=_SLICE)),
-    "history": Option("Draw the saved time history of a profile", "boolean", False),
+    "history": Option("Draw the saved time history of a profile (supplementary; never a baseline figure)", "boolean",
+                      False),
     "category_order": Option("Exact category group order", "list", items=Option("A group identity", "list")),
     "pair_order": Option("Two ordered exact pair axes", "list"),
     "connectivity": Option("Pair connectivity tracks {tracks, local_separation, neutral_difference}", "mapping",
                            fields=_CONNECTIVITY),
 }
 PUBLICATION = {
-    "scalar_publication": {
-        **_COMMON_PUBLICATION,
-        "mode": Option("Combined or one figure per scalar", "choice", "combined", ("combined", "separate")),
-        "compositions": Option("Named scalar compositions: name → exact scalar identities", "mapping"),
-    },
-    "structural_publication": {
-        **_COMMON_PUBLICATION,
-        "annotations": Option("Sequence annotations: {sequence: [{kind, chain, label, …}]}", "mapping"),
-    },
-    "saved_publication": {
-        **_COMMON_PUBLICATION,
-        "figures": _required("Figures: {measurement: family.estimator.run, composition | family, …}", "list",
-                             items=Option("One figure", "mapping", fields=FIGURE)),
+    "publication": {
+        "systems": Option("Ordered system names to publish; defaults to every configured system", "list",
+                          items=Option("A configured system name", "text")),
+        "formats": Option("Output formats", "list", ["pdf", "svg"], OUTPUT_FORMATS),
+        "style": Option("Common figure aesthetics: " + ", ".join(_STYLE), "mapping", fields=_STYLE),
+        "budget_bytes": _count("Publication read and page bound (resources only); null uses 128 MiB", nullable=True,
+                               minimum=16),
+        "baseline": Option("Draw every configured measurement's baseline figure from its saved result shape; false "
+                           "draws only the measurements named under figures", "boolean", True),
+        "figures": Option("Per-measurement overrides: family.estimator.run → {enabled, composition | family, "
+                          "slices, history, category_order, pair_order, connectivity}, or a list of them for "
+                          "several distinct figures of one measurement", "mapping"),
+        "mode": Option("Scalar forests: one combined page per named composition, or one figure per scalar",
+                       "choice", "combined", ("combined", "separate")),
+        "compositions": Option("Named scalar forest compositions: name → exact scalar identities", "mapping"),
         "annotations": Option("Sequence annotations: {sequence: [{kind, chain, label, …}]}", "mapping"),
         "study_label": Option("One short display line naming the study", "text"),
     },
@@ -631,11 +630,17 @@ def check_document(raw):
                     unknown((name,), sorted(fits) or ("<a name of fits>",), where)
                 check_value(Option("Reference coordinates", "path"), path, f"{where}.{name}")
     analysis_runs(raw)
-    publications = [name for name in PUBLICATION if name in raw]
-    if len(publications) > 1:
-        raise ValueError(f"Choose at most one of {', '.join(PUBLICATION)} per configuration")
-    for name in publications:
-        check_mapping(PUBLICATION[name], raw[name], name)
+    if "publication" in raw:
+        check_mapping(PUBLICATION["publication"], raw["publication"], "publication")
+        for path, overrides in (raw["publication"].get("figures") or {}).items():
+            where = f"publication.figures.{path}"
+            check_value(Option("A measurement path", "measurement"), path, f"publication.figures key {path!r}")
+            if not isinstance(overrides, list):
+                overrides = [overrides]
+            elif not overrides:
+                raise ValueError(f"{where} lists no figures; give one override mapping or several")
+            for index, override in enumerate(overrides):
+                check_mapping(FIGURE, override, where if len(overrides) == 1 else f"{where}[{index}]")
 
 
 def _mapping(value, where):
@@ -709,6 +714,11 @@ def json_schema():
         "enabled": leaf(_ENABLED), "defaults": defaults(entry),
         **{estimator: runs(entry, options) for estimator, options in entry.estimators.items()}}}
         for name, entry in ANALYSES.items()}
+    publication = mapping(PUBLICATION["publication"])
+    figure = mapping(FIGURE)
+    publication["properties"]["figures"].update(
+        propertyNames={"pattern": MEASUREMENT_PATTERN},
+        additionalProperties={"anyOf": [figure, {"type": "array", "minItems": 1, "items": figure}]})
     replica = mapping(REPLICA)
     replica["properties"]["fit_references"].update(
         propertyNames={"pattern": NAME_PATTERN}, additionalProperties={"type": "string", "pattern": r"\S"})
@@ -732,7 +742,7 @@ def json_schema():
                      "additionalProperties": mapping(FIT)},
             "analyses": {"type": "object", "description": NAMED_SECTIONS["analyses"], "additionalProperties": False,
                          "properties": analyses},
-            **{name: mapping(options) for name, options in PUBLICATION.items()},
+            "publication": publication,
         },
     }
 

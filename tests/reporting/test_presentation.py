@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import pytest  # noqa: E402
 
 from mdscope.config import resolve_config  # noqa: E402
-from mdscope.config.reporting import publication_config, scalar_publication_plan, system_presentation  # noqa: E402
+from mdscope.config.reporting import publication_config, publication_plan, system_presentation  # noqa: E402
 from mdscope.contracts.reporting import SYSTEM_PALETTE, replica_label  # noqa: E402
 from mdscope.reporting.prepare import OrderedSeries  # noqa: E402
 from mdscope.reporting.spatial import _ordered_panel  # noqa: E402
@@ -33,8 +33,8 @@ def test_publication_subsets_and_orders_keep_each_system_color_and_label():
     cfg = study("glyc", "noglyc", "mutant", glyc={"label": "With glycolipids"})
     full = system_presentation(cfg)
     for chosen in (["noglyc", "glyc"], ["mutant", "glyc"], ["glyc", "noglyc", "mutant"]):
-        published, _ = publication_config({**cfg, "scalar_publication": {"systems": chosen}}, ())
-        systems, *_ = scalar_publication_plan(published)
+        published, _ = publication_config({**cfg, "publication": {"systems": chosen}}, ())
+        systems, *_ = publication_plan(published)
         assert list(systems) == chosen
         assert all(systems[name] == full[name] for name in chosen)
     assert full["glyc"][0] == "With glycolipids" and full["noglyc"][0] == "noglyc"

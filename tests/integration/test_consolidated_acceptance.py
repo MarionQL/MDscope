@@ -137,12 +137,11 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     for estimator, run in (("radius_of_gyration", "gyration"), ("shape_anisotropy", "anisotropy")):
         structure[estimator] = {run: {"selection": "chainID A and name CA", "weights": "equal", "periodic": False}}
     structure["rmsd"] = {"peptide": {"selection": "chainID A and name CA", "fit": "peptide"}}
-    cfg["saved_publication"]["formats"] = ["png", "svg"]
-    cfg["saved_publication"]["figures"].append(
-        {"measurement": "geometry.conformational_categories.bins", "family": "categorical"})
-    for family in ("categorical", "profile"):
-        cfg["saved_publication"]["figures"].append({
-            "measurement": "geometry.minimum_distance_proximity.nearest", "family": family})
+    publication = cfg["publication"]
+    publication.update(formats=["png", "svg"], baseline=False)
+    publication["figures"]["geometry.conformational_categories.bins"] = {"family": "categorical"}
+    publication["figures"]["geometry.minimum_distance_proximity.nearest"] = [
+        {"family": family} for family in ("categorical", "profile")]
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
 
     atomic = streaming.atomic_json
@@ -270,8 +269,7 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     assert _hashes(replica_root) == resumed
 
     scalar = root / "scalar.yaml"
-    cfg.pop("saved_publication")
-    cfg["scalar_publication"] = {"formats": ["png", "svg"], "compositions": {
+    cfg["publication"] = {"formats": ["png", "svg"], "compositions": {
         "source_and_fitted": [["dihedral_angle", "torsion", "torsion"], ["rmsd", "peptide", "peptide"]],
     }}
     scalar.write_text(yaml.safe_dump(cfg, sort_keys=False))

@@ -162,18 +162,14 @@ statistics:
   contrast:
     - with_gm3
     - without_gm3
-saved_publication:
+publication:
   # @option One short display line naming the study.
   study_label: Syndecan-4 with and without GM3
   # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
   formats: [pdf, svg]
-  # @option Figures: {measurement: family.estimator.run, composition | family, …}. Required.
+  # @option Per-measurement overrides: family.estimator.run → {enabled, composition | family, slices, history, category_order, pair_order, connectivity}, or a list of them for several distinct figures of one measurement.
   figures:
-                                              # @option Visual composition; defaults to the result shape's default. Choices: category_estimates, category_contrasts, ordered_profile, sequence_profile, spatial_map, pair_atlas.
-  - {measurement: membrane.lipid_order.order, composition: category_contrasts}
-                                           # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-  - {measurement: structure.rmsf.backbone, family: profile}
-                                                  # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-  - {measurement: structure.sasa_burial.membrane, family: profile}
-                                                    # @option Figure family when no composition is named. Choices: categorical, profile, pairwise.
-  - {measurement: contacts.contact_occupancy.dimer, family: pairwise}
+    # Every other measurement keeps its baseline figure; lipid order shows the GM3 contrast.
+    membrane.lipid_order.order:
+      # @option Visual composition; defaults to the baseline composition of the saved result shape. Choices: scalar_forest, structural_profile, category_estimates, category_contrasts, ordered_profile, sequence_profile, spatial_map, pair_atlas.
+      composition: category_contrasts

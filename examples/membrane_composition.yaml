@@ -147,8 +147,8 @@ statistics:
   contrast:
     - popc_chol
     - popc
-scalar_publication:
-  # @option Combined or one figure per scalar. Default: "combined". Choices: combined, separate.
+publication:
+  # @option Scalar forests: one combined page per named composition, or one figure per scalar. Default: "combined". Choices: combined, separate.
   mode: combined
   # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
   formats:

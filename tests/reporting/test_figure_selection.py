@@ -1,0 +1,153 @@
+"""Baseline figure selection (#406 S6): every saved measurement gets a decision from its result shape."""
+
+from dataclasses import replace
+import copy
+
+import pytest
+import yaml
+
+from mdscope.config import resolve_config
+from mdscope.config.reporting import publication_config
+from mdscope.contracts.measurements import MeasurementKey
+from mdscope.reporting.production import publish_project
+from mdscope.statistics.manifest import write_statistics
+from tests.reporting.test_saved_profiles import A, B, figure, manifest, record
+from tests.study_fixture import CONFIG
+
+GYRATION = MeasurementKey("radius_of_gyration", "chain", "gyration-id")
+ORDER = MeasurementKey("lipid_order", "order", "order-id")
+DENSITY = MeasurementKey("density_1d", "heads", "density-id")
+VOLUME = MeasurementKey("density_3d", "grid", "volume-id")
+HISTORY = MeasurementKey("single_origin_msd", "history", "history-id")
+SYSTEMS = [{"system": A, "color": "#AA4B26"}, {"system": B, "color": "#006971"}]
+
+
+def rows(systems=(A, B)):
+    """Saved records of five result shapes: one value per group, discrete groups, an axis, a volume, a history."""
+    out = [record(GYRATION, ("chain A",), (), 9. + len(system), system=system, units="Å") for system in systems]
+    out += [record(ORDER, (lipid, leaflet), (), -.2, system=system, units="dimensionless")
+            for lipid in ("DPPC", "POPC") for leaflet in ("lower", "upper") for system in systems]
+    out += [record(DENSITY, ("heads",), (z,), abs(z), system=system, units="nm⁻³")
+            for z in (-2., 0., 2.) for system in systems]
+    out += [record(VOLUME, ("lipid",), (x, y, z), x + y + z, system=system, units="nm⁻³")
+            for x in (1., 4.) for y in (3., 9.) for z in (2., 8.) for system in systems]
+    out += [replace(record(HISTORY, ("upper",), (t,), t ** 2, system=system, units="Å²"), record_kind="replica",
+                    replica=(system, "r1")) for t in (0., 1., 3.) for system in systems]
+    return out
+
+
+def publish(tmp_path, name, rows, **spec):
+    stats = tmp_path / f"{name}-stats"
+    write_statistics(stats, rows)
+    output = tmp_path / name
+    publish_project({"publication": {"systems": SYSTEMS, "formats": ["svg"], **spec}}, stats, output)
+    assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+    return manifest(output)
+
+
+def decisions(receipt):
+    return {item["measurement"]["estimator_id"]: item for item in receipt["decisions"]}
+
+
+def test_baseline_follows_the_saved_result_shape_and_explains_every_omission(tmp_path):
+    receipt = publish(tmp_path, "baseline", rows())
+    made = decisions(receipt)
+    assert {name: (item["status"], item["composition"]) for name, item in made.items()} == {
+        "radius_of_gyration": ("selected", "scalar_forest"),
+        "lipid_order": ("selected", "category_estimates"),
+        "density_1d": ("selected", "ordered_profile"),
+        "density_3d": ("unsupported", None),
+        "single_origin_msd": ("unsupported", None),
+    }
+    # A temporal history is supplementary; a 3D map needs slices. Each omission says what to do.
+    assert "supplementary" in made["single_origin_msd"]["reason"] and "history: true" in made["single_origin_msd"]["reason"]
+    assert "slice" in made["density_3d"]["reason"]
+    drawn = {figure["plan"]["composition"] for figure in receipt["figures"] if figure["artifacts"]}
+    assert drawn == {"scalar_forest", "category_estimates", "ordered_profile"}
+
+
+def test_overrides_request_supplementary_views_and_disable_baselines(tmp_path):
+    slices = [{"axis": "z", "at": 2.}]
+    receipt = publish(tmp_path, "overrides", rows(), figures=[
+        figure(VOLUME, "profile", slices=slices), figure(HISTORY, "profile", history=True),
+        {"measurement": figure(ORDER, "categorical")["measurement"], "enabled": False}])
+    made = decisions(receipt)
+    assert made["density_3d"]["status"] == made["single_origin_msd"]["status"] == "selected"
+    assert made["density_3d"]["composition"] == "spatial_map"
+    assert made["lipid_order"]["status"] == "skipped"
+    # Overrides leave every other baseline figure in place.
+    assert made["radius_of_gyration"]["composition"] == "scalar_forest"
+    assert made["density_1d"]["composition"] == "ordered_profile"
+    compositions = [figure["plan"]["composition"] for figure in receipt["figures"] if figure["artifacts"]]
+    assert "category_estimates" not in compositions and "spatial_map" in compositions
+
+
+def test_one_system_publishes_estimates_without_contrasts(tmp_path):
+    single = tmp_path / "single-stats"
+    write_statistics(single, rows((A,)))
+    output = tmp_path / "single"
+    publish_project({"publication": {"systems": SYSTEMS[:1], "formats": ["svg"]}}, single, output)
+    receipt = manifest(output)
+    assert {item["status"] for name, item in decisions(receipt).items()
+            if name not in ("density_3d", "single_origin_msd")} == {"selected"}
+    drawn = [figure for figure in receipt["figures"] if figure["artifacts"]]
+    assert {figure["plan"]["composition"] for figure in drawn} == {"scalar_forest", "category_estimates",
+                                                                   "ordered_profile"}
+    assert all(key[0]["estimator_id"] and len(figure["plan"]["systems"]) == 1
+               for figure in drawn if "systems" in figure["plan"] for key in figure["plan"]["record_keys"])
+
+
+def test_baseline_false_draws_only_named_measurements(tmp_path):
+    receipt = publish(tmp_path, "explicit", rows(), baseline=False, figures=[figure(DENSITY, "profile")])
+    made = decisions(receipt)
+    assert made["density_1d"]["status"] == "selected"
+    assert {made[name]["status"] for name in made if name != "density_1d"} == {"skipped"}
+    assert {figure["plan"]["composition"] for figure in receipt["figures"]} == {"ordered_profile"}
+
+
+BASE = yaml.safe_load(CONFIG.format(style="{}", composition="category_estimates"))
+
+
+def resolved(figures, **spec):
+    cfg = copy.deepcopy(BASE)
+    cfg["publication"] = {"formats": ["svg"], "figures": figures, **spec}
+    return publication_config(cfg, resolve_config(cfg))[0]["publication"]
+
+
+def test_family_options_imply_their_family_and_lists_draw_distinct_figures():
+    spec = resolved({"membrane.lipid_order.order": {"category_order": [["DPPC", "POPC"], ["upper", "lower"]]},
+                     "structure.rmsf.backbone": [{"composition": "structural_profile"},
+                                                 {"composition": "sequence_profile"}]})
+    by_path = {}
+    for item in spec["figures"]:
+        by_path.setdefault(item["path"], []).append(item)
+    assert by_path["membrane.lipid_order.order"][0]["family"] == "categorical"
+    assert [item["composition"] for item in by_path["structure.rmsf.backbone"]] == [
+        "structural_profile", "sequence_profile"]
+    assert all(item["measurement"]["estimator_id"] == "rmsf" for item in by_path["structure.rmsf.backbone"])
+
+
+@pytest.mark.parametrize("figures,message", [
+    ({"structure.rmsf.backbone": [{"composition": "sequence_profile"}, {"composition": "sequence_profile"}]},
+     "distinct|duplicate|unique"),
+    ({"structure.rmsf.backbone": [{"enabled": False}, {"composition": "sequence_profile"}]}, "enabled"),
+    ({"membrane.lipid_order.order": {"composition": "ordered_profile"}}, "cannot draw lipid_order"),
+    ({"membrane.lipid_order.order": {"slices": [{"axis": "z", "at": 0}], "category_order": [["DPPC"]]}},
+     "family"),
+    ({"membrane.lipid_order.nope": {}}, "not a configured, enabled measurement"),
+])
+def test_override_refusals_name_the_path_and_the_fix(figures, message):
+    import re
+
+    with pytest.raises(ValueError) as error:
+        resolved(figures)
+    assert re.search(message, str(error.value)), error.value
+    assert "publication.figures" in str(error.value)
+
+
+def test_removed_publication_sections_name_their_replacement():
+    for name in ("scalar_publication", "structural_publication", "saved_publication"):
+        cfg = copy.deepcopy(BASE)
+        cfg[name] = cfg.pop("publication")
+        with pytest.raises(ValueError, match=rf"{name} was removed \(#406\): use one publication section"):
+            resolve_config(cfg)

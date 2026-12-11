@@ -16,7 +16,7 @@ from mdscope.core.provenance import file_digest
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import run_replica
 from mdscope.reporting import production
-from mdscope.config.reporting import scalar_publication_plan
+from mdscope.config.reporting import publication_plan
 from mdscope.reporting.prepare import plan_figures, prepare_figure
 from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
 from mdscope.reporting.render import interval_color
@@ -29,7 +29,7 @@ analyses:
   membrane:
     area_per_lipid:
       default: {anchors: name P}
-scalar_publication:
+publication:
   formats: [pdf, svg]
   systems:
     - {system: plain, label: Plain, color: "#AA4B26"}
@@ -76,7 +76,7 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
     assert [record.value for record in lower] == [10]
     write_statistics(statistics_root, records)
 
-    systems_cfg, compositions, _, _ = scalar_publication_plan(cfg)
+    systems_cfg, compositions, _, _ = publication_plan(cfg)
     _, _, inventory = read_statistics_inventory(statistics_root, budget_bytes=1 << 20)
     combined_plan, = plan_figures(inventory, systems_cfg, compositions, "combined")
     parts = tuple(plan_figures(inventory, systems_cfg, compositions, "separate"))
@@ -117,7 +117,7 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
     combined, separate = tmp_path / "combined", tmp_path / "separate"
     production.publish_project(cfg, statistics_root, combined)
     separate_cfg = deepcopy(cfg)
-    separate_cfg["scalar_publication"]["mode"] = "separate"
+    separate_cfg["publication"]["mode"] = "separate"
     production.publish_project(separate_cfg, statistics_root, separate)
     assert len(tuple(combined.glob("*.svg"))) == 1
     assert len(tuple(separate.glob("*.svg"))) == 2

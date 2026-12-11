@@ -12,9 +12,13 @@ from ..contracts.reporting import (COMPOSITIONS, FAMILY_OPTIONS, OUTPUT_FORMATS,
                                    figure_style, require_composition)
 
 
-def scalar_publication_plan(cfg, *, section="scalar_publication"):
-    """Validate configured system order, scalar membership and output formats."""
-    spec = cfg[section]
+def publication_plan(cfg):
+    """Validate the resolved publication's system order and labels, output formats, style and scalar groups.
+
+    One system is enough: its figures show estimates without contrasts. Display
+    labels must be distinct, because they name the systems of every figure.
+    """
+    spec = cfg["publication"]
     systems = {}
     for item in spec["systems"]:
         key = item["system"]
@@ -26,15 +30,15 @@ def scalar_publication_plan(cfg, *, section="scalar_publication"):
         systems[key] = (label, color)
     systems = SystemPresentation(systems, {(system, replica): label for system, replica, label in
                                            spec.get("replica_labels", ()) if system in systems})
-    if len(systems) < 2 or len({label for label, _ in systems.values()}) != len(systems):
-        raise ValueError("Publication needs at least two systems with distinct display labels")
+    if not systems or len({label for label, _ in systems.values()}) != len(systems):
+        raise ValueError("Publication needs at least one system and distinct display labels")
     formats = tuple(spec.get("formats", ("pdf", "svg")))
     if not formats or len(set(formats)) != len(formats) or set(formats) - set(OUTPUT_FORMATS):
         raise ValueError(f"Choose unique output formats among {', '.join(OUTPUT_FORMATS)}")
     figure_style(spec.get("style"))
     mode = spec.get("mode", "combined")
     if mode not in {"combined", "separate"}:
-        raise ValueError("Scalar publication mode must be combined or separate")
+        raise ValueError("publication.mode must be combined or separate")
     compositions = spec.get("compositions", {})
     if not isinstance(compositions, dict) or any(not isinstance(name, str) or not name.isidentifier()
                                                  for name in compositions):
@@ -93,64 +97,63 @@ def saved_sequence_annotations(spec):
     return tuple(unique.values())
 
 
-def saved_figure_requests(spec):
-    """Resolve exact display selections, including physical coordinates."""
+def saved_figure_request(item):
+    """Resolve one exact saved display selection, including physical coordinates.
+
+    ``item`` holds an exact ``measurement`` key and a saved ``family`` or
+    ``composition`` with that family's options (``FAMILY_OPTIONS``).
+    """
     from math import isfinite
 
     from ..contracts.reporting import SavedFigureRequest
 
-    requests = []
-    for item in spec.get("figures", ()):
-        if not isinstance(item, dict):
-            raise ValueError("Each saved figure is a mapping with a measurement and a family or composition")
-        selected = item.get("composition")
-        family = item.get("family")
-        if selected is not None:
-            chosen = require_composition(selected, family)
-            if chosen.section != "saved_publication":
-                raise ValueError(f"Composition {selected} belongs to {chosen.section}, not saved_publication")
-            family = chosen.family
-        if family not in FAMILY_OPTIONS:
-            raise ValueError(f"Choose a saved figure family ({', '.join(FAMILY_OPTIONS)}) or a composition "
-                             f"({', '.join(name for name, item in COMPOSITIONS.items() if item.section == 'saved_publication')})")
-        unknown = set(item) - {"measurement", "family", "composition", *FAMILY_OPTIONS[family]}
-        if unknown:
-            raise ValueError(f"Saved {family} figures do not use {sorted(unknown)}; they accept "
-                             f"{', '.join(('composition', *FAMILY_OPTIONS[family]))}")
-        if not isinstance(item.get("measurement"), dict) or set(item["measurement"]) != {
-                "estimator_id", "run_id", "scientific_id"}:
-            raise ValueError("A saved figure needs an exact measurement: estimator_id, run_id and scientific_id "
-                             "(mdscope plan prints them; the CLI resolves estimator_id and run_id from the configuration)")
-        key = MeasurementKey(**item["measurement"])
-        if any(not isinstance(part, str) or not part for part in (key.estimator_id, key.run_id, key.scientific_id)):
-            raise ValueError("A saved figure needs a complete measurement key")
-        slices = []
-        for position in item.get("slices", ()):
-            if (not isinstance(position, dict) or set(position) != {"axis", "at"}
-                    or position["axis"] not in ("x", "y", "z")
-                    or type(position["at"]) not in (int, float) or not isfinite(position["at"])):
-                raise ValueError("A physical slice needs an axis and finite coordinate")
-            slices.append((position["axis"], float(position["at"])))
-        category_order = item.get("category_order", ())
-        if any(not isinstance(group, (list, tuple)) for group in category_order):
-            raise ValueError("Category order requires exact group identities")
-        categories = tuple(tuple(group) for group in category_order)
-        if any(not group or any(not isinstance(member, str) or not member for member in group) for group in categories):
-            raise ValueError("Category order requires exact group identities")
-        history = item.get("history", False)
-        if (type(history) is not bool or len(set(slices)) != len(slices) or len(set(categories)) != len(categories)
-                or ((slices or history) and family != "profile") or (categories and family != "categorical")):
-            raise ValueError("Incompatible or duplicated saved figure selection")
-        connection = item.get("connectivity")
-        if connection is not None and family != "pairwise":
-            raise ValueError("Connectivity is an optional pairwise composition")
-        pair_order, pair_sequence = _pair_order(item.get("pair_order"), family)
-        requests.append(SavedFigureRequest(key, family, tuple(slices), history, categories,
-                                           _connectivity_selection(connection) if connection is not None else None,
-                                           pair_order, pair_sequence, selected))
-    if not requests or len(set(requests)) != len(requests):
-        raise ValueError("Select unique saved figure compositions")
-    return tuple(requests)
+    if not isinstance(item, dict):
+        raise ValueError("Each saved figure is a mapping with a measurement and a family or composition")
+    selected = item.get("composition")
+    family = item.get("family")
+    if selected is not None:
+        chosen = require_composition(selected, family)
+        if chosen.route != "saved":
+            raise ValueError(f"Composition {selected} draws on the {chosen.route} route, not as a saved figure")
+        family = chosen.family
+    if family not in FAMILY_OPTIONS:
+        raise ValueError(f"Choose a saved figure family ({', '.join(FAMILY_OPTIONS)}) or a composition "
+                         f"({', '.join(name for name, item in COMPOSITIONS.items() if item.route == 'saved')})")
+    unknown = set(item) - {"measurement", "family", "composition", *FAMILY_OPTIONS[family]}
+    if unknown:
+        raise ValueError(f"Saved {family} figures do not use {sorted(unknown)}; they accept "
+                         f"{', '.join(('composition', *FAMILY_OPTIONS[family]))}")
+    if not isinstance(item.get("measurement"), dict) or set(item["measurement"]) != {
+            "estimator_id", "run_id", "scientific_id"}:
+        raise ValueError("A saved figure needs an exact measurement: estimator_id, run_id and scientific_id "
+                         "(mdscope plan prints them; the CLI resolves estimator_id and run_id from the configuration)")
+    key = MeasurementKey(**item["measurement"])
+    if any(not isinstance(part, str) or not part for part in (key.estimator_id, key.run_id, key.scientific_id)):
+        raise ValueError("A saved figure needs a complete measurement key")
+    slices = []
+    for position in item.get("slices", ()):
+        if (not isinstance(position, dict) or set(position) != {"axis", "at"}
+                or position["axis"] not in ("x", "y", "z")
+                or type(position["at"]) not in (int, float) or not isfinite(position["at"])):
+            raise ValueError("A physical slice needs an axis and finite coordinate")
+        slices.append((position["axis"], float(position["at"])))
+    category_order = item.get("category_order", ())
+    if any(not isinstance(group, (list, tuple)) for group in category_order):
+        raise ValueError("Category order requires exact group identities")
+    categories = tuple(tuple(group) for group in category_order)
+    if any(not group or any(not isinstance(member, str) or not member for member in group) for group in categories):
+        raise ValueError("Category order requires exact group identities")
+    history = item.get("history", False)
+    if (type(history) is not bool or len(set(slices)) != len(slices) or len(set(categories)) != len(categories)
+            or ((slices or history) and family != "profile") or (categories and family != "categorical")):
+        raise ValueError("Incompatible or duplicated saved figure selection")
+    connection = item.get("connectivity")
+    if connection is not None and family != "pairwise":
+        raise ValueError("Connectivity is an optional pairwise composition")
+    pair_order, pair_sequence = _pair_order(item.get("pair_order"), family)
+    return SavedFigureRequest(key, family, tuple(slices), history, categories,
+                              _connectivity_selection(connection) if connection is not None else None,
+                              pair_order, pair_sequence, selected)
 
 
 def _pair_order(spec, family):
@@ -245,55 +248,96 @@ def system_presentation(cfg):
     return SystemPresentation(systems, replicas)
 
 
+# Override keys every route reads; the saved route also reads its family's options (``FAMILY_OPTIONS``).
+_ROUTE_KEYS = {"enabled", "composition", "family"}
+
+
 def publication_config(cfg, requests):
-    """The configured publication section in ``publish_project``'s resolved form.
+    """The configured ``publication`` section in ``publish_project``'s resolved form.
 
     Systems are published in the section's order (default: every configured
-    system) with their display label and color (``system_presentation``). Each
-    figure names its measurement by estimator and run; the exact key comes
-    from the configured requests, so a stale scientific identity cannot be
-    published. Returns ``(publication cfg, budget_bytes or None)``.
+    system) with their display label and color (``system_presentation``).
+    ``publication.figures`` maps a measurement path to one override or a list
+    of them; each resolves to the exact key of the configured, enabled run, so
+    a stale scientific identity cannot be published, and is checked against
+    the composition authority before any record is read. Returns
+    ``({"publication": spec}, budget_bytes or None)``.
     """
     from dataclasses import asdict
 
-    from ..contracts.reporting import PUBLICATION_SECTIONS
-
-    sections = [name for name in PUBLICATION_SECTIONS if name in cfg]
-    if len(sections) != 1:
-        raise ValueError(f"Add one of {', '.join(PUBLICATION_SECTIONS)} to publish")
-    name, = sections
-    spec = dict(cfg[name])
-    presentation = system_presentation(cfg)
-    systems = [{"system": system, "label": presentation[system][0], "color": presentation[system][1]}
-               for system in spec.get("systems") or list(cfg["systems"])]
-    spec["replica_labels"] = [[*replica, label] for replica, label in presentation.replicas.items()]
+    from ..contracts.reporting import draws
     from .normalize import parse_path
     from .runs import measurement_path
 
+    if "publication" not in cfg:
+        raise ValueError("Add a publication section to publish (publication: {formats: [pdf, svg]} draws every "
+                         "baseline figure)")
+    spec = dict(cfg["publication"] or {})
+    presentation = system_presentation(cfg)
+    chosen_systems = spec.get("systems") or list(cfg["systems"])
+    for system in chosen_systems:
+        if system not in cfg["systems"]:
+            raise ValueError(f"publication.systems names {system!r}, which systems does not define")
+    systems = [{"system": system, "label": presentation[system][0], "color": presentation[system][1]}
+               for system in chosen_systems]
+    spec["replica_labels"] = [[*replica, label] for replica, label in presentation.replicas.items()]
     keys = {measurement_path(request): request.key for request in requests}
     figures = []
-    for index, figure in enumerate(spec.get("figures", ())):
-        where = f"{name}.figures[{index}]"
-        path = figure.get("measurement")
-        parse_path(path, f"{where}.measurement")
+    for path, overrides in (spec.get("figures") or {}).items():
+        where = f"publication.figures.{path}"
+        parse_path(path, where)
         key = keys.get(path)
         if key is None:
             raise ValueError(f"{where}: {path} is not a configured, enabled measurement (mdscope plan lists them)")
-        if figure.get("scientific_id", key.scientific_id) != key.scientific_id:
-            raise ValueError(f"{where}: the scientific_id is stale for {path}")
-        figure = {item: value for item, value in figure.items() if item != "scientific_id"}
-        families = estimator_definition(key.estimator_id).allowed_figure_families
-        chosen = figure.get("family") or (COMPOSITIONS[figure["composition"]].family
-                                          if figure.get("composition") in COMPOSITIONS else None)
-        if chosen is not None and chosen not in families:
-            offered = [item.id for item in COMPOSITIONS.values()
-                       if item.section == name and item.family in families]
-            raise ValueError(f"{where}: {key.estimator_id} results draw as "
-                             f"{', '.join(families)} figures, not {chosen}; choose "
-                             f"{', '.join(offered) or 'another publication section'}")
-        figures.append({**figure, "measurement": asdict(key)})
+        listed = overrides if isinstance(overrides, list) else [overrides]
+        resolved = []
+        for index, override in enumerate(listed):
+            here = where if len(listed) == 1 else f"{where}[{index}]"
+            if override.get("scientific_id", key.scientific_id) != key.scientific_id:
+                raise ValueError(f"{here}: the scientific_id is stale for {path}")
+            override = {item: value for item, value in override.items() if item != "scientific_id"}
+            definition = estimator_definition(key.estimator_id)
+            composition = override.get("composition")
+            family = override.get("family") or (COMPOSITIONS[composition].family if composition else None)
+            if composition is not None and not draws(composition, key.estimator_id):
+                offered = [item.id for item in COMPOSITIONS.values() if draws(item, key.estimator_id)]
+                raise ValueError(f"{here}: composition {composition} cannot draw {key.estimator_id}; choose "
+                                 f"{', '.join(offered) or 'none (it has no figure)'}")
+            if family is not None and family not in definition.allowed_figure_families:
+                offered = [item.id for item in COMPOSITIONS.values() if draws(item, key.estimator_id)]
+                raise ValueError(f"{here}: {key.estimator_id} results draw as "
+                                 f"{', '.join(definition.allowed_figure_families)} figures, not {family}; choose "
+                                 f"{', '.join(offered)}")
+            if composition is not None and override.get("family") not in (None, COMPOSITIONS[composition].family):
+                raise ValueError(f"{here}: composition {composition} draws {COMPOSITIONS[composition].family} "
+                                 f"figures, not {override['family']}")
+            extra = set(override) - _ROUTE_KEYS
+            if family is None and extra:
+                # Family options name their family: {slices: …} is a profile figure, {category_order: …} categorical.
+                implied = {name for name, options in FAMILY_OPTIONS.items() if extra & set(options)}
+                if len(implied) == 1:
+                    family, = implied
+                    override = {**override, "family": family}
+                    if family not in definition.allowed_figure_families:
+                        raise ValueError(f"{here}: {', '.join(sorted(extra))} draw {family} figures, which "
+                                         f"{key.estimator_id} results do not")
+            route = (COMPOSITIONS[composition].route if composition else
+                     "scalar" if family == "scalar" else "saved" if family else None)
+            if extra and route != "saved":
+                raise ValueError(f"{here}: {', '.join(sorted(extra))} "
+                                 f"{'apply' if len(extra) > 1 else 'applies'} to saved figure families "
+                                 f"({', '.join(FAMILY_OPTIONS)}); name one with family or composition")
+            if extra and family is not None and extra - set(FAMILY_OPTIONS[family]):
+                raise ValueError(f"{here}: {family} figures do not use {sorted(extra - set(FAMILY_OPTIONS[family]))}; "
+                                 f"they accept {', '.join(FAMILY_OPTIONS[family]) or 'no further options'}")
+            item = {"path": path, "measurement": asdict(key), **override}
+            if item in resolved:
+                raise ValueError(f"{where} repeats an override; each entry must draw a distinct figure")
+            resolved.append(item)
+        if sum(item.get("enabled", True) is False for item in resolved) and len(resolved) > 1:
+            raise ValueError(f"{where}: enabled: false omits the measurement's figures; give it alone")
+        figures.extend(resolved)
     budget = spec.pop("budget_bytes", None)
     spec["systems"] = systems
-    if "figures" in spec:
-        spec["figures"] = figures
-    return {name: spec}, budget
+    spec["figures"] = figures
+    return {"publication": spec}, budget

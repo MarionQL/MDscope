@@ -369,11 +369,12 @@ def test_two_fits_resume_after_interruption_and_record_their_alignment(tmp_path,
     assert alignments["rmsf", "chain_fitted"]["selection"] == "chainID A"
     assert all(alignment is None for (estimator, _), alignment in alignments.items()
                if estimator not in {"rmsd", "rmsf"})
-    # Each published RMSF profile names the alignment of every measurement it draws.
-    edit(config, lambda cfg: cfg.pop("saved_publication") and cfg.update(structural_publication={"formats": ["svg"]}))
+    # The baseline draws RMSD forests and RMSF profiles; each figure names the alignment of every measurement it draws.
+    edit(config, lambda cfg: cfg.update(publication={"formats": ["svg"]}))
     figures = tmp_path / "figures"
     assert run("publish", config, "--statistics", statistics, "--output", figures) == 0
     receipt = json.loads(next(figures.glob("*.json")).read_text())
     drawn = {item["measurement"]: item for entry in receipt["figures"] for item in entry.get("alignment", ())}
     assert {path: item["fit"] for path, item in drawn.items()} == {
-        "structure.rmsf.backbone": "peptide", "structure.rmsf.chain_fitted": "chain"}
+        "structure.rmsf.backbone": "peptide", "structure.rmsf.chain_fitted": "chain",
+        "structure.rmsd.core": "peptide", "structure.rmsd.whole": "chain"}
