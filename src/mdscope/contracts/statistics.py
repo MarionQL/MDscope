@@ -171,31 +171,37 @@ class SystemDefinition:
     definition; solvent and other unconfigured molecules may differ.
     """
 
-    census: tuple[tuple[str, int, str | None], ...]
+    census: tuple[tuple[str, int | None, str | None], ...]
     attributes: tuple[str, ...]
 
     def __post_init__(self):
         census = tuple(sorted(tuple(entry) for entry in self.census))
         if (len({name for name, _, _ in census}) != len(census)
-                or any(type(name) is not str or not name or type(n) is not int or n < 0
+                or any(type(name) is not str or not name
+                       or not (n is None or type(n) is int and n >= 0)
                        or (signature is None) != (n == 0)
                        or signature is not None and (type(signature) is not str or len(signature) != 64)
                        for name, n, signature in census)
                 or any(type(name) is not str or not name for name in self.attributes)):
             raise ValueError("A system definition needs a molecular census of unique species with nonnegative "
-                             "counts and a signature for every present species")
+                             "counts (or none, for a replica-specific population) and a signature for every "
+                             "present species")
         object.__setattr__(self, "census", census)
         object.__setattr__(self, "attributes", tuple(sorted(self.attributes)))
 
     @classmethod
     def from_census(cls, census):
-        """The definition of a ``core.census.population_census`` result or its saved receipt."""
+        """The definition of a ``core.census.system_census`` (or ``population_census``) result or saved receipt."""
         return cls(tuple((name, entry["count"], entry["signature"]) for name, entry in census["species"].items()),
                    tuple(census["attributes"]))
 
     def counts(self):
-        """``{species: count}`` of every configured population."""
+        """``{species: count}`` of every configured population; ``None`` for a replica-specific one."""
         return {name: n for name, n, _ in self.census}
+
+    def replica_specific(self):
+        """The populations whose count is each replica's own."""
+        return frozenset(name for name, n, _ in self.census if n is None)
 
 
 @dataclass(frozen=True)

@@ -201,6 +201,61 @@ def test_a_saved_census_of_another_signature_scheme_is_not_reused(study, tmp_pat
     assert {name: digest for name, digest in digests(study.parent).items() if "/evidence/" in f"/{name}"} == before
 
 
+def test_replica_specific_solvent_counts_are_admitted_only_where_no_measurement_counts_them(tmp_path, capsys):
+    """Owner-approved #406 policy: solvent may differ in count between replicas only where it is declared."""
+    config = write_study(tmp_path)
+    # Plain replicas hold 12 waters each; enriched replicas 10 and 14.
+    waters = {("plain", "r1"): 12, ("plain", "r2"): 12, ("enriched", "r1"): 10, ("enriched", "r2"): 14}
+    for (system, replica), extra in waters.items():
+        name = f"{system}_{replica}_solvated"
+        merged, water = _solvated(tmp_path, f"{system}.pdb", name, extra)
+        source = mda.Universe(str(tmp_path / f"{system}.pdb"), str(tmp_path / f"{system}_{replica}.xtc"))
+        with mda.Writer(str(tmp_path / f"{name}.xtc"), merged.atoms.n_atoms) as writer:
+            for ts in source.trajectory:
+                merged.atoms.positions = np.r_[source.atoms.positions, water]
+                merged.dimensions = ts.dimensions
+                merged.trajectory.ts.time = ts.time
+                writer.write(merged.atoms)
+
+    def solvated(cfg):
+        cfg["populations"]["SOL"] = "resname SOL and name OW"
+        cfg["systems"]["plain"]["composition"]["SOL"] = 12
+        cfg["systems"]["enriched"]["composition"] = {"SOL": "replica_specific"}
+        for system in ("plain", "enriched"):
+            cfg["systems"][system]["replicas"] = {replica: {
+                "topology": f"{system}_{replica}_solvated.pdb", "trajectory": f"{system}_{replica}_solvated.xtc"}
+                for replica in ("r1", "r2")}
+        cfg["analyses"] = {"geometry": cfg["analyses"]["geometry"], "contacts": {"contact_count": {"water": {
+            "left": "@peptide", "right": "resname SOL", "cutoff_A": 6.0, "axis_kinds": ["residue", "molecular_type"]}}}}
+        for key in ("fits", "publication"):
+            cfg.pop(key)
+
+    edit(config, solvated)
+    capsys.readouterr()
+    assert run("validate", config, "--bind") == 0
+    out = capsys.readouterr().out
+    assert "enriched_r1_solvated.pdb): 592 atoms; populations DPPC=36, POPC=36, SOL=10" in out
+    assert "enriched_r2_solvated.pdb): 596 atoms; populations DPPC=36, POPC=36, SOL=14" in out
+    assert run("execute", config) == 0 and run("statistics", config) == 0
+    records = [json.loads(line) for line in (tmp_path / "results/statistics/records.jsonl").read_text().splitlines()]
+    assert {(row["measurement"]["estimator_id"], row["system"]) for row in records if row["record_kind"] == "system"
+            } >= {("contact_count", "enriched"), ("endpoint_distance", "enriched")}
+    # A measurement whose eligible population counts the solvent is refused where the counts differ.
+    edit(config, lambda cfg: cfg["analyses"].update(structure={"sasa": {"water": {
+        "target_selection": "resname SOL", "grouping": "molecular_type", "n_points": 100}}}))
+    assert run("execute", config) == 0
+    capsys.readouterr()
+    assert run("statistics", config, "--output", tmp_path / "counted") == 2
+    assert ("sasa/water counts the replica-specific population SOL, whose bound molecules differ between replicas "
+            "of enriched") in capsys.readouterr().err
+    assert not (tmp_path / "counted").exists()
+    # Undeclared, the same replicas are refused before anything is read or written.
+    edit(config, lambda cfg: cfg["systems"]["enriched"].pop("composition"))
+    assert run("validate", config, "--bind") == 2
+    assert ("bind different molecular populations: DPPC=36, POPC=36, SOL=10 versus DPPC=36, POPC=36, SOL=14"
+            in capsys.readouterr().err)
+
+
 def test_a_study_contrast_leaves_single_origin_msd_per_replica(tmp_path):
     """The configured contrast compares systems; a single-origin MSD history is inferred per replica beside it."""
     config = edit(write_study(tmp_path), lambda cfg: (

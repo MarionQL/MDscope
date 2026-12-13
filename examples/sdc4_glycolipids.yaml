@@ -9,7 +9,7 @@ systems:
   with_gm3:
     # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/sdc4_gm3.pdb
-    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population.
+    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas.
     composition:
       POPC: 280
       GM3: 20
@@ -28,7 +28,7 @@ systems:
   without_gm3:
     # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/sdc4.pdb
-    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population.
+    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas.
     composition:
       POPC: 300
       GM3: 0

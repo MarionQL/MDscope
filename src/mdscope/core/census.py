@@ -21,6 +21,14 @@ an established absence or a selector that misses its molecules cannot be told
 from the topology alone, so callers accept it only where the configuration
 asserts it explicitly (``composition: {species: 0}``).
 
+Every replica of one system binds the same molecule type for every
+population, and the same count unless the system declares the population
+``replica_specific`` (``composition: {SOL: replica_specific}``): solvent or
+ions that legitimately differ between independently prepared replicas. Such
+a population must be present, with one molecule type, in every replica; its
+count is then the replica's own (``check_system_censuses``,
+``system_census``). Nothing is inferred from residue names.
+
 The molecular signature is the compatibility identity of a molecule type,
 kept apart from the exact topology-byte identity of the file. It is a digest
 of the molecule's canonical labelled graph: every atom's name, residue name
@@ -44,6 +52,8 @@ import numpy as np
 
 # Per-atom attributes a signature records when the topology provides them.
 SIGNATURE_ATTRIBUTES = ("names", "resnames", "types", "elements", "masses", "charges")
+# A composition value declaring a population whose count may differ between a system's replicas.
+REPLICA_SPECIFIC = "replica_specific"
 # The signature scheme a census records; a saved census of another scheme is recomputed or refused.
 SCHEME = "canonical-molecular-graph/1"
 _MASK = np.uint64(2 ** 64 - 1)
@@ -243,16 +253,27 @@ def census_counts(census):
     return {species: entry["count"] for species, entry in census["species"].items()}
 
 
+def replica_specific(expected):
+    """The populations a system's ``composition`` declares replica-specific."""
+    return frozenset(species for species, count in (expected or {}).items() if count == REPLICA_SPECIFIC)
+
+
 def check_census(census, expected, system, where):
     """Hold a census to the configuration's explicit expectations.
 
     ``expected`` is ``systems.<name>.composition`` (or empty). A declared count
     must equal the bound count; a population that binds nothing is accepted
-    only where the composition declares it zero.
+    only where the composition declares it zero. A replica-specific
+    population asserts no count but must be present.
     """
     counts = census_counts(census)
     for species, count in sorted((expected or {}).items()):
-        if counts.get(species) != count:
+        if count == REPLICA_SPECIFIC:
+            if not counts.get(species):
+                raise ValueError(f"{where}: populations.{species} binds no anchor, but systems.{system}.composition "
+                                 f"declares it {REPLICA_SPECIFIC}: a replica-specific population must be present in "
+                                 "every replica of its system")
+        elif counts.get(species) != count:
             raise ValueError(f"{where}: populations.{species} binds {counts.get(species, 0)} molecules, but "
                              f"systems.{system}.composition expects {count}")
     for species, count in sorted(counts.items()):
@@ -260,6 +281,12 @@ def check_census(census, expected, system, where):
             raise ValueError(f"{where}: populations.{species} binds no anchor. A selection that matches nothing is "
                              "not taken as an absent population: correct the selection, or declare the absence "
                              f"with systems.{system}.composition: {{{species}: 0}}")
+
+
+def system_census(census, variable=frozenset()):
+    """The system-level census of one replica: ``variable`` (replica-specific) populations keep no count."""
+    return {**census, "species": {species: {**entry, "count": None} if species in variable else entry
+                                  for species, entry in census["species"].items()}}
 
 
 def describe_census(census):

@@ -216,3 +216,55 @@ def test_atoms_the_graph_cannot_order_canonically_are_refused():
                                                     (7, 11), (8, 11), (8, 9), (10, 11)]
     with pytest.raises(ValueError, match="cannot be put in one canonical order"):
         canonical_form([("C",)] * 12, bonds)
+
+
+# Replica-specific populations -------------------------------------------------------------------------------------
+
+SOLVATED = {**POPULATIONS, "W": "resname SOL and name OW"}
+
+
+def test_a_replica_specific_population_keeps_its_molecule_type_but_not_its_count():
+    from mdscope.core.census import system_census
+
+    first = census(universe(LIPA, LIPB, SOL, SOL), SOLVATED)
+    more = census(universe(LIPA, SOL, LIPB, SOL, SOL), SOLVATED)
+    with pytest.raises(ValueError, match=r"A=1, B=1, W=2 versus A=1, B=1, W=3.*composition: \{<population>: "
+                                         "replica_specific}"):
+        check_system_censuses({("s", "r1"): first, ("s", "r2"): more})
+    check_system_censuses({("s", "r1"): first, ("s", "r2"): more}, {"s": frozenset({"W"})})
+    definitions = {SystemDefinition.from_census(system_census(c, frozenset({"W"}))) for c in (first, more)}
+    assert len(definitions) == 1
+    (definition,) = definitions
+    assert definition.counts() == {"A": 1, "B": 1, "W": None} and definition.replica_specific() == {"W"}
+    # The declaration is per system; another system's replicas still need equal counts.
+    with pytest.raises(ValueError, match="of system t bind different molecular populations"):
+        check_system_censuses({("t", "r1"): first, ("t", "r2"): more}, {"s": frozenset({"W"})})
+
+
+def test_a_replica_specific_population_must_be_one_molecule_type_and_present():
+    other_model = ("SOL", ("OW", "HW1", "HW2"), (16.0, 1.008, 1.008), (-.834, .417, .417), ((0, 1), (0, 2)))
+    first = census(universe(LIPA, LIPB, SOL, SOL), SOLVATED)
+    with pytest.raises(ValueError, match="different molecular signatures"):
+        check_system_censuses({("s", "r1"): first, ("s", "r2"): census(universe(LIPA, LIPB, other_model), SOLVATED)},
+                              {"s": frozenset({"W"})})
+    # Fixed populations still need equal counts beside a replica-specific one.
+    with pytest.raises(ValueError, match="A=1, B=1, W=2 versus A=2, B=1, W=1"):
+        check_system_censuses({("s", "r1"): first, ("s", "r2"): census(universe(LIPA, LIPA, LIPB, SOL), SOLVATED)},
+                              {"s": frozenset({"W"})})
+    dry = census(universe(LIPA, LIPB), SOLVATED)
+    with pytest.raises(ValueError, match="declares it replica_specific: a replica-specific population must be present"):
+        check_census(dry, {"W": "replica_specific"}, "s", "s/r2")
+    check_census(first, {"W": "replica_specific", "A": 1}, "s", "s/r1")
+
+
+def test_composition_accepts_counts_and_replica_specific_only(tmp_path):
+    from mdscope.config import resolve_config
+
+    raw = {"systems": {"s": {"topology": "s.pdb", "composition": {"W": "variable"},
+                             "replicas": {"r1": {"trajectory": "s.xtc"}}}},
+           "populations": {"W": "resname SOL and name OW"},
+           "analyses": {"geometry": {"endpoint_distance": {"span": {"sites": ["index 0", "index 1"]}}}}}
+    with pytest.raises(ValueError, match="nonnegative counts or replica_specific"):
+        resolve_config(raw)
+    raw["systems"]["s"]["composition"]["W"] = "replica_specific"
+    assert resolve_config(raw)

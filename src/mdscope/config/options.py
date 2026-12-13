@@ -92,7 +92,9 @@ SYSTEM = {
     "topology": Option("Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to "
                        "the YAML; the default of every replica without its own topology", "path"),
     "composition": Option("Expected molecule counts of configured populations, asserted against the census each "
-                          "topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population", "mapping"),
+                          "topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and "
+                          "replica_specific a population (solvent, ions) whose count may differ between the "
+                          "system's replicas", "mapping"),
     "label": Option("Display label in publications; defaults to the system name (presentation only)", "text"),
     "color": Option("Display color \"#RRGGBB\" (quoted in YAML); defaults to a stable palette color "
                     "(presentation only)", "text"),

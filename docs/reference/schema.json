@@ -205,7 +205,7 @@
             "pattern": "\\S"
           },
           "composition": {
-            "description": "Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population",
+            "description": "Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas",
             "type": "object"
           },
           "label": {

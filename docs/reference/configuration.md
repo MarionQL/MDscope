@@ -62,7 +62,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `topology` | Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology | — | — |
-| `composition` | Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population | — | — |
+| `composition` | Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas | — | — |
 | `label` | Display label in publications; defaults to the system name (presentation only) | — | — |
 | `color` | Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only) | — | — |
 | `replicas` | Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label} | required | — |

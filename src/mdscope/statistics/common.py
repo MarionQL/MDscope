@@ -69,6 +69,8 @@ def admit_replicas(request, sources, *, budget_bytes):
     definition by system key. Every replica of one system must carry an
     equal topology-derived definition and bind equal marker and eligible
     molecular populations, and a bound population must equal the census.
+    Marker counts of a replica-specific population are the replica's own;
+    an eligible population that counts it must still be equal.
     """
     if request.key.scientific_id != request.scientific_fingerprint() or not sources:
         raise ValueError("Saved inference requires an exact configured request and evidence")
@@ -83,12 +85,26 @@ def admit_replicas(request, sources, *, budget_bytes):
         system = replica[0]
         if systems.setdefault(system, source.system) != source.system:
             raise ValueError(f"Incompatible scientific replica definitions for {system}")
-        bound = (binding.marker_population, binding.eligible_population)
+        # A replica-specific population's count is the replica's own; it is held to the replica's census when
+        # the saved sources are read, and never compared between replicas.
+        variable = source.system.replica_specific()
+        markers = tuple(entry for entry in binding.marker_population if entry[0] not in variable)
+        bound = (markers, binding.eligible_population)
         if populations.setdefault(system, bound) != bound:
+            first = populations[system][1]
+            changed = {str(name).partition("=")[0] for name, *_ in set(first) ^ set(binding.eligible_population)}
+            # Eligible entries name a species (``species`` or ``species=sites``) or a residue (``chain:RES:id``).
+            depends = sorted(name for name in variable
+                             if any(entry == name or f":{name}:" in entry for entry in changed))
+            if depends:
+                raise ValueError(f"{request.key.estimator_id}/{request.key.run_id} counts the replica-specific "
+                                 f"population {', '.join(depends)}, whose bound molecules differ between replicas of "
+                                 f"{system}: a measurement whose groups or denominators depend on it compares only "
+                                 "replicas that bind equal counts. Use separate systems, or a measurement that does "
+                                 "not count it")
             raise ValueError(f"Bound molecular populations differ between replicas of {system}")
         census = source.system.counts()
-        if binding.bonded_population_bound and dict(binding.marker_population) != {
-                name: n for name, n in census.items() if n}:
+        if binding.bonded_population_bound and dict(markers) != {name: n for name, n in census.items() if n}:
             raise ValueError(f"The attested topology census differs from the bound molecular population for {replica}")
         verify_evidence(manifest, source.root, budget_bytes=budget_bytes)
         manifests[replica] = manifest

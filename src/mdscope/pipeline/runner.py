@@ -219,29 +219,43 @@ def topology_census(cfg, system, topology, where):
     return anchors, census
 
 
-def check_system_censuses(censuses):
-    """Every replica of one system must bind an equal census: equal counts and molecular signatures.
+def replica_specific_populations(cfg):
+    """``{system: populations}`` each system's composition declares replica-specific."""
+    from ..core.census import replica_specific
 
-    ``censuses`` maps replica keys to censuses. Systems may differ, and
-    replicas may differ in molecules no population names (solvent, ions).
+    return {system: replica_specific(spec.get("composition")) for system, spec in cfg["systems"].items()}
+
+
+def check_system_censuses(censuses, variable=None):
+    """Every replica of one system must bind an equal census: equal molecular signatures and counts.
+
+    ``censuses`` maps replica keys to censuses. A population a system declares
+    replica-specific (``variable``: ``{system: populations}``) keeps its
+    molecule type but may differ in count. Systems may differ, and replicas
+    may differ in molecules no population names (solvent, ions).
     """
-    from ..core.census import describe_census
+    from ..core.census import REPLICA_SPECIFIC, describe_census, system_census
 
     first = {}
     for replica, census in censuses.items():
-        reference = first.setdefault(replica[0], (replica, census))
-        if census != reference[1]:
-            other, expected = reference
-            counts = describe_census(census) if census["species"] != expected["species"] else ""
-            raise ValueError(
-                f"Replicas {'/'.join(other)} and {'/'.join(replica)} of system {replica[0]} bind different "
-                "molecular populations: " + (f"{describe_census(expected)} versus {counts}" if counts and
-                                             describe_census(expected) != counts else
-                                             "equal counts but different molecular signatures or topology "
-                                             f"attributes ({', '.join(expected['attributes'])} versus "
-                                             f"{', '.join(census['attributes'])})")
-                + ". Replicas of one system must share their scientific definition; use separate systems for "
-                "different molecular compositions")
+        own = system_census(census, (variable or {}).get(replica[0], frozenset()))
+        other, expected, reference = first.setdefault(replica[0], (replica, census, own))
+        if own == reference:
+            continue
+        counts = {name: entry["count"] for name, entry in own["species"].items()}
+        if counts != {name: entry["count"] for name, entry in reference["species"].items()}:
+            reason = f"{describe_census(expected)} versus {describe_census(census)}"
+        else:
+            reason = (("equal counts but " if census["species"].keys() == expected["species"].keys() and all(
+                census["species"][name]["count"] == expected["species"][name]["count"] for name in census["species"])
+                else "") + "different molecular signatures or topology attributes "
+                f"({', '.join(expected['attributes'])} versus {', '.join(census['attributes'])})")
+        raise ValueError(
+            f"Replicas {'/'.join(other)} and {'/'.join(replica)} of system {replica[0]} bind different molecular "
+            f"populations: {reason}. Replicas of one system must share their scientific definition; use separate "
+            "systems for different molecular compositions, or declare a population whose count legitimately "
+            f"differs between replicas (solvent, ions) with systems.{replica[0]}.composition: "
+            f"{{<population>: {REPLICA_SPECIFIC}}}")
 
 
 def census_preflight(cfg, base, systems=None, *, log=None):
@@ -276,7 +290,7 @@ def census_preflight(cfg, base, systems=None, *, log=None):
             from ..core.census import describe_census
 
             log(f"{label}: populations {describe_census(census)}")
-    check_system_censuses(censuses)
+    check_system_censuses(censuses, replica_specific_populations(cfg))
     return censuses
 
 
@@ -521,7 +535,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
     the existing evidence. No original input is opened for saved inference.
     """
     from ..contracts.statistics import ReplicaSource, SystemDefinition
-    from ..core.census import check_census
+    from ..core.census import check_census, system_census
     from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
 
     by_key = {request.key: request for request in requests}
@@ -573,7 +587,9 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
         if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:
             raise ValueError(f"{label} was executed with frames {receipt['frames']}, not the configured "
                              f"{list(frames)}; run mdscope execute to plan the configured sample")
-        system = SystemDefinition.from_census(receipt["census"])
+        variable = replica_specific_populations(cfg)[inputs.key[0]]
+        system = SystemDefinition.from_census(system_census(receipt["census"], variable))
+        own_markers = {name: entry["count"] for name, entry in receipt["census"]["species"].items() if entry["count"]}
         for request in measured:
             run = f"{request.key.estimator_id}/{request.key.run_id}"
             where = f"{label}: {run}"
@@ -597,6 +613,9 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
             if manifest.source_id != expected_source:
                 raise ValueError(f"{where} was sampled from other frames or another trajectory than the "
                                  "configured, attested sample; run mdscope execute to report it")
+            if manifest.binding.bonded_population_bound and dict(manifest.binding.marker_population) != own_markers:
+                raise ValueError(f"{where} was bound to another molecular census than the replica's attested one; "
+                                 "run mdscope execute")
             if is_physical(sampled) and not _sampled_as_resolved(manifest, sampling):
                 raise ValueError(f"{where} evidence covers sample ordinals {manifest.frames.start}–"
                                  f"{manifest.frames.stop - 1} at {manifest.window.start_ps:g}–"
@@ -630,5 +649,5 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
             del manifest
         # Release the receipt, including references into it, before decoding the next.
         del receipt, declarations, attested
-    check_system_censuses(saved_censuses)
+    check_system_censuses(saved_censuses, replica_specific_populations(cfg))
     return sources, remaining

@@ -157,7 +157,8 @@ def _bind(cfg, base, requests):
     from .core.sampling import describe, is_physical
     from .config.normalize import fit_library
     from .pipeline.runner import (_universe, burial_requests, check_system_censuses, configured_sampling,
-                                  fit_reference, frame_requests, replicas, request_fits, topology_census)
+                                  fit_reference, frame_requests, replica_specific_populations, replicas,
+                                  request_fits, topology_census)
 
     measured = frame_requests(requests) + burial_requests(requests)
     paths = {request.key: measurement_path(request) for request in measured}
@@ -187,7 +188,7 @@ def _bind(cfg, base, requests):
         censuses[inputs.key] = seen[system, inputs.topology]
         for name in used_fits:
             references.setdefault((name, inputs.topology, inputs.fit_references[name]), None)
-    check_system_censuses(censuses)
+    check_system_censuses(censuses, replica_specific_populations(cfg))
     for name, topology, reference in references:
         fit = fit_reference(fits[name]["selection"], _universe(topology), reference, f"fits.{name}")
         print(f"fits.{name}: {len(fit.atom_indices)} sites of {topology.name} on "

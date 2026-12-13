@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from ..core.census import REPLICA_SPECIFIC
 from ..core.sampling import canonical_request
 from ..errors import ConfigError, InputPathError
 from .options import PUBLICATION, check_document, unknown
@@ -82,8 +83,9 @@ def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = Fal
     for system, spec in systems.items():
         _validate_path_component(system, "System name")
         composition = spec.get("composition") or {}
-        if any(type(count) is not int or count < 0 for count in composition.values()):
-            raise ValueError(f"systems.{system}.composition maps configured populations to nonnegative counts")
+        if any(count != REPLICA_SPECIFIC and (type(count) is not int or count < 0) for count in composition.values()):
+            raise ValueError(f"systems.{system}.composition maps configured populations to nonnegative counts or "
+                             f"{REPLICA_SPECIFIC}")
         unknown(composition, sorted(raw.get("populations") or {}) or ("<a species of populations>",),
                 f"systems.{system}.composition")
         for key in ("label", "color"):
