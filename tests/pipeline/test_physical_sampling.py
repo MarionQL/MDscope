@@ -547,3 +547,30 @@ def test_a_resolution_on_another_trajectory_is_refused_without_writes(tmp_path, 
     after = digests(tmp_path)
     assert {path: digest for path, digest in after.items() if "/evidence/" in f"/{path}"} == {
         path: digest for path, digest in before.items() if "/evidence/" in f"/{path}"}
+
+
+def test_xtc_timestamps_are_read_from_frame_headers_without_decoding_coordinates(tmp_path, monkeypatch):
+    from mdscope.core.sampling import time_grid
+
+    config = write_study(tmp_path, times=lambda system, replica, index: 1e6 + 0.2 * index)
+    decoded = [ts.time for ts in mda.Universe(str(tmp_path / "plain.pdb"), str(tmp_path / "plain_r1.xtc")).trajectory]
+    universe = mda.Universe(str(tmp_path / "plain.pdb"), str(tmp_path / "plain_r1.xtc"))
+    reads, reader = [], type(universe.trajectory)
+    seek, step = reader._read_frame, reader._read_next_timestep
+    monkeypatch.setattr(reader, "_read_frame", lambda self, frame: reads.append(frame) or seek(self, frame))
+    monkeypatch.setattr(reader, "_read_next_timestep", lambda self, ts=None: reads.append("next") or step(self, ts))
+    grid_ = time_grid(universe)
+    assert grid_.method == "frame headers" and grid_.receipt()["read"] == "frame headers"
+    np.testing.assert_array_equal(grid_.times, np.asarray(decoded, dtype=np.float64))
+    # Only the first and last frames are decoded, to check the headers, and the reader is rewound.
+    assert set(reads) - {"next"} <= {0, FRAMES - 1} and reads.count("next") <= 3
+    monkeypatch.undo()
+    # TRR has no header path here: every frame is decoded once, and the receipt says so.
+    trr = tmp_path / "plain_r1.trr"
+    with mda.Writer(str(trr), universe.atoms.n_atoms) as writer:
+        for _ in universe.trajectory:
+            writer.write(universe.atoms)
+    other = time_grid(mda.Universe(str(tmp_path / "plain.pdb"), str(trr)))
+    assert other.method == "decoded frames"
+    np.testing.assert_array_equal(other.times, grid_.times)
+    assert config.exists()
