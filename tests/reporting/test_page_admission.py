@@ -117,3 +117,34 @@ def test_page_admission_uses_the_rendered_page_size():
         width, height = page(default)
         assert page(large) == pytest.approx((3 * width, 3 * height))
         assert layout.page_charge(*page(large), 10, large) > 100 * layout.page_charge(width, height, 10, default)
+
+
+def test_a_scalar_page_whose_every_estimate_is_missing_keeps_its_layout(tmp_path, monkeypatch):
+    import warnings
+
+    from mdscope.contracts.outputs import ObservationState
+    from mdscope.reporting import render
+
+    key = MeasurementKey("rmsd", "core", "rmsd-id")
+    missing = ObservationState.MISSING_OBSERVATION
+    write_statistics(tmp_path / "statistics", [
+        record(key, ("core",), (), None, units="Å", state=missing),
+        record(key, ("core",), (), None, system=B, units="Å", state=missing),
+        record(key, ("core",), (), None, system=B, reference=A, units="Å", state=missing)])
+    drawn = {}
+    save = render.save_figure
+
+    def capture(figure, identifier, destination, formats, style):
+        absolute = figure.axes[0]
+        drawn["xlim"], drawn["missing"] = absolute.get_xlim(), [text.get_position()[0] for text in absolute.texts]
+        return save(figure, identifier, destination, formats, style)
+
+    monkeypatch.setattr(render, "save_figure", capture)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        decisions = publish_project({"publication": {"systems": SYSTEMS, "formats": ["svg"]}},
+                                    tmp_path / "statistics", tmp_path / "publication")
+    assert [item["status"] for item in decisions] == ["generated"]
+    # Each system keeps its slot and its "Missing" mark inside the panel.
+    low, high = drawn["xlim"]
+    assert drawn["missing"] == [0, 1] and low < 0 and high > 1

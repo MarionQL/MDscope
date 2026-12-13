@@ -100,6 +100,9 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
             ax.set_title(wrap_label(f"A  {title}" if index == 0 else title, width=title_width),
                          fontsize=style.font_size)
             ax.margins(x=.25)
+            if all(row.value is None for row in records):
+                # No estimate sets the data limits: keep one slot per system for its "Missing" mark.
+                ax.set_xlim(-.5, len(records) - .5)
             ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
             ax.grid(axis="y", alpha=.2)
             ax.set_axisbelow(True)
