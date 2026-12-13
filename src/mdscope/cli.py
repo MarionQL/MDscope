@@ -321,9 +321,11 @@ def statistics(cfg, base, requests, destination, *, log=print):
             # The fit's scientific content, never its name, enters the inference identity.
             definition = (f"{alignment['selection']} @ {', '.join(sorted(set(alignment['references'].values())))}"
                           if alignment else None)
+            # A single-origin MSD is a per-replica time history: no system contrast applies to it.
             yield from infer_configured(
                 request, sources, policy, parents=tuple(by_key[key] for key in request.dependencies),
-                contrast=contrast, budget_bytes=remaining, fit_definition=definition)
+                contrast=None if request.key.estimator_id == "single_origin_msd" else contrast,
+                budget_bytes=remaining, fit_definition=definition)
             del sources
 
     return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments)

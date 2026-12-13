@@ -160,6 +160,19 @@ def test_replica_topology_override_with_more_solvent_and_ordered_fit_reference(t
     assert receipts["r1"]["census"] == receipts["r2"]["census"]
 
 
+def test_a_study_contrast_leaves_single_origin_msd_per_replica(tmp_path):
+    """The configured contrast compares systems; a single-origin MSD history is inferred per replica beside it."""
+    config = edit(write_study(tmp_path), lambda cfg: (
+        cfg["analyses"].update(displacement={"single_origin_msd": {"heads": {"anchors": "@heads"}}}),
+        [replica.update(msd_trajectory=replica["trajectory"])
+         for system in cfg["systems"].values() for replica in system["replicas"].values()]))
+    assert run("execute", config) == 0 and run("statistics", config) == 0
+    records = [json.loads(line) for line in (tmp_path / "results/statistics/records.jsonl").read_text().splitlines()]
+    msd = [row for row in records if row["measurement"]["estimator_id"] == "single_origin_msd"]
+    assert msd and {row["record_kind"] for row in msd} == {"replica"}
+    assert {row["reference_system"] for row in records if row["record_kind"] == "contrast"} == {"enriched"}
+
+
 def test_replicas_binding_different_populations_are_refused_before_any_write(tmp_path, capsys):
     """Replica topologies that bind another molecular census are refused topology-only, before writing (#406)."""
     config = write_study(tmp_path)
