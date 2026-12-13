@@ -144,7 +144,8 @@ REMOVED_REPLICA_KEYS = {
     "fit_reference": "set fit_references: {<fit name>: <path>} for each named fit this replica overrides",
 }
 LEAFLET_COHORT = {
-    "frame": _count("Frame whose leaflet membership is held fixed for fixed-cohort runs", 0, minimum=0),
+    "frame": _count("Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every "
+                    "configured population's anchors, so each must lie in one of two leaflet bands", 0, minimum=0),
     "axis": Option("Membrane normal along which membership is resolved", "choice", "z", AXIS),
 }
 STATISTICS = {

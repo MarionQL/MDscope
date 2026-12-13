@@ -109,7 +109,7 @@
       "additionalProperties": false,
       "properties": {
         "frame": {
-          "description": "Frame whose leaflet membership is held fixed for fixed-cohort runs",
+          "description": "Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every configured population's anchors, so each must lie in one of two leaflet bands",
           "type": "integer",
           "minimum": 0,
           "default": 0

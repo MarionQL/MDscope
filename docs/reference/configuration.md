@@ -41,7 +41,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `frame` | Frame whose leaflet membership is held fixed for fixed-cohort runs | `0` | — |
+| `frame` | Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every configured population's anchors, so each must lie in one of two leaflet bands | `0` | — |
 | `axis` | Membrane normal along which membership is resolved | `"z"` | `x`, `y`, `z` |
 
 ### `statistics`

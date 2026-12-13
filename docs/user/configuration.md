@@ -31,8 +31,8 @@ analyses:
 |---|---|
 | `output` | Results directory, relative to the YAML file (default `mdscope_results`). |
 | `systems` | Stable system names. A system names its topology, or each replica names its own; `composition` optionally asserts population counts against the census each topology binds. `label` and `color` are presentation only. |
-| Replicas | Independent simulations under `systems.<name>.replicas`. Each has a trajectory and may override the topology, the unwrapped `msd_trajectory` and `fit_references`, including replica-specific solvent counts. |
-| `populations` | One anchor atom per molecule of each species. A count of zero under `composition` declares an absent species. |
+| Replicas | Independent simulations under `systems.<name>.replicas`. Each has a trajectory and may override the topology, the unwrapped `msd_trajectory` and `fit_references`. A replica topology may hold different numbers of molecules that no population names (for example bulk water or ions) and a different atom order. |
+| `populations` | One anchor atom per molecule of each species. A count of zero under `composition` declares an absent species. Every replica of a system must bind the same count and molecule type of every configured population, so a species that is a molecular-type axis (water as a contact partner, say) needs equal counts in all replicas; replicas that differ there belong to separate systems. |
 | `selections` | A named library of MDAnalysis expressions. Any atom-selection option, fit selection or population anchor may be the quoted reference `"@name"`; references are expanded before identity, so renaming one changes nothing. |
 | `analyses` | `family.estimator.run` (for example `contacts.contact_occupancy.dimer`). Run names are part of each measurement's identity and its path. A family's `defaults` fill options its runs omit: run > family default > estimator default. |
 | `frames` | Source-frame indices (`unit: frame`, the default) or physical time (`unit: ps` or `ns`), with an exclusive `stop` and a `stride`. Physical times are resolved per replica on stored trajectory timestamps. |
@@ -42,7 +42,7 @@ analyses:
 
 ```mermaid
 flowchart LR
-    S[System or condition] --> R1[Independent replica 1]
+    S[System] --> R1[Independent replica 1]
     S --> R2[Independent replica 2]
     R1 --> F1[Ordered frames]
     R2 --> F2[Ordered frames]

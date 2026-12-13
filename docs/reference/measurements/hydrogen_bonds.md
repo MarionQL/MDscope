@@ -90,6 +90,9 @@ analyses:
         right: resname SOL
         hydrogens: chainID A and name H
         acceptors: resname SOL and name O
+        axis_kinds:
+        - union
+        - union
 ```
 
 ## hbonds_per_reference_entity
@@ -116,10 +119,10 @@ analyses:
   hydrogen_bonds:
     hbonds_per_reference_entity:
       hbonds_per_reference_entity:
-        left: chainID A and name N
-        right: resname SOL
-        hydrogens: chainID A and name H
-        acceptors: resname SOL and name O
+        left: resname DPPC and name OH
+        right: resname POPC
+        hydrogens: resname DPPC and name HO
+        acceptors: resname POPC and name OH
         axis_kinds:
         - molecular_type
         - molecular_type
@@ -149,10 +152,10 @@ analyses:
   hydrogen_bonds:
     hbonded_neighbors_per_entity:
       hbonded_neighbors_per_entity:
-        left: chainID A and name N
-        right: resname SOL
-        hydrogens: chainID A and name H
-        acceptors: resname SOL and name O
+        left: resname DPPC and name OH
+        right: resname POPC
+        hydrogens: resname DPPC and name HO
+        acceptors: resname POPC and name OH
         axis_kinds:
         - molecular_type
         - molecular_type

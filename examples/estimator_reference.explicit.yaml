@@ -411,9 +411,13 @@ analyses:
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+        - residue
+        - molecular_type
         # @option Count distances equal to the cutoff. Default: true.
         inclusive: true
         # @option Contact chemistry. Default: "geometric". Choices: geometric, salt_bridge.
@@ -425,9 +429,13 @@ analyses:
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+        - residue
+        - molecular_type
         # @option Count distances equal to the cutoff. Default: true.
         inclusive: true
         # @option Contact chemistry. Default: "geometric". Choices: geometric, salt_bridge.
@@ -473,9 +481,9 @@ analyses:
     contact_occupancy:
       contact_occupancy:
         # @option Reference or target atoms. Required.
-        left: chainID A
+        left: chainID A and resid 3 4
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: chainID B and resid 4
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
         # @option Count distances equal to the cutoff. Default: true.
@@ -489,7 +497,7 @@ analyses:
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
         # @option Count distances equal to the cutoff. Default: true.
@@ -505,7 +513,7 @@ analyses:
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
         # @option Count distances equal to the cutoff. Default: true.
@@ -521,7 +529,7 @@ analyses:
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
         # @option Count distances equal to the cutoff. Default: true.
@@ -537,7 +545,7 @@ analyses:
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
         # @option Count distances equal to the cutoff. Default: true.
@@ -553,7 +561,7 @@ analyses:
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
         # @option Count distances equal to the cutoff. Default: true.
@@ -569,7 +577,7 @@ analyses:
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
         # @option Count distances equal to the cutoff. Default: true.
@@ -585,7 +593,7 @@ analyses:
         # @option Reference or target atoms. Required.
         left: chainID A
         # @option Partner atoms. Required.
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         # @option Contact distance in Å. Required.
         cutoff_A: 4.5
         # @option Count distances equal to the cutoff. Default: true.
@@ -636,13 +644,13 @@ analyses:
     hbonds_per_reference_entity:
       hbonds_per_reference_entity:
         # @option Donor-side reference atoms. Required.
-        left: chainID A and name N
+        left: resname DPPC and name OH
         # @option Partner atoms. Required.
-        right: resname SOL
+        right: resname POPC
         # @option Hydrogens, each bonded to its donor. Required.
-        hydrogens: chainID A and name H
+        hydrogens: resname DPPC and name HO
         # @option Acceptor atoms. Required.
-        acceptors: resname SOL and name O
+        acceptors: resname POPC and name OH
         # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
         axis_kinds:
         - molecular_type
@@ -658,13 +666,13 @@ analyses:
     hbonded_neighbors_per_entity:
       hbonded_neighbors_per_entity:
         # @option Donor-side reference atoms. Required.
-        left: chainID A and name N
+        left: resname DPPC and name OH
         # @option Partner atoms. Required.
-        right: resname SOL
+        right: resname POPC
         # @option Hydrogens, each bonded to its donor. Required.
-        hydrogens: chainID A and name H
+        hydrogens: resname DPPC and name HO
         # @option Acceptor atoms. Required.
-        acceptors: resname SOL and name O
+        acceptors: resname POPC and name OH
         # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
         axis_kinds:
         - molecular_type
@@ -687,6 +695,10 @@ analyses:
         hydrogens: chainID A and name H
         # @option Acceptor atoms. Required.
         acceptors: resname SOL and name O
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+        - union
+        - union
         # @option Donor–acceptor distance in Å. Default: 3.0.
         cutoff_A: 3.0
         # @option Minimum D–H···A angle in degrees. Default: 150.0.
@@ -707,6 +719,10 @@ analyses:
         hydrogens: chainID A and name H
         # @option Acceptor atoms. Required.
         acceptors: resname SOL and name O
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+        - union
+        - union
         # @option Donor–acceptor distance in Å. Default: 3.0.
         cutoff_A: 3.0
         # @option Minimum D–H···A angle in degrees. Default: 150.0.
@@ -722,11 +738,11 @@ analyses:
         # @option Donor-side reference atoms. Required.
         left: chainID A and name N
         # @option Partner atoms. Required.
-        right: resname SOL
+        right: resname DPPC POPC
         # @option Hydrogens, each bonded to its donor. Required.
         hydrogens: chainID A and name H
         # @option Acceptor atoms. Required.
-        acceptors: resname SOL and name O
+        acceptors: resname DPPC POPC and name OH
         # @option Donor–acceptor distance in Å. Default: 3.0.
         cutoff_A: 3.0
         # @option Minimum D–H···A angle in degrees. Default: 150.0.
@@ -764,8 +780,8 @@ analyses:
           measurement: contacts.contact_occupancy.contact_occupancy
           # @option The parent's exact canonical group identity. Required.
           group:
-          - A:ALA:1
-          - W:SOL:1
+          - A:ALA:4
+          - B:ALA:4
           # @option Condition on presence (true) or absence (false) of an event (event parents).
           present: true
         # @option A configured observable {measurement, group}. Required.
@@ -774,7 +790,8 @@ analyses:
           measurement: structure.sasa.isolated
           # @option The parent's exact canonical group identity. Required.
           group: &id001
-          - A:ALA:1
+          - A
+          - A:ALA:4
     correlations:
       correlations:
         # @option A configured observable {measurement, group}. Required.
@@ -789,6 +806,7 @@ analyses:
           measurement: structure.sasa.isolated
           # @option The parent's exact canonical group identity. Required.
           group:
+          - A
           - A:ALA:2
         # @option Correlation. Default: "pearson". Choices: pearson, spearman.
         method: pearson
@@ -810,7 +828,7 @@ statistics:
   # @option Inference scratch bound per measurement (resources only). Default: 67108864.
   budget_bytes: 67108864
 leaflet_cohort:
-  # @option Frame whose leaflet membership is held fixed for fixed-cohort runs. Default: 0.
+  # @option Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every configured population's anchors, so each must lie in one of two leaflet bands. Default: 0.
   frame: 0
   # @option Membrane normal along which membership is resolved. Default: "z". Choices: x, y, z.
   axis: z

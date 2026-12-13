@@ -49,7 +49,7 @@ selections:
   chol_heads: resname CHOL and name O3
   all_heads: name P O3
 leaflet_cohort:
-  # @option Frame whose leaflet membership is held fixed for fixed-cohort runs. Default: 0.
+  # @option Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every configured population's anchors, so each must lie in one of two leaflet bands. Default: 0.
   frame: 0
   # @option Membrane normal along which membership is resolved. Default: "z". Choices: x, y, z.
   axis: z

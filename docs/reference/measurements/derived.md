@@ -86,13 +86,14 @@ analyses:
         state:
           measurement: contacts.contact_occupancy.contact_occupancy
           group:
-          - A:ALA:1
-          - W:SOL:1
+          - A:ALA:4
+          - B:ALA:4
           present: true
         outcome:
           measurement: structure.sasa.isolated
           group:
-          - A:ALA:1
+          - A
+          - A:ALA:4
 ```
 
 ## correlations
@@ -122,9 +123,11 @@ analyses:
         x:
           measurement: structure.sasa.isolated
           group:
-          - A:ALA:1
+          - A
+          - A:ALA:4
         y:
           measurement: structure.sasa.isolated
           group:
+          - A
           - A:ALA:2
 ```

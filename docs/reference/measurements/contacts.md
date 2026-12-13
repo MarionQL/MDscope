@@ -27,7 +27,7 @@ analyses:
     composition_enrichment:
       composition_enrichment:
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -56,8 +56,11 @@ analyses:
     contact_count:
       contact_count:
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
+        axis_kinds:
+        - residue
+        - molecular_type
 ```
 
 ## atom_pair_contact_count
@@ -85,8 +88,11 @@ analyses:
     atom_pair_contact_count:
       atom_pair_contact_count:
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
+        axis_kinds:
+        - residue
+        - molecular_type
 ```
 
 ## contact_neighbors_per_entity
@@ -177,8 +183,8 @@ analyses:
   contacts:
     contact_occupancy:
       contact_occupancy:
-        left: chainID A
-        right: resname DPPC POPC SOL
+        left: chainID A and resid 3 4
+        right: chainID B and resid 4
         cutoff_A: 4.5
 ```
 
@@ -207,7 +213,7 @@ analyses:
     connected_partner_fraction:
       connected_partner_fraction:
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
   hydrogen_bonds:
     connected_partner_fraction:
@@ -216,6 +222,9 @@ analyses:
         right: resname SOL
         hydrogens: chainID A and name H
         acceptors: resname SOL and name O
+        axis_kinds:
+        - union
+        - union
 ```
 
 ## residue_occlusion
@@ -243,7 +252,7 @@ analyses:
     residue_occlusion:
       residue_occlusion:
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -272,7 +281,7 @@ analyses:
     coordination_count:
       coordination_count:
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -301,7 +310,7 @@ analyses:
     normalized_coordination_count:
       normalized_coordination_count:
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -330,7 +339,7 @@ analyses:
     coordination_occupancy:
       coordination_occupancy:
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -359,13 +368,13 @@ analyses:
     shared_entity_bridge_occupancy:
       shared_entity_bridge_occupancy:
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
   hydrogen_bonds:
     shared_entity_bridge_occupancy:
       shared_entity_bridge_occupancy_hbond:
         left: chainID A and name N
-        right: resname SOL
+        right: resname DPPC POPC
         hydrogens: chainID A and name H
-        acceptors: resname SOL and name O
+        acceptors: resname DPPC POPC and name OH
 ```
