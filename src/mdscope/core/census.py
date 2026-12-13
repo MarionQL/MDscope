@@ -47,7 +47,6 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 
-import MDAnalysis as mda
 import numpy as np
 
 # Per-atom attributes a signature records when the topology provides them.
@@ -140,11 +139,13 @@ def resolve_anchors(universe, populations, where=""):
 
 
 def _attributes(atoms):
+    from MDAnalysis.exceptions import NoDataError
+
     available = {}
     for name in SIGNATURE_ATTRIBUTES:
         try:
             values = getattr(atoms, name)
-        except (AttributeError, mda.exceptions.NoDataError):
+        except (AttributeError, NoDataError):
             continue
         available[name] = [repr(float(value)) for value in values] if name in ("masses", "charges") else [
             str(value) for value in values]
@@ -153,10 +154,12 @@ def _attributes(atoms):
 
 def _fragments(universe):
     """Fragment index of every atom and the atoms of each fragment in topology order."""
+    from MDAnalysis.exceptions import NoDataError
+
     try:
         fragment = np.asarray(universe.atoms.fragindices, dtype=np.int64)
         bonds = np.asarray(universe.bonds.indices, dtype=np.int64).reshape(-1, 2)
-    except (AttributeError, mda.exceptions.NoDataError) as exc:
+    except (AttributeError, NoDataError) as exc:
         raise ValueError("Population census requires topology bonds to identify molecules") from exc
     order = np.argsort(fragment, kind="stable")
     sizes = np.bincount(fragment, minlength=int(fragment.max()) + 1 if fragment.size else 0)

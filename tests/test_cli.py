@@ -365,6 +365,15 @@ def test_console_script_and_pure_preparation_imports():
                                                                   "PATH": ""})
 
 
+def test_topology_free_planning_loads_no_trajectory_library(tmp_path):
+    config = write_study(tmp_path / "study")
+    code = ("import sys; from mdscope import cli; "
+            f"assert cli.main(['plan', {str(config)!r}]) == 0; "
+            "assert 'MDAnalysis' not in sys.modules, sorted(m for m in sys.modules if m.startswith('MDAnalysis'))[:5]")
+    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True,
+                   env={"PYTHONPATH": f"{Path(cli.__file__).parents[1]}:{Path(__file__).parents[1]}", "PATH": ""})
+
+
 @pytest.mark.parametrize(("estimator", "run_id"), [("thickness", "thick"), ("sasa", "isolated")])
 def test_study_publication_excludes_old_scientific_identity(study, tmp_path, estimator, run_id):
     path = section(study, tmp_path, estimator, {"formats": ["svg"]})
