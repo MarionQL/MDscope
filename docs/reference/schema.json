@@ -4283,6 +4283,98 @@
                 }
               }
             },
+            "unique_hbonded_partner_count": {
+              "type": "object",
+              "minProperties": 1,
+              "description": "Named runs; each name is part of the measurement path family.estimator.run",
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "not": {
+                  "enum": [
+                    "enabled",
+                    "defaults"
+                  ]
+                }
+              },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "left": {
+                    "description": "Donor-side reference atoms",
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "right": {
+                    "description": "Partner atoms",
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "hydrogens": {
+                    "description": "Hydrogens, each bonded to its donor",
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "acceptors": {
+                    "description": "Acceptor atoms",
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "cutoff_A": {
+                    "description": "Donor–acceptor distance in Å",
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "default": 3.0
+                  },
+                  "angle_deg": {
+                    "description": "Minimum D–H···A angle in degrees",
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 180,
+                    "default": 150.0
+                  },
+                  "inclusive": {
+                    "description": "Count values equal to a threshold",
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "axis_kinds": {
+                    "description": "Reference and partner axes: residue, molecular_type or union; the default depends on the estimator",
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "residue",
+                        "molecular_type",
+                        "union"
+                      ]
+                    }
+                  },
+                  "axis_groups": {
+                    "description": "Two lists restricting the axes to exact group identities",
+                    "type": "array"
+                  },
+                  "exclude_neighbors": {
+                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0
+                  },
+                  "budget_bytes": {
+                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "type": "integer",
+                    "minimum": 4096,
+                    "default": 67108864
+                  },
+                  "enabled": {
+                    "description": "Set false to keep the entry without computing it",
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            },
             "hbonds_per_reference_entity": {
               "type": "object",
               "minProperties": 1,
@@ -4376,98 +4468,6 @@
               }
             },
             "hbonded_neighbors_per_entity": {
-              "type": "object",
-              "minProperties": 1,
-              "description": "Named runs; each name is part of the measurement path family.estimator.run",
-              "propertyNames": {
-                "pattern": "^[A-Za-z0-9_-]+$",
-                "not": {
-                  "enum": [
-                    "enabled",
-                    "defaults"
-                  ]
-                }
-              },
-              "additionalProperties": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "left": {
-                    "description": "Donor-side reference atoms",
-                    "type": "string",
-                    "pattern": "\\S"
-                  },
-                  "right": {
-                    "description": "Partner atoms",
-                    "type": "string",
-                    "pattern": "\\S"
-                  },
-                  "hydrogens": {
-                    "description": "Hydrogens, each bonded to its donor",
-                    "type": "string",
-                    "pattern": "\\S"
-                  },
-                  "acceptors": {
-                    "description": "Acceptor atoms",
-                    "type": "string",
-                    "pattern": "\\S"
-                  },
-                  "cutoff_A": {
-                    "description": "Donor–acceptor distance in Å",
-                    "type": "number",
-                    "exclusiveMinimum": 0,
-                    "default": 3.0
-                  },
-                  "angle_deg": {
-                    "description": "Minimum D–H···A angle in degrees",
-                    "type": "number",
-                    "exclusiveMinimum": 0,
-                    "exclusiveMaximum": 180,
-                    "default": 150.0
-                  },
-                  "inclusive": {
-                    "description": "Count values equal to a threshold",
-                    "type": "boolean",
-                    "default": true
-                  },
-                  "axis_kinds": {
-                    "description": "Reference and partner axes: residue, molecular_type or union; the default depends on the estimator",
-                    "type": "array",
-                    "items": {
-                      "enum": [
-                        "residue",
-                        "molecular_type",
-                        "union"
-                      ]
-                    }
-                  },
-                  "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
-                    "type": "array"
-                  },
-                  "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
-                    "type": [
-                      "integer",
-                      "null"
-                    ],
-                    "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
-                    "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
-                  },
-                  "enabled": {
-                    "description": "Set false to keep the entry without computing it",
-                    "type": "boolean",
-                    "default": true
-                  }
-                }
-              }
-            },
-            "unique_hbonded_partner_count": {
               "type": "object",
               "minProperties": 1,
               "description": "Named runs; each name is part of the measurement path family.estimator.run",

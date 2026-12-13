@@ -170,8 +170,13 @@ class EvidenceBinding:
 
 # Estimators whose evidence counts bound one-per-lipid markers, and those whose
 # first selection is the comparable anchor subset of those markers.
-_ANCHORED_POPULATIONS = frozenset({"area_per_lipid", "thickness", "bilayer_normal", "signed_surface_distance"})
-_MEMBRANE_POPULATIONS = _ANCHORED_POPULATIONS | {"lipid_order"}
+def _membrane():
+    from .measurements import family_estimators
+    return frozenset(family_estimators("membrane"))
+
+
+_MEMBRANE_POPULATIONS = _membrane()
+_ANCHORED_POPULATIONS = _MEMBRANE_POPULATIONS - {"lipid_order"}
 _MEMBRANE_GEOMETRY = _MEMBRANE_POPULATIONS - {"area_per_lipid"}
 
 

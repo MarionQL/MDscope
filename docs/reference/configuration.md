@@ -672,6 +672,24 @@ Bonds; saved inference: `pairwise`; compositions: `scalar_forest`, `category_est
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
 | `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
 
+#### `unique_hbonded_partner_count`
+
+Entities; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
+
+| Key | Meaning | Default | Choices |
+|---|---|---|---|
+| `left` | Donor-side reference atoms | required | — |
+| `right` | Partner atoms | required | — |
+| `hydrogens` | Hydrogens, each bonded to its donor | required | — |
+| `acceptors` | Acceptor atoms | required | — |
+| `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
+| `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
+| `inclusive` | Count values equal to a threshold | `true` | — |
+| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
+| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
+| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+
 #### `hbonds_per_reference_entity`
 
 Bonds/entity; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
@@ -693,24 +711,6 @@ Bonds/entity; saved inference: `pairwise`; compositions: `scalar_forest`, `categ
 #### `hbonded_neighbors_per_entity`
 
 Entities/entity; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
-
-| Key | Meaning | Default | Choices |
-|---|---|---|---|
-| `left` | Donor-side reference atoms | required | — |
-| `right` | Partner atoms | required | — |
-| `hydrogens` | Hydrogens, each bonded to its donor | required | — |
-| `acceptors` | Acceptor atoms | required | — |
-| `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
-| `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
-| `inclusive` | Count values equal to a threshold | `true` | — |
-| `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
-
-#### `unique_hbonded_partner_count`
-
-Entities; saved inference: `pairwise`; compositions: `scalar_forest`, `category_estimates`, `category_contrasts`, `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|

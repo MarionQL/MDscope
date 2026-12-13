@@ -318,3 +318,28 @@ def test_equivalent_configurations_keep_their_base_scientific_identities():
     document = yaml.safe_load(CONFIG.format(style="{}", composition="category_estimates"))
     assert {measurement_path(request): request.key.scientific_id
             for request in resolve_config(document)} == BASE_IDENTITIES
+
+
+def test_family_membership_is_derived_from_the_measurement_catalog():
+    from mdscope.config import runs
+    from mdscope.contracts import outputs
+    from mdscope.contracts.measurements import family_estimators
+
+    catalog = {}
+    for definition in estimator_definitions():
+        catalog.setdefault(definition.family, []).append(definition.id)
+    assert {family: list(family_estimators(family)) for family in catalog} == catalog
+    with pytest.raises(ValueError, match="Unknown estimator family"):
+        family_estimators("contact")
+    assert runs.CONTACT_ESTIMATORS == set(catalog["contacts"])
+    assert runs.HBOND_ESTIMATORS == set(catalog["hydrogen_bonds"])
+    # The pair reduction is exactly the estimators whose evidence carries pair eligibility.
+    assert runs.PAIR_ESTIMATORS == {"contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
+                                    "contact_pair_enrichment", "contact_occupancy"}
+    assert runs.HBOND_PAIR_ESTIMATORS == {"hydrogen_bond_occupancy", "hydrogen_bond_count",
+                                          "hbonds_per_reference_entity", "hbonded_neighbors_per_entity"}
+    assert runs.COORDINATION_ESTIMATORS == set(catalog["contacts"]) - runs.PAIR_ESTIMATORS - {
+        "shared_entity_bridge_occupancy"}
+    assert outputs._MEMBRANE_POPULATIONS == set(catalog["membrane"])
+    assert {name: set(entry.estimators) for name, entry in ANALYSES.items() if name != "hydrogen_bonds"} == {
+        name: set(members) for name, members in catalog.items() if name != "hydrogen_bonds"}

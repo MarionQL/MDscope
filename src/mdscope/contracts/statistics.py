@@ -216,6 +216,9 @@ class ReplicaSource:
     root: Path
     binding: EvidenceBinding
     system: SystemDefinition
+    # Content identity of the fit reference a fitted measurement was aligned to
+    # (the evidence manifest's ``fit_reference_id``); None for unfitted evidence.
+    fit_reference_id: str | None = None
 
 
 @dataclass(frozen=True)

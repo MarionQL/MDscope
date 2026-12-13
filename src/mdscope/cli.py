@@ -319,6 +319,10 @@ def statistics(cfg, base, requests, destination, *, log=print):
             keys = {request.key, *request.dependencies} & stored
             sources, remaining = saved_sources(cfg, base, requests, keys, budget_bytes=budget)
             alignment = alignments.get(request.key)
+            if alignment:
+                # The content identity each replica's evidence was bound to, checked against its receipt.
+                alignment["fit_reference_ids"] = {f"{system}/{replica}": source.fit_reference_id
+                                                  for (system, replica), source in sorted(sources[request.key].items())}
             # The fit's scientific content, never its name, enters the inference identity.
             definition = (f"{alignment['selection']} @ {', '.join(sorted(set(alignment['references'].values())))}"
                           if alignment else None)
@@ -333,7 +337,11 @@ def statistics(cfg, base, requests, destination, *, log=print):
 
 
 def alignment_provenance(cfg, requests):
-    """The alignment of every fitted request: its fit's name, exact selection and each replica's reference."""
+    """The alignment of every fitted request: its fit's name, exact selection and each replica's reference.
+
+    The statistics generation adds ``fit_reference_ids``: per replica, the
+    content identity of the fit reference its saved evidence was bound to.
+    """
     from .config.runs import measurement_path
     from .pipeline.runner import fit_definition, request_fits
 

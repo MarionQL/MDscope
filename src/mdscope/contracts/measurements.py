@@ -506,6 +506,14 @@ def estimator_definitions() -> tuple[EstimatorDefinition, ...]:
     return _DEFINITIONS
 
 
+def family_estimators(family: str) -> tuple[str, ...]:
+    """Return the estimator IDs of one catalog family in inventory order."""
+    members = tuple(definition.id for definition in _DEFINITIONS if definition.family == family)
+    if not members:
+        raise ValueError(f"Unknown estimator family {family!r}")
+    return members
+
+
 def estimator_definition(estimator_id: str) -> EstimatorDefinition:
     """Resolve an exact estimator ID."""
     try:

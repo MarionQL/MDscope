@@ -362,9 +362,23 @@ def test_two_fits_resume_after_interruption_and_record_their_alignment(tmp_path,
     manifest = json.loads((statistics / "manifest.json").read_text())
     alignments = {(item["measurement"]["estimator_id"], item["measurement"]["run_id"]): item.get("alignment")
                   for item in manifest["scalars"]}
+    replicas = ("plain/r1", "plain/r2", "enriched/r1", "enriched/r2")
+    bound = {replica: json.loads((config.parent / f"results/replicas/{replica}/inputs.json").read_text())["fits"]
+             for replica in replicas}
     assert alignments["rmsd", "core"] == {
         "measurement": "structure.rmsd.core", "fit": "peptide", "selection": "chainID A and name CA",
-        "references": {replica: "reference.pdb" for replica in ("plain/r1", "plain/r2", "enriched/r1", "enriched/r2")}}
+        "references": {replica: "reference.pdb" for replica in replicas},
+        "fit_reference_ids": {replica: bound[replica]["peptide"]["fit_reference_id"] for replica in replicas}}
+    # The authored path is shared; the bound content identity is what each replica's evidence carries.
+    for (estimator, run_id), alignment in alignments.items():
+        if alignment is None:
+            continue
+        for replica, fit_id in alignment["fit_reference_ids"].items():
+            saved = json.loads((config.parent / f"results/replicas/{replica}/evidence/{estimator}/{run_id}"
+                                "/manifest.json").read_text())
+            assert saved["fit_reference_id"] == fit_id == bound[replica][alignment["fit"]]["fit_reference_id"]
+    assert set(alignments["rmsd", "core"]["fit_reference_ids"].values()).isdisjoint(
+        alignments["rmsf", "chain_fitted"]["fit_reference_ids"].values())
     assert alignments["rmsf", "chain_fitted"]["fit"] == "chain"
     assert alignments["rmsf", "chain_fitted"]["selection"] == "chainID A"
     assert all(alignment is None for (estimator, _), alignment in alignments.items()
@@ -378,6 +392,7 @@ def test_two_fits_resume_after_interruption_and_record_their_alignment(tmp_path,
     assert {path: item["fit"] for path, item in drawn.items()} == {
         "structure.rmsf.backbone": "peptide", "structure.rmsf.chain_fitted": "chain",
         "structure.rmsd.core": "peptide", "structure.rmsd.whole": "chain"}
+    assert drawn["structure.rmsd.core"]["fit_reference_ids"] == alignments["rmsd", "core"]["fit_reference_ids"]
 
 
 def test_a_fitted_view_superposes_only_the_sites_its_observers_read():

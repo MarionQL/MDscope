@@ -17,8 +17,8 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None):
     ``unavailable`` lists ``(MeasurementKey, reason)`` of configured runs
     that have no saved inference; the receipt names them so an omission is
     never silent. ``alignments`` maps a fitted measurement's key to the
-    alignment it was measured in (fit name, selection, reference per
-    replica), recorded with each of its ranges as provenance. Neither
+    alignment it was measured in (fit name, selection, authored reference
+    and bound fit reference identity per replica), recorded with each of its ranges as provenance. Neither
     changes a record.
     """
     alignments = alignments or {}

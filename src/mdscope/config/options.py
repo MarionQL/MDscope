@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from difflib import get_close_matches
 from math import isfinite
 
-from ..contracts.measurements import DSSP_STATES
+from ..contracts.measurements import DSSP_STATES, family_estimators
 from ..contracts.reporting import (COMPOSITIONS, FAMILY_OPTIONS, OUTPUT_FORMATS, STYLE_LIMITS,
                                    FigureStyle)
 
@@ -336,10 +336,7 @@ _HORIZON = _required("Common restriction horizon in ps", "number", minimum=0, ex
 _GAP = Option("Largest merged gap in ps", "number", 0.0, minimum=0)
 _GYRATION = {"selection": _STRUCTURE, "weights": Option("Atom weights", "choice", "mass", ("mass", "equal")),
              "periodic": Option("Reconstruct molecules across periodic boundaries", "boolean", True)}
-_CONTACT_NAMES = ("contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
-                  "contact_pair_enrichment", "contact_occupancy", "connected_partner_fraction",
-                  "residue_occlusion", "coordination_count", "normalized_coordination_count",
-                  "coordination_occupancy", "shared_entity_bridge_occupancy")
+_LOCAL_REFERENCE = "composition_enrichment"
 # Contact estimators also configured under hydrogen_bonds, where hydrogen-bond
 # triplets qualify the partners: one estimator contract, two chemistries.
 SHARED_ESTIMATORS = ("connected_partner_fraction", "shared_entity_bridge_occupancy")
@@ -418,14 +415,12 @@ ANALYSES = {
                 "budget_bytes": _BUDGET},
     }),
     "contacts": Family("Geometric contacts, coordination and enrichment", {
-        **{name: _CONTACT for name in _CONTACT_NAMES},
-        "composition_enrichment": {**_CONTACT, "reference": Option("Matched local reference region atoms",
+        **{name: _CONTACT for name in family_estimators("contacts") if name != _LOCAL_REFERENCE},
+        _LOCAL_REFERENCE: {**_CONTACT, "reference": Option("Matched local reference region atoms",
                                                                    "selection")},
     }),
     "hydrogen_bonds": Family("Hydrogen bonds and H-bond-qualified partners", {
-        name: _HBOND for name in (
-            "hydrogen_bond_occupancy", "hydrogen_bond_count", "hbonds_per_reference_entity",
-            "hbonded_neighbors_per_entity", "unique_hbonded_partner_count", *SHARED_ESTIMATORS)
+        name: _HBOND for name in (*family_estimators("hydrogen_bonds"), *SHARED_ESTIMATORS)
     }),
     "derived": Family("Saved-only reductions of configured parents", {
         "restricted_mean_episode_duration": {"events": _EVENTS, "horizon_ps": _HORIZON, "gap_ps": _GAP},

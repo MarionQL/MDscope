@@ -641,6 +641,30 @@ analyses:
         inclusive: true
         # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
         budget_bytes: 67108864
+    unique_hbonded_partner_count:
+      unique_hbonded_partner_count:
+        # @option Donor-side reference atoms. Required.
+        left: chainID A and name N
+        # @option Partner atoms. Required.
+        right: resname SOL
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: chainID A and name H
+        # @option Acceptor atoms. Required.
+        acceptors: resname SOL and name O
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+        - union
+        - union
+        # @option Donor–acceptor distance in Å. Default: 3.0.
+        cutoff_A: 3.0
+        # @option Minimum D–H···A angle in degrees. Default: 150.0.
+        angle_deg: 150.0
+        # @option Count values equal to a threshold. Default: true.
+        inclusive: true
+        # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
+        exclude_neighbors: null
+        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
+        budget_bytes: 67108864
     hbonds_per_reference_entity:
       hbonds_per_reference_entity:
         # @option Donor-side reference atoms. Required.
@@ -683,30 +707,6 @@ analyses:
         angle_deg: 150.0
         # @option Count values equal to a threshold. Default: true.
         inclusive: true
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
-    unique_hbonded_partner_count:
-      unique_hbonded_partner_count:
-        # @option Donor-side reference atoms. Required.
-        left: chainID A and name N
-        # @option Partner atoms. Required.
-        right: resname SOL
-        # @option Hydrogens, each bonded to its donor. Required.
-        hydrogens: chainID A and name H
-        # @option Acceptor atoms. Required.
-        acceptors: resname SOL and name O
-        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
-        axis_kinds:
-        - union
-        - union
-        # @option Donor–acceptor distance in Å. Default: 3.0.
-        cutoff_A: 3.0
-        # @option Minimum D–H···A angle in degrees. Default: 150.0.
-        angle_deg: 150.0
-        # @option Count values equal to a threshold. Default: true.
-        inclusive: true
-        # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
-        exclude_neighbors: null
         # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
         budget_bytes: 67108864
     connected_partner_fraction:

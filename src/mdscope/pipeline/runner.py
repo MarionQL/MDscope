@@ -644,7 +644,8 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
                         or receipt["fixed_bindings"].get(run) != manifest.binding.bound_scientific_id):
                     raise ValueError(f"{where} has a different saved fixed leaflet-cohort frame, definition or binding")
                 del basis, expected
-            sources.setdefault(request.key, {})[inputs.key] = ReplicaSource(path, manifest.binding, system)
+            sources.setdefault(request.key, {})[inputs.key] = ReplicaSource(path, manifest.binding, system,
+                                                                          manifest.fit_reference_id)
             remaining -= charge
             del manifest
         # Release the receipt, including references into it, before decoding the next.

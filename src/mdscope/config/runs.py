@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 
 from ..contracts.measurements import (
     CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, GROUPED_PERSISTENCE, SINGLE_ROLE_OBSERVABLES, STATE_ROLES,
-    CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, residence_refusal,
+    CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, family_estimators, residence_refusal,
 )
 from ..core.periodic import RECONSTRUCTION
 from .normalize import analysis_runs, fit_library, parse_path, regular_axis, regular_edges
@@ -110,23 +110,31 @@ class MeasurementRequest:
         })
 
 
-# Estimators reduced from one exact geometric search of left × right atoms
-# (analyses/contacts): physical pairs, and target × partner coordination.
-PAIR_ESTIMATORS = frozenset({"contact_count", "atom_pair_contact_count", "contact_neighbors_per_entity",
-                             "contact_pair_enrichment", "contact_occupancy"})
-COORDINATION_ESTIMATORS = frozenset({"composition_enrichment", "connected_partner_fraction", "residue_occlusion",
-                                     "coordination_count", "normalized_coordination_count",
-                                     "coordination_occupancy"})
-CONTACT_ESTIMATORS = PAIR_ESTIMATORS | COORDINATION_ESTIMATORS | {"shared_entity_bridge_occupancy"}
+# Family membership comes from the measurement catalog. Estimators reduced from
+# one exact geometric search of left × right atoms (analyses/contacts) are
+# physical pairs where their evidence carries pair eligibility, and target ×
+# partner coordination otherwise; the shared-entity bridge is its own reduction.
+CONTACT_ESTIMATORS = frozenset(family_estimators("contacts"))
+_BRIDGE = frozenset({"shared_entity_bridge_occupancy"})
+
+
+def _pairs(family):
+    return frozenset(name for name in family
+                     if "pair_eligibility" in estimator_definition(name).required_evidence_roles)
+
+
+PAIR_ESTIMATORS = _pairs(CONTACT_ESTIMATORS)
+COORDINATION_ESTIMATORS = CONTACT_ESTIMATORS - PAIR_ESTIMATORS - _BRIDGE
 # Chemically qualified triplets (analyses/hydrogen_bonds) feed the same pair
 # and partner reductions; only the unique-partner count is a coordination.
-HBOND_PAIR_ESTIMATORS = frozenset({"hydrogen_bond_occupancy", "hydrogen_bond_count", "hbonds_per_reference_entity",
-                                   "hbonded_neighbors_per_entity"})
-HBOND_ESTIMATORS = HBOND_PAIR_ESTIMATORS | {"unique_hbonded_partner_count"}
+HBOND_ESTIMATORS = frozenset(family_estimators("hydrogen_bonds"))
+HBOND_PAIR_ESTIMATORS = _pairs(HBOND_ESTIMATORS)
 # Selection-wide totals and residue/type participation profiles: a union partner axis.
 _PARTICIPATION_ESTIMATORS = frozenset({"hydrogen_bond_count"})
-_TYPE_PAIR_ESTIMATORS = frozenset({"contact_neighbors_per_entity", "contact_pair_enrichment",
-                                   "hbonds_per_reference_entity", "hbonded_neighbors_per_entity"})
+# Estimators grouped by a pair of molecular types.
+_TYPE_PAIR_ESTIMATORS = frozenset(
+    name for name in CONTACT_ESTIMATORS | HBOND_ESTIMATORS
+    if estimator_definition(name).group_axes == ("reference_type", "partner_type"))
 # A bonded molecular-type target is a population. Its per-entity mean coordination is
 # normalized_coordination_count with that target; the other population means divide
 # their summed per-target evidence by the eligible target population.
