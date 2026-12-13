@@ -378,3 +378,33 @@ def test_two_fits_resume_after_interruption_and_record_their_alignment(tmp_path,
     assert {path: item["fit"] for path, item in drawn.items()} == {
         "structure.rmsf.backbone": "peptide", "structure.rmsf.chain_fitted": "chain",
         "structure.rmsd.core": "peptide", "structure.rmsd.whole": "chain"}
+
+
+def test_a_fitted_view_superposes_only_the_sites_its_observers_read():
+    """A fitted view copies and transforms its image (fit and measured sites) alone; other atoms are NaN.
+
+    The sites equal the superposition of the whole frame, which the view no
+    longer computes, and an unsupported frame keeps its sites unfitted.
+    """
+    from mdscope.core.alignment import apply_transform, fit_transform
+    from mdscope.core.coordinate_contracts import FrameView
+    from mdscope.core.periodic import SelectionImage
+
+    rng = np.random.default_rng(7)
+    positions = rng.normal(0., 10., (40, 3))
+    positions.flags.writeable = False
+    fit, atoms = np.array([2, 5, 7, 9]), np.array([2, 5, 7, 9, 11, 30])
+    image = SelectionImage(np.empty((0, 2), dtype=np.int64), atoms, len(positions))
+    rows = np.searchsorted(image.atoms, fit)
+    reference = positions[fit] @ turn(0.4).T + 3.
+    transform = fit_transform(positions[fit], reference)
+    view = FrameView(0, 0, 0., positions, None, "source", True)
+    fitted = streaming._fitted_view(view, image, rows, positions[fit], None, transform)
+    assert fitted.valid and fitted.coordinate_role == "fitted" and not fitted.positions.flags.writeable
+    np.testing.assert_allclose(fitted.positions[atoms], apply_transform(positions, transform)[atoms], rtol=0,
+                               atol=1e-12)
+    np.testing.assert_allclose(fitted.positions[fit], reference, rtol=0, atol=1e-9)
+    assert np.isnan(np.delete(fitted.positions, atoms, axis=0)).all()
+    unsupported = streaming._fitted_view(view, image, rows, positions[fit], None, None)
+    assert not unsupported.valid
+    np.testing.assert_array_equal(unsupported.positions[atoms], positions[atoms])

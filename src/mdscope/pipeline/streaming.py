@@ -308,16 +308,25 @@ def _fitted_views(plan, images, view):
 
 
 def _fitted_view(view, image, fit_rows, anchor, cell, transform):
-    fitted, supported = view.positions.astype(np.float64), transform is not None
+    """One fitted view: the image's sites (fit and measurement sites) placed and superposed, every other atom NaN.
+
+    Its observers read only these sites, so only they are copied and
+    transformed; an observer reading another atom would see NaN, never a
+    stale or unfitted coordinate.
+    """
+    sites, supported = view.positions[image.atoms].astype(np.float64), transform is not None
     if supported and cell is not None:
         placed = _place(image, cell, view.positions)
         # The fit sites of both images differ by one lattice translation when they agree.
         shift = None if placed is None else placed[fit_rows] - anchor
         supported = shift is not None and np.allclose(shift, shift[0], rtol=0, atol=1e-6)
         if supported:
-            fitted[image.atoms] = placed - shift[0]
+            sites = placed - shift[0]
     if supported:
-        fitted = apply_transform(fitted, transform)
+        sites = apply_transform(sites, transform)
+    fitted = np.full(view.positions.shape, np.nan)
+    fitted[image.atoms] = sites
+    del sites
     fitted.flags.writeable = False
     return FrameView(view.ordinal, view.source_index, view.time_ps, fitted, None, "fitted", supported)
 
