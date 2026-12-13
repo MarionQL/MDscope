@@ -5,7 +5,7 @@ import pytest
 import yaml
 
 from mdscope import cli
-from mdscope.core.sampling import TimeGrid, canonical_request, resolve, tolerance_ps
+from mdscope.core.sampling import ARITHMETIC, TimeGrid, canonical_request, representation_precision, resolve
 from mdscope.pipeline import runner
 from tests.pipeline.test_study_workflows import digests, edit
 from tests.study_fixture import FRAMES, write_study
@@ -86,12 +86,14 @@ def test_a_physical_stride_is_a_whole_number_of_stored_intervals_anchored_at_the
             resolve(ps(stride=stride), REGULAR)
 
 
-def test_single_precision_timestamps_resolve_within_the_documented_tolerance():
+def test_single_precision_timestamps_resolve_on_their_exact_decimal_grid():
     stored = np.float32(1e5 + 0.2 * np.arange(1000)).astype(np.float64)  # XTC stores float32 times
     assert np.abs(np.diff(stored) - 0.2).max() > 1e-6
-    frames, _, _ = resolve(ps(start=100000.4, stride=1), grid(stored))
+    frames, _, report = resolve(ps(start=100000.4, stride=1), grid(stored))
     assert frames == (2, None, 5)
-    assert tolerance_ps(stored) == pytest.approx(stored.max() * 2 ** -20)
+    assert report["grid"] == {"first_frame": 2, "n_frames": 998, "first_ps": "100000.4", "interval_ps": "0.2"}
+    storage, precision = representation_precision(stored)
+    assert storage == "float32" and precision.max() == 2. ** -8  # half a float32 unit (2⁻⁷ ps) at 1e5 ps
 
 
 def test_equivalent_requests_resolve_to_different_slices_on_different_saved_intervals():
@@ -260,7 +262,7 @@ def test_every_streamed_frame_is_checked_against_the_resolved_grid(tmp_path):
     inputs = next(iter(runner.replicas(cfg, config.parent)))
     plan, _, open_trajectory, _, root, receipt = runner.plan_study_replica(cfg, config.parent, resolve_config(cfg),
                                                                           inputs)
-    tolerance = tolerance_ps(10. * np.arange(FRAMES))
+    tolerance = representation_precision(10. * np.arange(FRAMES))[1].max() + 10. * (FRAMES - 1) * ARITHMETIC
     assert plan.frames == (0, None, 2) and receipt["sampling"]["sample_times"] == [0., 20., tolerance]
     assert plan.sample_times == (0., 20., tolerance)
     shifted = replace(plan, sample_times=(0., 30., tolerance))
@@ -320,3 +322,228 @@ def test_an_interrupted_physical_stream_resumes_to_the_evidence_of_its_equivalen
     assert run("execute", physical) == 0
     assert not list((physical.parent / "results").rglob("stream"))
     assert evidence(physical) == evidence(frame)
+
+
+# Exact resolution at microsecond times ----------------------------------------------------------------------------
+
+def intended(base, interval, start, stop, stride, count):
+    """Independent oracle: the sampled frames of exact intended times, compared as fractions."""
+    from fractions import Fraction
+
+    times = [Fraction(base) + k * Fraction(interval) for k in range(count)]
+    first = next(k for k, time in enumerate(times) if time >= Fraction(start))
+    end = next((k for k, time in enumerate(times) if time >= Fraction(stop)), count)
+    step = Fraction(stride) / Fraction(interval)
+    assert step.denominator == 1
+    return list(range(first, end, int(step))), [float(time) for time in times]
+
+
+def stored32(times):
+    """Times as an XTC stores them: float32."""
+    return np.asarray(times, dtype=np.float32).astype(np.float64)
+
+
+# Saved intervals finer than the former 2⁻²⁰-of-magnitude tolerance (≈0.1 ps at 100 ns, 1 ps at 1 μs, 2 ps at
+# 2 μs), with fractional bounds between stored frames.
+SCALES = {
+    "100 ns": ("100000", "0.02", "100000.013", "100000.37", "0.06"),
+    "1 us": ("1000000", "0.2", "1000000.3", "1000003.9", "0.4"),
+    "2 us": ("2000000", "2", "2000001.5", "2000030.5", "4"),
+    "2 us fine": ("2000000", "0.5", "2000000.7", "2000009.3", "1.5"),
+}
+
+
+@pytest.mark.parametrize("scale", SCALES)
+def test_fine_saved_intervals_at_long_times_resolve_to_the_exact_frames(scale):
+    base, interval, start, stop, stride = SCALES[scale]
+    indices, times = intended(base, interval, start, stop, stride, 400)
+    stored = stored32(times)
+    frames, (first, sampled, tolerance), report = resolve(
+        ps(start=float(start), stop=float(stop), stride=float(stride)), grid(stored))
+    assert list(range(len(stored))[slice(*frames)]) == indices
+    assert (first, sampled) == (times[indices[0]], float(stride))
+    assert report["n_sampled"] == len(indices) and report["stored_interval_ps"] == float(interval)
+    assert report["start_adjusted"] and report["stop_adjusted"]
+    assert np.abs(stored[indices] - np.asarray(times)[indices]).max() <= tolerance
+    assert tolerance < float(interval) / 2
+
+
+@pytest.mark.parametrize("base,interval,request_,message", [
+    # A stride near, but not at, a whole number of intervals is refused, never rounded to one.
+    ("2000000", "2", {"stride": 3}, "stride 3 ps is not a positive whole number of the stored 2 ps"),
+    ("2000000", "0.5", {"stride": 0.6}, "stride 0.6 ps is not a positive whole number of the stored 0.5 ps"),
+    ("1000000", "0.2", {"stride": 0.25}, "stride 0.25 ps is not a positive whole number of the stored 0.2 ps"),
+    # A bound within a stored time's precision that is not its recorded time cannot be placed.
+    ("2000000", "2", {"start": 2000002.01}, "requested start 2000002.01 ps lies within the stored precision"),
+    ("1000000", "0.2", {"stop": 1000000.21}, "requested stop 1000000.21 ps lies within the stored precision"),
+    # Times closer than their single-precision representation are not resolvable.
+    ("1048576", "0.15", {}, "closer than their stored precision"),
+])
+def test_unrepresentable_strides_and_ambiguous_bounds_are_refused(base, interval, request_, message):
+    stored = stored32(intended(base, interval, base, f"{base}1", interval, 400)[1])
+    with pytest.raises(ValueError, match=message):
+        resolve(ps(**request_), grid(stored))
+
+
+def test_a_bound_on_a_stored_frame_selects_it_and_excludes_it_as_stop():
+    stored = stored32(intended("2000000", "0.5", "0", "1", "0.5", 400)[1])
+    frames, _, report = resolve(ps(start=2000001.5, stop=2000003), grid(stored))
+    assert frames == (3, 6, 1) and not report["start_adjusted"] and not report["stop_adjusted"]
+
+
+def test_double_precision_timestamps_keep_their_exact_decimal_grid():
+    stored = 0.002 * np.arange(100_000)  # A double-precision t = step × dt, as TNG and H5MD store it
+    frames, (first, sampled, _), report = resolve(ps(start=1.001, stop=150, stride=0.01), grid(stored))
+    assert frames == (501, 75000, 5) and (first, sampled) == (1.002, 0.01)
+    assert report["storage"] == "float64" and report["grid"]["interval_ps"] == "0.002"
+
+
+@pytest.mark.parametrize("stored,message", [
+    # At 2 μs a float32 time is known to ±1/16 ps: 0.2 and 0.3 ps intervals fit two frames 0.25 ps apart equally.
+    ([2000000.0, 2000000.25], "2000000 \\+ k × 0.2 ps, 2000000 \\+ k × 0.3 ps"),
+    ([2000000.0, 2000000.25, 2000000.5], "2000000 \\+ k × 0.22 ps, 2000000 \\+ k × 0.23 ps"),
+])
+def test_ambiguous_decimal_grids_are_refused(stored, message):
+    with pytest.raises(ValueError, match="more than one decimal time grid at their stored precision \\(" + message):
+        resolve(ps(), grid(stored))
+    # The same spacing with more frames fixes the grid.
+    assert resolve(ps(), grid(stored32(2000000 + .25 * np.arange(40))))[2]["grid"]["interval_ps"] == "0.25"
+
+
+@pytest.mark.parametrize("scale", ["100 ns", "1 us", "2 us"])
+def test_a_study_samples_the_exact_frames_times_and_values_at_long_times(tmp_path, scale):
+    """Evidence holds the independently expected source frames, stored times, values and support."""
+    from mdscope.config import load_config, resolve_config
+    from mdscope.config.runs import measurement_path
+    from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest
+    from mdscope.contracts.outputs import ObservationState
+    from mdscope.pipeline.observers import evidence_root
+
+    base, interval, start, stop, stride = SCALES[scale]
+    indices, times = intended(base, interval, start, stop, stride, FRAMES)
+    config = write_study(tmp_path, times=lambda system, replica, index: times[index])
+
+    def only_distance(cfg):
+        cfg["frames"] = {"unit": "ps", "start": float(start), "stop": float(stop), "stride": float(stride)}
+        cfg["analyses"] = {"geometry": cfg["analyses"]["geometry"]}
+        cfg.pop("publication")
+        cfg.pop("fits")
+
+    edit(config, only_distance)
+    assert run("execute", config) == 0
+    request = next(request for request in resolve_config(load_config(config))
+                   if measurement_path(request) == "geometry.endpoint_distance.span")
+    for path, receipt in receipts(config).items():
+        system, replica = path.split("/")
+        assert receipt["frames"][0] == indices[0] and len(range(*receipt["frames"][:2], receipt["frames"][2])) == len(
+            indices)
+        universe = mda.Universe(str(tmp_path / f"{system}.pdb"), str(tmp_path / f"{system}_{replica}.xtc"))
+        ends = [universe.select_atoms(f"chainID A and resid {resid} and name CA") for resid in (1, 2)]
+        expected = []
+        for ts in universe.trajectory:
+            expected.append(np.linalg.norm(ends[0].positions[0].astype(float) - ends[1].positions[0].astype(float)))
+        root = evidence_root(tmp_path / "results" / "replicas" / system / replica, request.key)
+        manifest = load_evidence_manifest(root, key=request.key)
+        batches = list(iter_evidence(manifest, root, replica=manifest.replica, key=request.key,
+                                     window=manifest.window, groups=tuple(stream.group for stream in manifest.streams),
+                                     roles=(manifest.streams[0].role,), budget_bytes=4 << 20))
+        source = np.concatenate([batch.grid.source_indices for batch in batches])
+        stamps = np.concatenate([batch.grid.time_ps for batch in batches])
+        values = np.ma.concatenate([batch.values[:, 0] for batch in batches])
+        state = np.concatenate([batch.state[:, 0] for batch in batches])
+        assert source.tolist() == indices
+        np.testing.assert_array_equal(stamps, stored32(times)[indices])
+        assert (state == ObservationState.OBSERVED).all() and not np.ma.getmaskarray(values).any()
+        np.testing.assert_allclose(values.filled(np.nan), np.asarray(expected)[indices], rtol=0, atol=1e-4)
+
+
+# Saved resolutions are admitted only as recorded --------------------------------------------------------------------
+
+def _tamper(config, change):
+    """Apply ``change`` to every replica's saved sampling receipt."""
+    import json
+
+    for path in sorted((config.parent / "results" / "replicas").glob(f"*/*/{runner.RECEIPT}")):
+        receipt = json.loads(path.read_text())
+        change(receipt["sampling"])
+        path.write_text(json.dumps(receipt))
+
+
+def _shift(sampling, shift=10):
+    """A self-consistent resolution of the same frames on a grid ``shift`` ps later."""
+    from decimal import Decimal
+
+    from mdscope.core.sampling import DecimalGrid, _report
+
+    resolved = sampling["resolved"]
+    grid = DecimalGrid.from_receipt(resolved["grid"])
+    moved = DecimalGrid(grid.first_frame, grid.n_frames, grid.first_ps + Decimal(shift), grid.interval_ps)
+    request = {**sampling["request"], "start": str(Decimal(sampling["request"]["start"]) + Decimal(shift))}
+    _, times, report = _report(request, moved, tuple(resolved["frames"]), resolved["storage"],
+                               resolved["precision_ps"], resolved["magnitude_ps"])
+    sampling.update(request=request, resolved=report, sample_times=list(times))
+    return request
+
+
+@pytest.mark.parametrize("change,refusal", [
+    (lambda sampling: sampling["resolved"]["frames"].__setitem__(2, 3), "disagrees with its recorded exact grid"),
+    (lambda sampling: sampling["sample_times"].__setitem__(1, 30.), "disagrees with its recorded exact grid"),
+    (lambda sampling: sampling["resolved"]["grid"].__setitem__("interval_ps", "5"),
+     "disagrees with its recorded exact grid"),
+    (lambda sampling: sampling["resolved"].__setitem__("resolver", "magnitude-tolerance/0"),
+     "has no exact-decimal-grid/1 resolution"),
+])
+def test_an_altered_saved_resolution_is_refused_without_writes(tmp_path, capsys, change, refusal):
+    config = sampled(write_study(tmp_path), {"unit": "ps", "start": 15, "stride": 20})
+    assert run("execute", config) == 0
+    _tamper(config, change)
+    before = digests(tmp_path)
+    capsys.readouterr()
+    assert run("statistics", config, "--output", tmp_path / "saved") == 2
+    assert refusal in capsys.readouterr().err
+    assert not (tmp_path / "saved").exists() and digests(tmp_path) == before
+    if "has no" in refusal:
+        # Execution resolves the request again on the attested trajectory, to the evidence already saved.
+        assert run("execute", config) == 0
+        assert {path: digest for path, digest in digests(tmp_path).items() if "/evidence/" in f"/{path}"} == {
+            path: digest for path, digest in before.items() if "/evidence/" in f"/{path}"}
+    else:
+        assert run("execute", config) == 2
+        assert refusal in capsys.readouterr().err
+        assert digests(tmp_path) == before
+
+
+def test_a_consistent_resolution_on_other_times_is_refused_by_the_saved_evidence(tmp_path, capsys):
+    config = sampled(write_study(tmp_path), {"unit": "ps", "start": 15, "stride": 20})
+    assert run("execute", config) == 0
+    requests = []
+    _tamper(config, lambda sampling: requests.append(_shift(sampling)))
+    sampled(config, {"unit": "ps", "start": float(requests[0]["start"]), "stride": 20})
+    before = digests(tmp_path)
+    capsys.readouterr()
+    assert run("statistics", config, "--output", tmp_path / "saved") == 2
+    assert "evidence covers sample ordinals 0–10 at 20–220 ps, not the 11 samples at 30–230 ps" in capsys.readouterr().err
+    assert run("execute", config) == 2
+    assert "are off the resolved physical sampling grid" in capsys.readouterr().err
+    assert not (tmp_path / "saved").exists() and digests(tmp_path) == before
+
+
+def test_a_resolution_on_another_trajectory_is_refused_without_writes(tmp_path, capsys):
+    config = sampled(write_study(tmp_path), {"unit": "ps", "start": 15, "stride": 20})
+    assert run("execute", config) == 0
+    _tamper(config, lambda sampling: sampling.__setitem__("trajectory", "sha256:" + "0" * 64))
+    before = digests(tmp_path)
+    capsys.readouterr()
+    assert run("statistics", config, "--output", tmp_path / "saved") == 2
+    assert "resolved its physical sampling on another trajectory" in capsys.readouterr().err
+    assert not (tmp_path / "saved").exists() and digests(tmp_path) == before
+    # A trajectory whose timestamps changed resolves to another sample, and the saved evidence is not overwritten.
+    trajectory = tmp_path / "plain_r1.xtc"
+    _retimed(trajectory, tmp_path / "retimed.xtc", 5.)
+    (tmp_path / "retimed.xtc").replace(trajectory)
+    assert run("execute", config) == 2
+    assert "Published evidence is invalid for the configured measurements and was left unchanged" in (
+        capsys.readouterr().err)
+    after = digests(tmp_path)
+    assert {path: digest for path, digest in after.items() if "/evidence/" in f"/{path}"} == {
+        path: digest for path, digest in before.items() if "/evidence/" in f"/{path}"}

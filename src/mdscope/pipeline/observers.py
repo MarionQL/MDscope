@@ -302,6 +302,13 @@ def plan_replica(
                 raise ValueError("it was computed from different frames, replica or fit reference")
             if manifest.frames.start != 0 or (max_samples is not None and manifest.frames.stop > max_samples):
                 raise ValueError("published ordinal coverage is outside the planned frame selection")
+            if sample_times is not None:
+                first, interval, tolerance = sample_times
+                expected = (first, first + (manifest.frames.stop - 1) * interval)
+                if any(abs(saved - time) > tolerance for saved, time in zip(
+                        (manifest.window.start_ps, manifest.window.stop_ps), expected)):
+                    raise ValueError(f"its sampled times {manifest.window.start_ps:g}–{manifest.window.stop_ps:g} ps "
+                                     "are off the resolved physical sampling grid")
             validate_saved_evidence(manifest, request, root, binding=bindings[request.key],
                                     source_start_step=(start, step))
             # The digest covers ordinal, source index, physical time and validity,

@@ -41,8 +41,8 @@ import numpy as np
 
 from ..config.normalize import analysis_runs, fit_definition, fit_library, population_anchors
 from ..config.options import DEFAULT_OUTPUT, setting
-from ..core.sampling import (canonical_request, describe, describe_resolution, frame_slice, is_physical,
-                             resolve, time_grid)
+from ..core.sampling import (RESOLVER, canonical_request, check_resolution, describe, describe_resolution, frame_slice,
+                             is_physical, resolve, time_grid)
 from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
 from .streaming import run_replica
 
@@ -130,8 +130,10 @@ def resolve_sampling(request, trajectory_id, open_trajectory, previous, label):
     """
     if not is_physical(request):
         return frame_slice(request), None, {"request": request}
-    if previous and previous.get("request") == request and previous.get("trajectory") == trajectory_id:
-        return tuple(previous["resolved"]["frames"]), tuple(previous["sample_times"]), previous
+    if (previous and previous.get("request") == request and previous.get("trajectory") == trajectory_id
+            and (previous.get("resolved") or {}).get("resolver") == RESOLVER):
+        frames, sample_times = check_resolution(previous, request, label)
+        return frames, sample_times, previous
     universe = open_trajectory()
     try:
         grid = time_grid(universe)
@@ -140,6 +142,15 @@ def resolve_sampling(request, trajectory_id, open_trajectory, previous, label):
     frames, sample_times, report = resolve(request, grid, label)
     return frames, sample_times, {"request": request, "trajectory": trajectory_id, "time_grid": grid.receipt(),
                                   "resolved": report, "sample_times": list(sample_times)}
+
+
+def _sampled_as_resolved(manifest, sampling):
+    """Whether saved evidence covers exactly the samples, at the times, of its recorded physical resolution."""
+    report = sampling["resolved"]
+    tolerance = report["tolerance_ps"]
+    return (manifest.frames.start == 0 and manifest.frames.stop == report["n_sampled"]
+            and abs(manifest.window.start_ps - report["first_sampled_ps"]) <= tolerance
+            and abs(manifest.window.stop_ps - report["last_sampled_ps"]) <= tolerance)
 
 
 def _filesystem_receipt(path):
@@ -552,7 +563,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
             # Resolved on the attested trajectory's timestamps when it was executed.
             if sampling.get("trajectory") != attested["trajectory"]["identity"]:
                 raise ValueError(f"{label} resolved its physical sampling on another trajectory; run mdscope execute")
-            frames = tuple(sampling["resolved"]["frames"])
+            frames, _ = check_resolution(sampling, sampled, label)
         else:
             frames = frame_slice(sampled)
         expected_source = source_identity(attested["trajectory"]["identity"], frames)
@@ -584,6 +595,13 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
             if manifest.source_id != expected_source:
                 raise ValueError(f"{where} was sampled from other frames or another trajectory than the "
                                  "configured, attested sample; run mdscope execute to report it")
+            if is_physical(sampled) and not _sampled_as_resolved(manifest, sampling):
+                raise ValueError(f"{where} evidence covers sample ordinals {manifest.frames.start}–"
+                                 f"{manifest.frames.stop - 1} at {manifest.window.start_ps:g}–"
+                                 f"{manifest.window.stop_ps:g} ps, not the {sampling['resolved']['n_sampled']} "
+                                 f"samples at {sampling['resolved']['first_sampled_ps']:g}–"
+                                 f"{sampling['resolved']['last_sampled_ps']:g} ps of its recorded physical "
+                                 "resolution; run mdscope execute")
             if request.coordinate_role == "fitted":
                 name = fit_names[request.key.estimator_id, request.key.run_id]
                 saved = receipt["fits"].get(name)

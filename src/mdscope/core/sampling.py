@@ -16,25 +16,41 @@
 Physical sampling is resolved for each replica from the timestamps its
 trajectory stores (``time_grid``), never from an integration time step or a
 frame count. It needs a format that stores a time per frame
-(``TIMESTAMPED_FORMATS``), strictly increasing times and a regular spacing
-across the sampled window; anything else is refused, never rounded or
-interpolated. Frame-index sampling stays available for such input. Times
-are compared within ``tolerance_ps``: 2⁻²⁰ of the largest timestamp
-magnitude (8 single-precision units, the resolution XTC/TRR times are
-stored at) and at least 10⁻⁶ ps.
+(``TIMESTAMPED_FORMATS``). Resolution answers four questions separately and
+refuses, never rounds or interpolates, whatever it cannot answer exactly:
+
+1. Representation precision. A stored time is bounded by half a unit in the
+   last place of its storage: float32 when every time is a single-precision
+   value (XTC, and TRR or NetCDF as usually written), otherwise 2⁻³² of its
+   magnitude. Neighbouring times closer than their precision are refused.
+2. Regular grid. The sampled window (with any frame a bound falls on) must be
+   consistent with one exact decimal grid ``first + k × interval``: of the
+   grids every stored time agrees with, the one whose first time and interval
+   carry the fewest decimal digits together. No such grid is irregular; two
+   with equally few digits are ambiguous.
+3. Boundaries. Reconstructed times are compared with ``start`` and ``stop``
+   as exact decimals. A bound within a stored time's precision that is not
+   its reconstructed time cannot be placed before or after that frame and is
+   refused.
+4. Stride. The stride divided by the reconstructed interval must be an exact
+   whole number.
+
+Frame-index sampling stays available for input that is refused.
 
 The resolution is a frame slice ``(start, stop, step)`` streamed by the
 unchanged frame path, plus the expected time of every sampled frame, which
-streaming checks against each frame it reads. Reading the timestamps decodes
-every stored frame once (no analysis); the result is kept in the replica
-receipt with the attested trajectory identity, so a replay of unchanged
-inputs does not read the trajectory again. Topology-only binding never
-resolves physical sampling.
+streaming checks against each frame it reads. XTC times are read from the
+frame headers at the reader's frame offsets (``time_grid``); other formats
+decode every stored frame once (no analysis). The result, with its exact
+grid, is kept in the replica receipt with the attested trajectory identity,
+so a replay of unchanged inputs does not read the trajectory again, and a
+saved resolution must follow from its own grid (``check_resolution``).
+Topology-only binding never resolves physical sampling.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from hashlib import sha256
 
 import numpy as np
@@ -117,29 +133,247 @@ def frame_slice(request):
     return request["start"], request["stop"], request["stride"]
 
 
-def tolerance_ps(times):
-    """Comparison tolerance of physical times: 2⁻²⁰ of the largest magnitude, at least 10⁻⁶ ps."""
-    largest = float(np.max(np.abs(times))) if len(times) else 0.
-    return max(1e-6, largest * 2. ** -20)
+# Resolution on stored timestamps -------------------------------------------------------------------------------------
+#
+# Four separate questions, each answered exactly or refused:
+#
+# 1. Representation precision: how far a stored timestamp can be from the time
+#    it records (``representation_precision``).
+# 2. Regular grid: the one exact decimal grid ``first + k × interval`` every
+#    stored timestamp of the sampled window is consistent with at that
+#    precision (``reconstruct_grid``).
+# 3. Boundaries: which reconstructed frame times lie at or after ``start`` and
+#    before ``stop``, compared as exact decimals.
+# 4. Stride: an exact whole number of reconstructed intervals.
+
+RESOLVER = "exact-decimal-grid/1"
+# Fractional decimal digits a reconstructed time or interval may carry.
+MAX_DIGITS = 12
+# Stored double-precision times are trusted to 2⁻³² of their magnitude: writers
+# accumulate a few rounding steps (t₀ + step × dt) before storing them.
+DOUBLE_RELATIVE = 2. ** -32
+# Allowance for float64 arithmetic on reconstructed times, relative to their magnitude.
+ARITHMETIC = 2. ** -48
+_EXACT = Context(prec=120)
+
+
+def representation_precision(times):
+    """``(storage, precision)``: how ``times`` are stored and the half-unit bound of each one, in ps.
+
+    Times that are all single-precision values (XTC; TRR and NetCDF as usually
+    written) are bounded by half a float32 unit in the last place at their
+    magnitude; others by ``DOUBLE_RELATIVE`` of their magnitude.
+    """
+    times = np.asarray(times, dtype=np.float64)
+    magnitude = np.abs(times)
+    if np.array_equal(times.astype(np.float32).astype(np.float64), times):
+        return "float32", np.spacing(magnitude.astype(np.float32)).astype(np.float64) / 2
+    return "float64", magnitude * DOUBLE_RELATIVE + np.spacing(magnitude)
+
+
+def _check_increasing(times, precision, where):
+    steps = np.diff(times)
+    if (steps <= 0).any():
+        index = int(np.argmax(steps <= 0))
+        raise ValueError(f"{where} timestamps are not strictly increasing at frame {index + 1} "
+                         f"({times[index]:g} → {times[index + 1]:g} ps); use frames.unit: frame")
+    close = steps <= precision[:-1] + precision[1:]
+    if close.any():
+        index = int(np.argmax(close))
+        raise ValueError(f"{where} timestamps of frames {index} and {index + 1} ({times[index]!r} and "
+                         f"{times[index + 1]!r} ps) are closer than their stored precision "
+                         f"(±{precision[index + 1]:.3g} ps), so their times cannot be resolved; "
+                         "use frames.unit: frame")
+
+
+def _decimals(low, high):
+    """The decimals with the fewest fractional digits (at most ``MAX_DIGITS``) in ``[low, high]``."""
+    low, high = Decimal(float(low)), Decimal(float(high))
+    for digits in range(MAX_DIGITS + 1):
+        quantum = Decimal(1).scaleb(-digits)
+        first = _EXACT.divide(low, quantum).to_integral_value(rounding=ROUND_CEILING)
+        last = _EXACT.divide(high, quantum).to_integral_value(rounding=ROUND_FLOOR)
+        if first <= last:
+            # A closed interval holds a multiple of every coarser quantum it is as wide as, so at most ten.
+            return [_EXACT.multiply(Decimal(n), quantum) for n in range(int(first), int(last) + 1)]
+    return []
+
+
+def _scaled(value, scale):
+    return int(_EXACT.multiply(value, Decimal(1).scaleb(scale)))
+
+
+def _consistent(times, precision, first, interval):
+    """Whether every stored time is within its precision of ``first + k × interval`` (computed exactly)."""
+    scale = max(0, -first.as_tuple().exponent, -(interval or Decimal(0)).as_tuple().exponent)
+    origin, step = _scaled(first, scale), _scaled(interval or Decimal(0), scale)
+    if max(abs(origin), abs(origin + (len(times) - 1) * step)) >= 2 ** 62:
+        return False
+    exact = (origin + np.arange(len(times), dtype=np.int64) * step) / 10. ** scale
+    return bool((np.abs(times - exact) <= precision + np.abs(exact) * ARITHMETIC).all())
+
+
+@dataclass(frozen=True)
+class DecimalGrid:
+    """Exact recorded times ``first_ps + (frame - first_frame) × interval_ps`` of ``n_frames`` stored frames."""
+
+    first_frame: int
+    n_frames: int
+    first_ps: Decimal
+    interval_ps: Decimal | None
+
+    def time(self, frame):
+        offset = frame - self.first_frame
+        return self.first_ps if not offset else _EXACT.add(self.first_ps,
+                                                          _EXACT.multiply(Decimal(offset), self.interval_ps))
+
+    def receipt(self):
+        return {"first_frame": self.first_frame, "n_frames": self.n_frames, "first_ps": _decimal_text(self.first_ps),
+                "interval_ps": None if self.interval_ps is None else _decimal_text(self.interval_ps)}
+
+    @classmethod
+    def from_receipt(cls, receipt):
+        interval = receipt["interval_ps"]
+        return cls(int(receipt["first_frame"]), int(receipt["n_frames"]), Decimal(receipt["first_ps"]),
+                   None if interval is None else Decimal(interval))
+
+
+def _digits(value):
+    return max(0, -value.normalize().as_tuple().exponent)
+
+
+def _grids(times, precision, interval, probe, allowance):
+    """Grids of one candidate ``interval``: first times of the fewest digits every stored time agrees with."""
+    k = np.arange(len(times), dtype=np.float64)
+    for rows in (probe, slice(None)):  # A coarse probe first refuses most candidates cheaply.
+        offsets = times[rows] - k[rows] * float(interval)
+        low = float(np.max(offsets - precision[rows])) - allowance
+        high = float(np.min(offsets + precision[rows])) + allowance
+        if low > high:
+            return []
+    return [(first, interval) for first in _decimals(low, high) if _consistent(times, precision, first, interval)]
+
+
+def reconstruct_grid(times, precision, first_frame=0, where="trajectory"):
+    """The one regular decimal grid of ``times`` at their ``precision``; irregular or ambiguous times are refused.
+
+    Of every grid ``first + k × interval`` that each stored time agrees with
+    within its precision, the one whose first time and interval carry the
+    fewest decimal digits together is the recorded grid. Two such grids are
+    ambiguous.
+    """
+    times, precision = np.asarray(times, dtype=np.float64), np.asarray(precision, dtype=np.float64)
+    count = len(times)
+    candidates = []
+    if count == 1:
+        candidates = [(first, None) for first in _decimals(times[0] - precision[0], times[0] + precision[0])]
+    else:
+        allowance = (float(np.abs(times).max()) + 1.) * ARITHMETIC
+        lowest = ((times[-1] - precision[-1]) - (times[0] + precision[0]) - allowance) / (count - 1)
+        highest = ((times[-1] + precision[-1]) - (times[0] - precision[0]) + allowance) / (count - 1)
+        probe = np.unique(np.linspace(0, count - 1, min(count, 257)).astype(np.int64))
+        best = None
+        for digits in range(MAX_DIGITS + 1) if lowest > 0 else ():
+            if best is not None and digits > best:
+                break  # A grid with a longer interval cannot have fewer digits.
+            quantum = Decimal(1).scaleb(-digits)
+            low = _EXACT.divide(Decimal(float(lowest)), quantum).to_integral_value(rounding=ROUND_CEILING)
+            high = _EXACT.divide(Decimal(float(highest)), quantum).to_integral_value(rounding=ROUND_FLOOR)
+            if high - low >= 1000:
+                break
+            for n in range(int(low), int(high) + 1):
+                if digits and n % 10 == 0:
+                    continue  # Already tried with fewer digits.
+                for grid in _grids(times, precision, _EXACT.multiply(Decimal(n), quantum), probe, allowance):
+                    score = _digits(grid[0]) + digits
+                    if best is None or score < best:
+                        best, candidates = score, [grid]
+                    elif score == best:
+                        candidates.append(grid)
+    if not candidates:
+        if count > 1:
+            line = times[0] + np.arange(count) * (times[-1] - times[0]) / (count - 1)
+            frame = int(np.argmax(np.abs(times - line)))
+            raise ValueError(f"{where} timestamps are irregular in the sampled window (frame {first_frame + frame} "
+                             f"at {times[frame]:g} ps is off the {(times[-1] - times[0]) / (count - 1):g} ps grid); "
+                             "a physical stride cannot be represented as a frame slice. Use frames.unit: frame")
+        raise ValueError(f"{where}: stored timestamp {times[0]!r} ps has no decimal time at its precision; "
+                         "use frames.unit: frame")
+    if len(candidates) > 1:
+        shown = ", ".join(f"{_decimal_text(first)} + k × {_decimal_text(interval) if interval else '—'} ps"
+                          for first, interval in candidates[:3])
+        raise ValueError(f"{where} timestamps are consistent with more than one decimal time grid at their stored "
+                         f"precision ({shown}); the sampled times are ambiguous. Use frames.unit: frame")
+    (first, interval), = candidates
+    return DecimalGrid(first_frame, count, first, interval)
+
+
+def _exact(value):
+    return Decimal(float(value))
+
+
+def _first_possibly_at_or_after(times, precision, bound):
+    """The first frame whose stored time and precision admit a recorded time at or after ``bound``."""
+    upper = times + precision
+    index = int(np.searchsorted(upper, float(bound), side="left"))
+    while index > 0 and _EXACT.add(_exact(times[index - 1]), _exact(precision[index - 1])) >= bound:
+        index -= 1
+    while index < len(times) and _EXACT.add(_exact(times[index]), _exact(precision[index])) < bound:
+        index += 1
+    return index
+
+
+def _straddles(times, precision, index, bound):
+    """Whether ``bound`` lies within the stored precision of frame ``index``."""
+    return index < len(times) and _EXACT.subtract(_exact(times[index]), _exact(precision[index])) <= bound
 
 
 @dataclass(frozen=True)
 class TimeGrid:
-    """The stored timestamps of one trajectory, in ps."""
+    """The stored timestamps of one trajectory, in ps, and how they were read."""
 
     format: str
     times: np.ndarray
+    method: str = "decoded frames"
 
     def receipt(self):
         times = np.ascontiguousarray(self.times, dtype="<f8")
-        return {"format": self.format, "n_frames": int(len(times)),
+        return {"format": self.format, "n_frames": int(len(times)), "read": self.method,
                 "first_ps": float(times[0]) if len(times) else None,
                 "last_ps": float(times[-1]) if len(times) else None,
                 "times_sha256": sha256(times.tobytes()).hexdigest()}
 
 
+# XTC frames begin with four big-endian 32-bit words: magic, atom count, step and time.
+_XTC_MAGIC = 1995
+
+
+def _xtc_header_times(reader):
+    """Every frame time of an XTC file read from its frame headers at the reader's frame offsets, or ``None``."""
+    try:
+        offsets = np.asarray(reader._xdr.offsets, dtype=np.int64)
+        path = reader.filename
+    except AttributeError:
+        return None
+    if len(offsets) != len(reader) or not len(offsets):
+        return None
+    data = np.memmap(path, dtype=np.uint8, mode="r")
+    if offsets.min() < 0 or offsets.max() + 16 > data.size:
+        return None
+    header = data[offsets[:, None] + np.arange(16)].copy().view(">i4").reshape(-1, 4)
+    del data
+    if (header[:, 0] != _XTC_MAGIC).any() or (header[:, 1] != reader.n_atoms).any():
+        return None
+    return header[:, 3:].copy().view(">f4").reshape(-1).astype(np.float64)
+
+
 def time_grid(universe):
-    """Read every stored timestamp of ``universe``'s trajectory once, refusing a format without them."""
+    """Read every stored timestamp of ``universe``'s trajectory once, refusing a format without them.
+
+    XTC times are read from the frame headers at the reader's frame offsets
+    (no coordinate is decompressed) and checked against the first and last
+    decoded frames. Other formats decode every frame once.
+    """
     reader = universe.trajectory
     formats = getattr(type(reader), "format", None)
     formats = {formats} if isinstance(formats, str) else set(formats or ())
@@ -148,9 +382,17 @@ def time_grid(universe):
         raise ValueError(f"{type(reader).__name__} files store no per-frame timestamps (times would be frame × dt); "
                          "physical-time sampling needs XTC, TRR, TNG, NetCDF or H5MD trajectories. Use "
                          "frames.unit: frame for this input")
-    times = np.fromiter((float(ts.time) for ts in reader), dtype=np.float64, count=len(reader))
+    times = _xtc_header_times(reader) if "XTC" in found else None
+    if times is not None:
+        decoded = [float(reader[index].time) for index in sorted({0, len(times) - 1})]
+        if decoded != [float(times[0]), float(times[-1])]:
+            times = None
+    method = "frame headers"
+    if times is None:
+        times = np.fromiter((float(ts.time) for ts in reader), dtype=np.float64, count=len(reader))
+        method = "decoded frames"
     reader.rewind()
-    return TimeGrid(found[0], times)
+    return TimeGrid(found[0], times, method)
 
 
 def resolve(request, grid, where="trajectory"):
@@ -159,62 +401,103 @@ def resolve(request, grid, where="trajectory"):
     Returns ``(frames, sample_times, report)``: the slice ``(start, stop,
     step)``, the expected sampled times ``(first_ps, interval_ps,
     tolerance_ps)`` streaming checks, and the receipt report of the
-    resolution.
+    resolution. The first sampled frame is the first whose recorded time is at
+    or after ``start``; frames at or after ``stop`` are excluded. A bound
+    within a stored timestamp's precision but not equal to its reconstructed
+    time is ambiguous and refused.
     """
-    times = grid.times
+    times = np.asarray(grid.times, dtype=np.float64)
     if not len(times):
         raise ValueError(f"{where} has no frames")
     if not np.isfinite(times).all():
         raise ValueError(f"{where} stores non-finite timestamps; use frames.unit: frame")
-    tol = tolerance_ps(times)
-    steps = np.diff(times)
-    if (steps <= tol).any():
-        index = int(np.argmax(steps <= tol))
-        raise ValueError(f"{where} timestamps are not strictly increasing at frame {index + 1} "
-                         f"({times[index]:g} → {times[index + 1]:g} ps); use frames.unit: frame")
-    start = None if request["start"] is None else float(request["start"])
-    stop = None if request["stop"] is None else float(request["stop"])
-    stride = None if request["stride"] is None else float(request["stride"])
-    first = 0 if start is None else int(np.searchsorted(times, start - tol, side="left"))
-    end = len(times) if stop is None else int(np.searchsorted(times, stop - tol, side="left"))
+    storage, precision = representation_precision(times)
+    _check_increasing(times, precision, where)
+    start, stop, stride = (None if request[key] is None else Decimal(request[key])
+                           for key in ("start", "stop", "stride"))
+    first = 0 if start is None else _first_possibly_at_or_after(times, precision, start)
+    end = len(times) if stop is None else _first_possibly_at_or_after(times, precision, stop)
     if first >= end:
         raise ValueError(f"{where}: no stored frame lies in the requested window "
                          f"[{request['start'] or 'first frame'}, {request['stop'] or 'end'}) ps "
                          f"(timestamps {times[0]:g} to {times[-1]:g} ps)")
-    window = times[first:end]
-    if len(window) > 1:
-        interval = (window[-1] - window[0]) / (len(window) - 1)
-        deviation = np.abs(window - (window[0] + np.arange(len(window)) * interval))
-        if deviation.max() > tol:
-            frame = first + int(np.argmax(deviation))
-            raise ValueError(f"{where} timestamps are irregular in the sampled window (frame {frame} at "
-                             f"{times[frame]:g} ps is off the {interval:g} ps grid); a physical stride cannot "
-                             "be represented as a frame slice. Use frames.unit: frame")
-    else:
-        interval = None
+    region = end + (stop is not None and _straddles(times, precision, end, stop))
+    exact = reconstruct_grid(times[first:region], precision[first:region], first, where)
+    for name, bound, index in (("start", start, first), ("stop", stop, end)):
+        if bound is not None and _straddles(times, precision, index, bound) and exact.time(index) != bound:
+            raise ValueError(f"{where}: requested {name} {_decimal_text(bound)} ps lies within the stored precision "
+                             f"(±{precision[index]:.3g} ps) of frame {index} at {_decimal_text(exact.time(index))} ps, "
+                             "so whether that frame is before or after it cannot be decided. Move the bound, or use "
+                             "frames.unit: frame")
+    interval = exact.interval_ps
     if stride is None:
         step = 1
     elif interval is None:
         raise ValueError(f"{where}: one stored frame lies in the window, so its stored interval (and the "
                          f"{request['stride']} ps stride) cannot be resolved")
     else:
-        step = round(stride / interval)
-        if step < 1 or abs(step * interval - stride) > tol:
+        ratio = _EXACT.divide(stride, interval)
+        if ratio < 1 or ratio != ratio.to_integral_value():
             raise ValueError(f"{where}: stride {request['stride']} ps is not a positive whole number of the "
-                             f"stored {interval:g} ps frame interval; choose a multiple of it")
+                             f"stored {_decimal_text(interval)} ps frame interval; choose a multiple of it")
+        step = int(ratio)
+    return _report(request, exact, (first, None if stop is None else end, step), storage,
+                   float(precision[first:region].max()), float(np.abs(times[first:region]).max()))
+
+
+def _report(request, exact, frames, storage, precision, magnitude):
+    """Sample times and receipt report of a resolution, from its exact grid alone."""
+    first, end, step = frames
+    end = exact.first_frame + exact.n_frames if end is None else end
     sampled = range(first, end, step)
     last = sampled[-1]
-    selected = None if interval is None else interval * step
-    # Through the end is written as the frame slice writes it, so the same frames have one source identity.
-    frames = (first, None if stop is None else end, step)
-    report = {"frames": list(frames), "n_sampled": len(sampled),
-              "first_sampled_ps": float(times[first]), "last_sampled_ps": float(times[last]),
+    interval = exact.interval_ps
+    selected = None if interval is None else _EXACT.multiply(interval, Decimal(step))
+    start, stop = (None if request[key] is None else Decimal(request[key]) for key in ("start", "stop"))
+    after = _EXACT.add(exact.time(last), selected or Decimal(0))
+    tolerance = precision + magnitude * ARITHMETIC
+    report = {"resolver": RESOLVER, "frames": list(frames), "n_sampled": len(sampled),
+              "first_sampled_ps": float(exact.time(first)), "last_sampled_ps": float(exact.time(last)),
               "stored_interval_ps": None if interval is None else float(interval),
               "sampled_interval_ps": None if selected is None else float(selected),
-              "start_adjusted": start is not None and abs(times[first] - start) > tol,
-              "stop_adjusted": stop is not None and abs(times[last] + (selected or 0.) - stop) > tol,
-              "tolerance_ps": tol}
-    return frames, (float(times[first]), 0. if selected is None else float(selected), tol), report
+              "start_adjusted": start is not None and exact.time(first) != start,
+              "stop_adjusted": stop is not None and after != stop,
+              "grid": exact.receipt(), "storage": storage, "precision_ps": precision, "magnitude_ps": magnitude,
+              "tolerance_ps": tolerance}
+    return tuple(frames), (float(exact.time(first)), 0. if selected is None else float(selected), tolerance), report
+
+
+def check_resolution(receipt, request, where="replica"):
+    """Hold a saved resolution to its own exact grid: the frames and times it records must follow from it.
+
+    Returns ``(frames, sample_times)``. A receipt of another resolver, request
+    or recorded grid is refused, never reinterpreted.
+    """
+    report = receipt.get("resolved") or {}
+    if receipt.get("request") != request or report.get("resolver") != RESOLVER:
+        raise ValueError(f"{where} has no {RESOLVER} resolution of {describe(request)}; run mdscope execute")
+    try:
+        exact = DecimalGrid.from_receipt(report["grid"])
+        stored = int(receipt["time_grid"]["n_frames"])
+        first, end, step = report["frames"]
+        expected = _report(request, exact, (first, end, step), report["storage"], float(report["precision_ps"]),
+                           float(report["magnitude_ps"]))
+        start, stop = (None if request[key] is None else Decimal(request[key]) for key in ("start", "stop"))
+        last_region = exact.first_frame + exact.n_frames
+        valid = (first == exact.first_frame and 0 <= first < last_region <= stored and type(step) is int and step >= 1
+                 and (start is None or exact.time(first) >= start)
+                 and (start is not None or first == 0)
+                 and (stop is None and end is None and last_region == stored
+                      or stop is not None and type(end) is int and first < end <= last_region
+                      and exact.time(end - 1) < stop and (end == stored or end < last_region
+                                                          and exact.time(end) >= stop or end == last_region)))
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        valid = False
+    if not valid or expected[2] != report or list(expected[1]) != list(receipt.get("sample_times") or ()):
+        raise ValueError(f"{where}: the saved physical sampling resolution disagrees with its recorded exact grid; "
+                         "it was altered or written by another version. Remove its input receipt and run "
+                         "mdscope execute")
+    return expected[0], expected[1]
 
 
 def describe_resolution(receipt):

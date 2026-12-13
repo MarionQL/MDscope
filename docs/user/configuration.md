@@ -35,7 +35,7 @@ analyses:
 | `populations` | One anchor atom per molecule of each species. A count of zero under `composition` declares an absent species. Every replica of a system must bind the same count and molecule type of every configured population, so a species that is a molecular-type axis (water as a contact partner, say) needs equal counts in all replicas; replicas that differ there belong to separate systems. |
 | `selections` | A named library of MDAnalysis expressions. Any atom-selection option, fit selection or population anchor may be the quoted reference `"@name"`; references are expanded before identity, so renaming one changes nothing. |
 | `analyses` | `family.estimator.run` (for example `contacts.contact_occupancy.dimer`). Run names are part of each measurement's identity and its path. A family's `defaults` fill options its runs omit: run > family default > estimator default. |
-| `frames` | Source-frame indices (`unit: frame`, the default) or physical time (`unit: ps` or `ns`), with an exclusive `stop` and a `stride`. Physical times are resolved per replica on stored trajectory timestamps. |
+| `frames` | Source-frame indices (`unit: frame`, the default) or physical time (`unit: ps` or `ns`), with an exclusive `stop` and a `stride`. Physical times are resolved per replica on stored trajectory timestamps; see [physical-time sampling](#physical-time-sampling). |
 | `fits` | Named alignments `{selection, reference}`. Each RMSD and RMSF run names one with `fit: <name>`. Reference precedence: `replicas.<r>.fit_references.<name>` > `fits.<name>.reference` > topology coordinates. |
 | Bins | Density and RDF runs take regular `bins: {start, stop, width}` in Å (per axis for 2D and 3D grids), or explicit `edges_A`; never both. |
 | `publication` | Draws a baseline figure for every measurement. `publication.figures.<family.estimator.run>` overrides one. See [publication](publication.md). |
@@ -47,6 +47,19 @@ flowchart LR
     R1 --> F1[Ordered frames]
     R2 --> F2[Ordered frames]
 ```
+
+## Physical-time sampling
+
+With `frames: {unit: ps | ns, start, stop, stride}`, each replica's sample is resolved on the timestamps its trajectory stores, and `ns` is the same request as the equivalent `ps`. The first sampled frame is the first whose recorded time is at or after `start`; frames at or after `stop` are excluded; the stride must be an exact whole number of stored intervals.
+
+Stored times are not compared within a fixed tolerance. XTC files store single-precision times, which at 1 μs are known only to about ±0.03 ps. MDscope rebuilds the exact decimal grid (`first + k × interval`, with the fewest decimal digits) that every stored time of the window agrees with at its precision, and compares the bounds and stride with that grid exactly. It refuses rather than rounds:
+
+- times closer together than their stored precision, or not on one regular grid;
+- times that fit two equally short grids;
+- a `start` or `stop` within a stored time's precision that is not its recorded time (it cannot be placed before or after that frame);
+- a stride that is not a whole number of intervals.
+
+Frame-index sampling stays available for input that is refused. `execute` prints each replica's resolution; the exact grid is recorded in `inputs.json`, and a saved resolution must follow from its own grid and match the saved evidence before it is reused.
 
 ## Examples at three levels
 
