@@ -66,6 +66,18 @@ def test_baseline_follows_the_saved_result_shape_and_explains_every_omission(tmp
     assert drawn == {"scalar_forest", "category_estimates", "ordered_profile"}
 
 
+def test_screened_pair_records_take_the_pair_atlas_baseline(tmp_path):
+    """Contact and H-bond pair estimates carry screening, which the plain scalar forest cannot draw."""
+    neighbors = MeasurementKey("hbonded_neighbors_per_entity", "lipids", "neighbors-id")
+    saved = [record(neighbors, ("DPPC", "POPC"), (), 1.5 + index, system=system, units="Entities/entity",
+                    screen=screen)
+             for index, (system, screen) in enumerate(((A, "unavailable"), (B, "qualified")))]
+    saved.append(record(neighbors, ("DPPC", "POPC"), (), 1., system=B, reference=A, units="Entities/entity",
+                        screen="screened"))
+    made = decisions(publish(tmp_path, "screened", saved))["hbonded_neighbors_per_entity"]
+    assert (made["status"], made["composition"]) == ("generated", "pair_atlas") and made["artifacts"]
+
+
 def test_overrides_request_supplementary_views_and_disable_baselines(tmp_path):
     slices = [{"axis": "z", "at": 2.}]
     receipt = publish(tmp_path, "overrides", rows(), figures=[

@@ -25,7 +25,7 @@ The baseline figure follows the saved result shape:
 | Saved results | Baseline figure |
 |---|---|
 | RMSF, SASA and burial profiles | `structural_profile` |
-| Exact residue or atom pairs | `pair_atlas` |
+| Pair contact, H-bond and episode estimates (with their occupancy screen), and feature-pair correlations | `pair_atlas` |
 | Residue sequence profiles | `sequence_profile` |
 | One value per group | `scalar_forest` |
 | Discrete groups such as lipid type and leaflet | `category_estimates` |

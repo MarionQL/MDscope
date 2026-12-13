@@ -8,9 +8,12 @@ figure: the first composition, in the order below, that its saved records
 actually support (each candidate is planned on the records, never assumed):
 
 1. ``structural_profile`` for RMSF, SASA and matched burial;
-2. ``pair_atlas`` when the records hold exact pair identities;
-3. ``sequence_profile`` for residue-indexed profiles;
-4. ``scalar_forest`` when every record is one value per group;
+2. ``scalar_forest`` when every record is one value per group, except for
+   estimates on pair presence and the episodes derived from them, whose
+   occupancy screen only the saved views below draw (they reach the forest
+   only after those);
+3. ``pair_atlas`` when the records hold exact pair identities;
+4. ``sequence_profile`` for residue-indexed profiles;
 5. ``category_estimates`` for discrete groups;
 6. the default profile composition of the saved coordinate axis
    (``ordered_profile``, ``spatial_map``).
@@ -31,6 +34,8 @@ from ..contracts.reporting import COMPOSITIONS, SavedFigureRequest
 from .prepare import plan_saved_figures
 from .profiles import plan_structural_figures
 
+# Evidence roles whose estimates carry the pair occupancy screen (statistics/selection.py).
+SCREENED_ROLES = frozenset({"pair_presence", "replica_risk_curve"})
 # Estimators whose saved results are temporal views, published only on request.
 SUPPLEMENTARY = {"single_origin_msd": "A single-origin MSD is a replica time history (supplementary); request it "
                                       "with publication.figures.<path>: {history: true}"}
@@ -76,17 +81,22 @@ def _baseline(measurement, subset, systems):
             return "structural", None, None
         except ValueError as exc:
             reasons.append(f"structural_profile: {exc}")
-    candidates = []
+    # Estimates on pair presence, and episodes derived from it, carry the pair occupancy screen, which only
+    # saved plans draw: they try their pair and sequence views before a scalar forest.
+    screened = bool(set(definition.required_evidence_roles) & SCREENED_ROLES)
+    candidates = [] if screened or "scalar" not in families else ["scalar"]
     if "pairwise" in families:
         candidates.append("pairwise")
     if "profile" in families and "residue" in definition.group_axes:
         candidates.append("profile")
-    if "scalar" in families:
-        if all(scalar_shaped(key, item) for key, item in subset.items()):
-            return "scalar", None, None
-        reasons.append("scalar_forest: the records are not one value per group")
-    candidates += [family for family in ("categorical", "profile") if family in families and family not in candidates]
+    candidates += [family for family in ("scalar", "categorical", "profile")
+                   if family in families and family not in candidates]
     for family in candidates:
+        if family == "scalar":
+            if all(scalar_shaped(key, item) for key, item in subset.items()):
+                return "scalar", None, None
+            reasons.append("scalar_forest: the records are not one value per group")
+            continue
         request = SavedFigureRequest(measurement, family)
         plans, reason = _saved_plans(request, subset, systems)
         if plans and not any(plan.geometry == "history" for plan in plans):
