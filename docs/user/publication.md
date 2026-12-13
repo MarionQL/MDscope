@@ -6,7 +6,7 @@ flowchart LR
     S[Statistics manifest and exact records] --> P
     P --> F[Baseline and requested figures]
     P --> J[Unfiltered records.jsonl]
-    P --> R[Manifest: file hashes, decisions and not_drawn reasons]
+    P --> R[Manifest: file hashes and one disposition per measurement]
 ```
 
 The smallest publication section draws one baseline figure for every configured measurement:
@@ -57,8 +57,14 @@ Use the same scientific configuration that produced the statistics. Label, color
 
 `manifest.json` records:
 
-- one decision per measurement: `selected`, `skipped` or `unsupported`, with its composition and reason;
+- one final disposition per measurement, after rendering:
+  - `generated`: its composition and the artifacts drawn for it;
+  - `skipped`: not requested (`enabled: false`, or `baseline: false` without an override), with the reason;
+  - `unsupported`: no figure could be drawn (an unsupported result shape, a supplementary view not requested, or a
+    selected figure whose plan was ineligible or drew no records), with the planner's or renderer's reason;
 - every rendered artifact with its file hash;
-- `not_drawn` reasons.
+- `not_drawn`: every disposition other than `generated`.
+
+`mdscope publish` prints the same dispositions, one line each, before the output directory.
 
 The exported `records.jsonl` keeps every input record, even when a panel is ineligible. See [figure interpretation and gallery](../science/figures.md).

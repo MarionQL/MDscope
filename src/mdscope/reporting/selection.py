@@ -171,6 +171,44 @@ def select_figures(spec, inventory, systems, *, context=None, paths=None):
     return Selection(scalar, structural, tuple(saved), tuple(decisions))
 
 
+def dispositions(decisions, figures):
+    """The final disposition of every decision, once its figures are rendered.
+
+    ``figures`` lists each planned figure as ``(measurements, composition,
+    artifacts, reason)``: the measurement keys its records come from, its
+    composition, the files drawn and, when none is, the planner's
+    eligibility or the renderer's unavailability reason. A ``selected``
+    decision becomes ``generated``, with the artifacts drawn for its
+    measurement in its composition, or ``unsupported`` with the reasons
+    nothing was drawn. ``skipped`` and ``unsupported`` decisions stand.
+    """
+    final = []
+    for decision in decisions:
+        if decision["status"] != "selected":
+            final.append(decision)
+            continue
+        measurement = MeasurementKey(**decision["measurement"])
+        named = set((decision["composition"] or "").split(", ")) - {""}
+        mine = [figure for figure in figures if measurement in figure[0] and (not named or figure[1] in named)]
+        artifacts = [name for figure in mine for name in figure[2]]
+        if artifacts:
+            final.append({**decision, "status": "generated", "artifacts": artifacts})
+        else:
+            reasons = sorted({figure[3] for figure in mine if figure[3]})
+            final.append({**decision, "status": "unsupported", "reason": "; ".join(reasons) or
+                          "Selected, but no figure plan drew these saved records"})
+    return tuple(final)
+
+
+def describe_dispositions(decisions):
+    """One line per decision: ``status  path  composition  artifacts or reason``."""
+    lines = []
+    for item in decisions:
+        detail = ", ".join(item.get("artifacts", ())) or item.get("reason") or ""
+        lines.append(f"{item['status']:<11} {item['path']}  {item.get('composition') or '-'}  {detail}")
+    return lines
+
+
 def _route(override):
     if override.get("composition"):
         return COMPOSITIONS[override["composition"]].route

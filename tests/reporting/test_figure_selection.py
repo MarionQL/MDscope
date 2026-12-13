@@ -53,9 +53,9 @@ def test_baseline_follows_the_saved_result_shape_and_explains_every_omission(tmp
     receipt = publish(tmp_path, "baseline", rows())
     made = decisions(receipt)
     assert {name: (item["status"], item["composition"]) for name, item in made.items()} == {
-        "radius_of_gyration": ("selected", "scalar_forest"),
-        "lipid_order": ("selected", "category_estimates"),
-        "density_1d": ("selected", "ordered_profile"),
+        "radius_of_gyration": ("generated", "scalar_forest"),
+        "lipid_order": ("generated", "category_estimates"),
+        "density_1d": ("generated", "ordered_profile"),
         "density_3d": ("unsupported", None),
         "single_origin_msd": ("unsupported", None),
     }
@@ -72,7 +72,7 @@ def test_overrides_request_supplementary_views_and_disable_baselines(tmp_path):
         figure(VOLUME, "profile", slices=slices), figure(HISTORY, "profile", history=True),
         {"measurement": figure(ORDER, "categorical")["measurement"], "enabled": False}])
     made = decisions(receipt)
-    assert made["density_3d"]["status"] == made["single_origin_msd"]["status"] == "selected"
+    assert made["density_3d"]["status"] == made["single_origin_msd"]["status"] == "generated"
     assert made["density_3d"]["composition"] == "spatial_map"
     assert made["lipid_order"]["status"] == "skipped"
     # Overrides leave every other baseline figure in place.
@@ -89,7 +89,7 @@ def test_one_system_publishes_estimates_without_contrasts(tmp_path):
     publish_project({"publication": {"systems": SYSTEMS[:1], "formats": ["svg"]}}, single, output)
     receipt = manifest(output)
     assert {item["status"] for name, item in decisions(receipt).items()
-            if name not in ("density_3d", "single_origin_msd")} == {"selected"}
+            if name not in ("density_3d", "single_origin_msd")} == {"generated"}
     drawn = [figure for figure in receipt["figures"] if figure["artifacts"]]
     assert {figure["plan"]["composition"] for figure in drawn} == {"scalar_forest", "category_estimates",
                                                                    "ordered_profile"}
@@ -100,10 +100,33 @@ def test_one_system_publishes_estimates_without_contrasts(tmp_path):
 def test_baseline_false_draws_only_named_measurements(tmp_path):
     receipt = publish(tmp_path, "explicit", rows(), baseline=False, figures=[figure(DENSITY, "profile")])
     made = decisions(receipt)
-    assert made["density_1d"]["status"] == "selected"
+    assert made["density_1d"]["status"] == "generated"
     assert {made[name]["status"] for name in made if name != "density_1d"} == {"skipped"}
     assert {figure["plan"]["composition"] for figure in receipt["figures"]} == {"ordered_profile"}
 
+
+
+def test_a_selected_figure_that_draws_nothing_is_reported_unsupported_with_its_reason(tmp_path, capsys):
+    from mdscope.reporting.selection import describe_dispositions
+
+    # The volume has no plane at x = 2 Å: the requested slice is planned but ineligible.
+    stats = tmp_path / "stats"
+    write_statistics(stats, rows())
+    returned = publish_project({"publication": {"systems": SYSTEMS, "formats": ["svg"], "figures": [
+        figure(VOLUME, "profile", slices=[{"axis": "x", "at": 2.}])]}}, stats, tmp_path / "out")
+    receipt = manifest(tmp_path / "out")
+    assert list(returned) == receipt["decisions"]
+    made = decisions(receipt)
+    assert made["density_3d"]["status"] == "unsupported" and made["density_3d"]["reason"]
+    assert "artifacts" not in made["density_3d"]
+    assert made["density_3d"] in receipt["not_drawn"]
+    # Every generated decision names the artifacts drawn for it, and they are in the receipt.
+    generated = [item for item in receipt["decisions"] if item["status"] == "generated"]
+    assert generated and all(item["artifacts"] and set(item["artifacts"]) <= set(receipt["artifacts"])
+                             for item in generated)
+    lines = describe_dispositions(receipt["decisions"])
+    assert len(lines) == len(receipt["decisions"])
+    assert any(line.startswith("unsupported") and "density_3d" in line for line in lines)
 
 BASE = yaml.safe_load(CONFIG.format(style="{}", composition="category_estimates"))
 

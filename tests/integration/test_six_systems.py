@@ -149,7 +149,7 @@ def test_six_system_baseline_publication_keeps_every_system_and_the_exact_export
     manifest = json.loads((output / "manifest.json").read_text())
     assert (output / "records.jsonl").read_bytes() == (root / "statistics/records.jsonl").read_bytes()
     assert {item["path"]: (item["status"], item["composition"]) for item in manifest["decisions"]} == {
-        "membrane.thickness.bilayer": ("selected", "scalar_forest"),
-        "membrane.area_per_lipid.leaflets": ("selected", "scalar_forest")}
+        "membrane.thickness.bilayer": ("generated", "scalar_forest"),
+        "membrane.area_per_lipid.leaflets": ("generated", "scalar_forest")}
     svg = "".join((output / artifact).read_text() for figure in manifest["figures"] for artifact in figure["artifacts"])
     assert all(system in svg for system in SYSTEMS)

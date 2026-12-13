@@ -105,7 +105,7 @@ def test_minimal_publication_draws_every_baseline_figure_and_records_each_decisi
     # Every measurement gets its baseline figure from its saved result shape; the exact export keeps every record.
     assert (output / "records.jsonl").read_bytes() == exact
     assert {item["path"]: (item["status"], item["composition"]) for item in manifest["decisions"]} == {
-        path: ("selected", composition) for path, composition in BASELINE.items()}
+        path: ("generated", composition) for path, composition in BASELINE.items()}
     assert not manifest["not_drawn"]
     drawn = {key[0]["estimator_id"]: figure["plan"]["composition"] for figure in manifest["figures"]
              for key in figure["plan"]["record_keys"]}
@@ -142,7 +142,7 @@ def test_overrides_choose_compositions_disable_figures_and_draw_several_per_meas
     manifest = json.loads((disabled / "manifest.json").read_text())
     decisions = {item["path"]: item for item in manifest["decisions"]}
     assert decisions["geometry.endpoint_distance.span"]["status"] == "skipped"
-    assert all(item["status"] == "selected" for path, item in decisions.items()
+    assert all(item["status"] == "generated" for path, item in decisions.items()
                if path != "geometry.endpoint_distance.span")
     assert all(key[0]["estimator_id"] != "endpoint_distance"
                for figure in manifest["figures"] for key in figure["plan"]["record_keys"])

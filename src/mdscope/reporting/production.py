@@ -20,7 +20,7 @@ from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
 from .saved_products import iter_statistical_records, read_statistics_inventory
-from .selection import select_figures
+from .selection import dispositions, select_figures
 from .spatial import render_atlas, render_spatial
 
 
@@ -30,7 +30,9 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     ``cfg`` is the resolved ``publication`` section
     (``config.reporting.publication_config``). Every saved measurement is
     routed to its figures by ``reporting.selection.select_figures``: its
-    overrides, else its baseline figure. The receipt records each decision.
+    overrides, else its baseline figure. The receipt records, and the call
+    returns, each measurement's final disposition: generated (with its
+    artifacts), skipped or unsupported (with the reason).
     Publication reads only the saved statistics generation: it opens no
     trajectory and performs no inference. ``style`` and ``formats`` change
     presentation only; the exact numerical export and its digests are copied
@@ -93,7 +95,6 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
         planned.extend(plan_structural_figures(selection.structural, systems))
     planned.extend(plan_saved_figures(inventory, systems, requests))
     planned = tuple(planned)
-    not_drawn = [decision for decision in selection.decisions if decision["status"] != "selected"]
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".publication-", dir=destination.parent) as temporary:
         stage = Path(temporary) / "generation"
@@ -102,7 +103,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
         copyfile(statistics_root / "records.jsonl", exact)
         if file_digest(exact) != statistics_digest:
             raise ValueError("Saved statistical record digest differs from receipt")
-        figures = []
+        figures, outcomes = [], []
         alignments = {key[0]: item["alignment"] for key, item in inventory.items() if "alignment" in item}
         generated = [exact]
         map_scales = {}
@@ -187,15 +188,23 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                                           budget_bytes=read_budget, style=style)
             generated.extend(paths)
             entry["artifacts"] = [path.name for path in paths]
+        for plan, entry in zip(planned, figures):
+            measurements = {key for key, _, _ in plan.record_keys} | (
+                {plan.measurement} if getattr(plan, "measurement", None) is not None else set())
+            reason = (plan.eligibility_reason if not plan.eligible
+                      else entry.get("unavailable_reason") or entry.get("diagnostic_unavailable_reason"))
+            outcomes.append((measurements, plan.composition, entry["artifacts"], reason))
+        decisions = dispositions(selection.decisions, outcomes)
         if (file_digest(statistics_root / "manifest.json") != manifest_digest
                 or file_digest(statistics_root / "records.jsonl") != statistics_digest):
             raise ValueError("Saved statistics changed during publication")
         atomic_json(stage / "manifest.json", {
             "version": 3, "complete": True, "statistics_manifest_sha256": manifest_digest,
             "statistics_records_sha256": statistics_digest,
-            # Version 3: one publication section; every saved measurement has a figure decision (#406).
-            "mode": mode, "style": asdict(style), "figures": figures, "decisions": list(selection.decisions),
-            "not_drawn": not_drawn,
+            # Version 3: one publication section; every saved measurement has a final figure disposition,
+            # generated, skipped or unsupported, with its artifacts or reason (#406).
+            "mode": mode, "style": asdict(style), "figures": figures, "decisions": list(decisions),
+            "not_drawn": [decision for decision in decisions if decision["status"] != "generated"],
             "sequence_annotations": annotations,
             "systems": [{"system": key, "label": label, "color": color,
                          "replicas": {replica: name for (system, replica), name in
@@ -204,3 +213,4 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
             "artifacts": {path.name: file_digest(path) for path in generated},
         })
         stage.rename(destination)
+    return decisions

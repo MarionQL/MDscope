@@ -484,7 +484,11 @@ def main(argv=None):
             print(destination)
             return 0
         if args.command == "publish":
-            publish(cfg, requests, Path(args.statistics), Path(args.output))
+            from .reporting.selection import describe_dispositions
+
+            decisions = publish(cfg, requests, Path(args.statistics), Path(args.output))
+            for line in describe_dispositions(decisions):
+                print(line)
             print(args.output)
             return 0
     except (ConfigError, ValueError, FileExistsError, FileNotFoundError) as exc:
