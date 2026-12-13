@@ -160,6 +160,47 @@ def test_replica_topology_override_with_more_solvent_and_ordered_fit_reference(t
     assert receipts["r1"]["census"] == receipts["r2"]["census"]
 
 
+def test_a_replica_writing_each_lipid_in_another_atom_order_binds_the_same_census(tmp_path, capsys):
+    """Molecular identity is independent of the order a topology writes each molecule's atoms in (#406)."""
+    config = write_study(tmp_path)
+    source = mda.Universe(str(tmp_path / "enriched.pdb"), str(tmp_path / "enriched_r2.xtc"))
+    order = np.concatenate([residue.atoms.indices[::-1] if residue.resname in ("DPPC", "POPC")
+                            else residue.atoms.indices for residue in source.residues])
+    assert (order != np.arange(len(order))).any()
+    source.atoms[order].write(tmp_path / "enriched_reordered.pdb", bonds="all")
+    with mda.Writer(str(tmp_path / "enriched_reordered_r2.xtc"), len(order)) as writer:
+        for _ in source.trajectory:
+            writer.write(source.atoms[order])
+    # A fit reference follows its topology's atom order.
+    mda.Universe(str(tmp_path / "reference.pdb")).atoms[order].write(tmp_path / "reference_reordered.pdb")
+    edit(config, lambda cfg: cfg["systems"]["enriched"]["replicas"].update(r2={
+        "topology": "enriched_reordered.pdb", "trajectory": "enriched_reordered_r2.xtc",
+        "fit_references": {"peptide": "reference_reordered.pdb"}}))
+    capsys.readouterr()
+    assert run("validate", config, "--bind") == 0
+    assert run("execute", config) == 0 and run("statistics", config) == 0
+    receipts = {replica: json.loads((tmp_path / f"results/replicas/enriched/{replica}/inputs.json").read_text())
+                for replica in ("r1", "r2")}
+    assert receipts["r1"]["sources"]["topology"]["identity"] != receipts["r2"]["sources"]["topology"]["identity"]
+    assert receipts["r1"]["census"] == receipts["r2"]["census"]
+
+
+def test_a_saved_census_of_another_signature_scheme_is_not_reused(study, tmp_path, capsys):
+    path = study.parent / "results/replicas/plain/r1/inputs.json"
+    receipt = json.loads(path.read_text())
+    receipt["census"]["scheme"] = "topology-order/0"
+    path.write_text(json.dumps(receipt))
+    capsys.readouterr()
+    assert run("statistics", study, "--output", tmp_path / "saved") == 2
+    assert "plain/r1 needs a fresh input receipt" in capsys.readouterr().err
+    assert not (tmp_path / "saved").exists()
+    # Execution recomputes the census from the topology and keeps the evidence.
+    before = {name: digest for name, digest in digests(study.parent).items() if "/evidence/" in f"/{name}"}
+    assert run("execute", study) == 0
+    assert json.loads(path.read_text())["census"]["scheme"] == "canonical-molecular-graph/1"
+    assert {name: digest for name, digest in digests(study.parent).items() if "/evidence/" in f"/{name}"} == before
+
+
 def test_a_study_contrast_leaves_single_origin_msd_per_replica(tmp_path):
     """The configured contrast compares systems; a single-origin MSD history is inferred per replica beside it."""
     config = edit(write_study(tmp_path), lambda cfg: (

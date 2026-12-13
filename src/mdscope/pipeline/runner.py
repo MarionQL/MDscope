@@ -41,6 +41,7 @@ import numpy as np
 
 from ..config.normalize import analysis_runs, fit_definition, fit_library, population_anchors
 from ..config.options import DEFAULT_OUTPUT, setting
+from ..core.census import SCHEME as CENSUS_SCHEME
 from ..core.sampling import (RESOLVER, canonical_request, check_resolution, describe, describe_resolution, frame_slice,
                              is_physical, resolve, time_grid)
 from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
@@ -260,7 +261,7 @@ def census_preflight(cfg, base, systems=None, *, log=None):
             raise ValueError(f"{label}: topology {inputs.topology} does not exist") from None
         saved = previous.get("sources", {}).get("topology") or {}
         if (saved.get("receipt") == current and previous.get("populations") == population_anchors(cfg)
-                and "census" in previous):
+                and (previous.get("census") or {}).get("scheme") == CENSUS_SCHEME):
             census = previous["census"]
             from ..core.census import check_census
 
@@ -540,7 +541,8 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
         if receipt.get("replica") != list(inputs.key):
             raise ValueError(f"{label} cannot use an input receipt for another replica")
         declarations = receipt.get("source_declarations")
-        if declarations is None or not {"populations", "grouping_id", "census"} <= receipt.keys():
+        if (declarations is None or not {"populations", "grouping_id", "census"} <= receipt.keys()
+                or receipt["census"].get("scheme") != CENSUS_SCHEME):
             raise ValueError(f"{label} needs a fresh input receipt; run mdscope execute to attest the saved inputs")
         for name, declared in inputs.source_declarations.items():
             if declarations.get(name) != declared:

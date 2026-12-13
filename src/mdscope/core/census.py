@@ -21,10 +21,17 @@ an established absence or a selector that misses its molecules cannot be told
 from the topology alone, so callers accept it only where the configuration
 asserts it explicitly (``composition: {species: 0}``).
 
-The molecular signature is a digest of the molecule's atoms in topology order
-(name, residue name, and the type, element, mass and charge attributes the
-topology provides), its internal bonds and its anchor position. It compares
-molecules across replicas and topologies; it does not prove that two
+The molecular signature is the compatibility identity of a molecule type,
+kept apart from the exact topology-byte identity of the file. It is a digest
+of the molecule's canonical labelled graph: every atom's name, residue name
+and the type, element, mass and charge attributes the topology provides, its
+internal bonds and its anchor, in a canonical atom order that does not depend
+on the order atoms, residues or bonds are written in (``canonical_form``).
+Two molecules share a signature exactly when their labelled graphs, anchors
+included, are isomorphic. A molecule whose canonical order depends on an
+arbitrary choice between atoms that are not interchangeable is refused as
+ambiguous rather than given an order-dependent signature. The signature
+compares molecules across replicas and topologies; it does not prove that two
 topologies share a force field or a simulation protocol.
 """
 from __future__ import annotations
@@ -37,6 +44,77 @@ import numpy as np
 
 # Per-atom attributes a signature records when the topology provides them.
 SIGNATURE_ATTRIBUTES = ("names", "resnames", "types", "elements", "masses", "charges")
+# The signature scheme a census records; a saved census of another scheme is recomputed or refused.
+SCHEME = "canonical-molecular-graph/1"
+_MASK = np.uint64(2 ** 64 - 1)
+
+
+def _mix(values, salt):
+    """A fixed 64-bit mixing of integer colors (splitmix64), for order-free neighbour multisets."""
+    with np.errstate(over="ignore"):
+        z = values.astype(np.uint64) + np.uint64(0x9E3779B97F4A7C15) * np.uint64(salt + 1)
+        z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+        return z ^ (z >> np.uint64(31))
+
+
+def _refine(colors, bonds):
+    """Equitable refinement: split atoms by the multiset of their neighbours' colors until stable."""
+    count = len(np.unique(colors))
+    for round_ in range(len(colors)):
+        signal = np.zeros(len(colors), dtype=np.uint64)
+        if len(bonds):
+            with np.errstate(over="ignore"):
+                np.add.at(signal, bonds[:, 0], _mix(colors[bonds[:, 1]], round_))
+                np.add.at(signal, bonds[:, 1], _mix(colors[bonds[:, 0]], round_))
+        _, colors = np.unique(np.stack([colors.astype(np.uint64), signal], axis=1), axis=0, return_inverse=True)
+        colors = colors.reshape(-1).astype(np.int64)
+        refined = int(colors.max()) + 1
+        if refined == count:
+            return colors
+        count = refined
+    return colors
+
+
+def _canonical_order(colors, bonds, pick):
+    """Atom order of a discrete refinement, individualizing ``pick``-chosen atoms of the first tied cell."""
+    colors = _refine(colors, bonds)
+    while len(np.unique(colors)) < len(colors):
+        sizes = np.bincount(colors)
+        cell = int(np.flatnonzero(sizes > 1)[0])
+        members = np.flatnonzero(colors == cell)
+        chosen = members[0] if pick == "first" else members[-1]
+        colors = 2 * colors  # Keep the order of the other cells; split this one in two.
+        colors[members] = 2 * cell + 1
+        colors[chosen] = 2 * cell
+        colors = _refine(np.unique(colors, return_inverse=True)[1].reshape(-1), bonds)
+    return np.argsort(colors, kind="stable")
+
+
+def canonical_form(labels, bonds, anchor=None):
+    """The canonical labelled graph of one molecule: ``{"atoms", "bonds", "anchor"}`` in canonical atom order.
+
+    ``labels`` are per-atom label tuples, ``bonds`` local index pairs and
+    ``anchor`` the local index of the anchor (or ``None``). Equal forms mean
+    isomorphic labelled graphs. Ties are broken by individualizing the first
+    and, separately, the last atom of each tied cell; when the two orders give
+    different forms the tie was not a symmetry, and the molecule is refused.
+    """
+    keys = [json.dumps([list(label), index == anchor]) for index, label in enumerate(labels)]
+    _, colors = np.unique(np.asarray(keys), return_inverse=True)
+    bonds = np.asarray(bonds, dtype=np.int64).reshape(-1, 2)
+    forms = []
+    for pick in ("first", "last"):
+        order = _canonical_order(colors.reshape(-1).astype(np.int64), bonds, pick)
+        position = np.empty_like(order)
+        position[order] = np.arange(len(order))
+        forms.append({"atoms": [list(labels[i]) for i in order],
+                      "bonds": sorted(sorted(pair) for pair in position[bonds].tolist()),
+                      "anchor": None if anchor is None else int(position[anchor])})
+    if forms[0] != forms[1]:
+        raise ValueError("its atoms cannot be put in one canonical order: atoms that the graph does not tell "
+                         "apart are not interchangeable")
+    return forms[0]
 
 
 def resolve_anchors(universe, populations, where=""):
@@ -92,7 +170,7 @@ def population_census(universe, anchors, where=""):
                                  "an anchor identifies one species")
             owner[index] = species
     attributes = _attributes(universe.atoms)
-    census = {"attributes": sorted(attributes), "species": {}}
+    census = {"scheme": SCHEME, "attributes": sorted(attributes), "species": {}}
     if not owner:
         census["species"] = {species: {"count": 0, "signature": None} for species in sorted(anchors)}
         return census
@@ -101,13 +179,23 @@ def population_census(universe, anchors, where=""):
     bond_order = np.argsort(bond_fragment, kind="stable")
     bond_starts = np.searchsorted(bond_fragment[bond_order], np.arange(sizes.size + 1))
 
+    names = sorted(attributes)
+    signatures = {}
+
     def signature(index, anchor=None):
         atoms = order[starts[index]:starts[index + 1]]
         local = rank[bonds[bond_order[bond_starts[index]:bond_starts[index + 1]]]]
-        payload = {name: [values[i] for i in atoms] for name, values in attributes.items()}
-        payload["bonds"] = sorted(map(sorted, local.tolist()))
-        payload["anchor"] = None if anchor is None else int(rank[anchor])
-        return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        labels = [tuple(attributes[name][i] for name in names) for i in atoms]
+        anchor = None if anchor is None else int(rank[anchor])
+        # Identical molecules written in one atom order share their canonical form.
+        raw = sha256(json.dumps([labels, sorted(map(sorted, local.tolist())), anchor]).encode()).hexdigest()
+        if raw not in signatures:
+            try:
+                form = canonical_form(labels, local, anchor)
+            except ValueError as exc:
+                raise ValueError(f"{where}bonded molecule of atom {int(atoms[0])}: {exc}") from None
+            signatures[raw] = sha256(json.dumps({"attributes": names, **form}, sort_keys=True).encode()).hexdigest()
+        return signatures[raw]
 
     anchored = {}
     for index, species in sorted(owner.items()):
@@ -142,10 +230,11 @@ def population_census(universe, anchors, where=""):
             raise ValueError(f"{where}populations.{species} anchors {len(members)} of the {len(members) + missing} "
                              "bonded molecules of its type; select exactly one anchor in every molecule of the "
                              "species")
-        if any(rank[a] != rank[anchor] for _, a in members):
+        anchored_signatures = {signature(m, a) for m, a in members}
+        if len(anchored_signatures) > 1:
             raise ValueError(f"{where}populations.{species} selects different anchor atoms in molecules of one type; "
                              "select the same atom in every molecule")
-        census["species"][species] = {"count": len(members), "signature": signature(molecule, anchor)}
+        census["species"][species] = {"count": len(members), "signature": anchored_signatures.pop()}
     return census
 
 

@@ -3,7 +3,7 @@ import MDAnalysis as mda
 import pytest
 
 from mdscope.contracts.statistics import SystemDefinition
-from mdscope.core.census import check_census, population_census, resolve_anchors
+from mdscope.core.census import SCHEME, canonical_form, check_census, population_census, resolve_anchors
 from mdscope.pipeline.runner import check_system_censuses
 
 # Molecule templates: (resname, atom names, masses, charges, internal bonds).
@@ -96,4 +96,123 @@ def test_zero_counts_need_an_explicit_absence_and_declared_counts_must_match():
     with pytest.raises(ValueError, match="populations.B binds 0 molecules, but systems.s.composition expects 1"):
         check_census(bound, {"B": 1}, "s", "s/r1")
     # Without populations there is nothing to count; the census is empty, not a placeholder.
-    assert census(universe(LIPA), {}) == {"attributes": ["charges", "masses", "names", "resnames"], "species": {}}
+    assert census(universe(LIPA), {}) == {"scheme": SCHEME, "attributes": ["charges", "masses", "names", "resnames"],
+                                          "species": {}}
+
+
+# Equivalence independent of topology order ------------------------------------------------------------------------
+
+def permuted(template, order):
+    """``template`` with its atoms written in ``order`` and bonds remapped (and listed in reverse)."""
+    resname, atoms, masses, charges, internal = template
+    position = {old: new for new, old in enumerate(order)}
+    return (resname, tuple(atoms[i] for i in order), tuple(masses[i] for i in order),
+            tuple(charges[i] for i in order), tuple((position[b], position[a]) for a, b in reversed(internal)))
+
+
+def test_atom_order_within_a_molecule_does_not_change_its_signature():
+    written = census(universe(LIPA, LIPB, SOL))
+    for order in ((2, 1, 0), (1, 0, 2), (1, 2, 0)):
+        reordered = census(universe(permuted(LIPA, order), LIPB, permuted(SOL, order)))
+        assert reordered == written
+    # Mixed atom orders of one species in one topology are one molecule type.
+    mixed = census(universe(LIPA, permuted(LIPA, (2, 0, 1)), LIPB))
+    assert mixed["species"]["A"]["count"] == 2
+    check_system_censuses({("s", "r1"): census(universe(LIPA, LIPA, LIPB)), ("s", "r2"): mixed})
+
+
+def test_a_reordered_molecule_without_its_anchor_is_still_found_missing():
+    with pytest.raises(ValueError, match="anchors 1 of the 2 bonded molecules"):
+        census(universe(LIPA, permuted(LIPA, (2, 1, 0))), {"A": "resname LIPA and name P and index 0"})
+
+
+def peptide(order=(0, 1)):
+    """A two-residue molecule (ALA then GLY, bonded across the residues), residues written in ``order``."""
+    residues = [("ALA", ("N", "CA", "C"), (14.01, 12.01, 12.01), (-.3, .1, .2), ((0, 1), (1, 2))),
+                ("GLY", ("N", "CA", "C"), (14.01, 12.01, 12.01), (-.3, .1, .2), ((0, 1), (1, 2)))]
+    names, resnames, masses, charges, resindex, bonds, first = [], [], [], [], [], [], {}
+    for slot, residue in enumerate(order):
+        resname, atoms, mass, charge, internal = residues[residue]
+        first[residue] = len(names)
+        names += atoms
+        masses += mass
+        charges += charge
+        resindex += [slot] * 3
+        resnames.append(resname)
+        bonds += [(first[residue] + a, first[residue] + b) for a, b in internal]
+    bonds.append((first[0] + 2, first[1]))  # ALA C – GLY N
+    u = mda.Universe.empty(len(names), n_residues=2, atom_resindex=resindex, trajectory=True)
+    for name, values in (("names", names), ("resnames", resnames), ("masses", masses), ("charges", charges),
+                         ("bonds", bonds)):
+        u.add_TopologyAttr(name, values)
+    return u
+
+
+def test_residue_order_within_a_molecule_does_not_change_its_signature():
+    populations = {"P": "resname ALA and name CA"}
+    forward, reverse = (population_census(u, resolve_anchors(u, populations)) for u in (peptide(), peptide((1, 0))))
+    assert forward == reverse and forward["species"]["P"]["count"] == 1
+
+
+@pytest.mark.parametrize("first,second", [
+    # Equal counts of the wrong molecules: the same index selection binds LIPB in the second replica.
+    (((LIPA, LIPA, LIPB, LIPB), "name P and index 0 3"), ((LIPB, LIPB, LIPA, LIPA), "name P and index 0 3")),
+    # Equal counts on another atom of the right molecules.
+    (((LIPA, LIPA), "resname LIPA and name P"), ((LIPA, LIPA), "resname LIPA and name C1")),
+])
+def test_count_preserving_wrong_selections_differ_between_replicas(first, second):
+    (one, two) = (census(universe(*molecules), {"A": selection}) for molecules, selection in (first, second))
+    assert one["species"]["A"]["count"] == two["species"]["A"]["count"] == 2
+    with pytest.raises(ValueError, match="equal counts but different molecular signatures"):
+        check_system_censuses({("s", "r1"): one, ("s", "r2"): two})
+
+
+@pytest.mark.parametrize("variant", [
+    ("LIPA", ("P", "C1", "C2"), (30.97, 12.01, 12.01), (-.5, .25, .25), ((0, 2), (2, 1))),  # P–C2–C1: an isomer
+    ("LIPA", ("P", "C1", "C2"), (30.97, 13.00, 12.01), (-.5, .25, .25), ((0, 1), (1, 2))),  # an isotope mass
+    ("LIPA", ("P", "C1", "C2"), (30.97, 12.01, 12.01), (-.4, .2, .2), ((0, 1), (1, 2))),    # other charges
+    ("LIPA", ("P", "C1", "C2"), (30.97, 12.01, 12.01), (-.5, .25, .25), ((0, 1), (1, 2), (0, 2))),  # a ring
+])
+def test_genuine_chemical_differences_change_the_signature(variant):
+    reference = census(universe(LIPA), {"A": "resname LIPA and name P"})
+    other = census(universe(variant), {"A": "resname LIPA and name P"})
+    assert other["species"]["A"]["count"] == 1 and other != reference
+
+
+def test_symmetric_atoms_share_one_canonical_order_and_anchor_position():
+    ring = [("C",)] * 6
+    bonds = [(i, (i + 1) % 6) for i in range(6)]
+    forms = {json_form(canonical_form(ring, bonds, anchor)) for anchor in range(6)}
+    assert len(forms) == 1  # Every atom of a ring of equal atoms is the same anchor position.
+    water = [("OW",), ("HW",), ("HW",)]
+    assert canonical_form(water, [(0, 1), (0, 2)], 1) == canonical_form(water, [(0, 2), (0, 1)], 2)
+
+
+def json_form(form):
+    import json
+
+    return json.dumps(form, sort_keys=True)
+
+
+def test_random_relabelling_gives_one_canonical_form():
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    labels = [(element,) for element in rng.choice(["C", "N", "O", "H"], 40)]
+    bonds = [(i, int(rng.integers(0, i))) for i in range(1, 40)] + [(3, 17), (5, 29)]
+    reference = canonical_form(labels, bonds, 4)
+    for _ in range(10):
+        order = rng.permutation(40)
+        position = np.empty(40, dtype=int)
+        position[order] = np.arange(40)
+        relabelled = canonical_form([labels[i] for i in order], [(int(position[a]), int(position[b]))
+                                                                for a, b in bonds], int(position[4]))
+        assert relabelled == reference
+
+
+def test_atoms_the_graph_cannot_order_canonically_are_refused():
+    # The Frucht graph: every atom alike and three-bonded, yet no two atoms interchangeable.
+    bonds = [(i, (i + 1) % 7) for i in range(7)] + [(0, 7), (1, 7), (2, 8), (3, 9), (4, 9), (5, 10), (6, 10),
+                                                    (7, 11), (8, 11), (8, 9), (10, 11)]
+    with pytest.raises(ValueError, match="cannot be put in one canonical order"):
+        canonical_form([("C",)] * 12, bonds)
