@@ -185,12 +185,15 @@ def dispositions(decisions, figures):
     """The final disposition of every decision, once its figures are rendered.
 
     ``figures`` lists each planned figure as ``(measurements, composition,
-    artifacts, reason)``: the measurement keys its records come from, its
-    composition, the files drawn and, when none is, the planner's
-    eligibility or the renderer's unavailability reason. A ``selected``
-    decision becomes ``generated``, with the artifacts drawn for its
-    measurement in its composition, or ``unsupported`` with the reasons
-    nothing was drawn. ``skipped`` and ``unsupported`` decisions stand.
+    artifacts, reason, skipped)``: the measurement keys its records come from,
+    its composition, the files drawn, the planner's eligibility or the
+    renderer's unavailability reason when none is, and the resource refusal
+    that skipped it (or ``None``). A ``selected`` decision becomes
+    ``generated``, with the artifacts drawn for its measurement in its
+    composition (and any of its figures skipped over budget); ``skipped``, when
+    every figure that would have drawn it was over its budget; or
+    ``unsupported`` with the reasons nothing was drawn. ``skipped`` and
+    ``unsupported`` decisions stand.
     """
     final = []
     for decision in decisions:
@@ -201,8 +204,12 @@ def dispositions(decisions, figures):
         named = set((decision["composition"] or "").split(", ")) - {""}
         mine = [figure for figure in figures if measurement in figure[0] and (not named or figure[1] in named)]
         artifacts = [name for figure in mine for name in figure[2]]
+        over = sorted({figure[4] for figure in mine if figure[4]})
         if artifacts:
-            final.append({**decision, "status": "generated", "artifacts": artifacts})
+            final.append({**decision, "status": "generated", "artifacts": artifacts,
+                          **({"skipped_figures": over} if over else {})})
+        elif over:
+            final.append({**decision, "status": "skipped", "reason": "Over its resource budget: " + "; ".join(over)})
         else:
             reasons = sorted({figure[3] for figure in mine if figure[3]})
             final.append({**decision, "status": "unsupported", "reason": "; ".join(reasons) or

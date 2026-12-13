@@ -166,8 +166,8 @@ def test_an_equivalent_physical_request_reuses_the_frame_mode_evidence(tmp_path,
     assert run("execute", config) == 0
     out = capsys.readouterr().out
     assert out.count("produced 0") == 4
-    assert out.count("→ frames [2:20:2], 9 sampled from 20 to 180 ps; stored 24 frames 0–230 ps every 10 ps, "
-                     "sampled every 20 ps; requested start falls between stored frames") == 4
+    assert out.count("→ frames [2:20:2], 9 sampled from 20 to 180 ps; stored 24 frames 0–230 ps every 10 ps "
+                     "(times read from XTC frame headers), sampled every 20 ps; requested start falls between stored frames") == 4
     assert evidence(config) == before
     for receipt in receipts(config).values():
         assert receipt["frames"] == [2, 20, 2]

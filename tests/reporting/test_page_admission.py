@@ -87,7 +87,7 @@ def test_non_default_style_propagates_to_every_page(family, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("family", sorted(FAMILIES))
-def test_oversized_pages_are_refused_before_any_figure_is_allocated(family, tmp_path, monkeypatch):
+def test_oversized_pages_are_skipped_before_any_figure_is_allocated(family, tmp_path, monkeypatch):
     import matplotlib.figure
 
     cfg = FAMILIES[family](tmp_path / "statistics")
@@ -99,9 +99,13 @@ def test_oversized_pages_are_refused_before_any_figure_is_allocated(family, tmp_
         original(self, *args, **kwargs)
 
     monkeypatch.setattr(matplotlib.figure.Figure, "__init__", track)
-    with pytest.raises(ValueError, match="lower style.dpi or style.size_scale"):
-        publish_project(cfg(OVERSIZED), tmp_path / "statistics", tmp_path / "large")
-    assert not (tmp_path / "large").exists() and not allocated
+    decisions = publish_project(cfg(OVERSIZED), tmp_path / "statistics", tmp_path / "large")
+    # The oversized page is skipped before any figure is allocated; the exact export is still published.
+    assert not allocated and decisions and {item["status"] for item in decisions} == {"skipped"}
+    assert all("lower style.dpi or style.size_scale" in item["reason"] for item in decisions)
+    assert ((tmp_path / "large" / "records.jsonl").read_bytes()
+            == (tmp_path / "statistics" / "records.jsonl").read_bytes())
+    assert sorted(path.name for path in (tmp_path / "large").iterdir()) == ["manifest.json", "records.jsonl"]
 
 
 def test_page_admission_uses_the_rendered_page_size():

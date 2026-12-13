@@ -6,6 +6,7 @@ from shutil import copyfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ..errors import ResourceRefusal
 from ..config.reporting import publication_plan, saved_presentation_charge, saved_sequence_annotations
 from ..config.runs import measurement_path
 from ..contracts.reporting import SavedFigurePlan, figure_style
@@ -32,7 +33,9 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     routed to its figures by ``reporting.selection.select_figures``: its
     overrides, else its baseline figure. The receipt records, and the call
     returns, each measurement's final disposition: generated (with its
-    artifacts), skipped or unsupported (with the reason).
+    artifacts), skipped or unsupported (with the reason). A figure over its
+    own presentation, read or page-receipt budget (``ResourceRefusal``) is
+    skipped and the others are drawn; any other refusal publishes nothing.
     Publication reads only the saved statistics generation: it opens no
     trajectory and performs no inference. ``style`` and ``formats`` change
     presentation only; the exact numerical export and its digests are copied
@@ -120,72 +123,83 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                              request_context_verified=plan.measurement in context)
             if not plan.eligible:
                 continue
-            if saved:
-                def load(keys, available=read_budget, active=plan):
-                    def read(exact_keys, budget):
-                        return iter_statistical_records(statistics_root, inventory,
-                                                        replace(active, record_keys=exact_keys), budget_bytes=budget)
-                    return saved_rows(active, keys, inventory, read, budget_bytes=available)
+            # A figure over its own budget is skipped: its partial pages are removed and its receipt charge
+            # returned. Any other refusal (integrity, compatibility) stops the whole publication.
+            charged, written, recorded = metadata, set(stage.rglob("*")), dict(entry)
+            try:
+                if saved:
+                    def load(keys, available=read_budget, active=plan):
+                        def read(exact_keys, budget):
+                            return iter_statistical_records(statistics_root, inventory,
+                                                            replace(active, record_keys=exact_keys), budget_bytes=budget)
+                        return saved_rows(active, keys, inventory, read, budget_bytes=available)
 
-                paths = ()
-                if plan.geometry == "atlas":
-                    atlas = prepare_atlas(plan, inventory, load, systems, annotations,
-                                          metadata_bytes=read_budget - metadata, budget_bytes=read_budget, style=style)
-                    atlas = replace(atlas, interpretation=description)
-                    if atlas.panels:
-                        # In the smallest possible tile one cell can need a page.
-                        # Bound retained file receipts even for a sparse Cartesian union.
-                        metadata += 256 * len(formats) * (
-                            len(atlas.facets) * len(atlas.axes[0]) * len(atlas.axes[1])
-                            * ceil(len(atlas.panels) / ATLAS_PANELS)
-                            + bool(atlas.connections))
-                        if metadata + 256 * len(atlas.overlays) > read_budget:
-                            raise ValueError("Atlas page receipts exceed the metadata budget; narrow the axes or raise budget_bytes")
-                        paths = render_atlas(atlas, iter_atlas_pages(atlas, inventory, load, read_budget, style), systems,
-                                             formats=formats, destination=stage, budget_bytes=read_budget, style=style)
-                    if atlas.diagnostic_reason:
-                        entry["diagnostic_unavailable_reason"] = atlas.diagnostic_reason
-                    entry.update(atlas.support)
-                    del atlas
-                else:
-                    count = len(plan.record_keys)
-                    if plan.geometry == "categories":
-                        page_bound = ceil((count + len(plan.category_order)) / CATEGORIES_PER_PAGE)
-                    elif plan.geometry == "map":
-                        page_bound = ceil(count * len(systems)**2 / MAP_PANELS)
+                    paths = ()
+                    if plan.geometry == "atlas":
+                        atlas = prepare_atlas(plan, inventory, load, systems, annotations,
+                                              metadata_bytes=read_budget - metadata, budget_bytes=read_budget, style=style)
+                        atlas = replace(atlas, interpretation=description)
+                        if atlas.panels:
+                            # In the smallest possible tile one cell can need a page.
+                            # Bound retained file receipts even for a sparse Cartesian union.
+                            metadata += 256 * len(formats) * (
+                                len(atlas.facets) * len(atlas.axes[0]) * len(atlas.axes[1])
+                                * ceil(len(atlas.panels) / ATLAS_PANELS)
+                                + bool(atlas.connections))
+                            if metadata + 256 * len(atlas.overlays) > read_budget:
+                                raise ResourceRefusal("Atlas page receipts exceed the metadata budget; narrow the axes or raise budget_bytes")
+                            paths = render_atlas(atlas, iter_atlas_pages(atlas, inventory, load, read_budget, style), systems,
+                                                 formats=formats, destination=stage, budget_bytes=read_budget, style=style)
+                        if atlas.diagnostic_reason:
+                            entry["diagnostic_unavailable_reason"] = atlas.diagnostic_reason
+                        entry.update(atlas.support)
+                        del atlas
                     else:
-                        page_bound = ceil(count / LINE_ROWS)
-                    metadata += 256 * len(formats) * page_bound
-                    if metadata > read_budget:
-                        raise ValueError("Saved profile page receipts exceed the metadata budget; narrow the figure selection")
-                    available = profile_read_budget(plan, inventory, systems, read_budget, annotations, style)
-                    common = None
-                    if plan.geometry == "map":
-                        if plan.measurement not in map_scales:
-                            keys = dict.fromkeys(key for sibling in planned
-                                                 if isinstance(sibling, SavedFigurePlan) and sibling.geometry == "map"
-                                                 and sibling.measurement == plan.measurement for key in sibling.record_keys)
-                            map_scales[plan.measurement] = summarize_display(
-                                (row for key in keys for row in load((key,))), systems)
-                            del keys
-                        common = map_scales[plan.measurement]
-                    data = prepare_saved_figure(plan, load(plan.record_keys, available), systems, common=common)
-                    data = replace(data, interpretation=description)
-                    if data.rows:
-                        paths = render_spatial(data, systems, annotations, formats=formats, destination=stage, style=style)
-                    entry.update(data.summary.support)
-                    del data
-                if not paths:
-                    entry["unavailable_reason"] = "No matching saved display records"
-            else:
-                records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget)
-                rows = prepare_figure(plan, records)
-                if plan.composition == "structural_profile":
-                    paths = render_structural(plan, rows, systems, structural_annotations, formats=formats,
-                                              destination=stage, budget_bytes=read_budget, style=style)
+                        count = len(plan.record_keys)
+                        if plan.geometry == "categories":
+                            page_bound = ceil((count + len(plan.category_order)) / CATEGORIES_PER_PAGE)
+                        elif plan.geometry == "map":
+                            page_bound = ceil(count * len(systems)**2 / MAP_PANELS)
+                        else:
+                            page_bound = ceil(count / LINE_ROWS)
+                        metadata += 256 * len(formats) * page_bound
+                        if metadata > read_budget:
+                            raise ResourceRefusal("Saved profile page receipts exceed the metadata budget; narrow the figure selection")
+                        available = profile_read_budget(plan, inventory, systems, read_budget, annotations, style)
+                        common = None
+                        if plan.geometry == "map":
+                            if plan.measurement not in map_scales:
+                                keys = dict.fromkeys(key for sibling in planned
+                                                     if isinstance(sibling, SavedFigurePlan) and sibling.geometry == "map"
+                                                     and sibling.measurement == plan.measurement for key in sibling.record_keys)
+                                map_scales[plan.measurement] = summarize_display(
+                                    (row for key in keys for row in load((key,))), systems)
+                                del keys
+                            common = map_scales[plan.measurement]
+                        data = prepare_saved_figure(plan, load(plan.record_keys, available), systems, common=common)
+                        data = replace(data, interpretation=description)
+                        if data.rows:
+                            paths = render_spatial(data, systems, annotations, formats=formats, destination=stage, style=style)
+                        entry.update(data.summary.support)
+                        del data
+                    if not paths:
+                        entry["unavailable_reason"] = "No matching saved display records"
                 else:
-                    paths = render_figure(plan, rows, systems, formats=formats, destination=stage,
-                                          budget_bytes=read_budget, style=style)
+                    records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget)
+                    rows = prepare_figure(plan, records)
+                    if plan.composition == "structural_profile":
+                        paths = render_structural(plan, rows, systems, structural_annotations, formats=formats,
+                                                  destination=stage, budget_bytes=read_budget, style=style)
+                    else:
+                        paths = render_figure(plan, rows, systems, formats=formats, destination=stage,
+                                              budget_bytes=read_budget, style=style)
+            except ResourceRefusal as exc:
+                for path in sorted(set(stage.rglob("*")) - written, reverse=True):
+                    path.unlink() if path.is_file() else path.rmdir()
+                metadata = charged
+                entry.clear()
+                entry.update(recorded, skipped_reason=str(exc))
+                paths = ()
             generated.extend(paths)
             entry["artifacts"] = [path.name for path in paths]
         for plan, entry in zip(planned, figures):
@@ -193,7 +207,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                 {plan.measurement} if getattr(plan, "measurement", None) is not None else set())
             reason = (plan.eligibility_reason if not plan.eligible
                       else entry.get("unavailable_reason") or entry.get("diagnostic_unavailable_reason"))
-            outcomes.append((measurements, plan.composition, entry["artifacts"], reason))
+            outcomes.append((measurements, plan.composition, entry["artifacts"], reason, entry.get("skipped_reason")))
         decisions = dispositions(selection.decisions, outcomes)
         if (file_digest(statistics_root / "manifest.json") != manifest_digest
                 or file_digest(statistics_root / "records.jsonl") != statistics_digest):
@@ -202,7 +216,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
             "version": 3, "complete": True, "statistics_manifest_sha256": manifest_digest,
             "statistics_records_sha256": statistics_digest,
             # Version 3: one publication section; every saved measurement has a final figure disposition,
-            # generated, skipped or unsupported, with its artifacts or reason (#406).
+            # generated, skipped or unsupported, with its artifacts or reason (#406). A figure over its own
+            # budget is skipped with its skipped_reason; the exact export is complete either way.
             "mode": mode, "style": asdict(style), "figures": figures, "decisions": list(decisions),
             "not_drawn": [decision for decision in decisions if decision["status"] != "generated"],
             "sequence_annotations": annotations,

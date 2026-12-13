@@ -248,10 +248,11 @@ def test_fixed_atlas_annotation_admission_and_equivalent_deduplication(tmp_path,
     with monkeypatch.context() as guard:
         guard.setattr(pairwise, "sequence_overlays", lambda *args: pytest.fail("constructed excessive overlays"))
         guard.setattr(spatial, "Figure", lambda *args, **kwargs: pytest.fail("constructed excessive artists"))
-        with pytest.raises(ValueError, match="Atlas annotation artists exceed"):
-            publish_project(config(selection, annotations={"sequence": annotations}), stats, tmp_path / "refused",
-                            budget_bytes=36 << 20)
-    assert not (tmp_path / "refused").exists() and not list(tmp_path.glob(".publication-*"))
+        (decision,) = publish_project(config(selection, annotations={"sequence": annotations}), stats,
+                                      tmp_path / "refused", budget_bytes=36 << 20)
+    assert decision["status"] == "skipped" and "Atlas annotation artists exceed" in decision["reason"]
+    assert not list(tmp_path.glob(".publication-*"))
+    assert sorted(path.name for path in (tmp_path / "refused").iterdir()) == ["manifest.json", "records.jsonl"]
 
     duplicated = [*annotations[:16], *({**item, "run": "dssp", "color": "#82949C"}
                                        for item in annotations[:16] * 31)]

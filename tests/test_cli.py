@@ -15,6 +15,7 @@ import yaml
 
 from mdscope import cli
 from mdscope.config import load_config, resolve_config
+from mdscope.errors import ResourceRefusal
 from tests.study_fixture import write_study
 
 
@@ -202,14 +203,17 @@ def test_dimensions_and_dpi_enter_page_admission(study, tmp_path, capsys):
     assert category_page(2, 4, large) == (3 * size[0], 3 * size[1])
     assert page_charge(*category_page(2, 4, large), 10, large) > 100 * page_charge(*size, 10, default)
     admit_page(*size, 10, 64 << 20, default)
-    with pytest.raises(ValueError, match="lower style.dpi or style.size_scale"):
+    with pytest.raises(ResourceRefusal, match="lower style.dpi or style.size_scale"):
         admit_page(*category_page(2, 4, large), 10, 64 << 20, large)
     config, statistics = study
     capsys.readouterr()
+    # Every oversized figure is skipped with its remedy; the exact export is still published.
     assert run("publish", configure(study, tmp_path, style={"dpi": 600, "size_scale": 3}),
-               "--statistics", statistics, "--output", tmp_path / "large") == 2
-    assert "lower style.dpi or style.size_scale" in capsys.readouterr().err
-    assert not (tmp_path / "large").exists()
+               "--statistics", statistics, "--output", tmp_path / "large") == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith(("generated", "skipped "))]
+    assert lines and all(line.startswith("skipped") and "lower style.dpi or style.size_scale" in line
+                         for line in lines)
+    assert (tmp_path / "large/records.jsonl").read_bytes() == (Path(statistics) / "records.jsonl").read_bytes()
 
 
 def test_alternative_composition_consumes_the_same_saved_statistics(study, tmp_path):

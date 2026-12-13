@@ -59,7 +59,9 @@ Use the same scientific configuration that produced the statistics. Label, color
 
 - one final disposition per measurement, after rendering:
   - `generated`: its composition and the artifacts drawn for it;
-  - `skipped`: not requested (`enabled: false`, or `baseline: false` without an override), with the reason;
+  - `skipped`: not requested (`enabled: false`, or `baseline: false` without an override), or every figure that
+    would draw it was over its own presentation, read or page-receipt budget (`Over its resource budget: …`, with
+    the remedy), with the reason;
   - `unsupported`: no figure could be drawn (an unsupported result shape, a supplementary view not requested, or a
     selected figure whose plan was ineligible or drew no records), with the planner's or renderer's reason;
 - every rendered artifact with its file hash;
@@ -67,4 +69,6 @@ Use the same scientific configuration that produced the statistics. Label, color
 
 `mdscope publish` prints the same dispositions, one line each, before the output directory.
 
-The exported `records.jsonl` keeps every input record, even when a panel is ineligible. See [figure interpretation and gallery](../science/figures.md).
+A figure over its own budget never stops publication: its partial pages are removed, the other figures are drawn, and `generated` measurements with one such figure list it under `skipped_figures`. Lower `style.dpi` or `style.size_scale`, narrow the figure, or raise `budget_bytes` to draw it. Any other refusal (a record digest that differs from its receipt, statistics that change during publication, an incompatible measurement context, the publication-wide metadata budget) publishes nothing.
+
+The exported `records.jsonl` keeps every input record, even when a panel is ineligible or skipped. See [figure interpretation and gallery](../science/figures.md).

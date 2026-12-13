@@ -344,6 +344,9 @@ class TimeGrid:
                 "times_sha256": sha256(times.tobytes()).hexdigest()}
 
 
+# How a time grid was read, as ``execute`` discloses it. Decoding is one extra pass over the trajectory.
+READS = {"frame headers": "times read from XTC frame headers",
+         "decoded frames": "an extra pass decoded every frame once for its time"}
 # XTC frames begin with four big-endian 32-bit words: magic, atom count, step and time.
 _XTC_MAGIC = 1995
 
@@ -510,7 +513,7 @@ def describe_resolution(receipt):
     stop = "" if stop is None else stop
     return (f"{describe(receipt['request'])} → frames [{start}:{stop}:{step}], {report['n_sampled']} sampled from "
             f"{report['first_sampled_ps']:g} to {report['last_sampled_ps']:g} ps; stored {grid['n_frames']} frames "
-            f"{grid['first_ps']:g}–{grid['last_ps']:g} ps every {'?' if stored is None else f'{stored:g}'} ps, "
-            f"sampled every {'—' if sampled is None else f'{sampled:g}'} ps"
+            f"{grid['first_ps']:g}–{grid['last_ps']:g} ps every {'?' if stored is None else f'{stored:g}'} ps "
+            f"({READS[grid['read']]}), sampled every {'—' if sampled is None else f'{sampled:g}'} ps"
             + (f"; requested {' and '.join(adjusted)} {'fall' if len(adjusted) > 1 else 'falls'} between stored "
                "frames" if adjusted else ""))

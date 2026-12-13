@@ -7,6 +7,7 @@ from pathlib import Path
 from ..contracts.measurements import MeasurementKey
 from ..contracts.outputs import ObservationState, PhysicalWindow, valid_replica
 from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION, StatisticalRecord
+from ..errors import ResourceRefusal
 
 
 def read_statistics_inventory(root, *, budget_bytes):
@@ -54,7 +55,7 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes):
     """Read and validate only the exact ranges requested by one scalar plan."""
     size = sum(inventory[key]["bytes"] for key in plan.record_keys)
     if size > budget_bytes // 8:
-        raise ValueError("Scalar plan exceeds the numerical record budget")
+        raise ResourceRefusal("Scalar plan exceeds the numerical record budget")
     with (Path(root) / "records.jsonl").open("rb") as stream:
         for key in plan.record_keys:
             item = inventory[key]

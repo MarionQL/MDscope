@@ -305,7 +305,7 @@ def test_slices_with_unequal_values_share_norm_and_mark_omitted_cells(tmp_path, 
     assert marked.count((0., 0., "|")) == 2
 
 
-def test_large_spatial_refuses_before_decoding_or_overwrite(tmp_path, monkeypatch):
+def test_large_spatial_is_skipped_before_decoding_and_never_overwrites(tmp_path, monkeypatch):
     from mdscope.reporting import saved_products
 
     key = MeasurementKey("density_2d", "large_grid", "grid")
@@ -314,9 +314,8 @@ def test_large_spatial_refuses_before_decoding_or_overwrite(tmp_path, monkeypatc
                              for i in range(30) for j in range(30) for system in (A, B)))
     cfg = config(figure(key, "profile"))
     monkeypatch.setattr(saved_products, "_decode_record", lambda *args: pytest.fail("oversized projection decoded"))
-    with pytest.raises(ValueError, match="presentation budget"):
-        publish_project(cfg, stats, output, budget_bytes=60 << 20)
-    assert not output.exists()
+    (decision,) = publish_project(cfg, stats, tmp_path / "skipped", budget_bytes=60 << 20)
+    assert decision["status"] == "skipped" and "presentation budget" in decision["reason"]
     output.mkdir()
     protected = output / "existing"
     protected.write_bytes(b"previous generation")
@@ -431,7 +430,7 @@ def test_categorical_alignment_distinguishes_absence_missing_and_zero(tmp_path_f
     assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
 
 
-def test_sequence_profile_rejects_excessive_annotation_artists_before_read(tmp_path, monkeypatch):
+def test_sequence_profile_skips_excessive_annotation_artists_before_read(tmp_path, monkeypatch):
     from mdscope.reporting import saved_products
 
     key = MeasurementKey("dssp", "saved", "annotation-bound")
@@ -439,10 +438,10 @@ def test_sequence_profile_rejects_excessive_annotation_artists_before_read(tmp_p
     write_statistics(stats, [record(key, ("A", "A:ALA:1", "helix"), (1,), .4, system=system) for system in (A, B)])
     config_items = [{"kind": "line", "chain": "A", "position": 1, "label": f"Landmark {i}"} for i in range(250)]
     monkeypatch.setattr(saved_products, "_decode_record", lambda *_: pytest.fail("decoded an unadmitted sequence panel"))
-    with pytest.raises(ValueError, match="presentation budget"):
-        publish_project(config(figure(key, "profile"), annotations={"sequence": config_items}), stats, output,
-                        budget_bytes=36 << 20)
-    assert not output.exists()
+    (decision,) = publish_project(config(figure(key, "profile"), annotations={"sequence": config_items}), stats,
+                                  output, budget_bytes=36 << 20)
+    assert decision["status"] == "skipped" and "presentation budget" in decision["reason"]
+    assert sorted(path.name for path in output.iterdir()) == ["manifest.json", "records.jsonl"]
 
 
 def test_publication_context_requires_matching_canonical_fingerprint(tmp_path):
