@@ -37,7 +37,7 @@ analyses:
 | `analyses` | `family.estimator.run` (for example `contacts.contact_occupancy.dimer`). Run names are part of each measurement's identity and its path. A family's `defaults` fill options its runs omit: run > family default > estimator default. |
 | `frames` | Source-frame indices (`unit: frame`, the default) or physical time (`unit: ps` or `ns`), with an exclusive `stop` and a `stride`. Physical times are resolved per replica on stored trajectory timestamps; see [physical-time sampling](#physical-time-sampling). |
 | `fits` | Named alignments `{selection, reference}`. Each RMSD and RMSF run names one with `fit: <name>`. Reference precedence: `replicas.<r>.fit_references.<name>` > `fits.<name>.reference` > topology coordinates. |
-| Bins | Density and RDF runs take regular `bins: {start, stop, width}` in Å (per axis for 2D and 3D grids), or explicit `edges_A`; never both. |
+| Bins | Omit them: density and RDF grids are resolved from the trajectories' cells at the estimator's default width. `bins` sets the width or explicit boundaries, `edges_A` explicit (also nonuniform) edges; never both. See [distribution grids](#distribution-grids). |
 | `publication` | Draws a baseline figure for every measurement. `publication.figures.<family.estimator.run>` overrides one. See [publication](publication.md). |
 
 ```mermaid
@@ -62,6 +62,49 @@ Stored times are not compared within a fixed tolerance. XTC files store single-p
 Reading the timestamps is the only trajectory access planning adds, and only for physical sampling. XTC times are read from the frame headers at MDAnalysis' frame offsets, without decoding coordinates. Other formats need one extra pass that decodes every frame once, which `execute` discloses. Reading and resolving the times peaks at about 57 bytes per stored frame. Before anything is read, a trajectory is admitted at 96 bytes per frame within a 512 MiB timestamp bound (about 5.6 million stored frames); a longer one is refused, with frame-index sampling suggested instead. The bound covers what MDscope itself allocates to read and resolve timestamps once the trajectory reader is open, not what the reader library allocates to open the file (for example its frame offsets). The resolution is kept, so a replay of unchanged inputs reads nothing. `plan` and `validate --bind` never open a trajectory.
 
 Frame-index sampling stays available for input that is refused. `execute` prints each replica's resolution; the exact grid is recorded in `inputs.json`, with the stored times of the window's edges: the frame before the first included frame, the first and last included frames, and the first excluded frame. Every stored time is compared at its own precision (single precision: half a float32 spacing at that time) during resolution, while streaming, in published evidence and when an interrupted run is recovered. Before a saved resolution is reused, nothing it records is trusted on its own: the frame step must follow from the requested stride and the recorded interval, the storage must be one the trajectory format allows (XTC: single precision), the attested trajectory time receipt must be well formed, its first and last times must lie on the grid, and the recorded edges must reproduce the selection the request makes, so a window cannot be widened or narrowed while keeping its old frames. Every saved sample's source frame and stored time, and every committed part of an interrupted run, must then match the resolution, or the inputs are refused without writes. Without rereading the trajectory, MDscope cannot establish the stored times of frames it did not sample, nor which of several agreeing decimal grids they would select; it trusts the time receipt and edges as recorded, and a deliberate rewrite of every receipt and digest is outside what it detects. Remove `inputs.json` to resolve again from the trajectory.
+
+## Distribution grids
+
+Density and RDF grids need no boundaries. From the least to the most specified:
+
+| Configuration | Grid |
+|---|---|
+| no `bins`, no `edges_A` | automatic boundaries at the default width: `density_1d` 1 Å, `density_2d` and `density_3d` 2 Å, `rdf` 0.1 Å from 0 Å |
+| `bins: {width: 1}` | automatic boundaries at that width |
+| `bins: {extent: 20, width: 1}` | −20 to +20 Å on every axis about the grid origin |
+| `bins: {x: {start: -10, stop: 30, width: 0.5}}` | one axis's own boundaries and width; other axes follow the shared settings |
+| `edges_A: [[-20, -5, 0, 5, 20]]` | explicit edges, also nonuniform (advanced) |
+
+Axes are named: the density axis in 1D, `x` and `y` in 2D, `x`, `y` and `z` in 3D. An axis's own `width` or `extent` overrides the shared one; an axis with `start` and `stop` (both, and without `extent`) is explicit. An RDF's `bins` are `{start, stop, width}` with `start` 0 by default; an omitted `stop` is automatic. Combining `bins` with `edges_A`, giving `start` without `stop`, or `start`/`stop` with `extent` is refused. A grid rotated in the plane (`direction_xy`, `domain_pair`) is automatic on both axes or on neither.
+
+```yaml
+analyses:
+  distributions:
+    density_1d:
+      profile: {population: name P, reference: membrane, membrane: name P}        # automatic, 1 Å
+    density_2d:
+      lateral: {population: resname CHOL, bins: {width: 1}}                       # automatic, 1 Å
+    density_3d:
+      hydration: {population: resname SOL and name OW, reference: selection,
+                  center: "@protein", bins: {extent: 20, width: 2}}              # −20…20 Å about the protein
+    rdf:
+      water: {target: "@protein", partner: resname SOL and name OW, reference: bulk}   # 0 Å to the automatic cutoff
+      water_20A: {target: "@protein", partner: resname SOL and name OW, reference: bulk,
+                  bins: {stop: 20, width: 0.2}}
+```
+
+**Automatic boundaries.** `mdscope execute` resolves every automatic axis once for the whole study, before it measures anything, from the sampled frames of every configured system and replica (also those `--system` does not select): never per replica, and never from the topology's box or the first frame alone. Each axis is ±n × width about the grid origin, with the largest n whose bins lie inside the smallest cell that any sampled frame offers:
+
+- 1D: half the periodic face spacing along the density axis (unsheared triclinic faces included);
+- 2D and 3D: half the orthorhombic cell length of each axis (only orthorhombic frames are measured);
+- a grid rotated by `direction_xy`: the corners of the square grid stay inside both cell axes; one turned by `domain_pair` every frame: half the narrower cell length / √2;
+- RDF: the largest `start + k × width` below both 15 Å and the radius the periodic pair search admits in every sampled cell (just under half the narrowest cell width).
+
+Boundaries are rounded inward, so the width is kept exactly and no automatic bin extends beyond any sampled cell. A resolved grid is the same measurement, with the same identity, as the same edges written explicitly. Changing the width, the frames or a trajectory can change the grid; existing evidence for the previous grid is then refused and left in place, as for any changed setting. A grid too large for one evidence row is refused before anything is allocated: choose a coarser `bins.width`, a smaller `bins.extent` or explicit boundaries, or raise `budget_bytes`. Resolution never lowers a resolution on its own.
+
+Explicit boundaries are measured as written. A bin outside a frame's cell is reported as unsupported in that frame (an invalid denominator), never resized.
+
+**Selection-centered density.** `reference: selection` with `center: <selection>` places the grid origin, in every frame, at the geometric center of that selection's coherent periodic image, so a protein that crosses a box face is centered correctly. A selection spread over half a period or more has no unique image; its frame is reported as missing. The grid follows the selection's translation only: it never rotates, so a turning protein smears its surroundings in the map. The `center` selection and the measured `population` are independent; `center` is used only with `reference: selection`.
 
 ## Examples at three levels
 

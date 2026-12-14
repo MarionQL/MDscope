@@ -86,8 +86,8 @@ analyses:
         fit_window_ps:
           - 1000
           - 10000
-  # Regular bins in Å: {start, stop, width} per axis. Explicit edges_A remains available for
-  # irregular grids.
+  # Automatic boundaries: the widest grid every replica's sampled cells support, at the
+  # width given. Per-axis start/stop/width or explicit edges_A (also nonuniform) fix them.
   distributions:
     density_1d:
       profile:
@@ -98,18 +98,16 @@ analyses:
         # @option Membrane atoms for a membrane-centered grid.
         membrane: name P
         # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 1 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
-        bins:
-                                    # @option This axis's bin width in Å (default: the shared width).
-          z: {start: -40, stop: 40, width: 10}
+        bins: {width: 1}
     density_2d:
       lateral:
         # @option Atoms whose density is measured. Required.
         population: resname CHOL
         # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
         bins:
-                                  # @option This axis's bin width in Å (default: the shared width).
+          # @option The x axis: start and stop, or extent; width.
           x: {start: 0, stop: 80, width: 20}
-                                  # @option This axis's bin width in Å (default: the shared width).
+          # @option The y axis: start and stop, or extent; width.
           y: {start: 0, stop: 80, width: 20}
     rdf:
       chol_rdf:
@@ -119,8 +117,8 @@ analyses:
         target: "@chol_heads"
         # @option Partner atoms. Required.
         partner: name P
-                                   # @option Bin width in Å (default 0.1). Default: 0.1.
-        bins: {start: 0, stop: 12, width: 2}
+        # @option Regular radial bins in Å {start, stop, width}; an omitted stop is automatic: the largest multiple of width up to 15 Å that every sampled periodic cell admits; omitted (with no edges_A): 0.1 Å bins from 0 with an automatic stop; exclusive with edges_A.
+        bins: {width: 0.2}
   contacts:
     composition_enrichment:
       mixing:

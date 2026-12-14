@@ -144,58 +144,51 @@ analyses:
         fit_window_ps:
           - 100
           - 500
+  # Grids omit their boundaries: each axis is resolved once, over every replica's sampled cells, to the widest
+  # whole number of widths the smallest cell supports (density_1d 1 Å, 2D and 3D 2 Å, RDF 0.1 Å to at most 15 Å).
+  # bins.width changes the width; bins.extent, per-axis start and stop, or edges_A set explicit boundaries.
   distributions:
     density_1d:
       density_1d:
         # @option Atoms whose density is measured. Required.
         population: resname SOL and name O
-        # @option Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins.
-        edges_A:
-          - - -20
-            - 0
-            - 20
+        # @option Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection. Default: "box_center". Choices: box_center, membrane, domain_pair, selection.
+        reference: membrane
+        # @option Membrane atoms for a membrane-centered grid.
+        membrane: name P
     density_2d:
       density_2d:
         # @option Atoms whose density is measured. Required.
         population: resname SOL and name O
-        # @option Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins.
-        edges_A:
-          - - -20
-            - 0
-            - 20
-          - - -20
-            - 0
-            - 20
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
+        bins: {width: 1}
     density_3d:
       density_3d:
         # @option Atoms whose density is measured. Required.
         population: resname SOL and name O
-        # @option Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins.
-        edges_A:
-          - - -20
-            - 0
-            - 20
-          - - -20
-            - 0
-            - 20
-          - - -20
-            - 0
-            - 20
+        # @option Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection. Default: "box_center". Choices: box_center, membrane, domain_pair, selection.
+        reference: selection
+        # @option Atoms whose periodic geometric center is the grid origin in every frame (reference: selection); it translates the grid, never rotates it.
+        center: chainID A
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
+        bins: {extent: 20, width: 2}
     rdf:
       rdf:
         # @option Reference atoms. Required.
         target: chainID A and name CA
         # @option Partner atoms. Required.
         partner: resname SOL and name O
-        # @option Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins.
-        edges_A:
-          - - 0
-            - 2
-            - 4
-            - 6
-            - 8
         # @option Normalization reference. Required. Choices: bulk, aqueous.
         reference: bulk
+      rdf_to_20A:
+        # @option Reference atoms. Required.
+        target: chainID A and name CA
+        # @option Partner atoms. Required.
+        partner: resname SOL and name O
+        # @option Normalization reference. Required. Choices: bulk, aqueous.
+        reference: bulk
+        # @option Regular radial bins in Å {start, stop, width}; an omitted stop is automatic: the largest multiple of width up to 15 Å that every sampled periodic cell admits; omitted (with no edges_A): 0.1 Å bins from 0 with an automatic stop; exclusive with edges_A.
+        bins: {stop: 20, width: 0.2}
   contacts:
     contact_count:
       contact_count:
