@@ -342,3 +342,26 @@ def test_header_boxes_are_the_decoded_boxes_of_triclinic_and_fluctuating_cells(t
     assert read == "decoded frames" and support["orthorhombic_A"] == pytest.approx([29.5, 31.7, 44.9], abs=1e-5)
     with pytest.raises(ValueError, match="the configured frames sample nothing"):
         grids.replica_support(memory, (5, None, 1), "memory")
+
+
+def test_physical_time_sampling_is_resolved_once_for_the_grid_and_the_measurement(tmp_path, monkeypatch):
+    from mdscope.pipeline import runner
+
+    def late_frames_narrow(system, replica, index):
+        # Frame 23 (230 ps) is outside the 15–200 ps window and never limits the grid.
+        return [40., BOX[1], BOX[2], 90, 90, 90] if index == 23 else BOX
+
+    config = write_study(tmp_path, boxes=late_frames_narrow)
+    edit(config, lambda cfg: cfg.update(frames={"unit": "ps", "start": 15, "stop": 200, "stride": 20},
+                                        analyses={"distributions": {"density_2d": {"lateral": {
+                                            "population": "@heads"}}}}) or cfg.pop("fits")
+         or cfg["publication"].pop("figures"))
+    reads = []
+    time_grid = runner.time_grid
+    monkeypatch.setattr(runner, "time_grid", lambda *args: reads.append(args[1]) or time_grid(*args))
+    assert run("execute", config) == 0
+    assert sorted(reads) == sorted(REPLICAS)  # once per replica, shared by the preflight and planning
+    record = receipt(config, "plain/r1")["grids"]
+    assert record["replicas"]["plain/r1"]["frames"] == receipt(config, "plain/r1")["frames"] == [2, 20, 2]
+    assert record["replicas"]["plain/r1"]["support"]["frames"] == 9
+    assert record["runs"]["distributions.density_2d.lateral"]["edges_A"][0][-1] == 30.0

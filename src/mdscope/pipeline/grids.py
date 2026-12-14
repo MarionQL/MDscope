@@ -108,20 +108,27 @@ def replica_support(universe, frames, where):
     return scan.receipt(), READS[1]
 
 
-def _saved_entries(cfg, base, keys):
-    """Per replica, the supports and reuse receipts recorded in any configured replica's input receipt."""
+def _recorded(cfg, base, keys):
+    """Per replica label, ``(entry, reuse receipt)`` candidates from every configured replica's input receipt.
+
+    A replica's own receipt comes first with no support entry: its attested
+    trajectory and sampling can still be reused. Each receipt is read once.
+    """
     from .runner import read_receipt, replica_root
 
-    saved = {}
+    found = {}
     for key in keys:
-        record = (read_receipt(replica_root(cfg, base, *key)) or {}).get("grids") or {}
+        receipt = read_receipt(replica_root(cfg, base, *key)) or {}
+        found.setdefault("/".join(key), []).insert(0, (None, {
+            "trajectory": receipt.get("sources", {}).get("trajectory"), "sampling": receipt.get("sampling")}))
+        record = receipt.get("grids") or {}
         if record.get("policy") != POLICY:
             continue
         for name, entry in (record.get("replicas") or {}).items():
-            attested = (record.get("attested") or {}).get(name)
-            if isinstance(entry, dict) and isinstance(attested, dict):
-                saved.setdefault(name, []).append((entry, attested))
-    return saved
+            reuse = (record.get("attested") or {}).get(name)
+            if isinstance(entry, dict) and isinstance(reuse, dict):
+                found.setdefault(name, []).append((entry, reuse))
+    return found
 
 
 def study_grids(cfg, base, requests, *, log=None):
@@ -132,49 +139,43 @@ def study_grids(cfg, base, requests, *, log=None):
     sampling resolution the scan used, which planning reuses rather than
     reading the trajectory again.
     """
-    from .runner import (_filesystem_receipt, _universe, attest_input, configured_sampling, read_receipt,
-                         replica_root, replicas, resolve_sampling)
+    from .runner import _filesystem_receipt, _universe, attest_input, configured_sampling, replicas, resolve_sampling
 
     if not has_automatic_grids(requests):
         return requests, None, {}
     configured = list(replicas(cfg, base))
-    saved = _saved_entries(cfg, base, [inputs.key for inputs in configured])
+    recorded = _recorded(cfg, base, [inputs.key for inputs in configured])
     sampling_request = configured_sampling(cfg)
     supports, entries, attested = {}, {}, {}
     for inputs in configured:
         label = "/".join(inputs.key)
-        own = read_receipt(replica_root(cfg, base, *inputs.key)) or {}
-        candidates = saved.get(label, [])
+        candidates = recorded.get(label, [])
         # A digest is reused under its unchanged filesystem receipt; otherwise the file is hashed once.
         file_receipt = _filesystem_receipt(inputs.trajectory.resolve())
-        previous = next((item for item in (own.get("sources", {}).get("trajectory"),
-                                           *(item.get("trajectory") for _, item in candidates))
-                         if isinstance(item, dict) and item.get("receipt") == file_receipt), None)
+        previous = next((reuse["trajectory"] for _, reuse in candidates if isinstance(reuse.get("trajectory"), dict)
+                         and reuse["trajectory"].get("receipt") == file_receipt), None)
         current = attest_input(inputs.trajectory, previous)
         identity = current["identity"]
-        universe = []
+        prior = next((reuse["sampling"] for _, reuse in candidates if isinstance(reuse.get("sampling"), dict)
+                      and reuse["sampling"].get("trajectory") == identity), None)
 
-        def open_trajectory(inputs=inputs, universe=universe):
-            if not universe:
-                universe.append(_universe(inputs.topology, inputs.trajectory))
-            return universe[0]
+        def open_trajectory(inputs=inputs):
+            return _universe(inputs.topology, inputs.trajectory)
 
-        prior = [own.get("sampling"), *(item.get("sampling") for _, item in candidates)]
-        prior = next((item for item in prior if isinstance(item, dict) and item.get("trajectory") == identity),
-                     own.get("sampling"))
-        try:
-            frames, _, sampling = resolve_sampling(sampling_request, identity, open_trajectory, prior, label)
-            reused = next((entry for entry, _ in candidates
-                           if entry.get("trajectory") == identity and entry.get("frames") == list(frames)
-                           and entry.get("read") in READS and valid_support(entry.get("support"))), None)
-            if reused is None:
-                support, read = replica_support(open_trajectory(), frames, label)
-                entry = {"trajectory": identity, "frames": list(frames), "read": read, "support": support}
-            else:
-                entry = reused
-        finally:
-            if universe:
-                universe[0].trajectory.close()
+        # Physical sampling reads (and closes) the trajectory's timestamps unless a receipt resolved them.
+        frames, _, sampling = resolve_sampling(sampling_request, identity, open_trajectory, prior, label)
+        reused = next((entry for entry, _ in candidates if entry is not None
+                       and entry.get("trajectory") == identity and entry.get("frames") == list(frames)
+                       and entry.get("read") in READS and valid_support(entry.get("support"))), None)
+        if reused is None:
+            universe = open_trajectory()
+            try:
+                support, read = replica_support(universe, frames, label)
+            finally:
+                universe.trajectory.close()
+            entry = {"trajectory": identity, "frames": list(frames), "read": read, "support": support}
+        else:
+            entry = reused
         if log is not None:
             log(f"{label}: grid support from {entry['support']['frames']} sampled frames"
                 + (" (recorded)" if reused is not None else f" ({entry['read']})"))
