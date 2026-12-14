@@ -12,8 +12,11 @@ Only boxes are read. An XTC frame's box is read in place from its 52-byte
 frame header (magic, atom count, step, time, then the 3 × 3 box in nm) and
 converted exactly as the reader converts it; the first and last sampled
 frames are decoded and must give the same cells, or every sampled frame is
-decoded instead. Other formats decode each sampled frame once. The scan holds
-a few numbers per replica however many frames it reads.
+decoded instead. Headers are read in chunks of ``CHUNK_FRAMES``, and the
+axis-aligned cells of a chunk are converted and evaluated together
+(``_aligned_lengths``, ``SupportScan.extend``). Other formats decode each
+sampled frame once. The scan holds one chunk of boxes and a few numbers
+per replica however many frames it reads.
 
 Every executed replica's input receipt records the resolution (``RECORD``):
 the policy, each replica's trajectory identity, sampled frames and support,
@@ -45,21 +48,43 @@ def has_automatic_grids(requests):
     return any(map(automatic_grid, requests))
 
 
-def _header_box(chunk, reader):
-    """One XTC frame header's box as the reader converts it (``streaming.frame_box``)."""
+def _header_box(raw, reader):
+    """One XTC frame header's ``[3, 3]`` nm box as the reader converts it (``streaming.frame_box``)."""
     from MDAnalysis.lib.mdamath import triclinic_box, triclinic_vectors
 
-    dimensions = np.asarray(triclinic_box(*np.frombuffer(chunk[16:52], dtype=">f4").reshape(3, 3)), dtype=np.float32)
+    dimensions = np.asarray(triclinic_box(*raw), dtype=np.float32)
     reader.convert_pos_from_native(dimensions[:3])
     return triclinic_vectors(dimensions).astype(np.float64) if np.all(dimensions[:3] > 0) else None
+
+
+def _aligned_lengths(raws, reader):
+    """``(aligned, lengths)``: which ``[frame, 3, 3]`` nm header boxes are diagonal with finite positive lengths,
+    and those cells' Å lengths as the reader converts them.
+
+    For such a box the reader's dimensions are its diagonal (each vector's
+    norm is its one component) with right angles, converted in place in
+    single precision, and its matrix is their diagonal: ``_header_box``
+    without a per-frame call.
+    """
+    diagonal = raws[:, [0, 1, 2], [0, 1, 2]]
+    aligned = (np.isfinite(diagonal).all(axis=1) & (diagonal > 0).all(axis=1)
+               & ~raws.reshape(-1, 9)[:, [1, 2, 3, 5, 6, 7]].any(axis=1))
+    lengths = np.array(diagonal[aligned], dtype=np.float32)
+    reader.convert_pos_from_native(lengths)
+    return aligned, lengths.astype(np.float64)
 
 
 def _same_box(left, right):
     return (left is None) == (right is None) and (left is None or np.array_equal(left, right))
 
 
+# Header boxes held at once: 36 bytes each.
+CHUNK_FRAMES = 4096
+
+
 def _header_scan(reader, indices, scan):
-    """Add every sampled frame's header box to ``scan``; ``False`` (nothing added) if headers cannot be read."""
+    """Add every sampled frame's header box to ``scan``; ``False`` if headers cannot be read (``scan`` is then
+    partial and discarded)."""
     from ..core.sampling import xtc_header, xtc_offsets
     from .streaming import frame_box
 
@@ -71,20 +96,26 @@ def _header_scan(reader, indices, scan):
     path, offsets = found
     descriptor = os.open(path, os.O_RDONLY)
     try:
-        def box(index):
+        def raw(index):
             chunk = xtc_header(descriptor, offsets[index], HEADER_BYTES, reader.n_atoms)
-            return False if chunk is None else _header_box(chunk, reader)
+            return None if chunk is None else np.frombuffer(chunk[16:52], dtype=">f4").reshape(3, 3)
 
         # The ends of the sample, decoded, hold the header conversion to the reader's own.
         for index in {indices[0], indices[-1]}:
-            header = box(index)
-            if header is False or not _same_box(header, frame_box(reader[index])):
+            header = raw(index)
+            if header is None or not _same_box(_header_box(header, reader), frame_box(reader[index])):
                 return False
-        for index in indices:
-            header = box(index)
-            if header is False:
-                return False
-            scan.add(header)
+        for start in range(0, len(indices), CHUNK_FRAMES):
+            raws = np.empty((min(CHUNK_FRAMES, len(indices) - start), 3, 3), dtype=np.float32)
+            for row, index in enumerate(indices[start:start + CHUNK_FRAMES]):
+                header = raw(index)
+                if header is None:
+                    return False
+                raws[row] = header
+            aligned, lengths = _aligned_lengths(raws, reader)
+            scan.extend(lengths)
+            for header in raws[~aligned]:
+                scan.add(_header_box(header, reader))
     finally:
         os.close(descriptor)
     return True

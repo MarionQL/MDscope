@@ -315,7 +315,7 @@ def test_an_automatic_rdf_and_density_measure_their_analytical_references(tmp_pa
     np.testing.assert_array_equal(values[0], [0, 2, 0, 0, 0, 0, 2, 0])
 
 
-def test_the_scan_skips_frames_only_when_they_cannot_lower_a_minimum():
+def test_the_scan_records_every_predicates_own_minimum():
     """The scan's shortcuts (repeated boxes, aligned closed forms) equal evaluating every predicate on every frame."""
     from mdscope.analyses.distributions.rdf import rdf_cell, supported_radius
     from mdscope.analyses.membrane import periodic_face
@@ -351,3 +351,28 @@ def test_the_scan_skips_frames_only_when_they_cannot_lower_a_minimum():
         assert scan.receipt() == {"frames": 300, "orthorhombic_frames": orthorhombic,
                                   "orthorhombic_A": [float(value) for value in lengths] if orthorhombic else None,
                                   "spacing_A": [float(value) for value in spacing], "rdf_radius_A": float(radius)}
+
+
+def test_aligned_cells_evaluated_together_give_each_predicates_own_values():
+    """The batched axis-aligned path against the kernels' predicates frame by frame, bit for bit."""
+    from mdscope.analyses.distributions.rdf import rdf_cell, supported_radius
+    from mdscope.analyses.membrane import periodic_face
+
+    rng = np.random.default_rng(5)
+    batches = [rng.uniform(1, 500, (400, 3)), rng.integers(1, 300, (400, 3)).astype(float),
+               np.exp(rng.uniform(-3, 9, (400, 3))), rng.uniform(20, 200, (400, 3)).astype(np.float32).astype(float)]
+    constant_z = rng.uniform(55, 65, (400, 3))
+    constant_z[:, 2] = 80.  # an NPT membrane at constant height: every frame ties on z
+    for lengths in batches + [constant_z, np.array([[60., 60., 60.]])]:
+        scan = SupportScan()
+        scan.extend(lengths)
+        spacing = [min(periodic_face(np.diag(row), axis).spacing for row in lengths) for axis in range(3)]
+        radius = min((value for value in (supported_radius(rdf_cell(np.diag(row))) for row in lengths) if value > 0),
+                     default=None)
+        assert scan.receipt() == {"frames": len(lengths), "orthorhombic_frames": len(lengths),
+                                  "orthorhombic_A": [float(value) for value in lengths.min(axis=0)],
+                                  "spacing_A": [float(value) for value in spacing],
+                                  "rdf_radius_A": radius}
+    with pytest.raises(ValueError, match="finite positive"):
+        SupportScan().extend([[10., 0., 10.]])
+

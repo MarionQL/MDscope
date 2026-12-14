@@ -335,6 +335,12 @@ def test_header_boxes_are_the_decoded_boxes_of_triclinic_and_fluctuating_cells(t
     assert decoded == (headers[0], "decoded frames")
     # Frames 1, 3, 5, …: the sheared cell (no orthorhombic support) and the fully triclinic cell.
     assert headers[0]["frames"] == 6 and headers[0]["orthorhombic_frames"] == 0
+    monkeypatch.undo()
+    aligned = grids.replica_support(trajectory, (0, None, 2), "cells")
+    assert aligned[1] == "frame headers" and aligned[0]["orthorhombic_frames"] == 6
+    monkeypatch.setattr(grids, "_header_scan", lambda *args: False)
+    assert grids.replica_support(trajectory, (0, None, 2), "cells") == (aligned[0], "decoded frames")
+    monkeypatch.undo()
     memory = mda.Universe.empty(3, trajectory=True)
     memory.load_new(np.zeros((2, 3, 3), dtype=np.float32), format=MemoryReader,
                     dimensions=np.array([cells[0], cells[2]], dtype=np.float32))
@@ -365,3 +371,24 @@ def test_physical_time_sampling_is_resolved_once_for_the_grid_and_the_measuremen
     assert record["replicas"]["plain/r1"]["frames"] == receipt(config, "plain/r1")["frames"] == [2, 20, 2]
     assert record["replicas"]["plain/r1"]["support"]["frames"] == 9
     assert record["runs"]["distributions.density_2d.lateral"]["edges_A"][0][-1] == 30.0
+
+
+def test_aligned_header_boxes_converted_together_are_the_readers_boxes(tmp_path):
+    universe = mda.Universe.empty(2, trajectory=True)
+    path = tmp_path / "npt.xtc"
+    rng = np.random.default_rng(3)
+    with mda.Writer(str(path), 2) as writer:
+        for _ in range(3):
+            universe.atoms.positions = np.zeros((2, 3), dtype=np.float32)
+            universe.dimensions = [50., 50., 50., 90, 90, 90]
+            writer.write(universe.atoms)
+    reader = mda.Universe.empty(2).load_new(str(path)).trajectory
+    raws = np.zeros((500, 3, 3), dtype=np.float32)
+    raws[:, [0, 1, 2], [0, 1, 2]] = rng.uniform(0.5, 30, (500, 3))
+    raws[::7, 1, 0] = 0.4  # sheared: converted one by one
+    raws[::11, 2, 2] = 0.  # no cell
+    aligned, lengths = grids._aligned_lengths(raws, reader)
+    assert aligned.sum() == len(lengths) and not aligned[::7].any() and not aligned[::11].any()
+    expected = [grids._header_box(raw, reader) for raw in raws[aligned]]
+    assert all(np.array_equal(np.diag(row), box) for row, box in zip(lengths, expected, strict=True))
+

@@ -7,14 +7,13 @@ search's cell admission (``rdf.rdf_cell``, ``rdf.supported_radius``). A frame
 a kernel would not measure never limits its grid. Only boxes are read; the
 accumulator holds a few numbers however many frames are scanned.
 
-The predicates build full cell factorizations, so a frame is evaluated only
-when it could lower a minimum. A box equal to the previous frame's adds
-nothing. For an axis-aligned box each predicate's value is, to within ~1e-15
-relative, a closed form of its lengths (the length itself for a face spacing;
-half the shortest length less the search's guard band for the RDF radius); a
-frame whose closed forms all exceed the current minima by ``SKIP_MARGIN``
-cannot lower them and is only counted. Every recorded value is a predicate's
-own.
+Axis-aligned cells, almost every frame of an orthorhombic simulation, are
+evaluated together (``SupportScan.extend``): for a diagonal cell every
+predicate is a few products of its lengths, computed by the same floating
+point operations as the predicate (each face's cross product has one nonzero
+component, so its norm is that component exactly), and the recorded minima
+are bitwise those the predicates give frame by frame. Other cells build the
+predicates' full factorizations, once per distinct consecutive box.
 """
 import numpy as np
 
@@ -22,9 +21,6 @@ from ...core.periodic import orthorhombic_lengths
 from ..contacts.pairs import guard_band
 from ..membrane import periodic_face
 from .rdf import RADIUS_MARGIN, rdf_cell, supported_radius
-
-# Relative margin above a minimum beyond which an axis-aligned frame's closed forms cannot lower it.
-SKIP_MARGIN = 1e-12
 
 
 class SupportScan:
@@ -39,35 +35,58 @@ class SupportScan:
 
     def add(self, box):
         """Add one sampled frame's ``[3, 3]`` Å box, or ``None`` for a frame without one."""
+        lengths = None if box is None else orthorhombic_lengths(box)
+        if lengths is not None and not np.any(box - np.diag(lengths)):
+            self.extend(lengths[None])
+            return
         self.frames += 1
         if box is None:
             return
-        lengths = orthorhombic_lengths(box)
         if lengths is not None:
             self.orthorhombic += 1
             self.lengths = np.minimum(self.lengths, lengths)
         if self._last is not None and np.array_equal(box, self._last):
             return
         self._last = np.array(box, dtype=float)
-        aligned = np.all(lengths > 0) and not np.any(box - np.diag(lengths)) if lengths is not None else False
-        bound = self.spacing * (1 + SKIP_MARGIN)
         for axis in range(3):
-            if aligned and lengths[axis] > bound[axis]:
-                continue
             face = periodic_face(box, axis)
             if face is not None:
                 self.spacing[axis] = min(self.spacing[axis], face.spacing)
-        if aligned:
-            shortest, scale = float(lengths.min()), float(lengths.max())
-            offset = guard_band(0., scale)
-            closed = (shortest / 2 - offset) / (1 + guard_band(1., scale) - offset) * (1 - RADIUS_MARGIN)
-            if closed > self.radius * (1 + SKIP_MARGIN):
-                return
         cell = rdf_cell(box)
         if cell is not None:
             radius = supported_radius(cell)
             if radius > 0:
                 self.radius = min(self.radius, radius)
+
+    def extend(self, lengths):
+        """Add frames whose boxes are the axis-aligned cells ``diag(lengths)`` (``[frame, 3]`` Å, finite, positive).
+
+        Each value is the predicate's own: the orthorhombic lengths are the
+        diagonal; a face's spacing is the cell's determinant over the norm of
+        its two other vectors' cross product, here the product of their
+        lengths; the RDF radius is ``supported_radius`` of the narrowest
+        width, determinant over the largest face area, and the largest
+        coordinate scale, the longest length.
+        """
+        lengths = np.asarray(lengths, dtype=np.float64).reshape(-1, 3)
+        if not len(lengths):
+            return
+        if not (np.isfinite(lengths).all() and (lengths > 0).all()):
+            raise ValueError("Axis-aligned cells need finite positive lengths")
+        self.frames += len(lengths)
+        self.orthorhombic += len(lengths)
+        self.lengths = np.minimum(self.lengths, lengths.min(axis=0))
+        boxes = np.zeros((len(lengths), 3, 3))
+        boxes[:, [0, 1, 2], [0, 1, 2]] = lengths
+        volume = np.linalg.det(boxes)
+        areas = np.abs(lengths[:, [1, 2, 0]] * lengths[:, [2, 0, 1]])  # the face of axis 0, 1 and 2
+        self.spacing = np.minimum(self.spacing, (volume[:, None] / areas).min(axis=0))
+        scale = lengths.max(axis=1)
+        offset = guard_band(0., scale)
+        radius = (volume / areas.max(axis=1) / 2 - offset) / (1 + guard_band(1., scale) - offset) * (1 - RADIUS_MARGIN)
+        radius = radius[radius > 0]
+        if len(radius):
+            self.radius = min(self.radius, float(radius.min()))
 
     def receipt(self):
         def finite(value):
