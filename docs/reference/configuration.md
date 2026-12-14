@@ -428,7 +428,7 @@ Dimensionless; saved inference: `distributions`; compositions: `ordered_profile`
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `edges_A` | Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins | — | — |
-| `bins` | Regular radial bins in Å {start, stop, width}; an omitted stop is automatic: the largest multiple of width up to 15 Å that every sampled periodic cell admits; omitted (with no edges_A): 0.1 Å bins from 0 with an automatic stop; exclusive with edges_A | — | — |
+| `bins` | Regular radial bins in Å {start, stop, width}; an omitted stop is automatic: the largest multiple of width up to 15 Å that every sampled periodic cell admits (aqueous: every sampled orthorhombic cell); omitted (with no edges_A): 0.1 Å bins from 0 with an automatic stop; exclusive with edges_A | — | — |
 | `reference` | Normalization reference | required | `bulk`, `aqueous` |
 | `target` | Reference atoms | required | — |
 | `partner` | Partner atoms | required | — |

@@ -14,6 +14,7 @@ import pytest
 
 from mdscope import cli
 from mdscope.config import load_config, resolve_config
+from mdscope.config.runs import measurement_path
 from mdscope.pipeline import grids, streaming
 from tests.pipeline.test_study_workflows import digests, edit
 from tests.study_fixture import BOX, write_study
@@ -237,11 +238,23 @@ def test_tampered_stale_or_foreign_resolutions_are_refused(executed, tmp_path, c
 
     for replica in REPLICAS:
         _rewrite(config, replica, enlarge)
+    _refused(capsys, ("statistics", config, "--output", statistics), "grids.replicas.plain/r2 does not match its "
+                                                                     "support_id: it was altered", statistics)
+
+    def rebound(document):  # the same edit with its support_id recomputed: the supports no longer resolve the runs
+        enlarge(document)
+        entry = document["grids"]["replicas"]["plain/r2"]
+        entry["support_id"] = grids.support_id(entry)
+
+    for replica in REPLICAS:
+        _rewrite(config, replica, rebound)
     _refused(capsys, ("statistics", config, "--output", statistics), "do not resolve to", statistics)
 
     def foreign(document):
         document["grids"] = receipt(executed, "plain/r1")["grids"]
-        document["grids"]["replicas"]["enriched/r1"]["trajectory"] = "sha256:" + "0" * 64
+        entry = document["grids"]["replicas"]["enriched/r1"]
+        entry["trajectory"] = "sha256:" + "0" * 64
+        entry["support_id"] = grids.support_id(entry)
 
     for replica in REPLICAS:
         _rewrite(config, replica, foreign)
@@ -392,3 +405,148 @@ def test_aligned_header_boxes_converted_together_are_the_readers_boxes(tmp_path)
     expected = [grids._header_box(raw, reader) for raw in raws[aligned]]
     assert all(np.array_equal(np.diag(row), box) for row, box in zip(lengths, expected, strict=True))
 
+
+
+# Receipt admission ----------------------------------------------------------------------------------------------
+
+def test_a_modified_cached_support_never_resolves_a_new_grid(tmp_path, capsys):
+    """An automatic RDF study, then one receipt's cached support of another replica altered (same trajectory and
+    frames), then an automatic Cartesian density added: the altered support must not resolve the new grid."""
+    config = automatic_study(tmp_path / "study", {"rdf": AUTOMATIC["rdf"]})
+    assert run("execute", config) == 0
+    path = config.parent / "results/replicas/plain/r1/inputs.json"
+    original = path.read_text()
+    edit(config, lambda cfg: cfg["analyses"]["distributions"].update(density_2d=AUTOMATIC["density_2d"]))
+
+    def narrow(document):  # plain/r1's receipt records a narrower x for plain/r2
+        document["grids"]["replicas"]["plain/r2"]["support"]["orthorhombic_A"][0] = 30.0
+
+    _rewrite(config, "plain/r1", narrow)
+    before = digests(config.parent)
+    _refused(capsys, ("execute", config), "grids.replicas.plain/r2 does not match its support_id: it was altered")
+    assert digests(config.parent) == before
+
+    def rebound(document):  # the same edit, consistent with its own support_id
+        narrow(document)
+        entry = document["grids"]["replicas"]["plain/r2"]
+        entry["support_id"] = grids.support_id(entry)
+
+    path.write_text(original)
+    _rewrite(config, "plain/r1", rebound)
+    before = digests(config.parent)
+    _refused(capsys, ("execute", config), "hold different supports of one trajectory's sampled frames of plain/r2; "
+                                          "one was altered")
+    assert digests(config.parent) == before
+    # Restored, the receipts resolve the scanned cells: x reaches ±28 Å, and every receipt records that.
+    path.write_text(original)
+    assert run("execute", config) == 0
+    for replica in REPLICAS:
+        record = receipt(config, replica)["grids"]
+        assert record["runs"]["distributions.density_2d.lateral"]["edges_A"][0][-1] == 28.0
+        assert record["replicas"]["plain/r2"]["support"]["orthorhombic_A"][0] == pytest.approx(58.6)
+
+
+def test_admission_keeps_one_copy_of_what_every_receipt_records(executed, tmp_path):
+    from mdscope.pipeline.runner import replicas
+
+    config = copy_of(executed, tmp_path)
+    cfg = load_config(config)
+    keys = [inputs.key for inputs in replicas(cfg, config.parent)]
+    admission = grids.Admission(cfg, config.parent, keys)
+    # Four receipts each record four supports and attestations: one of each is kept, and one resolution.
+    assert {label: len(found) for label, found in admission.supports.items()} == dict.fromkeys(REPLICAS, 1)
+    assert {label: len(found) for label, found in admission.attestations.items()} == dict.fromkeys(REPLICAS, 1)
+    (record, labels), = admission.resolutions.values()
+    assert sorted(labels) == sorted(REPLICAS) and record == grids.resolution(receipt(executed, "plain/r1")["grids"])
+    sizes = sum((config.parent / "results/replicas" / replica / "inputs.json").stat().st_size for replica in REPLICAS)
+    assert admission.charged < 24 * sizes / 2
+    with pytest.raises(ValueError, match=r"distinct grid metadata exceeds its 4096-byte admission allowance"):
+        grids.Admission(cfg, config.parent, keys, budget_bytes=4096)
+    # Two receipts that attest one unchanged file to different contents are refused, not chosen between.
+    _rewrite(config, "enriched/r2", lambda document: document["grids"]["attested"]["plain/r1"]["trajectory"].update(
+        identity="sha256:" + "1" * 64))
+    with pytest.raises(ValueError, match="hold different attestations of one unchanged trajectory file of plain/r1"):
+        grids.Admission(cfg, config.parent, keys)
+
+
+def test_malformed_or_miscounted_supports_are_refused_with_their_remedy(executed):
+    entry = receipt(executed, "plain/r1")["grids"]["replicas"]["plain/r2"]
+    assert grids.checked_entry(entry, "here") is entry
+    for change, message in ((lambda item: item.pop("read"), "is not a periodic-support/2 support record"),
+                            (lambda item: item.update(frames=[0, None, 0]), "has no frame slice"),
+                            (lambda item: item["support"].update(orthorhombic_A=None), "holds a malformed support"),
+                            (lambda item: item.update(trajectory_frames=item["trajectory_frames"] + 4),
+                             "counts 24 sampled frames, but its slice selects 28")):
+        altered = json.loads(json.dumps(entry))
+        change(altered)
+        if "support_id" in altered:
+            altered["support_id"] = grids.support_id(altered) if "read" in altered else altered["support_id"]
+        with pytest.raises(ValueError, match=rf"here {message}.*remove that input receipt"):
+            grids.checked_entry(altered, "here")
+    # A support whose counts disagree with the replica's attested physical sampling is refused.
+    sampling = {"resolved": {"n_sampled": 23}, "time_grid": {"n_frames": 24}}
+    with pytest.raises(ValueError, match="counts 24 of 24 frames, but its attested sampling resolves 23 of 24"):
+        grids._check_sampling(entry, sampling, "plain/r2")
+
+
+def test_a_trajectory_changed_while_its_cells_are_read_is_refused(tmp_path, monkeypatch, capsys):
+    """An unselected replica's trajectory changes during its support scan: nothing is measured on that preflight."""
+    config = automatic_study(tmp_path / "study")
+    scan = grids.replica_support
+
+    def changing(universe, frames, where):
+        found = scan(universe, frames, where)
+        if where == "enriched/r1":
+            with open(config.parent / "enriched_r1.xtc", "ab") as stream:
+                stream.write(b"\0")
+        return found
+
+    monkeypatch.setattr(grids, "replica_support", changing)
+    _refused(capsys, ("execute", config, "--system", "plain"),
+             "enriched_r1.xtc changed while its periodic cells or times were read for the automatic grids; nothing "
+             "was written", config.parent / "results")
+
+
+# Publication identity -------------------------------------------------------------------------------------------
+
+def test_publication_pins_automatic_grids_to_their_resolved_identity(executed, inferred, tmp_path, monkeypatch,
+                                                                     capsys):
+    saved, statistics = inferred
+    config = copy_of(saved, tmp_path / "saved")  # no inputs: publication reads saved statistics alone
+    checked = copy_of(executed, tmp_path / "inputs")  # validation reads the inputs
+    path = "distributions.density_1d.heads"
+    resolved = receipt(config, "plain/r1")["grids"]["runs"][path]["scientific_id"]
+    provisional, = (request.key.scientific_id for request in resolve_config(load_config(config, check_paths=False))
+                    if measurement_path(request) == path)
+    assert provisional != resolved
+
+    def pin(identity):
+        for study in (config, checked):
+            edit(study, lambda cfg: cfg["publication"].update(figures={path: {
+                **({} if identity is None else {"scientific_id": identity})}}))
+
+    monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("publication opened an input"))
+    # No pin, and a pin of the resolved grid, publish the measured run from saved statistics alone.
+    for index, identity in enumerate((None, resolved)):
+        pin(identity)
+        assert run("validate", checked) == 0
+        capsys.readouterr()
+        assert run("publish", config, "--statistics", statistics, "--output", tmp_path / f"published{index}") == 0
+        assert f"generated   {path}" in capsys.readouterr().out
+    # The configured placeholder is never a measurement: refused before and after execution.
+    pin(provisional)
+    _refused(capsys, ("validate", checked), f"{provisional} is the provisional identity of {path}")
+    _refused(capsys, ("publish", config, "--statistics", statistics, "--output", tmp_path / "placeholder"),
+             "pin the resolved scientific_id its input receipts record", tmp_path / "placeholder")
+    # Any other identity is accepted while the grid is unresolved, and refused as stale against the measured one.
+    pin("0" * 64)
+    assert run("validate", checked) == 0
+    _refused(capsys, ("publish", config, "--statistics", statistics, "--output", tmp_path / "stale"),
+             f"the scientific_id is stale for {path}", tmp_path / "stale")
+
+
+def test_explicit_grid_figures_keep_their_publication_check(tmp_path, capsys):
+    config = automatic_study(tmp_path / "study", EXPLICIT)
+    path = "distributions.density_2d.lateral"
+    edit(config, lambda cfg: cfg["publication"].update(figures={path: {"scientific_id": "0" * 64}}))
+    _refused(capsys, ("validate", config), f"the scientific_id is stale for {path}")

@@ -251,8 +251,9 @@ def resolve(path, cfg, requests, output, *, receipt=None):
         print(target)
 
 
-AUTOMATIC_GRID = ("automatic: boundaries resolved at execute over every replica's sampled cells; the measured "
-                  "identity is that of the resolved edges, recorded in each replica's inputs.json")
+AUTOMATIC_GRID = ("automatic: boundaries resolved at execute over every replica's sampled cells; scientific_id is "
+                  "a placeholder, and the measured identity, that of the resolved edges, is recorded in each "
+                  "replica's inputs.json (grids.runs)")
 
 
 def plan(cfg, requests):
@@ -373,7 +374,7 @@ def alignment_provenance(cfg, requests):
     return alignments
 
 
-def publication(cfg, requests):
+def publication(cfg, requests, *, provisional=()):
     """Resolve the publication section and refuse figures no statistics generation can hold.
 
     An override must name a configured run whose estimator has saved
@@ -383,7 +384,7 @@ def publication(cfg, requests):
     from .config.reporting import publication_config
     from .statistics.dispatch import inference_availability
 
-    resolved, budget = publication_config(cfg, requests)
+    resolved, budget = publication_config(cfg, requests, provisional=provisional)
     for figure in resolved["publication"]["figures"]:
         adapter, reason = inference_availability(figure["measurement"]["estimator_id"])
         if adapter is None and figure.get("enabled", True):
@@ -395,7 +396,9 @@ def publish(cfg, requests, statistics_root, destination):
     """Publish one generation from saved statistics only.
 
     Automatic grids are the ones the generation records, recomputed from its
-    saved supports; no trajectory or input receipt is read.
+    saved supports; no trajectory or input receipt is read. Figures are then
+    validated against those measured (resolved) requests, so a pinned
+    ``scientific_id`` names the exact measured grid.
     """
     from .pipeline.grids import published_resolution
     from .reporting.production import publish_project
@@ -403,17 +406,15 @@ def publish(cfg, requests, statistics_root, destination):
     statistics_root, destination = Path(statistics_root), Path(destination)
     if destination.exists():
         raise FileExistsError(f"{destination} exists; a publication generation is never replaced")
-    resolved, budget = publication(cfg, requests)
     if not (statistics_root / "manifest.json").is_file():
         raise FileNotFoundError(f"{statistics_root} is not a statistics generation (no manifest.json); "
                                 "run mdscope statistics first")
+    budget = (cfg.get("publication") or {}).get("budget_bytes")
+    # Figures bind the measured identities of automatic grids, never their configured placeholders.
     measured = published_resolution(cfg, statistics_root, requests, budget_bytes=budget or 128 << 20)
-    if measured is not requests:
-        # Figures bind the measured identities of automatic grids, not their configured placeholders.
-        requests = measured
-        resolved, budget = publication(cfg, requests)
+    resolved, budget = publication(cfg, measured, provisional=requests)
     return publish_project(resolved, statistics_root, destination, budget_bytes=budget,
-                           measurement_context=requests)
+                           measurement_context=measured)
 
 
 def _parser():

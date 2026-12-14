@@ -433,7 +433,7 @@ ANALYSES = {
         "rdf": {"edges_A": _EDGES,
                 "bins": Option(f"Regular radial bins in Å {{start, stop, width}}; an omitted stop is automatic: "
                                f"the largest multiple of width up to {RDF_AUTOMATIC_STOP_A:g} Å that every sampled "
-                               "periodic cell admits; omitted (with no edges_A): 0.1 Å bins from 0 with an "
+                               "periodic cell admits (aqueous: every sampled orthorhombic cell); omitted (with no edges_A): 0.1 Å bins from 0 with an "
                                "automatic stop; exclusive with edges_A", "mapping",
                                fields={"start": Option("First edge in Å (default 0)", "number", 0.0, minimum=0),
                                        "stop": Option("Last edge in Å; omitted: automatic", "number"),

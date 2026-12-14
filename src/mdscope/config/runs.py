@@ -22,7 +22,7 @@ from ..contracts.measurements import (
     SELECTION_CENTER, CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, family_estimators,
     residence_refusal,
 )
-from ..core.grids import POLICY as GRID_POLICY, covered_bins, in_plane_rotation
+from ..core.grids import POLICY as GRID_POLICY, aligned, covered_bins, in_plane_rotation
 from ..core.periodic import RECONSTRUCTION
 from .normalize import analysis_runs, fit_library, parse_path, regular_axis, regular_edges
 from .options import ANALYSES, RDF_AUTOMATIC_STOP_A, SHARED_ESTIMATORS, declared
@@ -550,6 +550,8 @@ def _displacement_requests(runs):
 
 
 _RANKS = {"density_1d": 1, "density_2d": 2, "density_3d": 3, "rdf": 1}
+# One evidence row of a distribution holds its bins × values in at most this many bytes, whatever the budget.
+EVIDENCE_ROW_BYTES = 1 << 20
 
 
 def automatic_grid(request):
@@ -612,13 +614,50 @@ def _decimal(value):
     return Decimal(repr(float(value)))
 
 
+def _rotation(options):
+    """The density kernel's in-plane rotation of a grid: ``"any"`` (set each frame), a fixed matrix, or ``None``."""
+    return ("any" if options.get("reference") == "domain_pair" else
+            in_plane_rotation(options["direction_xy"]) if "direction_xy" in options else None)
+
+
+def _check_grid(name, estimator, options, axes):
+    """Refuse grids no periodic support can resolve, before any trajectory is read.
+
+    A grid rotated in the plane is square unless its direction is a cell
+    axis, so it is automatic on both axes or on neither; an automatic RDF
+    needs one shell between its start and ``RDF_AUTOMATIC_STOP_A``.
+    """
+    automatic = [kind == "automatic" for kind, _, _ in axes]
+    if not any(automatic):
+        return
+    if estimator == "rdf":
+        start, width = (_decimal(value) for value in axes[0][1])
+        if start + width > _decimal(RDF_AUTOMATIC_STOP_A):
+            raise ValueError(f"{name}: no {width} Å shell from {start} Å fits below the {RDF_AUTOMATIC_STOP_A:g} Å "
+                             "automatic cutoff; set bins.stop, a smaller bins.start or width")
+        return
+    rotation = _rotation(options)
+    if rotation is not None and not aligned(rotation) and not all(automatic):
+        raise ValueError(f"{name}: a rotated 2D grid has automatic boundaries on both axes or on neither")
+
+
+def _boundary(value, width, where):
+    """A resolved boundary, refused unless its float reads back as the same decimal: otherwise the grid would
+    not be a whole number of its widths when read again (a width written with ~17 significant digits)."""
+    if _decimal(float(value)) != value:
+        raise ValueError(f"{where}: the automatic boundary {value} Å is not exactly representable, so the grid "
+                         f"would not be a whole number of {width} Å widths; write bins.width with fewer digits")
+    return value
+
+
 def _automatic_axes(name, estimator, rank, options, axes, grids):
     """Replace automatic axes by regular axes rounded inward to the study's periodic support.
 
     Returns the axes and each automatic axis's limit receipt. A Cartesian axis
     is ``±n·width`` about the origin with the largest ``n`` inside its
     supported half-extent; an RDF stop is the largest ``start + k·width``
-    below the supported radius and at most ``RDF_AUTOMATIC_STOP_A``.
+    below the supported radius (over the orthorhombic cells for an aqueous
+    reference) and at most ``RDF_AUTOMATIC_STOP_A``.
     """
     from decimal import ROUND_FLOOR, Context
 
@@ -626,7 +665,9 @@ def _automatic_axes(name, estimator, rank, options, axes, grids):
     limits = []
     if estimator == "rdf":
         start, width = (_decimal(value) for value in axes[0][1])
-        limit = grids.radius()
+        slab = (("xyz".index(options["axis"]), options["half_width_A"]) if options["reference"] == "aqueous"
+                else None)
+        limit = grids.radius(slab)
         cap = exact.divide(exact.subtract(_decimal(RDF_AUTOMATIC_STOP_A), start), width)
         below = exact.divide(exact.subtract(_decimal(limit.value), start), width)
         steps = min(cap.to_integral_value(ROUND_FLOOR), below.to_integral_value(ROUND_FLOOR))
@@ -635,15 +676,11 @@ def _automatic_axes(name, estimator, rank, options, axes, grids):
         if steps < 1:
             raise ValueError(f"{name}: no {width} Å shell from {start} Å fits below the {limit.value:.4g} Å radius "
                              f"every periodic cell admits ({limit.replica}); set a smaller bins.start or width")
-        stop = exact.add(start, exact.multiply(steps, width))
+        stop = _boundary(exact.add(start, exact.multiply(steps, width)), width, axes[0][2])
         limits.append(limit.receipt("r"))
         return [("regular", {"start": float(start), "stop": float(stop), "width": float(width)},
                  axes[0][2])], limits
-    automatic = [kind == "automatic" for kind, _, _ in axes]
-    rotation = ("any" if options.get("reference") == "domain_pair" else
-                in_plane_rotation(options["direction_xy"]) if "direction_xy" in options else None)
-    if rotation is not None and not all(automatic):
-        raise ValueError(f"{name}: a rotated 2D grid has automatic boundaries on both axes or on neither")
+    rotation = _rotation(options)
     source = ("xyz".index(options["axis"]),) if rank == 1 else tuple(range(rank))
     supported = grids.cartesian(source, rank, rotation)
     resolved = []
@@ -653,7 +690,7 @@ def _automatic_axes(name, estimator, rank, options, axes, grids):
             continue
         width = _decimal(value)
         steps = exact.divide(_decimal(limit.value), width).to_integral_value(ROUND_FLOOR)
-        if rotation is not None and not isinstance(rotation, str):
+        if rotation is not None and not isinstance(rotation, str) and not aligned(rotation):
             # The outermost bins, at the edges the kernel will hold, inside both smallest cell lengths.
             lengths = grids.lengths(source)
             while steps >= 1 and not covered_bins(
@@ -664,7 +701,7 @@ def _automatic_axes(name, estimator, rank, options, axes, grids):
         if steps < 1:
             raise ValueError(f"{where}: the supported ±{limit.value:.4g} Å ({limit.constraint} of {limit.replica}) "
                              f"holds no {width} Å bin; set a finer width or explicit boundaries")
-        half = exact.multiply(steps, width)
+        half = _boundary(exact.multiply(steps, width), width, where)
         resolved.append(("regular", {"start": float(-half), "stop": float(half), "width": float(width)}, where))
         limits.append(limit.receipt(axis))
     return resolved, limits
@@ -776,6 +813,7 @@ def _distribution_requests(runs, grids=None, records=None):
         if unused:
             raise ValueError(f"{name}: {estimator} with reference {mode!r} does not use {sorted(unused)}")
         axes = _grid_axes(estimator, name, run, rank)
+        _check_grid(name, estimator, options, axes)
         automatic = any(kind == "automatic" for kind, _, _ in axes)
         limits = None
         if automatic and grids is not None:
@@ -788,12 +826,16 @@ def _distribution_requests(runs, grids=None, records=None):
                       for kind, value, where in axes]
             cells = prod(counts)
             roles = 6 if rdf else 3 if rank == 1 else 2
-            if cells * (10 if rank == 3 else 8) > budget // 4 or cells * 10 * roles > 1 << 20:
-                raise ValueError(f"{name}: distribution grid exceeds the budget for one evidence row "
-                                 f"({' × '.join(map(str, counts))} bins). " + (
-                                     "Its automatic boundaries are never narrowed: set a coarser bins.width, a "
-                                     "smaller bins.extent or explicit boundaries" if limits is not None else
-                                     "Use fewer bins") + ", or raise budget_bytes")
+            fewer = ("Its automatic boundaries are never narrowed: set a coarser bins.width, a smaller bins.extent "
+                     "or explicit boundaries" if limits is not None else "Use fewer bins")
+            shape = " × ".join(map(str, counts))
+            if cells * 10 * roles > EVIDENCE_ROW_BYTES:
+                raise ValueError(f"{name}: distribution grid exceeds the fixed {EVIDENCE_ROW_BYTES >> 20} MiB limit "
+                                 f"of one evidence row ({shape} bins × {roles} values); budget_bytes does not "
+                                 f"change it. {fewer}")
+            if cells * (10 if rank == 3 else 8) > budget // 4:
+                raise ValueError(f"{name}: distribution grid needs more profile scratch ({shape} bins) than a "
+                                 f"quarter of budget_bytes ({budget}). {fewer}, or raise budget_bytes")
             edges = [regular_edges(value, where) if kind == "regular" else value for kind, value, where in axes]
             if (any(type(x) not in (int, float) or not -1e12 < x < 1e12 for axis in edges for x in axis)
                     or any(left >= right for axis in edges for left, right in zip(axis, axis[1:]))):
@@ -805,7 +847,11 @@ def _distribution_requests(runs, grids=None, records=None):
                 records[item.path] = {"authored": spec, "edges_A": options["edges_A"],
                                       "widths_A": [float(np.diff(axis)[0]) for axis in options["edges_A"]],
                                       "limits": limits}
-        yield _measurement_request(estimator, item.name, selections, options, grouping, resources={"budget_bytes": budget})
+        request = _measurement_request(estimator, item.name, selections, options, grouping,
+                                       resources={"budget_bytes": budget})
+        if limits is not None and records is not None:
+            records[item.path]["scientific_id"] = request.key.scientific_id
+        yield request
 
 
 def _structure_requests(runs, index, fits):

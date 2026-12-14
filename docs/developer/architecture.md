@@ -29,7 +29,7 @@ src/mdscope/
 | Explicit form | `config/resolution.py` | `mdscope resolve`: the explicit YAML and its receipt, built only from the steps above |
 | Figure choice | `reporting/selection.py` | Baseline figures from saved result shapes, path-keyed overrides and one decision per measurement |
 
-A new option, default or estimator is declared once in `config/options.py`. Schema, reference, examples and `resolve` follow from it. Topology census, bound atom identities, physical sampling grids and automatic distribution boundaries belong to execution receipts, never to syntax resolution: `config/runs.py` expands an automatic grid only given the study's periodic support (`core/grids.py`), which `pipeline/grids.py` scans before planning and every later command recomputes from its record.
+A new option, default or estimator is declared once in `config/options.py`. Schema, reference, examples and `resolve` follow from it. Topology census, bound atom identities, physical sampling grids and automatic distribution boundaries belong to execution receipts, never to syntax resolution: `config/runs.py` expands an automatic grid only given the study's periodic support (`core/grids.py`), which `pipeline/grids.py` scans before planning and every later command recomputes from its record. Recorded grid metadata enters through one admission (`pipeline.grids.Admission`), used by execution, replay and saved-only statistics alike.
 
 ## Package dependencies
 

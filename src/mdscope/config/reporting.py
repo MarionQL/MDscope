@@ -252,7 +252,7 @@ def system_presentation(cfg):
 _ROUTE_KEYS = {"enabled", "composition", "family"}
 
 
-def publication_config(cfg, requests):
+def publication_config(cfg, requests, *, provisional=()):
     """The configured ``publication`` section in ``publish_project``'s resolved form.
 
     Systems are published in the section's order (default: every configured
@@ -262,12 +262,19 @@ def publication_config(cfg, requests):
     a stale scientific identity cannot be published, and is checked against
     the composition authority before any record is read. Returns
     ``({"publication": spec}, budget_bytes or None)``.
+
+    A run with automatic grid boundaries is identified by its resolved grid
+    once measured: ``requests`` are then the resolved requests and
+    ``provisional`` the configured ones, whose placeholder identity is never
+    a measurement's. While ``requests`` are still provisional (before
+    execution), a pinned identity other than the placeholder is checked at
+    publication, against the resolved grid.
     """
     from dataclasses import asdict
 
     from ..contracts.reporting import draws
     from .normalize import parse_path
-    from .runs import measurement_path
+    from .runs import automatic_grid, measurement_path
 
     if "publication" not in cfg:
         raise ValueError("Add a publication section to publish (publication: {formats: [pdf, svg]} draws every "
@@ -282,6 +289,9 @@ def publication_config(cfg, requests):
                for system in chosen_systems]
     spec["replica_labels"] = [[*replica, label] for replica, label in presentation.replicas.items()]
     keys = {measurement_path(request): request.key for request in requests}
+    unresolved = {measurement_path(request) for request in requests if automatic_grid(request)}
+    placeholders = {measurement_path(request): request.key.scientific_id for request in (*requests, *provisional)
+                    if automatic_grid(request)}
     figures = []
     for path, overrides in (spec.get("figures") or {}).items():
         where = f"publication.figures.{path}"
@@ -293,7 +303,12 @@ def publication_config(cfg, requests):
         resolved = []
         for index, override in enumerate(listed):
             here = where if len(listed) == 1 else f"{where}[{index}]"
-            if override.get("scientific_id", key.scientific_id) != key.scientific_id:
+            pinned = override.get("scientific_id", key.scientific_id)
+            if "scientific_id" in override and pinned == placeholders.get(path):
+                raise ValueError(f"{here}: {pinned} is the provisional identity of {path}, whose grid is resolved "
+                                 "at execution; pin the resolved scientific_id its input receipts record "
+                                 "(grids.runs), or omit scientific_id")
+            if pinned != key.scientific_id and path not in unresolved:
                 raise ValueError(f"{here}: the scientific_id is stale for {path}")
             override = {item: value for item, value in override.items() if item != "scientific_id"}
             definition = estimator_definition(key.estimator_id)

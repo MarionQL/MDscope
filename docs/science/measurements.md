@@ -97,7 +97,7 @@ Fit the lateral MSD over the specified physical lag window. For two lateral dime
 
 ## Spatial distributions
 
-Every coordinate is wrapped about the grid origin into the half-open periodic interval of its cell, so a bin is measured in a frame only if it lies within half a cell length of the origin; elsewhere that frame reports an invalid denominator rather than a zero. Grids without explicit boundaries are resolved once for the study to the widest whole number of widths that every sampled cell of every replica supports (policy `periodic-support/1`, recorded in each replica's `inputs.json`), so systems and replicas are compared on one physical grid and no automatic bin is ever unsupported. A selection-centered grid (`reference: selection`) follows the centroid of the center selection's coherent image (`compact-periodic-centroid/1`): centering removes the selection's translation, not its rotation.
+Every coordinate is wrapped about the grid origin into the half-open periodic interval of its cell, so a bin is measured in a frame only if it lies within half a cell length of the origin; elsewhere that frame reports an invalid denominator rather than a zero. Grids without explicit boundaries are resolved once for the study to the widest whole number of widths that every sampled cell of every replica supports (policy `periodic-support/2`, recorded in each replica's `inputs.json`), so systems and replicas are compared on one physical grid and no automatic bin is ever unsupported. A selection-centered grid (`reference: selection`) follows the centroid of the center selection's coherent image (`compact-periodic-centroid/1`): centering removes the selection's translation, not its rotation.
 
 ### density_1d
 
@@ -113,7 +113,7 @@ Accumulate number or mass in volume bins on three axes. Publication renders comp
 
 ### rdf
 
-Divide radial pair counts by compatible shell-volume exposures and the configured reference number density. Bulk and aqueous reference densities answer different questions. Interpret peaks and the reference level with the selected normalization. An automatic cutoff stops at 15 Å or below the radius the periodic pair search admits in every sampled cell (just under half the narrowest cell width), whichever is smaller; the normalization itself is unchanged. Pair searches over unwrapped coordinates far outside the primary cell need a wider guard band and can leave individual frames unsupported, as with any explicit cutoff.
+Divide radial pair counts by compatible shell-volume exposures and the configured reference number density. Bulk and aqueous reference densities answer different questions. Interpret peaks and the reference level with the selected normalization. An automatic cutoff stops at 15 Å or below the radius the periodic pair search admits in every sampled cell (just under half the narrowest cell width), whichever is smaller; an aqueous RDF considers only the orthorhombic cells its slab is measured in. The normalization itself is unchanged. Pair searches over unwrapped coordinates far outside the primary cell need a wider guard band and can leave individual frames unsupported, as with any explicit cutoff.
 
 ## Contacts and coordination
 

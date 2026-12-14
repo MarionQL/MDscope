@@ -236,6 +236,98 @@ def test_rdf_cutoff_is_the_periodic_radius_or_fifteen_angstrom():
                 {"s/r1": support([24, 24, 24, 90, 90, 90])})
 
 
+def aqueous(axis="z", half_width=10.):
+    return {"target": "name T", "partner": "name W*", "reference": "aqueous", "membrane": "name P",
+            "axis": axis, "half_width_A": half_width}
+
+
+# The review's fixture: a 60 × 60 × 80 Å orthorhombic cell and a 24 × 24 × 80 Å cell sheared to γ = 75°.
+ORTHORHOMBIC, SHEARED = [60, 60, 80, 90, 90, 90], [24, 24, 80, 90, 90, 75]
+
+
+def test_bulk_and_aqueous_rdf_resolve_on_the_cells_their_normalizations_measure():
+    mixed = {"s/r1": support(ORTHORHOMBIC, SHEARED, ORTHORHOMBIC)}
+    # Bulk: every admitted cell. The sheared cell is 24 sin 75° = 23.18 Å wide; half of it, less the search's
+    # few-thousandths-of-an-Å candidate band, holds 115 shells of 0.1 Å.
+    width = 24 * np.sin(np.radians(75))
+    assert np.floor((width / 2 - .01) / .1) * .1 == pytest.approx(11.5)
+    _, records = resolve(study(rdf={"g": BULK}), mixed)
+    assert records["distributions.rdf.g"]["edges_A"][0][-1] == 11.5
+    assert records["distributions.rdf.g"]["limits"][0]["constraint"] == "RDF periodic search radius"
+    # Aqueous: only orthorhombic cells hold a slab, so the smaller sheared frame does not limit it.
+    _, records = resolve(study(rdf={"g": aqueous()}), mixed)
+    assert records["distributions.rdf.g"]["edges_A"][0][-1] == 15.0
+    assert "orthorhombic" in records["distributions.rdf.g"]["limits"][0]["constraint"]
+    # Both in one study, each on its own support.
+    _, records = resolve(study(rdf={"bulk": BULK, "water": aqueous()}), mixed)
+    assert [records[f"distributions.rdf.{run}"]["edges_A"][0][-1] for run in ("bulk", "water")] == [11.5, 15.0]
+
+
+def test_an_aqueous_rdf_needs_an_orthorhombic_cell_thicker_than_its_slab_in_every_replica():
+    supports = {"s/r1": support(ORTHORHOMBIC), "s/r2": support(SHEARED)}
+    with pytest.raises(ValueError, match=r"s/r2: no sampled frame has an orthorhombic cell the RDF search admits"):
+        resolve(study(rdf={"g": aqueous()}), supports)
+    _, records = resolve(study(rdf={"g": BULK}), supports)  # bulk is measured in both
+    assert records["distributions.rdf.g"]["edges_A"][0][-1] == 11.5
+    one = {"s/r1": support(ORTHORHOMBIC)}
+    # The slab must leave water along its own axis: 80 Å along z, 60 Å along x.
+    for axis, half_width, admitted in (("z", 39.9, True), ("z", 40., False), ("x", 29.9, True), ("x", 30., False)):
+        if admitted:
+            _, records = resolve(study(rdf={"g": aqueous(axis, half_width)}), one)
+            assert records["distributions.rdf.g"]["edges_A"][0][-1] == 15.0
+        else:
+            with pytest.raises(ValueError, match=rf"s/r1: no sampled orthorhombic cell is thicker than the "
+                                                 rf"{2 * half_width:g} Å aqueous slab along {axis}"):
+                resolve(study(rdf={"g": aqueous(axis, half_width)}), one)
+    # An explicit aqueous grid needs no support at all and keeps its identity.
+    explicit = study(rdf={"g": {**aqueous(), "bins": {"stop": 20, "width": .2}}})
+    request, = measurement_requests(explicit)
+    assert resolve(explicit, supports)[0][0].key == request.key
+
+
+def test_an_impossible_automatic_rdf_is_refused_before_any_trajectory_is_read():
+    with pytest.raises(ValueError, match=r"no 0\.1 Å shell from 14\.95 Å fits below the 15 Å automatic cutoff"):
+        measurement_requests(study(rdf={"g": {**BULK, "bins": {"start": 14.95, "width": .1}}}))
+    with pytest.raises(ValueError, match="rotated 2D grid has automatic boundaries on both axes or on neither"):
+        measurement_requests(study(density_2d={"r": {"population": "name P", "direction_xy": [1, 1],
+                                                     "bins": {"x": {"extent": 10}}}}))
+
+
+def test_a_direction_along_a_cell_axis_keeps_each_axis_extent():
+    # CELL is 47.3 × 51.1 Å: a grid turned onto the y axis spans ±25 Å along its x and ±23 Å along its y.
+    for direction, halves in (([0, 1], [25.0, 23.0]), ([1, 0], [23.0, 25.0]), ([-1, 0], [23.0, 25.0])):
+        document = study(density_2d={"r": {"population": "name P", "direction_xy": direction, "bins": {"width": 1}}})
+        _, records = resolve(document, ONE)
+        assert [axis[-1] for axis in records["distributions.density_2d.r"]["edges_A"]] == halves
+    # Such a grid may mix an explicit axis with an automatic one.
+    document = study(density_2d={"r": {"population": "name P", "direction_xy": [0, 1],
+                                       "bins": {"width": 1, "y": {"extent": 5}}}})
+    _, records = resolve(document, ONE)
+    assert [axis[-1] for axis in records["distributions.density_2d.r"]["edges_A"]] == [25.0, 5.0]
+
+
+def test_a_1d_grid_keeps_the_outermost_bin_of_an_exact_multiple():
+    # A 60 × 60 × 100 Å cell: the face spacing is 100 Å exactly, so 2 Å bins reach ±50 Å.
+    _, records = resolve(study(density_1d={"z": {"population": "name P", "bins": {"width": 2}}}),
+                         {"s/r1": support([60, 60, 100, 90, 90, 90])})
+    assert records["distributions.density_1d.z"]["edges_A"][0][::25] == [-50.0, 0.0, 50.0]
+
+
+
+def test_a_width_whose_boundaries_cannot_be_written_exactly_is_refused_by_name():
+    # 1 + 0.36 is 1.3599999999999999: 29 of them, 39.4399999999999971 Å, reads back as 39.44, which no whole
+    # number of those widths reaches; a short width (1.36) resolves to the same cell exactly.
+    cell = {"s/r1": support([60, 61, 80, 90, 90, 90])}
+    with pytest.raises(ValueError, match=r"density_1d.z.bins.z: the automatic boundary 39.4399999999999971 Å is not "
+                                         r"exactly representable.*write bins.width with fewer digits"):
+        resolve(study(density_1d={"z": {"population": "name P", "bins": {"width": 1 + .01 * 36}}}), cell)
+    _, records = resolve(study(density_1d={"z": {"population": "name P", "bins": {"width": 1.36}}}), cell)
+    assert records["distributions.density_1d.z"]["edges_A"][0][::29] == [-39.44, 0.0, 39.44]
+    with pytest.raises(ValueError, match=r"rdf.g.bins: the automatic boundary .* not exactly representable"):
+        resolve(study(rdf={"g": {"target": "name P", "partner": "name P", "reference": "bulk",
+                                 "bins": {"width": 1 + .01 * 36}}}), cell)
+
+
 @pytest.mark.parametrize("direction,half", [([1, 0], 20.0), ([1, 1], 14.0), ([3, -4], 14.0)])
 def test_rotated_grids_stay_inside_both_cell_axes(direction, half):
     # A square grid rotated by a unit direction (x, y) reaches |x|·h + |y|·h ≤ L/2 at its corners.
@@ -271,9 +363,27 @@ def test_an_oversized_automatic_grid_is_refused_before_any_edge_is_built():
     # 0.01 Å bins over a 47–64 Å cell would be ~10¹¹ cells: sized from counts alone. The float32 cell of
     # 47.3 Å is 47.29999924 Å, so x holds 2 × 2364 bins.
     document = study(density_3d={"m": {"population": "name P", "bins": {"width": .01}}})
-    with pytest.raises(ValueError, match=r"exceeds the budget for one evidence row \(4728 × 5108 × 6390 bins\)\. "
-                                         r"Its automatic boundaries are never narrowed: set a coarser bins\.width"):
+    with pytest.raises(ValueError, match=r"exceeds the fixed 1 MiB limit of one evidence row \(4728 × 5108 × 6390 "
+                                         r"bins × 2 values\); budget_bytes does not change it\. Its automatic "
+                                         r"boundaries are never narrowed: set a coarser bins\.width") as refused:
         resolve(document, ONE)
+    assert "raise budget_bytes" not in str(refused.value)
+
+
+def test_the_row_limit_and_the_scratch_budget_are_told_apart():
+    # 300 × 300 bins of 2D density: 1.8 MB per row, over the fixed limit whatever budget_bytes allows.
+    edges = [[x / 10 for x in range(-1500, 1501, 10)]] * 2
+    with pytest.raises(ValueError, match="fixed 1 MiB limit of one evidence row") as refused:
+        measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges}}))
+    assert "budget_bytes does not change it" in str(refused.value) and "raise budget_bytes" not in str(refused.value)
+    # 50 × 50 bins fit a row, but need more scratch than a quarter of a 64 KiB budget.
+    edges = [[float(x) for x in range(-25, 26)]] * 2
+    with pytest.raises(ValueError, match=r"more profile scratch \(50 × 50 bins\) than a quarter of budget_bytes "
+                                         r"\(65536\)\. Use fewer bins, or raise budget_bytes"):
+        measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges,
+                                                     "budget_bytes": 65536}}))
+    request, = measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges}}))
+    assert [len(axis) for axis in json.loads(dict(request.criterion_values)["edges_A"])] == [51, 51]
 
 
 def test_resolution_is_deterministic_and_records_its_authored_grid():
@@ -334,23 +444,28 @@ def test_the_scan_records_every_predicates_own_minimum():
                 boxes.append(boxes[-1].copy())
             else:  # near-equal aligned cells, rounded so that lengths tie
                 boxes.append(cell(*rng.uniform(38, 42, 3).round(rng.integers(0, 4)), 90, 90, 90))
-        lengths, spacing, radius, orthorhombic = np.full(3, np.inf), np.full(3, np.inf), np.inf, 0
+        lengths, largest, spacing = np.full(3, np.inf), np.full(3, -np.inf), np.full(3, np.inf)
+        radius, aqueous, orthorhombic = np.inf, np.inf, 0
         for box in filter(lambda item: item is not None, boxes):
             found = orthorhombic_lengths(box)
             if found is not None:
-                orthorhombic, lengths = orthorhombic + 1, np.minimum(lengths, found)
+                orthorhombic, lengths, largest = orthorhombic + 1, np.minimum(lengths, found), np.maximum(largest, found)
             for axis in range(3):
                 face = periodic_face(box, axis)
                 spacing[axis] = min(spacing[axis], face.spacing) if face is not None else spacing[axis]
             searched = rdf_cell(box)
             if searched is not None and supported_radius(searched) > 0:
                 radius = min(radius, supported_radius(searched))
+                if found is not None:
+                    aqueous = min(aqueous, supported_radius(searched))
         scan = SupportScan()
         for box in boxes:
             scan.add(box)
         assert scan.receipt() == {"frames": 300, "orthorhombic_frames": orthorhombic,
                                   "orthorhombic_A": [float(value) for value in lengths] if orthorhombic else None,
-                                  "spacing_A": [float(value) for value in spacing], "rdf_radius_A": float(radius)}
+                                  "orthorhombic_max_A": [float(value) for value in largest] if orthorhombic else None,
+                                  "spacing_A": [float(value) for value in spacing], "rdf_radius_A": float(radius),
+                                  "rdf_orthorhombic_radius_A": float(aqueous) if orthorhombic else None}
 
 
 def test_aligned_cells_evaluated_together_give_each_predicates_own_values():
@@ -371,8 +486,11 @@ def test_aligned_cells_evaluated_together_give_each_predicates_own_values():
                      default=None)
         assert scan.receipt() == {"frames": len(lengths), "orthorhombic_frames": len(lengths),
                                   "orthorhombic_A": [float(value) for value in lengths.min(axis=0)],
+                                  "orthorhombic_max_A": [float(value) for value in lengths.max(axis=0)],
                                   "spacing_A": [float(value) for value in spacing],
-                                  "rdf_radius_A": radius}
+                                  "rdf_radius_A": radius, "rdf_orthorhombic_radius_A": radius}
+        # A face's spacing is the cell length itself: an exact multiple keeps its outermost bin.
+        assert spacing == [float(value) for value in lengths.min(axis=0)]
     with pytest.raises(ValueError, match="finite positive"):
         SupportScan().extend([[10., 0., 10.]])
 

@@ -171,7 +171,7 @@ def test_regular_bins_are_the_same_measurement_as_their_explicit_edges():
     ({"bins": {"start": 0, "stop": 1, "width": .5}, "edges_A": [[0, 1]]}, r"bins .* or edges_A .*not both"),
     ({"bins": {"start": -1, "stop": 1, "width": .5}}, r"bins\.start must be a finite number ≥ 0"),
     # Sized before any edge is generated: a billion bins is refused at once.
-    ({"bins": {"start": 0, "stop": 1e6, "width": 1e-3}}, r"exceeds the budget"),
+    ({"bins": {"start": 0, "stop": 1e6, "width": 1e-3}}, r"exceeds the fixed 1 MiB limit of one evidence row"),
 ])
 def test_invalid_and_oversized_regular_grids_are_refused(options, message):
     with pytest.raises(ValueError, match=message):
