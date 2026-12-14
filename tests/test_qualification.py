@@ -91,10 +91,12 @@ def test_disjoint_system_writers_preserve_joint_saved_inference(tmp_path):
 
     def inventory(config):
         root = config.parent / "results" / "replicas"
+        # Evidence below the results root, whatever directory the study itself sits in.
         return {str(path.relative_to(root)): file_digest(path) for path in root.rglob("*")
-                if path.is_file() and "evidence" in path.parts}
+                if path.is_file() and "evidence" in path.relative_to(root).parts}
 
-    assert inventory(serial) == inventory(parallel)
+    serial_evidence = inventory(serial)
+    assert serial_evidence and serial_evidence == inventory(parallel)
     for config in (serial, parallel):
         # Exercise saved admission with every replica and both systems.
         assert cli.main(["statistics", str(config), "--output", str(config.parent / "stats")]) == 0
