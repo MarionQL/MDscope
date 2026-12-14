@@ -233,7 +233,8 @@ def catalog_config():
     for estimator in ("restricted_mean_episode_duration", "event_survival_function"):
         analyses["derived"][estimator][estimator]["horizon_ps"] = 60
     analyses["derived"]["event_survival_function"]["event_survival_function"]["duration_step_ps"] = 10
-    for grid in ("density_1d", "density_2d", "density_3d"):
+    for grid in ("density_1d", "density_2d", "density_3d"):  # explicit edges in place of the example's bins
+        analyses["distributions"][grid][grid].pop("bins", None)
         analyses["distributions"][grid][grid]["edges_A"] = [[0, 20, 40, 60]] * int(grid[-2])
     analyses["distributions"]["density_1d"]["density_1d"]["edges_A"] = [[0, 25, 50, 75, 100]]
     return {
@@ -273,6 +274,8 @@ def evidence(root):
                 source.pop("receipt")
             for fit in receipt["fits"].values():
                 fit.pop("file_receipt", None)
+            for attested in (receipt.get("grids") or {}).get("attested", {}).values():
+                attested["trajectory"].pop("receipt")
             saved[str(path.relative_to(base))] = receipt
         elif path.is_file():
             saved[str(path.relative_to(base))] = file_digest(path)
