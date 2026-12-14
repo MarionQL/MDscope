@@ -313,3 +313,41 @@ def test_an_automatic_rdf_and_density_measure_their_analytical_references(tmp_pa
     values, _ = read(tmp_path, density, "bin_weight")
     assert records["distributions.density_1d.x"]["edges_A"][0] == [-10 + 2.5 * i for i in range(9)]
     np.testing.assert_array_equal(values[0], [0, 2, 0, 0, 0, 0, 2, 0])
+
+
+def test_the_scan_skips_frames_only_when_they_cannot_lower_a_minimum():
+    """The scan's shortcuts (repeated boxes, aligned closed forms) equal evaluating every predicate on every frame."""
+    from mdscope.analyses.distributions.rdf import rdf_cell, supported_radius
+    from mdscope.analyses.membrane import periodic_face
+    from mdscope.core.periodic import orthorhombic_lengths
+
+    rng = np.random.default_rng(11)
+    for _ in range(20):
+        boxes = []
+        for _ in range(300):
+            kind = rng.integers(0, 6)
+            if kind == 0:
+                boxes.append(None)
+            elif kind == 1:
+                boxes.append(cell(40, 41, 60, 90, 90, rng.uniform(60, 90)))
+            elif kind == 2 and boxes and boxes[-1] is not None:
+                boxes.append(boxes[-1].copy())
+            else:  # near-equal aligned cells, rounded so that lengths tie
+                boxes.append(cell(*rng.uniform(38, 42, 3).round(rng.integers(0, 4)), 90, 90, 90))
+        lengths, spacing, radius, orthorhombic = np.full(3, np.inf), np.full(3, np.inf), np.inf, 0
+        for box in filter(lambda item: item is not None, boxes):
+            found = orthorhombic_lengths(box)
+            if found is not None:
+                orthorhombic, lengths = orthorhombic + 1, np.minimum(lengths, found)
+            for axis in range(3):
+                face = periodic_face(box, axis)
+                spacing[axis] = min(spacing[axis], face.spacing) if face is not None else spacing[axis]
+            searched = rdf_cell(box)
+            if searched is not None and supported_radius(searched) > 0:
+                radius = min(radius, supported_radius(searched))
+        scan = SupportScan()
+        for box in boxes:
+            scan.add(box)
+        assert scan.receipt() == {"frames": 300, "orthorhombic_frames": orthorhombic,
+                                  "orthorhombic_A": [float(value) for value in lengths] if orthorhombic else None,
+                                  "spacing_A": [float(value) for value in spacing], "rdf_radius_A": float(radius)}
