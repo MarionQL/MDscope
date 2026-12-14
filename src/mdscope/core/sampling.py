@@ -369,12 +369,15 @@ def _xtc_header_times(reader):
     try:
         if offsets.min() < 0 or offsets.max() + 16 > os.fstat(descriptor).st_size:
             return None
-        headers = b"".join(os.pread(descriptor, 16, int(offset)) for offset in offsets)
+        raw = np.empty(16 * len(offsets), dtype=np.uint8)
+        for index in range(len(offsets)):
+            chunk = os.pread(descriptor, 16, int(offsets[index]))
+            if len(chunk) != 16:
+                return None
+            raw[16 * index:16 * index + 16] = np.frombuffer(chunk, dtype=np.uint8)
     finally:
         os.close(descriptor)
-    if len(headers) != 16 * len(offsets):
-        return None
-    header = np.frombuffer(headers, dtype=">i4").reshape(-1, 4)
+    header = raw.view(">i4").reshape(-1, 4)
     if (header[:, 0] != _XTC_MAGIC).any() or (header[:, 1] != reader.n_atoms).any():
         return None
     return header[:, 3:].copy().view(">f4").reshape(-1).astype(np.float64)
