@@ -61,7 +61,7 @@ Stored times are not compared within a fixed tolerance. XTC files store single-p
 
 Reading the timestamps is the only trajectory access planning adds, and only for physical sampling. XTC times are read from the frame headers at MDAnalysis' frame offsets, without decoding coordinates. Other formats need one extra pass that decodes every frame once, which `execute` discloses. The times take 8 bytes per frame, and the resolution is kept, so a replay of unchanged inputs reads nothing. `plan` and `validate --bind` never open a trajectory.
 
-Frame-index sampling stays available for input that is refused. `execute` prints each replica's resolution; the exact grid is recorded in `inputs.json`, and a saved resolution must follow from its own grid and match the saved evidence before it is reused.
+Frame-index sampling stays available for input that is refused. `execute` prints each replica's resolution; the exact grid is recorded in `inputs.json`. Before a saved resolution is reused, nothing it records is trusted on its own: the frame step must follow from the requested stride and the recorded interval, the precision and tolerance are recomputed from the recorded storage at the grid's largest time, the storage must be one the trajectory format allows (XTC: single precision) and the attested first and last trajectory times must lie on the grid. Every saved sample's source frame and stored time must then match the resolution, or the inputs are refused without writes.
 
 ## Examples at three levels
 

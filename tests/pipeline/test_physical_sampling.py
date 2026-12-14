@@ -5,7 +5,8 @@ import pytest
 import yaml
 
 from mdscope import cli
-from mdscope.core.sampling import ARITHMETIC, TimeGrid, canonical_request, representation_precision, resolve
+from mdscope.core.sampling import (ARITHMETIC, RESOLVER, TimeGrid, canonical_request, representation_precision,
+                                   resolve)
 from mdscope.pipeline import runner
 from tests.pipeline.test_study_workflows import digests, edit
 from tests.study_fixture import FRAMES, write_study
@@ -101,7 +102,7 @@ def test_equivalent_requests_resolve_to_different_slices_on_different_saved_inte
     every_10 = resolve(request, grid(10. * np.arange(24)))
     every_5_offset = resolve(request, grid(15 + 5. * np.arange(24)))
     assert every_10[0] == (2, 10, 2) and every_5_offset[0] == (1, 17, 4)
-    for frames, (first, interval, _), _ in (every_10, every_5_offset):
+    for frames, (first, interval, *_), _ in (every_10, every_5_offset):
         assert first == 20. and interval == 20.
 
 
@@ -263,9 +264,9 @@ def test_every_streamed_frame_is_checked_against_the_resolved_grid(tmp_path):
     plan, _, open_trajectory, _, root, receipt = runner.plan_study_replica(cfg, config.parent, resolve_config(cfg),
                                                                           inputs)
     tolerance = representation_precision(10. * np.arange(FRAMES))[1].max() + 10. * (FRAMES - 1) * ARITHMETIC
-    assert plan.frames == (0, None, 2) and receipt["sampling"]["sample_times"] == [0., 20., tolerance]
-    assert plan.sample_times == (0., 20., tolerance)
-    shifted = replace(plan, sample_times=(0., 30., tolerance))
+    assert plan.frames == (0, None, 2) and receipt["sampling"]["sample_times"] == [0., 20., tolerance, "float32"]
+    assert plan.sample_times == (0., 20., tolerance, "float32")
+    shifted = replace(plan, sample_times=(0., 30., tolerance, "float32"))
     with pytest.raises(ValueError, match="time 20.0 ps is off the resolved physical sampling grid"):
         run_replica(shifted, build_observers(shifted), open_trajectory, root, chunk_frames=8, encoding="npy")
 
@@ -358,7 +359,7 @@ def test_fine_saved_intervals_at_long_times_resolve_to_the_exact_frames(scale):
     base, interval, start, stop, stride = SCALES[scale]
     indices, times = intended(base, interval, start, stop, stride, 400)
     stored = stored32(times)
-    frames, (first, sampled, tolerance), report = resolve(
+    frames, (first, sampled, tolerance, _), report = resolve(
         ps(start=float(start), stop=float(stop), stride=float(stride)), grid(stored))
     assert list(range(len(stored))[slice(*frames)]) == indices
     assert (first, sampled) == (times[indices[0]], float(stride))
@@ -393,7 +394,7 @@ def test_a_bound_on_a_stored_frame_selects_it_and_excludes_it_as_stop():
 
 def test_double_precision_timestamps_keep_their_exact_decimal_grid():
     stored = 0.002 * np.arange(100_000)  # A double-precision t = step × dt, as TNG and H5MD store it
-    frames, (first, sampled, _), report = resolve(ps(start=1.001, stop=150, stride=0.01), grid(stored))
+    frames, (first, sampled, *_), report = resolve(ps(start=1.001, stop=150, stride=0.01), grid(stored))
     assert frames == (501, 75000, 5) and (first, sampled) == (1.002, 0.01)
     assert report["storage"] == "float64" and report["grid"]["interval_ps"] == "0.002"
 
@@ -469,8 +470,14 @@ def _tamper(config, change):
         path.write_text(json.dumps(receipt))
 
 
-def _shift(sampling, shift=10):
-    """A self-consistent resolution of the same frames on a grid ``shift`` ps later."""
+def _shift(sampling, shift=10, ends=False, precision=None, step=None, configured=False):
+    """A self-consistent resolution of the same frames on a grid ``shift`` ps later.
+
+    ``ends`` moves the attested first and last trajectory times with it;
+    ``precision`` records that precision (and its tolerance) in place of the
+    contract's; ``step`` records another frame step. Every dependent field is
+    rewritten to agree. ``configured`` keeps the configured request.
+    """
     from decimal import Decimal
 
     from mdscope.core.sampling import DecimalGrid, _report
@@ -479,9 +486,19 @@ def _shift(sampling, shift=10):
     grid = DecimalGrid.from_receipt(resolved["grid"])
     moved = DecimalGrid(grid.first_frame, grid.n_frames, grid.first_ps + Decimal(shift), grid.interval_ps)
     request = {**sampling["request"], "start": str(Decimal(sampling["request"]["start"]) + Decimal(shift))}
-    _, times, report = _report(request, moved, tuple(resolved["frames"]), resolved["storage"],
-                               resolved["precision_ps"], resolved["magnitude_ps"])
-    sampling.update(request=request, resolved=report, sample_times=list(times))
+    frames = list(resolved["frames"])
+    if step is not None:
+        frames[2] = step
+        request["stride"] = str(grid.interval_ps * step)
+    _, times, report = _report(request, moved, tuple(frames), resolved["storage"])
+    if precision is not None:
+        report.update(precision_ps=precision, tolerance_ps=precision + report["magnitude_ps"] * ARITHMETIC)
+        times = (*times[:2], report["tolerance_ps"], times[3])
+    if ends:
+        for name in ("first_ps", "last_ps"):
+            sampling["time_grid"][name] += shift
+    sampling.update(request=sampling["request"] if configured else request, resolved=report,
+                    sample_times=list(times))
     return request
 
 
@@ -491,7 +508,7 @@ def _shift(sampling, shift=10):
     (lambda sampling: sampling["resolved"]["grid"].__setitem__("interval_ps", "5"),
      "disagrees with its recorded exact grid"),
     (lambda sampling: sampling["resolved"].__setitem__("resolver", "magnitude-tolerance/0"),
-     "has no exact-decimal-grid/1 resolution"),
+     f"has no {RESOLVER} resolution"),
 ])
 def test_an_altered_saved_resolution_is_refused_without_writes(tmp_path, capsys, change, refusal):
     config = sampled(write_study(tmp_path), {"unit": "ps", "start": 15, "stride": 20})
@@ -513,19 +530,60 @@ def test_an_altered_saved_resolution_is_refused_without_writes(tmp_path, capsys,
         assert digests(tmp_path) == before
 
 
-def test_a_consistent_resolution_on_other_times_is_refused_by_the_saved_evidence(tmp_path, capsys):
-    config = sampled(write_study(tmp_path), {"unit": "ps", "start": 15, "stride": 20})
-    assert run("execute", config) == 0
-    requests = []
-    _tamper(config, lambda sampling: requests.append(_shift(sampling)))
-    sampled(config, {"unit": "ps", "start": float(requests[0]["start"]), "stride": 20})
+def _refused_without_writes(tmp_path, capsys, config, refusal, execute_refusal=None):
     before = digests(tmp_path)
     capsys.readouterr()
     assert run("statistics", config, "--output", tmp_path / "saved") == 2
-    assert "evidence covers sample ordinals 0–10 at 20–220 ps, not the 11 samples at 30–230 ps" in capsys.readouterr().err
+    assert refusal in capsys.readouterr().err
     assert run("execute", config) == 2
-    assert "are off the resolved physical sampling grid" in capsys.readouterr().err
+    assert (execute_refusal or refusal) in capsys.readouterr().err
     assert not (tmp_path / "saved").exists() and digests(tmp_path) == before
+
+
+def test_a_consistent_resolution_on_other_times_is_refused_by_its_attested_time_grid_and_evidence(tmp_path, capsys):
+    config = sampled(write_study(tmp_path), {"unit": "ps", "start": 15, "stride": 20})
+    assert run("execute", config) == 0
+    saved = {path: path.read_bytes() for path in (tmp_path / "results" / "replicas").glob(f"*/*/{runner.RECEIPT}")}
+    requests = []
+    _tamper(config, lambda sampling: requests.append(_shift(sampling)))
+    sampled(config, {"unit": "ps", "start": float(requests[0]["start"]), "stride": 20})
+    # The trajectory's attested first time (0 ps) is not on a grid starting at 10 ps.
+    _refused_without_writes(tmp_path, capsys, config, "disagrees with its recorded exact grid")
+    for path, content in saved.items():
+        path.write_bytes(content)
+    _tamper(config, lambda sampling: _shift(sampling, ends=True))
+    # With the attested ends moved too, the saved evidence still holds the times it sampled.
+    _refused_without_writes(
+        tmp_path, capsys, config,
+        "evidence covers sample ordinals 0–10 at 20–220 ps, not the 11 samples at 30–230 ps",
+        "are off the resolved physical sampling grid")
+
+
+@pytest.mark.parametrize("change", [
+    # Precision and tolerance inflated past the shift, with grid, times and attested ends moved to agree.
+    lambda sampling: _shift(sampling, 0.5, ends=True, precision=1., configured=True),
+    lambda sampling: _shift(sampling, 0, precision=1.),
+    # Another frame step and its stride, every dependent field rewritten (the configured stride is unchanged).
+    lambda sampling: _shift(sampling, 0, step=4, configured=True),
+    # Storage the format cannot have (XTC holds single-precision times), with its contract tolerance.
+    lambda sampling: (sampling["resolved"].update(storage="float64"), _shift(sampling, 0)),
+    # A resolution past the end of the attested trajectory.
+    lambda sampling: sampling["time_grid"].update(n_frames=sampling["time_grid"]["n_frames"] + 1),
+])
+def test_consistently_altered_dependent_receipt_fields_are_refused_without_writes(tmp_path, capsys, change):
+    config = sampled(write_study(tmp_path), {"unit": "ps", "start": 15, "stride": 20})
+    assert run("execute", config) == 0
+    before = digests(tmp_path)
+    receipts_ = {path: path.read_bytes() for path in (tmp_path / "results" / "replicas").glob(f"*/*/{runner.RECEIPT}")}
+    _tamper(config, change)
+    _refused_without_writes(tmp_path, capsys, config, "disagrees with its recorded exact grid")
+    # Removing the altered receipts recovers: execution resolves again, to the evidence already saved.
+    for path in receipts_:
+        path.unlink()
+    assert run("execute", config) == 0
+    assert evidence(config) == {path: digest for path, digest in before.items() if "/evidence/" in f"/{path}"}
+    assert {path: path.read_bytes() for path in receipts_} == receipts_
+    assert run("statistics", config, "--output", tmp_path / "recovered") == 0
 
 
 def test_a_resolution_on_another_trajectory_is_refused_without_writes(tmp_path, capsys):
@@ -589,3 +647,87 @@ def test_an_xtc_header_that_disagrees_with_its_offsets_is_not_trusted(tmp_path):
     assert _xtc_header_times(reader) is None
     reader._xdr.offsets[1] = (tmp_path / "plain_r1.xtc").stat().st_size
     assert _xtc_header_times(reader) is None
+
+
+def _receipt(stored, request, format_="XTC"):
+    grid_ = TimeGrid(format_, np.asarray(stored, dtype=np.float64))
+    frames, times, report = resolve(request, grid_)
+    return frames, {"request": request, "time_grid": grid_.receipt(), "resolved": report, "sample_times": list(times)}
+
+
+@pytest.mark.parametrize("stored", [
+    stored32(intended("2000000", "0.5", "0", "1", "0.5", 400)[1]),
+    np.float32(2. ** 20 - 2.5 + 0.5 * np.arange(10)).astype(np.float64),  # across a float32 binade
+    0.002 * np.arange(100_000),
+    2. ** 30 - 3 + 1.5 * np.arange(6),  # double precision across a binade
+])
+def test_the_precision_contract_bounds_every_stored_time_and_is_recomputed_from_the_grid(stored):
+    from mdscope.core.sampling import check_resolution, precision_bound
+
+    frames, receipt = _receipt(stored, ps(), "TNG")
+    report = receipt["resolved"]
+    storage, precision = representation_precision(stored)
+    assert report["storage"] == storage and precision.max() <= report["precision_ps"]
+    assert report["precision_ps"] == precision_bound(storage, report["magnitude_ps"]) <= 2 * precision.max()
+    assert check_resolution(receipt, ps(), "r") == (frames, tuple(receipt["sample_times"]))
+
+
+def test_saved_storage_must_be_one_the_format_and_its_attested_times_allow():
+    from mdscope.core.sampling import _report, check_resolution, DecimalGrid
+
+    request = ps(stride=20)
+    frames, receipt = _receipt(10. * np.arange(24), request)
+    assert check_resolution(receipt, request, "r")[0] == frames == (0, None, 2)
+    exact = DecimalGrid.from_receipt(receipt["resolved"]["grid"])
+    # XTC holds single-precision times only: a double-precision claim, however consistent, is refused.
+    _, times, report = _report(request, exact, frames, "float64")
+    with pytest.raises(ValueError, match="disagrees with its recorded exact grid"):
+        check_resolution({**receipt, "resolved": report, "sample_times": list(times)}, request, "r")
+    # Double-precision attested times are not single-precision storage.
+    stored = 0.1 + 10. * np.arange(24)
+    frames, receipt = _receipt(stored, request, "TNG")
+    assert receipt["resolved"]["storage"] == "float64"
+    _, times, report = _report(request, DecimalGrid.from_receipt(receipt["resolved"]["grid"]), frames, "float32")
+    with pytest.raises(ValueError, match="disagrees with its recorded exact grid"):
+        check_resolution({**receipt, "resolved": report, "sample_times": list(times)}, request, "r")
+
+
+def test_every_saved_sample_is_held_to_its_source_frame_time_and_storage():
+    from mdscope.core.sampling import check_resolution, check_sampled_frames
+
+    stored = stored32(1e6 + 0.2 * np.arange(200))
+    request = ps(stride=0.4)
+    frames, receipt = _receipt(stored, request)
+    frames, times = check_resolution(receipt, request, "r")
+    ordinals = np.arange(100)
+    sources = frames[0] + frames[2] * ordinals
+    check_sampled_frames(frames, times, ordinals, sources, stored[sources])
+    moved = stored[sources].copy()
+    moved[50] = np.float32(moved[50] + 0.2)
+    with pytest.raises(ValueError, match="time 1000020.1875 ps of sample 50 is off the resolved physical sampling"):
+        check_sampled_frames(frames, times, ordinals, sources, moved)
+    with pytest.raises(ValueError, match="source frames differ from the resolved physical sampling"):
+        check_sampled_frames(frames, times, ordinals, sources + 1, stored[sources + 1])
+    with pytest.raises(ValueError, match="not the single-precision values its resolution records"):
+        check_sampled_frames(frames, times, ordinals, sources, stored[sources] + 2. ** -20)
+
+
+def test_saved_only_inference_holds_every_saved_frame_to_the_resolution(tmp_path, monkeypatch, capsys):
+    from mdscope.core import evidence_io
+
+    config = sampled(write_study(tmp_path), {"unit": "ps", "start": 15, "stride": 20})
+    assert run("execute", config) == 0
+    held, verify = [], evidence_io.verify_frame_grid
+    monkeypatch.setattr(evidence_io, "verify_frame_grid",
+                        lambda manifest, root, check, **kw: held.append(manifest.grid_sha256)
+                        or verify(manifest, root, check, **kw))
+    assert run("statistics", config, "--output", tmp_path / "saved") == 0
+    assert held and len(set(held)) == 1  # every replica sampled the same frames at the same times
+    # A saved sample off the resolution, which the window's ends do not show, is refused without writes.
+    before = digests(tmp_path)
+    capsys.readouterr()
+    monkeypatch.setattr(runner, "check_sampled_frames", lambda *args: (_ for _ in ()).throw(
+        ValueError("time 100 ps of sample 4 is off the resolved physical sampling grid")))
+    assert run("statistics", config, "--output", tmp_path / "off") == 2
+    assert "sample 4 is off the resolved physical sampling grid" in capsys.readouterr().err
+    assert not (tmp_path / "off").exists() and digests(tmp_path) == before

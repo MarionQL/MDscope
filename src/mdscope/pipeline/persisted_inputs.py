@@ -6,12 +6,13 @@ from pathlib import Path
 
 def validate_saved_evidence(manifest, request, root: Path, *, binding=None, dependency_receipts=None,
                             budget_bytes: int | None = None,
-                            source_start_step: tuple[int, int] | None = None) -> None:
+                            source_start_step: tuple[int, int] | None = None, grid_check=None) -> None:
     """Admit only complete evidence for the exact configured and bound request.
 
     Readers with a known topology/cohort must supply its expected binding.
     Saved-only validation checks the attested binding and every committed part.
-    Supply the planned source start and stride when available.
+    Supply the planned source start and stride when available, and a check of
+    each frame-grid stripe (``grid_check``) when its sample times are known.
     ``budget_bytes`` (default 16 MiB) is checked before any payload is decoded
     against all required roles of one group stripe together. That is a
     conservative bound for joint downstream reduction; admission itself
@@ -33,4 +34,5 @@ def validate_saved_evidence(manifest, request, root: Path, *, binding=None, depe
     if manifest != load_evidence_manifest(root, key=request.key, budget_bytes=budget_bytes, retained=(manifest,)):
         raise ValueError("Stale or incomplete committed evidence manifest")
     validate_profile_streams(request, manifest.streams, budget_bytes=budget_bytes)
-    verify_evidence(manifest, root, budget_bytes=budget_bytes, source_start_step=source_start_step)
+    verify_evidence(manifest, root, budget_bytes=budget_bytes, source_start_step=source_start_step,
+                    grid_check=grid_check)

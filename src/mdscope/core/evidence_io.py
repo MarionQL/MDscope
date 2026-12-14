@@ -38,7 +38,7 @@ from .persistence import atomic_json, ensure_dir
 from .provenance import file_digest
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
 
 _GRID = np.dtype([("ordinal", "<i8"), ("source", "<i8"), ("time", "<f8"), ("valid", "?")])
@@ -883,6 +883,7 @@ def _admit_stripe(root, manifest, definition, stream, part, grid, stream_digest)
 def verify_evidence(
     manifest: EvidenceManifest, root: Path, *, budget_bytes: int | None = None,
     source_start_step: tuple[int, int] | None = None,
+    grid_check: Callable[[np.ndarray], None] | None = None,
 ) -> None:
     """Admit complete committed evidence without trusting the writer.
 
@@ -895,7 +896,8 @@ def verify_evidence(
     is admitted. Disjoint-leaflet bounds reread pairs of aligned stripes
     after individual admission. Both comparisons hold at most two role
     stripes (``_Bounds``). When the execution plan is available, check each
-    source index against its ordinal and sampling stride.
+    source index against its ordinal and sampling stride, and each grid
+    stripe with ``grid_check`` (ordinal, source and time rows).
     """
     (streams, grids, inventory), byte_budget = _admission_plan(manifest, budget_bytes)
     root = Path(root).resolve()
@@ -916,6 +918,8 @@ def verify_evidence(
         if grid["source"][0] <= previous_source:
             raise ValueError("Out-of-order source indices across evidence stripes")
         previous_source = int(grid["source"][-1])
+        if grid_check is not None:
+            grid_check(grid)
         grid_digest.update(_bytes(grid))
         for role, group in ordered:
             stream = streams[role, group]
@@ -932,6 +936,30 @@ def verify_evidence(
     del grid
     bounds.check_partitions(manifest.binding, streams, grids, inventory, byte_budget)
     bounds.check_profiles(manifest.binding, streams, grids, inventory, byte_budget)
+
+
+def verify_frame_grid(manifest: EvidenceManifest, root: Path, grid_check: Callable[[np.ndarray], None], *,
+                      budget_bytes: int | None = None) -> None:
+    """Check every committed frame-grid stripe with ``grid_check``, then the grid digest, without any payload.
+
+    One grid stripe (ordinal, source index, time and validity rows) is decoded
+    at a time, each charged against ``budget_bytes`` (default 16 MiB) before it
+    opens.
+    """
+    if budget_bytes is None:
+        budget_bytes = DEFAULT_ADMISSION_BYTES
+    _, grids, _ = _inventory(manifest)
+    for part in grids.values():
+        _require_budget(part, (), budget_bytes, "Evidence grid stripe")
+    root = Path(root).resolve()
+    digest = sha256()
+    for _, part in sorted(grids.items()):
+        grid = _read_grid(root, part)
+        grid_check(grid)
+        digest.update(_bytes(grid))
+        del grid
+    if digest.hexdigest() != manifest.grid_sha256:
+        raise ValueError("Inconsistent logical evidence manifest")
 
 
 def convert_evidence(source: Path, destination: Path, request: EvidenceRequest, *,

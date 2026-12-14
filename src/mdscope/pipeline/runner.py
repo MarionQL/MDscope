@@ -42,8 +42,8 @@ import numpy as np
 from ..config.normalize import analysis_runs, fit_definition, fit_library, population_anchors
 from ..config.options import DEFAULT_OUTPUT, setting
 from ..core.census import SCHEME as CENSUS_SCHEME
-from ..core.sampling import (RESOLVER, canonical_request, check_resolution, describe, describe_resolution, frame_slice,
-                             is_physical, resolve, time_grid)
+from ..core.sampling import (RESOLVER, canonical_request, check_resolution, check_sampled_frames, describe,
+                             describe_resolution, frame_slice, is_physical, resolve, time_grid)
 from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
 from .streaming import run_replica
 
@@ -145,13 +145,16 @@ def resolve_sampling(request, trajectory_id, open_trajectory, previous, label):
                                   "resolved": report, "sample_times": list(sample_times)}
 
 
-def _sampled_as_resolved(manifest, sampling):
-    """Whether saved evidence covers exactly the samples, at the times, of its recorded physical resolution."""
-    report = sampling["resolved"]
-    tolerance = report["tolerance_ps"]
-    return (manifest.frames.start == 0 and manifest.frames.stop == report["n_sampled"]
-            and abs(manifest.window.start_ps - report["first_sampled_ps"]) <= tolerance
-            and abs(manifest.window.stop_ps - report["last_sampled_ps"]) <= tolerance)
+def _sampled_as_resolved(manifest, n_sampled, sample_times):
+    """Whether saved evidence covers exactly the samples, at the times, of its checked physical resolution.
+
+    ``sample_times`` come from ``check_resolution``, so the tolerance is the
+    precision contract's, never a recorded one.
+    """
+    first, interval, tolerance, _ = sample_times
+    return (manifest.frames.start == 0 and manifest.frames.stop == n_sampled
+            and abs(manifest.window.start_ps - first) <= tolerance
+            and abs(manifest.window.stop_ps - (first + (n_sampled - 1) * interval)) <= tolerance)
 
 
 def _filesystem_receipt(path):
@@ -536,7 +539,8 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
     """
     from ..contracts.statistics import ReplicaSource, SystemDefinition
     from ..core.census import check_census, system_census
-    from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
+    from ..core.evidence_io import (load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes,
+                                    verify_frame_grid)
 
     by_key = {request.key: request for request in requests}
     burials = burial_requests(requests)
@@ -579,9 +583,11 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
             # Resolved on the attested trajectory's timestamps when it was executed.
             if sampling.get("trajectory") != attested["trajectory"]["identity"]:
                 raise ValueError(f"{label} resolved its physical sampling on another trajectory; run mdscope execute")
-            frames, _ = check_resolution(sampling, sampled, label)
+            frames, sample_times = check_resolution(sampling, sampled, label)
         else:
-            frames = frame_slice(sampled)
+            frames, sample_times = frame_slice(sampled), None
+        # Distinct attested frame grids of this replica already held to its resolution.
+        held_grids = set()
         expected_source = source_identity(attested["trajectory"]["identity"], frames)
         expected_msd = attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else expected_source
         if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:
@@ -616,13 +622,20 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
             if manifest.binding.bonded_population_bound and dict(manifest.binding.marker_population) != own_markers:
                 raise ValueError(f"{where} was bound to another molecular census than the replica's attested one; "
                                  "run mdscope execute")
-            if is_physical(sampled) and not _sampled_as_resolved(manifest, sampling):
+            if sample_times is not None and not _sampled_as_resolved(manifest, sampling["resolved"]["n_sampled"],
+                                                                      sample_times):
                 raise ValueError(f"{where} evidence covers sample ordinals {manifest.frames.start}–"
                                  f"{manifest.frames.stop - 1} at {manifest.window.start_ps:g}–"
                                  f"{manifest.window.stop_ps:g} ps, not the {sampling['resolved']['n_sampled']} "
                                  f"samples at {sampling['resolved']['first_sampled_ps']:g}–"
                                  f"{sampling['resolved']['last_sampled_ps']:g} ps of its recorded physical "
                                  "resolution; run mdscope execute")
+            if sample_times is not None and manifest.grid_sha256 not in held_grids:
+                # Every saved sample's source frame and stored time, not only the window's ends.
+                verify_frame_grid(manifest, path, lambda rows: check_sampled_frames(
+                    frames, sample_times, rows["ordinal"], rows["source"], rows["time"], f"{where} evidence"),
+                    budget_bytes=available - charge)
+                held_grids.add(manifest.grid_sha256)
             if request.coordinate_role == "fitted":
                 name = fit_names[request.key.estimator_id, request.key.run_id]
                 saved = receipt["fits"].get(name)

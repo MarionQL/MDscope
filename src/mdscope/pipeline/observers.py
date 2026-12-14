@@ -29,6 +29,7 @@ from ..contracts.outputs import EvidenceBinding, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import DEFAULT_MAX_PART_BYTES, load_evidence_manifest
 from ..core.molecules import residue_keys
 from ..core.periodic import RECONSTRUCTION
+from ..core.sampling import check_sampled_frames
 from .persisted_inputs import validate_saved_evidence
 
 if TYPE_CHECKING:
@@ -137,9 +138,9 @@ class ReplicaPlan:
     # ``table.anchor_indices``) when a fixed-cohort membrane run is configured.
     leaflet_cohort: tuple[str, NDArray[np.bool_]] | None = None
     msd_trajectory_id: str | None = None
-    # Physical-time sampling: (first_ps, interval_ps, tolerance_ps) every sampled
-    # frame's stored time must match (``core.sampling``); None for frame indices.
-    sample_times: tuple[float, float, float] | None = None
+    # Physical-time sampling: (first_ps, interval_ps, tolerance_ps, storage) every
+    # sampled frame's stored time must match (``core.sampling``); None for frame indices.
+    sample_times: tuple[float, float, float, str] | None = None
 
 
 def evidence_root(repout: Path, key: MeasurementKey) -> Path:
@@ -191,7 +192,7 @@ def plan_replica(
     replica: ReplicaKey, trajectory_id: str, frames: slice = slice(None),
     fits: FitReference | Mapping[MeasurementKey, FitReference] | None = None, species_anchors: Mapping[str, NDArray[np.int64]] | None = None,
     leaflet_cohort: Mapping[str, object] | None = None, msd_trajectory_id: str | None = None,
-    sample_times: tuple[float, float, float] | None = None,
+    sample_times: tuple[float, float, float, str] | None = None,
 ) -> ReplicaPlan:
     """Bind frame measurements to ``topology`` and classify their published evidence.
 
@@ -289,6 +290,10 @@ def plan_replica(
                 "upper_markers": table.anchor_indices[cohort[1]].tolist()}))
     ready, invalid = set(), {}
     saved_grid = None
+    grid_check = None
+    if sample_times is not None:
+        def grid_check(rows):
+            check_sampled_frames(selection, sample_times, rows["ordinal"], rows["source"], rows["time"])
     for request in frame_requests:
         root = evidence_root(repout, request.key)
         if not root.exists():
@@ -303,14 +308,14 @@ def plan_replica(
             if manifest.frames.start != 0 or (max_samples is not None and manifest.frames.stop > max_samples):
                 raise ValueError("published ordinal coverage is outside the planned frame selection")
             if sample_times is not None:
-                first, interval, tolerance = sample_times
+                first, interval, tolerance, _ = sample_times
                 expected = (first, first + (manifest.frames.stop - 1) * interval)
                 if any(abs(saved - time) > tolerance for saved, time in zip(
                         (manifest.window.start_ps, manifest.window.stop_ps), expected)):
                     raise ValueError(f"its sampled times {manifest.window.start_ps:g}–{manifest.window.stop_ps:g} ps "
                                      "are off the resolved physical sampling grid")
             validate_saved_evidence(manifest, request, root, binding=bindings[request.key],
-                                    source_start_step=(start, step))
+                                    source_start_step=(start, step), grid_check=grid_check)
             # The digest covers ordinal, source index, physical time and validity,
             # independent of phase and physical stripe layout.
             if saved_grid is not None and manifest.grid_sha256 != saved_grid:
