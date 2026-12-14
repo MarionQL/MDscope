@@ -16,6 +16,7 @@ from mdscope.analyses.distributions.support import SupportScan
 from mdscope.config.options import ANALYSES
 from mdscope.config.runs import automatic_grid, measurement_requests
 from mdscope.core.grids import POLICY, GridSupport
+from tests.contracts.test_analysis_hierarchy import without_face_spacing
 
 BULK = {"target": "name T", "partner": "name W*", "reference": "bulk"}
 
@@ -130,11 +131,19 @@ def test_explicit_regular_and_nonuniform_grids_keep_their_identities():
             "rdf": {"a": {"target": "name P", "partner": "name OW", "reference": "aqueous", "membrane": "name P",
                           "half_width_A": 15, "axis": "z", "edges_A": [[0, .5, 1, 2, 4, 8]]}}},
     }
-    for identity, runs in cases.items():
+    # Runs whose observations use the periodic face spacing (both density_1d cases) carry the face-spacing
+    # policy: their identities differ from the base by that criterion alone. Every other identity is unchanged.
+    spacing = {"1ef30866522f0dc37612dec4820c49be88a227fc47f376bffef2daf8ad700098":
+               "1e66c8b92a41abe334e080428c6bcbb6503e83457f50e514c712df300d655ee2",
+               "ea667eb6c337b910b7500e5fc138a1bc24216b727836e85ebd6d6c820560076f":
+               "0ed3924aeb6d61417fa1ce978458e56e6f1d6577bdf7ac609aac1a7903c7dd5e"}
+    for base, runs in cases.items():
         request, = measurement_requests(study(**runs))
-        assert request.key.scientific_id == identity
+        assert ("face_spacing" in dict(request.criterion_values)) == (base in spacing)
+        assert without_face_spacing(request) == base
+        assert request.key.scientific_id == spacing.get(base, base)
         # Expansion with a support summary never touches an explicit grid.
-        assert resolve(study(**runs), ONE)[0][0].key.scientific_id == identity
+        assert resolve(study(**runs), ONE)[0][0].key.scientific_id == request.key.scientific_id
 
 
 @pytest.mark.parametrize("run,message", [
@@ -323,7 +332,13 @@ def test_a_width_whose_boundaries_cannot_be_written_exactly_is_refused_by_name()
         resolve(study(density_1d={"z": {"population": "name P", "bins": {"width": 1 + .01 * 36}}}), cell)
     _, records = resolve(study(density_1d={"z": {"population": "name P", "bins": {"width": 1.36}}}), cell)
     assert records["distributions.density_1d.z"]["edges_A"][0][::29] == [-39.44, 0.0, 39.44]
-    with pytest.raises(ValueError, match=r"rdf.g.bins: the automatic boundary .* not exactly representable"):
+    # An RDF stop is start + k·width: a start written with 17 digits (0.1 + 0.2) is named with the width.
+    with pytest.raises(ValueError, match=r"rdf.g.bins: the automatic boundary 0.30000000000000004 Å \+ 14.6 Å = "
+                                         r"14.90000000000000004 Å is not exactly representable.*from "
+                                         r"0.30000000000000004 Å; write bins.start and bins.width with fewer digits"):
+        resolve(study(rdf={"g": {**BULK, "bins": {"start": .1 + .2, "width": .1}}}), cell)
+    with pytest.raises(ValueError, match=r"rdf.g.bins: the automatic boundary .* not exactly representable.*"
+                                         r"write bins.width with fewer digits"):
         resolve(study(rdf={"g": {"target": "name P", "partner": "name P", "reference": "bulk",
                                  "bins": {"width": 1 + .01 * 36}}}), cell)
 

@@ -292,7 +292,7 @@ def statistics(cfg, base, requests, destination, *, log=print):
     """
     from .config.options import setting
     from .contracts.statistics import InferencePolicy
-    from .pipeline.grids import saved_resolution
+    from .pipeline.grids import resolution_bytes, saved_resolution
     from .pipeline.runner import burial_requests, frame_requests, saved_sources
     from .statistics.common import validate_policy
     from .statistics.dispatch import infer_configured, inference_availability
@@ -309,6 +309,14 @@ def statistics(cfg, base, requests, destination, *, log=print):
                              window_ps=tuple(window) if window else None)
     validate_policy(policy)
     budget = setting(cfg, "statistics", "budget_bytes")
+    if grids is not None:
+        # The resolution is held until it is written into the statistics manifest: it is charged to every inference.
+        held = resolution_bytes(grids)
+        if held >= budget:
+            raise ValueError(f"The automatic grid resolution held for inference is charged {held} bytes, which leaves "
+                             f"nothing of statistics.budget_bytes ({budget}); raise statistics.budget_bytes or give "
+                             "the distribution runs explicit grids")
+        budget -= held
     by_key = {request.key: request for request in requests}
     supported, unavailable = [], []
     for request in requests:

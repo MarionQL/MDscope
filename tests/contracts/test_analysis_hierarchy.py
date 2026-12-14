@@ -301,6 +301,8 @@ def test_every_catalog_estimator_is_configured_in_the_hierarchy_of_the_reference
 # what they measure, so each identity is unchanged. The one deliberate exception is RMSF: its alignment
 # was a single study-wide fit outside the request, and is now a named fit the run chooses, so the fit's
 # selection is part of what the run measures and enters its identity (the fit's name does not).
+# The face-spacing policy (contracts.measurements.FACE_SPACING) is a deliberate numerical change: runs whose
+# observations use a periodic face's spacing carry it, so their identities differ from the base only by it.
 BASE_IDENTITIES = {
     "membrane.area_per_lipid.default": "7284bc1b11cc081fed47738685b9e5be7eff31e7443cacbc12bf2fbbb24fcdbd",
     "membrane.thickness.thick": "3ac6c95a6b12ccdf3ee9890190addbfa6f77ec689066e92ce2ff201edac20755",
@@ -314,10 +316,31 @@ BASE_IDENTITIES = {
 }
 
 
+FACE_SPACING_IDENTITIES = {
+    "membrane.thickness.thick": "ac2cf352c890ccf36b023bfd088d47be546124092f1d03b1790aec67b7affa32",
+    "distributions.density_1d.heads": "1e66c8b92a41abe334e080428c6bcbb6503e83457f50e514c712df300d655ee2",
+}
+
+
+def without_face_spacing(request):
+    """The identity a request had before the face-spacing policy: the same request without that criterion."""
+    from dataclasses import replace
+
+    return replace(request, criterion_values=tuple(
+        item for item in request.criterion_values if item[0] != "face_spacing")).scientific_fingerprint()
+
+
 def test_equivalent_configurations_keep_their_base_scientific_identities():
+    from mdscope.contracts.measurements import FACE_SPACING
+
     document = yaml.safe_load(CONFIG.format(style="{}", composition="category_estimates"))
-    assert {measurement_path(request): request.key.scientific_id
-            for request in resolve_config(document)} == BASE_IDENTITIES
+    requests = {measurement_path(request): request for request in resolve_config(document)}
+    assert {path: request.key.scientific_id for path, request in requests.items()} == {
+        **BASE_IDENTITIES, **FACE_SPACING_IDENTITIES}
+    # Only the runs that use the face spacing carry the policy, and it is their identities' only change.
+    assert {path for path, request in requests.items()
+            if dict(request.criterion_values).get("face_spacing") == f'"{FACE_SPACING}"'} == set(FACE_SPACING_IDENTITIES)
+    assert {path: without_face_spacing(request) for path, request in requests.items()} == BASE_IDENTITIES
 
 
 def test_family_membership_is_derived_from_the_measurement_catalog():
@@ -343,3 +366,42 @@ def test_family_membership_is_derived_from_the_measurement_catalog():
     assert outputs._MEMBRANE_POPULATIONS == set(catalog["membrane"])
     assert {name: set(entry.estimators) for name, entry in ANALYSES.items() if name != "hydrogen_bonds"} == {
         name: set(members) for name, members in catalog.items() if name != "hydrogen_bonds"}
+
+
+def test_the_face_spacing_policy_marks_exactly_the_runs_that_use_the_spacing():
+    """Observations computed from a periodic face's spacing carry the policy; those using only its normal, cell
+    or leaflet membership (order, local normal, APL, fixed cohorts) and Cartesian or RDF geometry do not."""
+    from mdscope.contracts.measurements import FACE_SPACING
+
+    grid = {"extent": 10, "width": 2}
+    document = {"analyses": {
+        "membrane": {
+            "area_per_lipid": {"apl": {"anchors": "name P"}},
+            "thickness": {"thick": {"anchors": "name P"}},
+            "lipid_order": {"order": {"carbons": "name C1", "leaflets": "dynamic"}},
+            "bilayer_normal": {"normal": {"anchors": "name P"}},
+            "signed_surface_distance": {"distance": {"anchors": "name P", "target": "name CA",
+                                                     "surface": "midplane", "sign": "axis"}}},
+        "distributions": {
+            "density_1d": {"box": {"population": "name P", "bins": {"extent": 10}},
+                           "centered": {"population": "name P", "reference": "selection", "center": "name CA",
+                                        "bins": {"extent": 10}},
+                           "membrane": {"population": "name P", "reference": "membrane", "membrane": "name P",
+                                        "bins": {"extent": 10}}},
+            "density_2d": {"box": {"population": "name P", "bins": grid},
+                           "leaflets": {"population": "name P", "grouping": "molecular_type", "leaflets": True,
+                                        "bins": grid},
+                           "membrane": {"population": "name P", "reference": "membrane", "membrane": "name P",
+                                        "bins": grid}},
+            "density_3d": {"box": {"population": "name OW", "bins": grid},
+                           "membrane": {"population": "name OW", "reference": "membrane", "membrane": "name P",
+                                        "bins": grid}},
+            "rdf": {"bulk": {"target": "name P", "partner": "name OW", "reference": "bulk", "bins": {"stop": 10}},
+                    "aqueous": {"target": "name P", "partner": "name OW", "reference": "aqueous",
+                                "membrane": "name P", "half_width_A": 15, "bins": {"stop": 10}}}}}}
+    marked = {measurement_path(request) for request in measurement_requests(document)
+              if dict(request.criterion_values).get("face_spacing") == f'"{FACE_SPACING}"'}
+    assert marked == {"membrane.thickness.thick", "membrane.signed_surface_distance.distance",
+                      "distributions.density_1d.box", "distributions.density_1d.centered",
+                      "distributions.density_1d.membrane", "distributions.density_2d.membrane",
+                      "distributions.density_3d.membrane"}

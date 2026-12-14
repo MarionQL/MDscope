@@ -6,6 +6,8 @@ grids are written out by hand from those cells; a resolved run must be the
 same measurement as that grid configured explicitly.
 """
 import json
+import os
+from pathlib import Path
 import shutil
 
 import MDAnalysis as mda
@@ -225,8 +227,9 @@ def test_tampered_stale_or_foreign_resolutions_are_refused(executed, tmp_path, c
         document["grids"]["runs"]["distributions.density_2d.lateral"]["edges_A"][0][0] = -30.0
 
     _rewrite(config, "enriched/r2", widen)
-    _refused(capsys, ("statistics", config, "--output", statistics), "were executed on different automatic grid "
-                                                                     "resolutions", statistics)
+    _refused(capsys, ("statistics", config, "--output", statistics), "were executed on 2 different automatic grid "
+                                                                     "resolutions: plain/r1, plain/r2, enriched/r1; "
+                                                                     "enriched/r2", statistics)
     for replica in REPLICAS:
         _rewrite(config, replica, widen)
     _refused(capsys, ("statistics", config, "--output", statistics), "records grids its supports and the "
@@ -269,6 +272,16 @@ def test_tampered_stale_or_foreign_resolutions_are_refused(executed, tmp_path, c
     edit(config, lambda cfg: cfg["analyses"]["distributions"]["density_2d"]["lateral"].pop("bins"))
     edit(config, lambda cfg: cfg["systems"]["plain"]["replicas"].update(r3={"trajectory": "plain_r1.xtc"}))
     _refused(capsys, ("statistics", config, "--output", statistics), "has no input receipt", statistics)
+
+
+def test_every_distinct_saved_resolution_is_named(executed, tmp_path, capsys):
+    config = copy_of(executed, tmp_path)
+    for replica, edge in (("plain/r2", -30.0), ("enriched/r2", -32.0)):
+        _rewrite(config, replica, lambda document, edge=edge: document["grids"]["runs"][
+            "distributions.density_2d.lateral"]["edges_A"][0].__setitem__(0, edge))
+    _refused(capsys, ("statistics", config, "--output", tmp_path / "statistics"),
+             "The replicas were executed on 3 different automatic grid resolutions: plain/r1, enriched/r1; plain/r2; "
+             "enriched/r2 (their trajectories, frames or configuration changed in between)", tmp_path / "statistics")
 
 
 def test_a_tampered_statistics_resolution_is_refused_by_publication(inferred, tmp_path, capsys):
@@ -505,6 +518,48 @@ def test_a_trajectory_changed_while_its_cells_are_read_is_refused(tmp_path, monk
     _refused(capsys, ("execute", config, "--system", "plain"),
              "enriched_r1.xtc changed while its periodic cells or times were read for the automatic grids; nothing "
              "was written", config.parent / "results")
+
+
+def test_a_trajectory_changed_after_its_scan_while_a_later_replica_is_read_is_refused(tmp_path, monkeypatch, capsys):
+    """Unselected enriched/r1 is scanned completely, then changes while enriched/r2 is scanned: the final study-wide
+    attestation refuses ``execute --system plain`` before any evidence is published or valid receipt replaced."""
+    config = automatic_study(tmp_path / "study", EXPLICIT)
+    assert run("execute", config) == 0  # valid receipts and evidence, with no grid supports recorded
+    edit(config, lambda cfg: cfg["analyses"].update(distributions=AUTOMATIC))
+    scan, scanned = grids.replica_support, []
+
+    def changing(universe, frames, where):
+        scanned.append(where)
+        if where == "enriched/r2":
+            with open(config.parent / "enriched_r1.xtc", "ab") as stream:
+                stream.write(b"\0")
+        return scan(universe, frames, where)
+
+    monkeypatch.setattr(grids, "replica_support", changing)
+    before = digests(config.parent)
+    _refused(capsys, ("execute", config, "--system", "plain"),
+             "enriched/r1: " + str((config.parent / "enriched_r1.xtc").resolve()) + " changed after its grid support "
+             "was taken, while the study's automatic grids were resolved; nothing was written")
+    assert scanned == list(REPLICAS)
+    assert digests(config.parent) == before
+
+
+def test_the_final_attestation_hashes_no_unchanged_trajectory(executed, tmp_path, monkeypatch):
+    from mdscope.core import provenance
+
+    config = copy_of(executed, tmp_path)
+    hashed, digest = [], provenance.file_digest
+    monkeypatch.setattr(provenance, "file_digest", lambda path, *a, **k: hashed.append(Path(path).name)
+                        or digest(path, *a, **k))
+    assert run("execute", config) == 0  # a copy has new filesystem receipts: its inputs are attested anew once
+    hashed.clear()
+    published = digests(config.parent)
+    assert run("execute", config) == 0
+    assert hashed == [] and digests(config.parent) == published
+    # A trajectory touched without a content change is hashed once, by the first attestation, and admitted.
+    os.utime(config.parent / "enriched_r1.xtc")
+    assert run("execute", config, "--system", "plain") == 0
+    assert hashed == ["enriched_r1.xtc"]
 
 
 # Publication identity -------------------------------------------------------------------------------------------

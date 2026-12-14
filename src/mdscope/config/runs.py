@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 
 from ..contracts.measurements import (
     CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, GROUPED_PERSISTENCE, SINGLE_ROLE_OBSERVABLES, STATE_ROLES,
-    SELECTION_CENTER, CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, family_estimators,
+    FACE_SPACING, SELECTION_CENTER, CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, family_estimators,
     residence_refusal,
 )
 from ..core.grids import POLICY as GRID_POLICY, aligned, covered_bins, in_plane_rotation
@@ -317,6 +317,8 @@ def _membrane_requests(runs):
                 raise ValueError(f"{name}: grouping must be residue or selection")
             grouping = ("residue", "surface") if target_grouping == "residue" else ("surface",)
             options["reconstruction"] = RECONSTRUCTION
+        if estimator in ("thickness", "signed_surface_distance"):
+            options["face_spacing"] = FACE_SPACING  # heights and periods are multiples of the face spacing
         yield _measurement_request(estimator, item.name, selections, options, grouping, resources=resources)
 
 
@@ -641,12 +643,16 @@ def _check_grid(name, estimator, options, axes):
         raise ValueError(f"{name}: a rotated 2D grid has automatic boundaries on both axes or on neither")
 
 
-def _boundary(value, width, where):
+def _boundary(value, width, where, start=0):
     """A resolved boundary, refused unless its float reads back as the same decimal: otherwise the grid would
-    not be a whole number of its widths when read again (a width written with ~17 significant digits)."""
+    not be a whole number of its widths when read again (a width, or an RDF start, written with ~17 significant
+    digits). An RDF stop is ``start + k·width``, so its start is named whenever it is not zero."""
     if _decimal(float(value)) != value:
-        raise ValueError(f"{where}: the automatic boundary {value} Å is not exactly representable, so the grid "
-                         f"would not be a whole number of {width} Å widths; write bins.width with fewer digits")
+        boundary = (f"{start} Å + {(value - start).normalize():f} Å = {value} Å" if start else f"{value} Å")
+        written = "bins.start and bins.width" if start else "bins.width"
+        raise ValueError(f"{where}: the automatic boundary {boundary} is not exactly representable, so the grid "
+                         f"would not be a whole number of {width} Å widths from {start or 0} Å; write {written} "
+                         "with fewer digits")
     return value
 
 
@@ -676,7 +682,7 @@ def _automatic_axes(name, estimator, rank, options, axes, grids):
         if steps < 1:
             raise ValueError(f"{name}: no {width} Å shell from {start} Å fits below the {limit.value:.4g} Å radius "
                              f"every periodic cell admits ({limit.replica}); set a smaller bins.start or width")
-        stop = _boundary(exact.add(start, exact.multiply(steps, width)), width, axes[0][2])
+        stop = _boundary(exact.add(start, exact.multiply(steps, width)), width, axes[0][2], start)
         limits.append(limit.receipt("r"))
         return [("regular", {"start": float(start), "stop": float(stop), "width": float(width)},
                  axes[0][2])], limits
@@ -781,6 +787,8 @@ def _distribution_requests(runs, grids=None, records=None):
             if rank != 1 and axis != "z":
                 raise ValueError(f"{name}: 2D and 3D density grids use ordered x, y and optional z")
             options.update(reference=mode, axis=axis, weighting=weighting)
+            if rank == 1 or mode == "membrane":
+                options["face_spacing"] = FACE_SPACING  # its period, coverage or midplane is the face spacing
             selections = (selection("population", False),)
             grouping = (group, "leaflet") if leaflets else (group,)
             allowed = {"population", "axis", "weighting", "grouping", "leaflets"}

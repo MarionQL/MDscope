@@ -53,6 +53,12 @@ RECEIPT = "inputs.json"
 RECEIPT_VERSION = 2
 # A receipt holds digests, frame settings and at most two cohort marker lists.
 RECEIPT_BYTES_PER_FILE_BYTE = 24
+# The allowance under which one receipt is read (``read_receipt``) and so, the same, under which it is written
+# (``check_receipt``): a receipt execution writes is always one execution, replay and saved inference can read.
+RECEIPT_BYTES = 16 << 20
+# File bytes kept for a replica's own receipt metadata (attestations, census, bindings) beside the study's grid
+# record, so an automatic grid resolution too large for its receipts is refused before any replica is measured.
+RECEIPT_REPLICA_BYTES = 64 << 10
 
 
 def output_root(cfg, base):
@@ -182,20 +188,62 @@ def attest_input(path, previous=None):
     return {"identity": f"sha256:{digest}", "receipt": receipt}
 
 
+def receipt_charge(file_bytes):
+    """The admission charge of a receipt file of ``file_bytes``: its decoded objects and transient JSON."""
+    return 16_384 + RECEIPT_BYTES_PER_FILE_BYTE * file_bytes
+
+
+def written_bytes(value):
+    """The bytes ``atomic_json`` writes for ``value`` (indented, ASCII-escaped JSON)."""
+    return len(json.dumps(value, indent=2, default=str))
+
+
+def check_receipt(receipt, where):
+    """Refuse, before it is written, a receipt that ``read_receipt`` could not admit again."""
+    size = written_bytes(receipt)
+    if receipt_charge(size) > RECEIPT_BYTES:
+        raise ValueError(f"{where}: its input receipt would be {size} bytes, charged {receipt_charge(size)} when read "
+                         f"again, over the {RECEIPT_BYTES}-byte receipt allowance; nothing was measured for it. Give "
+                         "large distribution grids coarser widths or explicit boundaries, or split the study")
+
+
+def check_grid_record(record):
+    """Refuse a study's grid record that would not leave a replica's own metadata room in its receipt.
+
+    Every executed replica's receipt holds the record; ``RECEIPT_REPLICA_BYTES``
+    are kept for the rest, so a resolution too large for its receipts is
+    refused before any replica is measured (``check_receipt`` still checks
+    each whole receipt before its replica is).
+    """
+    size = written_bytes({"grids": record})
+    charge = receipt_charge(size + RECEIPT_REPLICA_BYTES)
+    if charge > RECEIPT_BYTES:
+        raise ValueError(f"The automatic grid resolution takes {size} bytes of every replica's input receipt; with "
+                         f"{RECEIPT_REPLICA_BYTES} bytes kept for the replica's own metadata a receipt is charged "
+                         f"{charge} bytes when read again, over the {RECEIPT_BYTES}-byte receipt allowance; nothing "
+                         "was measured. Give large distribution grids coarser widths or explicit boundaries, or "
+                         "split the study")
+
+
 def receipt_read_bytes(root):
     """Charge the decoded input receipt and its transient JSON from its on-disk extent."""
     path = Path(root) / RECEIPT
-    return 16_384 + RECEIPT_BYTES_PER_FILE_BYTE * path.stat().st_size if path.is_file() else 0
+    return receipt_charge(path.stat().st_size) if path.is_file() else 0
 
 
-def read_receipt(root, *, budget_bytes=16 << 20):
-    """A replica's input receipt, or ``None`` before its first execution; admitted from its file size."""
+def read_receipt(root, *, budget_bytes=None):
+    """A replica's input receipt, or ``None`` before its first execution; admitted from its file size.
+
+    ``budget_bytes`` defaults to the receipt allowance ``RECEIPT_BYTES``.
+    """
+    allowance = RECEIPT_BYTES if budget_bytes is None else budget_bytes
     path = Path(root) / RECEIPT
     charge = receipt_read_bytes(root)
     if not charge:
         return None
-    if charge > budget_bytes:
-        raise ValueError(f"{path} exceeds the metadata budget; raise budget_bytes")
+    if charge > allowance:
+        raise ValueError(f"{path} exceeds the metadata budget ({charge} bytes charged, {allowance} allowed)"
+                         + ("" if budget_bytes is None else "; raise budget_bytes"))
     receipt = json.loads(path.read_text())
     if not isinstance(receipt, dict) or receipt.get("version") != RECEIPT_VERSION:
         raise ValueError(f"{path} is not a version {RECEIPT_VERSION} input receipt")
@@ -507,7 +555,9 @@ def execute(cfg, base, requests, *, systems=None, log=print):
         if is_physical(receipt["sampling"]["request"]):
             log(f"{'/'.join(inputs.key)}: {describe_resolution(receipt['sampling'])}")
         log(f"{'/'.join(inputs.key)}: {len(plan.ready)} ready, {len(plan.pending)} to produce")
-        # The receipt is written only once any interrupted stream and its committed parts are verified.
+        # The receipt is written only once any interrupted stream and its committed parts are verified, and only
+        # if it can be read again: one too large is refused before this replica is measured.
+        check_receipt(receipt, "/".join(inputs.key))
         write_receipt = partial(atomic_json, root / RECEIPT, receipt)
         if plan.pending:
             produced = run_replica(plan, build_observers(plan), open_trajectory, root, chunk_frames=chunk,

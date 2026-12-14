@@ -231,7 +231,7 @@ class Admission:
     ``budget_bytes``.
     """
 
-    def __init__(self, cfg, base, keys, *, budget_bytes=ADMISSION_BYTES, receipt_bytes=16 << 20):
+    def __init__(self, cfg, base, keys, *, budget_bytes=ADMISSION_BYTES, receipt_bytes=None):
         from .runner import RECEIPT, RECEIPT_BYTES_PER_FILE_BYTE, read_receipt, replica_root
 
         self.own, self.resolutions, self.charged = {}, {}, 0
@@ -260,7 +260,10 @@ class Admission:
             self._charge(own)
 
     def _charge(self, value):
-        self.charged += self._per_byte * len(_canonical(value))
+        self._add(self._per_byte * len(_canonical(value)))
+
+    def _add(self, charge):
+        self.charged += charge
         if self.charged > self._budget:
             raise ValueError(f"The input receipts' distinct grid metadata exceeds its {self._budget}-byte "
                              "admission allowance; give the distribution runs explicit grids or split the study")
@@ -305,7 +308,7 @@ class Admission:
         digest = sha256(_canonical(resolution(record)).encode()).hexdigest()
         if digest not in self.resolutions:
             self.resolutions[digest] = (resolution(record), [])
-            self._charge(self.resolutions[digest][0])
+            self._add(resolution_bytes(record))
         self.resolutions[digest][1].append(label)
         return digest
 
@@ -339,11 +342,15 @@ def study_grids(cfg, base, requests, *, log=None):
     reuses a support recorded for its attested trajectory and exact frames,
     and is otherwise scanned. A trajectory whose geometry or times are read
     here is attested again afterwards and must be unchanged, selected by
-    ``execute --system`` or not. ``attested`` maps each replica key to the
+    ``execute --system`` or not; once every support is taken, every
+    configured trajectory is attested a final time (a stat while its
+    filesystem receipt is unchanged) before the study grid is admitted, so
+    one changed during a later replica's scan is refused. ``attested`` maps each replica key to the
     trajectory receipt and sampling resolution the scan used, which planning
     reuses rather than reading the trajectory again.
     """
-    from .runner import _filesystem_receipt, _universe, attest_input, configured_sampling, replicas, resolve_sampling
+    from .runner import (_filesystem_receipt, _universe, attest_input, check_grid_record, configured_sampling,
+                         replicas, resolve_sampling)
 
     if not has_automatic_grids(requests):
         return requests, None, {}
@@ -389,10 +396,22 @@ def study_grids(cfg, base, requests, *, log=None):
                 + (f" ({entry['read']})" if scanned else " (recorded)"))
         supports[label], entries[label] = entry["support"], entry
         attested[inputs.key] = {"trajectory": current, "sampling": sampling}
+    # The study grid depends on every configured trajectory: before it is admitted, each is attested once more,
+    # selected or not, recorded or scanned. An unchanged file costs one stat; one changed since its own support was
+    # taken (while a later replica was read) is hashed again and refused if its content changed.
+    for inputs in configured:
+        held = attested[inputs.key]["trajectory"]
+        after = attest_input(inputs.trajectory.resolve(), held)
+        if after["identity"] != held["identity"]:
+            raise ValueError(f"{'/'.join(inputs.key)}: {inputs.trajectory.resolve()} changed after its grid support "
+                             "was taken, while the study's automatic grids were resolved; nothing was written. Run "
+                             "again once it is complete")
+        attested[inputs.key]["trajectory"] = after
     runs = {}
     resolved = measurement_requests(cfg, grids=GridSupport(supports), records=runs)
     record = {"policy": POLICY, "replicas": entries, "runs": runs,
               "attested": {"/".join(key): value for key, value in attested.items()}}
+    check_grid_record(record)  # every executed replica's receipt holds it: refused before anything is measured
     if log is not None:
         for path, item in runs.items():
             log(f"{path}: grid " + " × ".join(f"{axis[0]:g}…{axis[-1]:g} Å ({len(axis) - 1} bins)"
@@ -403,6 +422,13 @@ def study_grids(cfg, base, requests, *, log=None):
 def resolution(record):
     """The grid-defining part of a record: what every receipt and the statistics generation must agree on."""
     return {key: record[key] for key in RECORD}
+
+
+def resolution_bytes(record):
+    """The retained-memory charge of a record's resolution, as admission charges it (``Admission``)."""
+    from .runner import RECEIPT_BYTES_PER_FILE_BYTE
+
+    return RECEIPT_BYTES_PER_FILE_BYTE * len(_canonical(resolution(record)))
 
 
 def resolved_from(cfg, record, where):
@@ -436,7 +462,7 @@ def resolved_from(cfg, record, where):
     return requests
 
 
-def saved_resolution(cfg, base, requests, *, budget_bytes=16 << 20):
+def saved_resolution(cfg, base, requests, *, budget_bytes=None):
     """``(requests, record)`` of a study's automatic grids from its replicas' input receipts alone.
 
     The receipts are admitted as for execution (``Admission``): every
@@ -449,6 +475,7 @@ def saved_resolution(cfg, base, requests, *, budget_bytes=16 << 20):
     if not has_automatic_grids(requests):
         return requests, None
     keys = [inputs.key for inputs in replicas(cfg, base)]
+    keys_order = ["/".join(key) for key in keys]
     admission = Admission(cfg, base, keys, receipt_bytes=budget_bytes)
     for key in keys:
         label = "/".join(key)
@@ -459,10 +486,13 @@ def saved_resolution(cfg, base, requests, *, budget_bytes=16 << 20):
             raise ValueError(f"{label} has no {POLICY} automatic grid resolution in its input receipt; run "
                              "mdscope execute")
     if len(admission.resolutions) > 1:
-        first, second = (labels[0] for _, labels in admission.resolutions.values())
-        raise ValueError(f"{first} and {second} were executed on different automatic grid resolutions (their "
-                         "trajectories, frames or configuration changed in between); run mdscope execute for every "
-                         "system")
+        # Every distinct resolution, each with the replicas executed on it, in configured order.
+        groups = sorted((sorted(labels, key=keys_order.index) for _, labels in admission.resolutions.values()),
+                        key=lambda labels: keys_order.index(labels[0]))
+        raise ValueError(f"The replicas were executed on {len(groups)} different automatic grid resolutions: "
+                         + "; ".join(", ".join(labels) for labels in groups)
+                         + " (their trajectories, frames or configuration changed in between); run mdscope execute "
+                         "for every system")
     (record, _), = admission.resolutions.values()
     for key in keys:
         label, own = "/".join(key), admission.own["/".join(key)]

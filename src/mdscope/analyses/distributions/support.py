@@ -8,9 +8,11 @@ a kernel would not measure never limits its grid. Only boxes are read; the
 accumulator holds a few numbers however many frames are scanned.
 
 The RDF radius is kept twice: over every cell the search admits (bulk
-normalization) and over the admitted orthorhombic cells alone, the only
-cells an aqueous slab is measured in. The largest orthorhombic lengths say
-whether any sampled cell is thick enough for a configured slab.
+normalization) and over the admitted orthorhombic cells alone, since an
+aqueous slab is measured in no other. The scan does not know a run's slab,
+so the second radius conservatively includes orthorhombic cells too thin for
+it. The largest orthorhombic lengths say whether any sampled cell is thick
+enough for a configured slab.
 
 Axis-aligned cells, almost every frame of an orthorhombic simulation, are
 evaluated together (``SupportScan.extend``): for a diagonal cell every

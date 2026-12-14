@@ -15,7 +15,10 @@ scanned for the smallest periodic geometry they offer (``REPLICA_SUPPORT``):
   sampled cell (``analyses.distributions.rdf.supported_radius``): the bulk
   normalization's support;
 * ``rdf_orthorhombic_radius_A``: that radius over the orthorhombic cells
-  alone, the only cells the aqueous normalization measures.
+  alone, since the aqueous normalization measures no other. It is
+  conservative: the scan does not know a run's slab, so it also includes
+  orthorhombic cells too thin for that slab, which measure no frame. Such a
+  cell can only narrow an aqueous grid, never admit an unsupported bin.
 
 These are cell-level eligibility: a frame's cell alone decides them. Whether
 a measured frame is then observed also depends on its coordinates (the RDF
@@ -181,10 +184,13 @@ class GridSupport:
 
     def radius(self, slab=None):
         """The radius every replica's RDF search admits: over every sampled cell (bulk normalization), or for
-        ``slab = (axis, half_width_A)`` over the orthorhombic cells an aqueous slab is measured in.
+        ``slab = (axis, half_width_A)`` over every sampled orthorhombic cell (aqueous normalization).
 
-        A replica none of whose orthorhombic cells is thicker than the slab
-        along its axis has no cell an aqueous RDF can be measured in.
+        The aqueous radius is conservative: it includes orthorhombic cells
+        thinner than the slab, which measure no frame, so it can be smaller
+        than the measured cells alone would allow. A replica none of whose
+        orthorhombic cells is thicker than the slab along its axis has no
+        cell an aqueous RDF can be measured in, and is refused.
         """
         if slab is None:
             return self._smallest(lambda item: item["rdf_radius_A"], "RDF periodic search radius",

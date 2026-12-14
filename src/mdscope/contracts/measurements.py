@@ -551,6 +551,16 @@ def cartesian_bin_measure(edges):
 # (``analyses.distributions.density``). It translates the grid; it never rotates it.
 SELECTION_CENTER = "compact-periodic-centroid/1"
 
+# The spacing between a periodic face's lattice planes (``analyses.membrane.periodic_face``):
+# the axis cell vector's component along the face's unit normal, so an aligned cell's spacing
+# is exactly its length. The earlier, unnamed rule (cell volume / face area) could fall one ulp
+# short, which left a bin ending exactly at half a cell unobserved. Requests whose observations
+# use the spacing carry this policy as ``face_spacing`` (1D densities, membrane-referenced
+# densities, bilayer thickness and signed surface distance), so evidence measured under the
+# earlier rule is a different measurement and is refused rather than mixed. Requests that use
+# only a face's normal, cell or leaflet membership keep their identities.
+FACE_SPACING = "axis-vector-along-normal/1"
+
 
 def profile_criteria_bytes(criteria):
     """Conservative charge for decoded physical edges, labels and coordinate arrays."""
