@@ -574,3 +574,18 @@ def test_xtc_timestamps_are_read_from_frame_headers_without_decoding_coordinates
     assert other.method == "decoded frames"
     np.testing.assert_array_equal(other.times, grid_.times)
     assert config.exists()
+
+
+def test_an_xtc_header_that_disagrees_with_its_offsets_is_not_trusted(tmp_path):
+    from mdscope.core.sampling import _xtc_header_times
+
+    write_study(tmp_path, times=lambda system, replica, index: 10. * index)
+    universe = mda.Universe(str(tmp_path / "plain.pdb"), str(tmp_path / "plain_r1.xtc"))
+    reader = universe.trajectory
+    np.testing.assert_array_equal(_xtc_header_times(reader), 10. * np.arange(FRAMES))
+    offsets = list(reader._xdr.offsets)
+    # An offset that does not start a frame header, and one past the end of the file.
+    reader._xdr.offsets[1] = offsets[1] + 4
+    assert _xtc_header_times(reader) is None
+    reader._xdr.offsets[1] = (tmp_path / "plain_r1.xtc").stat().st_size
+    assert _xtc_header_times(reader) is None

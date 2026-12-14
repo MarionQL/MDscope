@@ -52,6 +52,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from hashlib import sha256
+import os
 
 import numpy as np
 
@@ -352,7 +353,11 @@ _XTC_MAGIC = 1995
 
 
 def _xtc_header_times(reader):
-    """Every frame time of an XTC file read from its frame headers at the reader's frame offsets, or ``None``."""
+    """Every frame time of an XTC file read from its frame headers at the reader's frame offsets, or ``None``.
+
+    Each 16-byte header is read in place (magic, atoms, step, time), so memory
+    holds 16 bytes per frame however large the trajectory is.
+    """
     try:
         offsets = np.asarray(reader._xdr.offsets, dtype=np.int64)
         path = reader.filename
@@ -360,11 +365,16 @@ def _xtc_header_times(reader):
         return None
     if len(offsets) != len(reader) or not len(offsets):
         return None
-    data = np.memmap(path, dtype=np.uint8, mode="r")
-    if offsets.min() < 0 or offsets.max() + 16 > data.size:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        if offsets.min() < 0 or offsets.max() + 16 > os.fstat(descriptor).st_size:
+            return None
+        headers = b"".join(os.pread(descriptor, 16, int(offset)) for offset in offsets)
+    finally:
+        os.close(descriptor)
+    if len(headers) != 16 * len(offsets):
         return None
-    header = data[offsets[:, None] + np.arange(16)].copy().view(">i4").reshape(-1, 4)
-    del data
+    header = np.frombuffer(headers, dtype=">i4").reshape(-1, 4)
     if (header[:, 0] != _XTC_MAGIC).any() or (header[:, 1] != reader.n_atoms).any():
         return None
     return header[:, 3:].copy().view(">f4").reshape(-1).astype(np.float64)
