@@ -6,9 +6,47 @@ from MDAnalysis.lib.mdamath import triclinic_box, triclinic_vectors
 from ...contracts.measurements import radial_shell_volumes
 from ...contracts.outputs import ObservationState
 from ...core.periodic import PeriodicCell
-from ..contacts.pairs import CANDIDATE_BYTES, SITE_BYTES, _guard, contact_pairs
+from ..contacts.pairs import CANDIDATE_BYTES, SITE_BYTES, _guard, contact_pairs, guard_band
 from . import ProfileBuffer
 from ...core.periodic import orthorhombic_lengths
+
+
+def rdf_cell(box):
+    """The periodic cell the RDF search admits for a frame's ``[3, 3]`` Å box, or ``None``.
+
+    The cell must be finite and right-handed, and representable by its
+    lengths and angles (the convention the search reconstructs it from).
+    """
+    if box is None:
+        return None
+    try:
+        cell = PeriodicCell(box)
+    except (ValueError, np.linalg.LinAlgError):
+        return None
+    dimensions = triclinic_box(*cell.box)
+    if not np.allclose(triclinic_vectors(dimensions), cell.box, rtol=0,
+                       atol=1e-6 * float(np.abs(cell.box).max())):
+        return None
+    return cell
+
+
+# Relative margin kept inside the supported radius, so a cutoff resolved from it
+# also passes the search's own floating-point admission test.
+RADIUS_MARGIN = 1e-12
+
+
+def supported_radius(cell):
+    """The radius below which every cutoff passes the search's periodic admission in ``cell``.
+
+    A frame is searched only while ``cutoff + guard < width / 2``: below half
+    the narrowest cell width, with the candidate band (``guard_band``) at the
+    scale of the largest coordinate of the cell's primary image. Searched
+    coordinates farther out (unwrapped) widen the band and can leave a frame
+    unsupported, as for any explicit cutoff.
+    """
+    scale = float(np.abs(cell.box).sum(axis=0).max())
+    offset = guard_band(0., scale)
+    return (cell.width / 2 - offset) / (1 + guard_band(1., scale) - offset) * (1 - RADIUS_MARGIN)
 
 
 def radial_exposure(edges_A, reference_density_A3, eligible_target_count):
@@ -94,15 +132,8 @@ class RadialDistribution(ProfileBuffer):
         if not len(self.partner):
             row[-1] = ObservationState.ABSENT_POPULATION
             return
-        if frame.box is None:
-            return
-        try:
-            cell = PeriodicCell(frame.box)
-        except (ValueError, np.linalg.LinAlgError):
-            return
-        dimensions = triclinic_box(*cell.box)
-        if not np.allclose(triclinic_vectors(dimensions), cell.box, rtol=0,
-                           atol=1e-6 * float(np.abs(cell.box).max())):
+        cell = rdf_cell(frame.box)
+        if cell is None:
             return
         guard = _guard(cell, frame.positions, self.radius, (self.target, self.partner))
         if self.radius + guard >= cell.width / 2:

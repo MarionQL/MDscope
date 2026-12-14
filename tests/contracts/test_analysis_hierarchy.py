@@ -157,7 +157,7 @@ def test_regular_bins_are_the_same_measurement_as_their_explicit_edges():
                                                                     **grid}}}}}
 
     assert identities(one(bins={"z": {"start": 0, "stop": 4, "width": 2}})) == identities(one(edges_A=[[0, 2, 4]]))
-    with pytest.raises(ValueError, match="bins maps the grid axes z"):
+    with pytest.raises(ValueError, match="bins sets x, but the grid's axes are z"):
         measurement_requests(one(bins={"x": {"start": 0, "stop": 4, "width": 2}}))
 
 
@@ -165,11 +165,11 @@ def test_regular_bins_are_the_same_measurement_as_their_explicit_edges():
     ({"bins": {"start": 0, "stop": 1, "width": .3}}, r"not a whole number of 0\.3 Å widths"),
     ({"bins": {"start": 1, "stop": 0, "width": .1}}, r"start < stop"),
     ({"bins": {"start": 0, "stop": 1, "width": 0}}, r"bins\.width must be a finite number > 0"),
-    ({"bins": {"start": 0, "stop": 1}}, r"width"),
+    # An omitted width is the declared 0.1 Å, never one fitted to the stop.
+    ({"bins": {"start": 0, "stop": 1.05}}, r"not a whole number of 0\.1 Å widths"),
     ({"bins": {"start": 0, "stop": 1, "width": .5, "count": 2}}, r"count"),
-    ({"bins": {"start": 0, "stop": 1, "width": .5}, "edges_A": [[0, 1]]}, r"exactly one of bins"),
-    ({}, r"exactly one of bins"),
-    ({"bins": {"start": -1, "stop": 1, "width": .5}}, r"nonnegative radius"),
+    ({"bins": {"start": 0, "stop": 1, "width": .5}, "edges_A": [[0, 1]]}, r"bins .* or edges_A .*not both"),
+    ({"bins": {"start": -1, "stop": 1, "width": .5}}, r"bins\.start must be a finite number ≥ 0"),
     # Sized before any edge is generated: a billion bins is refused at once.
     ({"bins": {"start": 0, "stop": 1e6, "width": 1e-3}}, r"exceeds the budget"),
 ])
@@ -178,12 +178,12 @@ def test_invalid_and_oversized_regular_grids_are_refused(options, message):
         measurement_requests(rdf(**options))
 
 
-def test_density_bins_name_the_grid_axes_in_order():
+def test_density_bins_name_the_grid_axes():
     axis = {"start": 0, "stop": 2, "width": 1}
-    with pytest.raises(ValueError, match="bins maps the grid axes x, y, in order"):
-        measurement_requests(density_2d(bins={"y": axis, "x": axis}))
-    with pytest.raises(ValueError, match="bins maps the grid axes x, y"):
-        measurement_requests(density_2d(bins={"x": axis}))
+    # Axes are named, so their order in the mapping is irrelevant.
+    assert identities(density_2d(bins={"y": axis, "x": axis})) == identities(density_2d(bins={"x": axis, "y": axis}))
+    with pytest.raises(ValueError, match="bins sets z, but the grid's axes are x, y"):
+        measurement_requests(density_2d(bins={"x": axis, "y": axis, "z": axis}))
 
 
 # Parent references by measurement path ------------------------------------------------------------------------------

@@ -27,9 +27,9 @@ the selection library, every measurement's path, scientific identity,
 options with their source (run, family default or estimator default),
 fit and dependencies, each fit's reference per replica, the backend pins and
 the canonical sampling request. It does not hold the topology census, bound
-atom identities or physical sampling grids: those need the topology and
-trajectory and are recorded in each replica's input receipt by
-``validate --bind`` and ``execute``.
+atom identities, physical sampling grids or automatic distribution grid
+boundaries: those need the topology and trajectory and are recorded in each
+replica's input receipt by ``validate --bind`` and ``execute``.
 """
 from __future__ import annotations
 
@@ -201,5 +201,7 @@ def resolution_receipt(authored, cfg, explicit, requests, *, source, resolved):
         "not_resolved_here": {
             "topology census and bound atom identities": "mdscope validate --bind and execute (inputs.json)",
             "physical sampling grids": "execute (inputs.json sampling)",
+            "automatic distribution grid boundaries": "execute, over every replica's sampled cells (inputs.json "
+                                                      "grids)",
         },
     }

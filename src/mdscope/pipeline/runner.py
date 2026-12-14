@@ -369,12 +369,19 @@ def burial_requests(requests):
     return tuple(request for request in requests if request.key.estimator_id == "sasa_burial")
 
 
-def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
+def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, grids=None, preflight=None):
     """Attest, bind and plan one replica; returns ``(plan, topology, open_trajectory, open_msd, root, receipt)``.
 
     Nothing is written. Every existing measurement of the replica must be
-    valid for the attested inputs, or planning stops naming it.
+    valid for the attested inputs, or planning stops naming it. ``grids`` is
+    the study's automatic grid record (``pipeline.grids.study_grids``) and
+    ``preflight`` this replica's trajectory receipt and sampling from it: the
+    trajectory must still be the one the grids were resolved on.
     """
+    from ..config.runs import automatic_grid
+
+    if any(map(automatic_grid, requests)):
+        raise ValueError("Automatic distribution grids are resolved for the whole study before planning")
     topology = _universe(inputs.topology)
     measured = frame_requests(requests)
     label = "/".join(inputs.key)
@@ -384,10 +391,14 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
     root = replica_root(cfg, base, *inputs.key)
     previous = read_receipt(root) or {}
     sources = previous.get("sources", {})
+    preflight = preflight or {}
     attested = {"topology": attest_input(inputs.topology, sources.get("topology")),
-                "trajectory": attest_input(inputs.trajectory, sources.get("trajectory")),
+                "trajectory": attest_input(inputs.trajectory, preflight.get("trajectory") or sources.get("trajectory")),
                 "msd_trajectory": (attest_input(inputs.msd_trajectory, sources.get("msd_trajectory"))
                                    if inputs.msd_trajectory else None)}
+
+    if preflight and attested["trajectory"]["identity"] != preflight["trajectory"]["identity"]:
+        raise ValueError(f"{label}: the trajectory changed after the automatic grids were resolved; run again")
 
     def open_trajectory():
         return _universe(inputs.topology, inputs.trajectory)
@@ -399,7 +410,8 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
         basis = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
         cohort, cohort_receipt = leaflet_cohort(cfg, open_trajectory, anchors, basis, previous.get("leaflet_cohort"))
     frames, sample_times, sampling = resolve_sampling(
-        configured_sampling(cfg), attested["trajectory"]["identity"], open_trajectory, previous.get("sampling"), label)
+        configured_sampling(cfg), attested["trajectory"]["identity"], open_trajectory,
+        preflight.get("sampling") or previous.get("sampling"), label)
     # Each named fit used here, bound once on this topology with its reference file's receipt.
     names = request_fits(cfg) if fitted else {}
     library = fit_library(cfg) if fitted else {}
@@ -435,6 +447,7 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
         "fixed_bindings": {f"{request.key.estimator_id}/{request.key.run_id}":
                            plan.bindings[request.key].bound_scientific_id
                            for request in measured if _fixed(request)},
+        "grids": grids,
     }
     return plan, topology, open_trajectory, open_msd, root, receipt
 
@@ -469,20 +482,27 @@ def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
 
 
 def execute(cfg, base, requests, *, systems=None, log=print):
-    """Produce every missing frame measurement and burial of the selected systems' replicas."""
+    """Produce every missing frame measurement and burial of the selected systems' replicas.
+
+    Automatic distribution grids are resolved first over every configured
+    replica, selected or not (``pipeline.grids.study_grids``), and frozen in
+    each executed replica's receipt.
+    """
     from ..analyses.structure.burial import publish_burial
     from ..config.runs import bind_measurement_selections
     from ..contracts.outputs import EvidenceBinding
     from ..core.persistence import atomic_json
+    from .grids import study_grids
 
+    censuses = census_preflight(cfg, base, systems, log=log)
+    requests, grids, preflight = study_grids(cfg, base, requests, log=log)
     by_key = {request.key: request for request in requests}
     burials = burial_requests(requests)
     chunk, encoding = setting(cfg, "execution", "chunk_frames"), setting(cfg, "execution", "encoding")
     summary = []
-    censuses = census_preflight(cfg, base, systems, log=log)
     for inputs in replicas(cfg, base, systems):
         plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(
-            cfg, base, requests, inputs, censuses[inputs.key])
+            cfg, base, requests, inputs, censuses[inputs.key], grids=grids, preflight=preflight.get(inputs.key))
         root.mkdir(parents=True, exist_ok=True)
         if is_physical(receipt["sampling"]["request"]):
             log(f"{'/'.join(inputs.key)}: {describe_resolution(receipt['sampling'])}")

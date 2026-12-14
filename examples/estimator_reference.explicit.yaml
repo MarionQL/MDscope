@@ -323,7 +323,7 @@ analyses:
         - - -20
           - 0
           - 20
-        # @option Grid origin. Default: "box_center". Choices: box_center, membrane, domain_pair.
+        # @option Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection. Default: "box_center". Choices: box_center, membrane, domain_pair, selection.
         reference: box_center
         # @option Grid axis. Default: "z". Choices: x, y, z.
         axis: z
@@ -347,7 +347,7 @@ analyses:
         - - -20
           - 0
           - 20
-        # @option Grid origin. Default: "box_center". Choices: box_center, membrane, domain_pair.
+        # @option Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection. Default: "box_center". Choices: box_center, membrane, domain_pair, selection.
         reference: box_center
         # @option Grid axis. Default: "z". Choices: x, y, z.
         axis: z
@@ -374,7 +374,7 @@ analyses:
         - - -20
           - 0
           - 20
-        # @option Grid origin. Default: "box_center". Choices: box_center, membrane, domain_pair.
+        # @option Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection. Default: "box_center". Choices: box_center, membrane, domain_pair, selection.
         reference: box_center
         # @option Grid axis. Default: "z". Choices: x, y, z.
         axis: z

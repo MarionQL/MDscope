@@ -251,9 +251,17 @@ def resolve(path, cfg, requests, output, *, receipt=None):
         print(target)
 
 
+AUTOMATIC_GRID = ("automatic: boundaries resolved at execute over every replica's sampled cells; the measured "
+                  "identity is that of the resolved edges, recorded in each replica's inputs.json")
+
+
 def plan(cfg, requests):
-    """Exact named-run readback: one row per canonical request."""
-    from .config.runs import measurement_path
+    """Exact named-run readback: one row per canonical request.
+
+    A run with automatic grid boundaries is listed with the identity of its
+    configured grid and marked: its measured identity is fixed at execution.
+    """
+    from .config.runs import automatic_grid, measurement_path
     from .statistics.dispatch import inference_availability
 
     paths = {request.key: measurement_path(request) for request in requests}
@@ -261,6 +269,7 @@ def plan(cfg, requests):
     for request in requests:
         adapter, reason = inference_availability(request.key.estimator_id)
         rows.append({"measurement": paths[request.key],
+                     **({"grid": AUTOMATIC_GRID} if automatic_grid(request) else {}),
                      "estimator_id": request.key.estimator_id, "run_id": request.key.run_id,
                      "scientific_id": request.key.scientific_id, "coordinates": request.coordinate_role,
                      "grouping": list(request.grouping),
@@ -282,6 +291,7 @@ def statistics(cfg, base, requests, destination, *, log=print):
     """
     from .config.options import setting
     from .contracts.statistics import InferencePolicy
+    from .pipeline.grids import saved_resolution
     from .pipeline.runner import burial_requests, frame_requests, saved_sources
     from .statistics.common import validate_policy
     from .statistics.dispatch import infer_configured, inference_availability
@@ -290,6 +300,8 @@ def statistics(cfg, base, requests, destination, *, log=print):
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(f"{destination} exists; a statistics generation is never replaced")
+    # Automatic grids are those every replica's receipt recorded at execution, recomputed from its supports.
+    requests, grids = saved_resolution(cfg, base, requests)
     window = setting(cfg, "statistics", "window_ps")
     policy = InferencePolicy(**{key: setting(cfg, "statistics", key) for key in
                                 ("seed", "draws", "block_frames", "min_effective", "min_blocks")},
@@ -333,7 +345,8 @@ def statistics(cfg, base, requests, destination, *, log=print):
                 budget_bytes=remaining, fit_definition=definition)
             del sources
 
-    return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments)
+    return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments,
+                            grids=grids)
 
 
 def alignment_provenance(cfg, requests):
@@ -379,7 +392,12 @@ def publication(cfg, requests):
 
 
 def publish(cfg, requests, statistics_root, destination):
-    """Publish one generation from saved statistics only."""
+    """Publish one generation from saved statistics only.
+
+    Automatic grids are the ones the generation records, recomputed from its
+    saved supports; no trajectory or input receipt is read.
+    """
+    from .pipeline.grids import published_resolution
     from .reporting.production import publish_project
 
     statistics_root, destination = Path(statistics_root), Path(destination)
@@ -389,6 +407,11 @@ def publish(cfg, requests, statistics_root, destination):
     if not (statistics_root / "manifest.json").is_file():
         raise FileNotFoundError(f"{statistics_root} is not a statistics generation (no manifest.json); "
                                 "run mdscope statistics first")
+    measured = published_resolution(cfg, statistics_root, requests, budget_bytes=budget or 128 << 20)
+    if measured is not requests:
+        # Figures bind the measured identities of automatic grids, not their configured placeholders.
+        requests = measured
+        resolved, budget = publication(cfg, requests)
     return publish_project(resolved, statistics_root, destination, budget_bytes=budget,
                            measurement_context=requests)
 
@@ -478,7 +501,8 @@ def main(argv=None):
                 width = max((len(row["measurement"]) for row in rows), default=0)
                 for row in rows:
                     depends = f" ← {', '.join(row['depends_on'])}" if row["depends_on"] else ""
-                    print(f"{row['measurement']:<{width}}  {row['scientific_id'][:12]}  "
+                    print(f"{row['measurement']:<{width}}  "
+                          f"{'auto grid   ' if 'grid' in row else row['scientific_id'][:12]}  "
                           f"{row['coordinates']:<20} {'×'.join(row['grouping'])}{depends}  [{row['inference']}]")
             return 0
         if args.command == "execute":

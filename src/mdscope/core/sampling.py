@@ -434,12 +434,8 @@ READS = {"frame headers": "times read from XTC frame headers",
 _XTC_MAGIC = 1995
 
 
-def _xtc_header_times(reader):
-    """Every frame time of an XTC file read from its frame headers at the reader's frame offsets, or ``None``.
-
-    Each 16-byte header is read in place (magic, atoms, step, time), so memory
-    holds 16 bytes per frame however large the trajectory is.
-    """
+def xtc_offsets(reader, size):
+    """``(path, frame offsets)`` of an XTC ``reader`` whose every frame begins with ``size`` readable bytes, or ``None``."""
     try:
         offsets = np.asarray(reader._xdr.offsets, dtype=np.int64)
         path = reader.filename
@@ -447,22 +443,42 @@ def _xtc_header_times(reader):
         return None
     if len(offsets) != len(reader) or not len(offsets):
         return None
+    if offsets.min() < 0 or offsets.max() + size > os.path.getsize(path):
+        return None
+    return path, offsets
+
+
+def xtc_header(descriptor, offset, size, n_atoms):
+    """The leading ``size`` bytes of the XTC frame at ``offset``, or ``None`` unless they begin a frame of
+    ``n_atoms`` atoms (magic, atom count, step, time, then the box)."""
+    chunk = os.pread(descriptor, size, int(offset))
+    if len(chunk) != size:
+        return None
+    magic, atoms = np.frombuffer(chunk, dtype=">i4", count=2)
+    return chunk if magic == _XTC_MAGIC and atoms == n_atoms else None
+
+
+def _xtc_header_times(reader):
+    """Every frame time of an XTC file read from its frame headers at the reader's frame offsets, or ``None``.
+
+    Each 16-byte header is read in place (magic, atoms, step, time), so memory
+    holds 16 bytes per frame however large the trajectory is.
+    """
+    found = xtc_offsets(reader, 16)
+    if found is None:
+        return None
+    path, offsets = found
     descriptor = os.open(path, os.O_RDONLY)
     try:
-        if offsets.min() < 0 or offsets.max() + 16 > os.fstat(descriptor).st_size:
-            return None
         raw = np.empty(16 * len(offsets), dtype=np.uint8)
         for index in range(len(offsets)):
-            chunk = os.pread(descriptor, 16, int(offsets[index]))
-            if len(chunk) != 16:
+            chunk = xtc_header(descriptor, offsets[index], 16, reader.n_atoms)
+            if chunk is None:
                 return None
             raw[16 * index:16 * index + 16] = np.frombuffer(chunk, dtype=np.uint8)
     finally:
         os.close(descriptor)
-    header = raw.view(">i4").reshape(-1, 4)
-    if (header[:, 0] != _XTC_MAGIC).any() or (header[:, 1] != reader.n_atoms).any():
-        return None
-    return header[:, 3:].copy().view(">f4").reshape(-1).astype(np.float64)
+    return raw.view(">f4").reshape(-1, 4)[:, 3].astype(np.float64)
 
 
 def time_grid(universe, where="trajectory"):

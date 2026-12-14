@@ -145,9 +145,9 @@ analyses:
       lipid_heads:
         # @option Atoms whose density is measured. Required.
         population: "@heads"
-        # @option Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A.
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 1 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
         bins:
-                                    # @option Bin width in Å. Required.
+                                    # @option This axis's bin width in Å (default: the shared width).
           z: {start: -40, stop: 40, width: 2}
   contacts:
     # @option Shared run options of this family: run > family default > estimator default; each key must be an option some configured run of the family takes from it.

@@ -93,23 +93,23 @@ analyses:
       profile:
         # @option Atoms whose density is measured. Required.
         population: all
-        # @option Grid origin. Default: "box_center". Choices: box_center, membrane, domain_pair.
+        # @option Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection. Default: "box_center". Choices: box_center, membrane, domain_pair, selection.
         reference: membrane
         # @option Membrane atoms for a membrane-centered grid.
         membrane: name P
-        # @option Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A.
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 1 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
         bins:
-                                    # @option Bin width in Å. Required.
+                                    # @option This axis's bin width in Å (default: the shared width).
           z: {start: -40, stop: 40, width: 10}
     density_2d:
       lateral:
         # @option Atoms whose density is measured. Required.
         population: resname CHOL
-        # @option Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A.
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
         bins:
-                                  # @option Bin width in Å. Required.
+                                  # @option This axis's bin width in Å (default: the shared width).
           x: {start: 0, stop: 80, width: 20}
-                                  # @option Bin width in Å. Required.
+                                  # @option This axis's bin width in Å (default: the shared width).
           y: {start: 0, stop: 80, width: 20}
     rdf:
       chol_rdf:
@@ -119,7 +119,7 @@ analyses:
         target: "@chol_heads"
         # @option Partner atoms. Required.
         partner: name P
-                                   # @option Bin width in Å. Required.
+                                   # @option Bin width in Å (default 0.1). Default: 0.1.
         bins: {start: 0, stop: 12, width: 2}
   contacts:
     composition_enrichment:

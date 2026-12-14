@@ -545,6 +545,13 @@ def cartesian_bin_measure(edges):
     return measure
 
 
+# The origin of a selection-centered Cartesian density (``reference: selection``):
+# the centroid of the center selection's minimum images about its circular mean,
+# defined only while the selection spans less than half of every wrapped period
+# (``analyses.distributions.density``). It translates the grid; it never rotates it.
+SELECTION_CENTER = "compact-periodic-centroid/1"
+
+
 def profile_criteria_bytes(criteria):
     """Conservative charge for decoded physical edges, labels and coordinate arrays."""
     edges = dict(criteria)["edges_A"]

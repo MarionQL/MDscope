@@ -79,10 +79,11 @@ publication:
 
 
 def write_study(root, *, style="{}", composition="category_estimates", peptide_targets=TARGETS,
-                times=lambda system, replica, index: 10. * index):
+                times=lambda system, replica, index: 10. * index, boxes=lambda system, replica, index: BOX):
     """Write topologies, trajectories and ``study.yaml``; returns the configuration path.
 
-    ``times(system, replica, index)`` is each stored frame's timestamp in ps.
+    ``times(system, replica, index)`` is each stored frame's timestamp in ps
+    and ``boxes(system, replica, index)`` its cell dimensions (Å and degrees).
     """
     root = Path(root)
     peptide_targets = np.asarray(peptide_targets, dtype=float)
@@ -112,7 +113,7 @@ def write_study(root, *, style="{}", composition="category_estimates", peptide_t
             with mda.Writer(str(root / f"{system}_r{replica}.xtc"), topology.atoms.n_atoms) as writer:
                 for index, positions in enumerate(xyz):
                     topology.atoms.positions = positions
-                    topology.dimensions = BOX
+                    topology.dimensions = boxes(system, replica, index)
                     topology.trajectory.ts.time = times(system, replica, index)
                     writer.write(topology.atoms)
     # One shared fit reference in topology atom order, so RMSF compares systems on one frame.
