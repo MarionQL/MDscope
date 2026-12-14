@@ -43,6 +43,7 @@ from ..core.evidence_io import (
 from ..core.molecules import topology_identity
 from ..core.periodic import PeriodicCell, SelectionImage
 from ..core.persistence import atomic_json
+from ..core.sampling import check_sampled_frames, sampled_frames_check
 from .observers import FRAME_PHASES, evidence_root
 
 if TYPE_CHECKING:
@@ -73,6 +74,7 @@ def _part_root(repout: Path, key: MeasurementKey, part: int) -> Path:
 def run_replica(
     plan: ReplicaPlan, observers: tuple[Observer, ...], open_trajectory: Callable[[], mda.Universe],
     repout: Path, *, chunk_frames: int, encoding: str, open_msd_trajectory: Callable[[], mda.Universe] | None = None,
+    admitted: Callable[[], None] | None = None,
 ) -> dict[MeasurementKey, EvidenceManifest]:
     """Produce and publish evidence for every pending measurement of ``plan``.
 
@@ -81,7 +83,10 @@ def run_replica(
     with the same replica, topology, sampled frames, fit reference, keys,
     ``chunk_frames`` and ``encoding``; otherwise it is refused unchanged.
     ``encoding`` is an explicit ``core.evidence_io`` layout; there is no
-    default. Returns the newly published manifests.
+    default. ``admitted`` runs once any interrupted stream and its committed
+    parts are verified, before anything is pruned, streamed or published (the
+    caller's input receipt is written there). Returns the newly published
+    manifests.
     """
     repout = Path(repout)
     _check_observers(plan, observers)
@@ -98,12 +103,13 @@ def run_replica(
             flock(fd, LOCK_EX | LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError(f"Another writer is active for {repout}") from exc
-        return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory)
+        return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory,
+                           admitted)
     finally:
         os.close(fd)
 
 
-def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory):
+def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory, admitted):
     if any(evidence_root(repout, key).exists() != (key in plan.ready) for key in plan.requests):
         raise ValueError("Published evidence changed since planning; rebuild the replica plan")
     header = {"version": CHECKPOINT_VERSION, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
@@ -115,6 +121,8 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
     if plan.msd_trajectory_id is not None:
         header["msd_trajectory_id"] = plan.msd_trajectory_id
     checkpoint, committed = _restore(repout, header, plan)
+    if admitted is not None:
+        admitted()
     if checkpoint is None and not plan.pending:
         return {}
     if checkpoint is None or checkpoint["next_part"] < checkpoint["n_parts"]:
@@ -203,11 +211,8 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None)
             if not np.isfinite(time) or (last_time is not None and time <= last_time):
                 raise ValueError(f"Frame {sources[row]} time {time} ps does not follow {last_time} ps")
             if plan.sample_times is not None:
-                first, interval, tolerance, storage = plan.sample_times
-                expected = first + int(ordinals[row]) * interval
-                if abs(time - expected) > tolerance or storage == "float32" and float(np.float32(time)) != time:
-                    raise ValueError(f"Frame {sources[row]} time {time} ps is off the resolved physical sampling "
-                                     f"grid ({expected} ps); the trajectory changed or its timestamps are irregular")
+                check_sampled_frames(plan.frames, plan.sample_times, ordinals[row:row + 1], sources[row:row + 1],
+                                     [time], f"Frame {sources[row]}")
             last_time = times[row] = time
             positions = ts.positions.view()
             positions.flags.writeable = False
@@ -499,7 +504,10 @@ def _verify_part(path, manifest, physical_id, plan, key, frames, *, budget_bytes
             or (manifest.replica, manifest.source_id, manifest.coordinate_role,
                 manifest.box_provenance, manifest.fit_reference_id) != (plan.replica, plan.source_id, role, box, fit)):
         raise ValueError("Incompatible committed part identity or frame interval")
-    verify_evidence(manifest, path, budget_bytes=budget_bytes, source_start_step=(plan.frames[0], plan.frames[2]))
+    # Interrupted physical-time parts are held to the resolution like streamed frames and published evidence.
+    verify_evidence(manifest, path, budget_bytes=budget_bytes, source_start_step=(plan.frames[0], plan.frames[2]),
+                    grid_check=None if plan.sample_times is None else sampled_frames_check(
+                        plan.frames, plan.sample_times, "Committed part"))
 
 
 def _prune_parts(root, committed):

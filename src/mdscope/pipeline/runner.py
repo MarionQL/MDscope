@@ -33,6 +33,7 @@ those the configuration and the receipt attest.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -42,8 +43,8 @@ import numpy as np
 from ..config.normalize import analysis_runs, fit_definition, fit_library, population_anchors
 from ..config.options import DEFAULT_OUTPUT, setting
 from ..core.census import SCHEME as CENSUS_SCHEME
-from ..core.sampling import (RESOLVER, canonical_request, check_resolution, check_sampled_frames, describe,
-                             describe_resolution, frame_slice, is_physical, resolve, time_grid)
+from ..core.sampling import (RESOLVER, agrees, canonical_request, check_resolution, describe, describe_resolution,
+                             frame_slice, is_physical, resolve, sampled_frames_check, time_grid)
 from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
 from .streaming import run_replica
 
@@ -148,13 +149,13 @@ def resolve_sampling(request, trajectory_id, open_trajectory, previous, label):
 def _sampled_as_resolved(manifest, n_sampled, sample_times):
     """Whether saved evidence covers exactly the samples, at the times, of its checked physical resolution.
 
-    ``sample_times`` come from ``check_resolution``, so the tolerance is the
-    precision contract's, never a recorded one.
+    ``sample_times`` come from ``check_resolution``; each saved time must agree
+    with its grid time at its own precision (``core.sampling.agrees``).
     """
-    first, interval, tolerance, _ = sample_times
+    first, interval, storage = sample_times
     return (manifest.frames.start == 0 and manifest.frames.stop == n_sampled
-            and abs(manifest.window.start_ps - first) <= tolerance
-            and abs(manifest.window.stop_ps - (first + (n_sampled - 1) * interval)) <= tolerance)
+            and agrees(storage, [manifest.window.start_ps, manifest.window.stop_ps],
+                       [first, first + (n_sampled - 1) * interval]))
 
 
 def _filesystem_receipt(path):
@@ -483,13 +484,18 @@ def execute(cfg, base, requests, *, systems=None, log=print):
         plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(
             cfg, base, requests, inputs, censuses[inputs.key])
         root.mkdir(parents=True, exist_ok=True)
-        atomic_json(root / RECEIPT, receipt)
         if is_physical(receipt["sampling"]["request"]):
             log(f"{'/'.join(inputs.key)}: {describe_resolution(receipt['sampling'])}")
-        del receipt
         log(f"{'/'.join(inputs.key)}: {len(plan.ready)} ready, {len(plan.pending)} to produce")
-        produced = run_replica(plan, build_observers(plan), open_trajectory, root, chunk_frames=chunk,
-                               encoding=encoding, open_msd_trajectory=open_msd) if plan.pending else {}
+        # The receipt is written only once any interrupted stream and its committed parts are verified.
+        write_receipt = partial(atomic_json, root / RECEIPT, receipt)
+        if plan.pending:
+            produced = run_replica(plan, build_observers(plan), open_trajectory, root, chunk_frames=chunk,
+                                   encoding=encoding, open_msd_trajectory=open_msd, admitted=write_receipt)
+        else:
+            write_receipt()
+            produced = {}
+        del receipt, write_receipt
         published = kept = 0
         if burials:
             table, bound = bind_measurement_selections(topology, frame_requests(requests) + burials,
@@ -632,9 +638,8 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20):
                                  "resolution; run mdscope execute")
             if sample_times is not None and manifest.grid_sha256 not in held_grids:
                 # Every saved sample's source frame and stored time, not only the window's ends.
-                verify_frame_grid(manifest, path, lambda rows: check_sampled_frames(
-                    frames, sample_times, rows["ordinal"], rows["source"], rows["time"], f"{where} evidence"),
-                    budget_bytes=available - charge)
+                verify_frame_grid(manifest, path, sampled_frames_check(frames, sample_times, f"{where} evidence"),
+                                  budget_bytes=available - charge)
                 held_grids.add(manifest.grid_sha256)
             if request.coordinate_role == "fitted":
                 name = fit_names[request.key.estimator_id, request.key.run_id]
