@@ -671,7 +671,8 @@ def _automatic_axes(name, estimator, rank, options, axes, grids):
 
 
 def _grid_spec(axes):
-    """The canonical authored grid of a run with automatic boundaries: explicit axes as their edges."""
+    """The canonical authored grid of a run with automatic boundaries: each automatic axis's width (and RDF
+    start and cap), each explicit axis's regular boundaries or edges."""
     spec = []
     for kind, value, where in axes:
         if kind == "automatic":
