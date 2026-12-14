@@ -18,6 +18,19 @@ src/mdscope/
 | Evidence → statistics | Adapter dispatch, independent replicas, matched support and resampling policy |
 | Statistics → publication | Exact records, compatible composition, shared style and artifact receipts |
 
+## One configuration path
+
+| Step | Module | Owns |
+|---|---|---|
+| Declared options | `config/options.py` | Every key, kind, default and choice; the JSON Schema and the generated reference derive from it |
+| Document check | `config/options.py::check_document` | Undeclared keys, values and removed keys with their migration messages |
+| Normalization | `config/normalize.py::analysis_runs` | `@name` expansion, family defaults, fits and run names, in one pass |
+| Requests | `config/runs.py` | Estimator defaults, applicability and canonical scientific identity; paths `family.estimator.run` |
+| Explicit form | `config/resolution.py` | `mdscope resolve`: the explicit YAML and its receipt, built only from the steps above |
+| Figure choice | `reporting/selection.py` | Baseline figures from saved result shapes, path-keyed overrides and one decision per measurement |
+
+A new option, default or estimator is declared once in `config/options.py`. Schema, reference, examples and `resolve` follow from it. Topology census, bound atom identities and physical sampling grids belong to execution receipts, never to syntax resolution.
+
 ## Package dependencies
 
 <!-- BEGIN GENERATED package dependencies; regenerate with: python scripts/architecture_map.py --write-docs -->

@@ -33,14 +33,16 @@ options:
 ## resolve
 
 ```text
-usage: mdscope resolve [-h] --output OUTPUT config
+usage: mdscope resolve [-h] --output OUTPUT [--receipt RECEIPT] config
 
 positional arguments:
   config
 
 options:
-  -h, --help       show this help message and exit
-  --output OUTPUT  new resolved YAML in the same directory as config
+  -h, --help         show this help message and exit
+  --output OUTPUT    new explicit YAML in the same directory as config
+  --receipt RECEIPT  also write a new JSON resolution receipt: where each value came
+                     from
 ```
 
 ## validate
@@ -93,15 +95,13 @@ positional arguments:
 
 options:
   -h, --help       show this help message and exit
-  --output OUTPUT  new statistics directory (default <project.output>/statistics)
+  --output OUTPUT  new statistics directory (default <output>/statistics)
 ```
 
 ## publish
 
 ```text
-usage: mdscope publish [-h] --statistics STATISTICS --output OUTPUT
-                       [--attestation MANIFEST_SHA256 RECIPE]
-                       config
+usage: mdscope publish [-h] --statistics STATISTICS --output OUTPUT config
 
 positional arguments:
   config
@@ -111,6 +111,4 @@ options:
   --statistics STATISTICS
                         a statistics generation
   --output OUTPUT       new publication directory
-  --attestation MANIFEST_SHA256 RECIPE
-                        resampling recipe of a version 2 statistics generation
 ```

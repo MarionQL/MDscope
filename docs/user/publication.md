@@ -2,30 +2,73 @@
 
 ```mermaid
 flowchart LR
-    C[YAML: figures, systems, style] --> P[mdscope publish]
+    C[YAML: publication] --> P[mdscope publish]
     S[Statistics manifest and exact records] --> P
-    P --> F[Figures]
+    P --> F[Baseline and requested figures]
     P --> J[Unfiltered records.jsonl]
-    P --> R[Manifest: file hashes and not_drawn diagnostics]
+    P --> R[Manifest: file hashes and one disposition per measurement]
 ```
 
+The smallest publication section draws one baseline figure for every configured measurement:
+
 ```yaml
-saved_publication:
-  study_label: Synthetic lattice bilayer
-  formats:
-    - svg
-    - png
-  figures:
-    - measurement:
-        estimator_id: density_1d
-        run_id: heads
-      composition: ordered_profile
+publication:
+  formats: [svg, png]
 ```
 
 ```bash
 mdscope publish study.yaml --statistics results/statistics --output figures-v2
 ```
 
-Select a named measurement and a [compatible composition](../reference/figures.md). Use the same scientific configuration that produced the statistics. Label, color, output format and style changes can reuse the exact statistics. Scalar and structural publication also match configured scientific identities.
+The baseline figure follows the saved result shape:
 
-Use `manifest.json` to identify requested records, rendered artifacts and explicit `not_drawn` reasons. The numerical export retains the complete input records even when a panel is ineligible. See [figure interpretation and gallery](../science/figures.md).
+| Saved results | Baseline figure |
+|---|---|
+| RMSF, SASA and burial profiles | `structural_profile` |
+| Pair contact, H-bond and episode estimates (with their occupancy screen), and feature-pair correlations | `pair_atlas` |
+| Residue sequence profiles | `sequence_profile` |
+| One value per group | `scalar_forest` |
+| Discrete groups such as lipid type and leaflet | `category_estimates` |
+| Other ordered axes | the axis's default profile |
+
+Temporal histories, such as single-origin MSD, and 3D maps are drawn only on request: a 3D map needs `slices`. `systems` defaults to every configured system, with labels and colors from `systems.<name>`. With one system, figures show estimates without contrasts.
+
+## Override one measurement
+
+Overrides are keyed by the measurement path `family.estimator.run`. Every other measurement keeps its baseline figure.
+
+```yaml
+publication:
+  study_label: Synthetic lattice bilayer
+  formats: [svg]
+  figures:
+    membrane.lipid_order.order: {composition: category_contrasts}   # a different composition
+    geometry.endpoint_distance.span: {enabled: false}                # no figure
+    structure.rmsf.backbone:                                         # two distinct figures
+      - {composition: structural_profile}
+      - {composition: sequence_profile}
+```
+
+`family` selects the default composition of a figure family, and family-specific options such as `connectivity` imply their family. `baseline: false` draws only the measurements named under `figures`. An optional `scientific_id` refuses statistics from a different scientific configuration. See the [composition reference](../reference/figures.md) for compatible shapes and options.
+
+## Read the receipt
+
+Use the same scientific configuration that produced the statistics. Label, color, format, style and figure choices reuse the exact statistics without reading trajectories or repeating inference.
+
+`manifest.json` records:
+
+- one final disposition per measurement, after rendering:
+  - `generated`: its composition and the artifacts drawn for it;
+  - `skipped`: not requested (`enabled: false`, or `baseline: false` without an override), or every figure that
+    would draw it was over its own presentation, read or page-receipt budget (`Over its resource budget: …`, with
+    the remedy), with the reason;
+  - `unsupported`: no figure could be drawn (an unsupported result shape, a supplementary view not requested, or a
+    selected figure whose plan was ineligible or drew no records), with the planner's or renderer's reason;
+- every rendered artifact with its file hash;
+- `not_drawn`: every disposition other than `generated`.
+
+`mdscope publish` prints the same dispositions, one line each, before the output directory.
+
+A figure over its own budget never stops publication: its partial pages are removed, the other figures are drawn, and `generated` measurements with one such figure list it under `skipped_figures`. Lower `style.dpi` or `style.size_scale`, narrow the figure, or raise `budget_bytes` to draw it. Any other refusal (a record digest that differs from its receipt, statistics that change during publication, an incompatible measurement context, the publication-wide metadata budget) publishes nothing.
+
+The exported `records.jsonl` keeps every input record, even when a panel is ineligible or skipped. See [figure interpretation and gallery](../science/figures.md).

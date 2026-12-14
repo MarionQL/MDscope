@@ -12,8 +12,8 @@ from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
 
 OBSERVED, MISSING = ObservationState.OBSERVED, ObservationState.MISSING_OBSERVATION
-PARENT, = measurement_requests({"analyses": {"contacts": {"runs": {"pairs": {
-    "estimator": "contact_occupancy", "left": "name CA", "right": "name CA", "cutoff_A": 4.}}}}})
+PARENT, = measurement_requests({"analyses": {"contacts": {"contact_occupancy": {"pairs": {
+    "left": "name CA", "right": "name CA", "cutoff_A": 4.}}}}})
 BINDING = EvidenceBinding(PARENT.key, "t" * 64, "g" * 64, "b" * 64, False, PARENT.grouping)
 
 
@@ -22,7 +22,7 @@ def _events(codes, step=2., valid=None, times=None):
     codes = np.asarray(codes)
     n = len(codes)
     times = np.arange(n) * step if times is None else np.asarray(times, float)
-    grid = FrameGrid(("p", "X", "1"), np.arange(n), np.arange(n), times,
+    grid = FrameGrid(("X", "1"), np.arange(n), np.arange(n), times,
                      np.ones(n, bool) if valid is None else np.asarray(valid), "s" * 64, "source", "trajectory")
     state = np.where(codes < 0, MISSING, OBSERVED).astype(np.uint8)[:, None]
     values = np.ma.masked_array(np.maximum(codes, 0)[:, None], mask=codes[:, None] < 0)

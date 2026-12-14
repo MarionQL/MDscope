@@ -11,16 +11,18 @@ import pytest
 from mdscope.analyses.displacement import fit_diffusion, multi_origin_msd
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
-from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemDefinition
+from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core import evidence_io
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.statistics.displacement import infer_displacement
 from mdscope.statistics.manifest import write_statistics
 from mdscope.reporting.saved_products import iter_statistical_records, read_statistics_inventory
+from tests.system_definitions import census_definition
 from tests.core.test_evidence_bounds import _forge, _resign_manifest
+from analysis_runs import nested
 
-REPLICA = ("sim", "one", "r1")
+REPLICA = ("one", "r1")
 SPECIES = {"alpha": [0, 1], "beta": [2, 3], "absent": []}
 COHORT = {"axis": "z", "lower": [0, 2], "upper": [1, 3]}
 BOX = [20, 20, 20, 90, 90, 90]
@@ -54,9 +56,9 @@ def trajectory(speed=1., *, n=8, dt=1., damage=None):
 def request(estimator, *, name="motion", **options):
     if estimator == "diffusion_coefficient":
         options.setdefault("fit_window_ps", [1, 4])
-    return measurement_requests({"analyses": {"displacement": {"runs": {
+    return measurement_requests({"analyses": nested("displacement", {
         name: {"estimator": estimator, "anchors": "name P", "grouping": "molecular_type", **options},
-    }}}})[0]
+    })})[0]
 
 
 def plan(reqs, root, *, replica=REPLICA, source=None, frames=slice(None)):
@@ -73,12 +75,11 @@ def run(reqs, root, *, replica=REPLICA, opener=trajectory, alternate=None, chunk
 
 
 def source(root, req, binding, system):
-    return ReplicaSource(evidence_root(root, req.key), binding, SystemDefinition((("alpha", 2), ("beta", 2)),
-                                                                                "synthetic", system))
+    return ReplicaSource(evidence_root(root, req.key), binding, census_definition((("alpha", 2), ("beta", 2))))
 
 
 def saved(root, req, planned):
-    return {planned.replica: source(root, req, planned.bindings[req.key], planned.replica[1])}
+    return {planned.replica: source(root, req, planned.bindings[req.key], planned.replica[0])}
 
 
 def points(records, group, kind="replica"):
@@ -173,13 +174,13 @@ def test_descriptive_diffusion_equal_replicas_and_saved_round_trip(tmp_path):
     req = request("diffusion_coefficient")
     sources = {}
     for system, rid, speed, size in (("one", "r1", 1, 8), ("one", "r2", 2, 9), ("two", "r1", 3, 8)):
-        root, rk = tmp_path / system / rid, ("sim", system, rid)
+        root, rk = tmp_path / system / rid, (system, rid)
         p, _ = run((req,), root, replica=rk, opener=lambda: trajectory(speed, n=size))
         sources.update(saved(root, req, p))
-    contrast = (("sim", "one"), ("sim", "two"))
+    contrast = ("one", "two")
     rows = list(infer_displacement(req, sources, contrast=contrast))
     group = ("alpha", "lower")
-    estimates = {r.system[-1]: r for r in points(rows, group, "system")}
+    estimates = {r.system: r for r in points(rows, group, "system")}
     assert estimates["one"].value == pytest.approx((12.5 + 50.) / 2)
     assert estimates["two"].value == pytest.approx(112.5)
     forward, = points(rows, group, "contrast")
@@ -336,7 +337,7 @@ def wide_source(root, *, n=192, count=96, segmented=False, replica=REPLICA, esti
                                                            dimensions=boxes, dt=1.),
                           root, chunk_frames=32 if segmented else 8, encoding="npy")
     manifest_source = ReplicaSource(evidence_root(root, config.key), planned.bindings[config.key],
-                                    SystemDefinition((("lipid", count),), "synthetic", "wide"))
+                                    census_definition((("lipid", count),)))
     return config, {replica: manifest_source}, speeds[:count // 2]
 
 
@@ -363,7 +364,7 @@ def test_single_origin_histories_keep_distinct_sampling_and_saved_ranges(tmp_pat
     req = request("single_origin_msd")
     sources = {}
     for name, dt in (("one", 1.), ("two", 2.)):
-        root, replica = tmp_path / name, ("sim", name, "r1")
+        root, replica = tmp_path / name, (name, "r1")
         planned, _ = run((req,), root, replica=replica, opener=lambda: trajectory(dt=dt))
         sources.update(saved(root, req, planned))
     rows = list(infer_displacement(req, sources))
@@ -457,7 +458,7 @@ def test_short_replica_preserves_other_replica_diffusion_and_absence(tmp_path):
     req = request("diffusion_coefficient")
     sources = {}
     for rid, n in (("short", 1), ("long", 8)):
-        replica = (*REPLICA[:2], rid)
+        replica = (REPLICA[0], rid)
         root = tmp_path / rid
         planned, _ = run((req,), root, replica=replica, opener=lambda: trajectory(n=n))
         sources.update(saved(root, req, planned))
@@ -475,7 +476,7 @@ def long_segmented_sources(tmp_path, *, estimator="multi_origin_msd"):
     sources = {}
     for index in (1, 2):
         req, saved_sources, speeds = wide_source(tmp_path / str(index), n=1024, count=32, segmented=True,
-                                                 replica=(*REPLICA[:2], f"long{index}"), estimator=estimator)
+                                                 replica=(REPLICA[0], f"long{index}"), estimator=estimator)
         sources.update(saved_sources)
     return req, sources, speeds
 

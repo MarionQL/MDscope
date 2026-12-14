@@ -16,7 +16,7 @@ from mdscope.config.runs import bind_measurement_selections
 from mdscope.core.glycans import discover_covalent_glycans, glycan_sugars
 from mdscope.core.molecules import lipid_ownership
 from mdscope.core.provenance import file_digest
-from mdscope.pipeline.runner import burial_requests, check_populations, frame_requests, replicas, species_anchors
+from mdscope.pipeline.runner import burial_requests, frame_requests, replicas, species_anchors, topology_census
 
 HERE = Path(__file__).resolve().parent
 ATTACHMENTS = {"PROA_S39", "PROA_S61", "PROA_S63", "PROB_S309", "PROB_S331", "PROB_S333"}
@@ -153,8 +153,7 @@ def audit_glycans(u, spec, protein, bonds, masses, charges, resindices, checks):
 def audit_lipids(u, cfg, spec, universe_species, bonds, masses, checks):
     whole = u.select_atoms(spec["whole_lipids"])
     hydro = atom_ids(u.select_atoms(spec["hydrophobic"]))
-    configured = species_anchors(cfg, u)
-    check_populations(cfg, universe_species, configured, universe_species)
+    configured, _ = topology_census(cfg, universe_species, u, universe_species)
     owners, species_by_atom = lipid_ownership(u, whole, cfg["populations"])
     expected_whole, expected_hydro, expected_ceramide, expected_tail = set(), set(), set(), set()
     neighbors = neighbors_for(bonds, hydro)
@@ -222,11 +221,13 @@ def audit(topology, system, output, *, approved=None, mapping=None):
     if sentinel.exists() or sentinel.is_symlink():
         raise ValueError(f"Topology-only sentinel already exists: {sentinel}")
     systems = {name: {"topology": str(topology.with_name(f"{name}-sdc4-step7_production.tpr")),
-                      "chemistry": "historical-307-pinned-tpr", "condition": name,
-                      "composition": {k: v for k, v in (COMMON | EXTRA[name]).items() if v},
+                      # Expected counts, zeros included: absence is asserted, never inferred from a selection.
+                      "composition": dict(COMMON | EXTRA[name]),
                       "replicas": {"topology": {"trajectory": sentinel.name}}} for name in EXTRA}
-    config = {"project": {"name": "sdc4-topology-audit", "output": "topology-only-evidence"},
-              "systems": systems, "populations": spec["anchors"], "analyses": {"sasa": {"runs": spec["sasa"]}}}
+    config = {"output": "topology-only-evidence",
+              "systems": systems, "populations": spec["anchors"], "analyses": {"structure": {
+                  "sasa": spec["sasa"], "sasa_burial": {"environment": {
+                      "isolated": "structure.sasa.isolated", "environment": "structure.sasa.environment"}}}}}
     cfg_path = output / "topology-only.yaml"
     cfg_path.write_text(yaml.safe_dump(config, sort_keys=False))
     cfg = load_config(cfg_path, check_paths=False)
@@ -300,8 +301,7 @@ def audit(topology, system, output, *, approved=None, mapping=None):
         for item in {replica.topology.resolve() for replica in inputs}:
             if file_digest(item) != result["topology_sha256"]:
                 raise ValueError(f"{item}: production replica topology differs from the pinned topology")
-        anchors = species_anchors(production, u)
-        check_populations(production, system, anchors, system)
+        anchors, _ = topology_census(production, system, u, system)
         requests = resolve_config(production)
         _, production_bound = bind_measurement_selections(
             u, frame_requests(requests) + burial_requests(requests), species_anchors=anchors)

@@ -24,3 +24,13 @@ class ReplicateIndexError(UserInputError, IndexError):
 
 class MissingBackendError(UserInputError, RuntimeError):
     """An enabled analysis needs an optional package that is not importable."""
+
+
+class ResourceRefusal(ValueError):
+    """One figure needs more bytes than its budget admits.
+
+    Raised only by a figure's own presentation, numerical-read and page-receipt
+    budgets. Publication records that figure as skipped and draws the others;
+    nothing about the saved evidence is wrong. Integrity and scientific
+    compatibility failures are never this type and stay fatal.
+    """

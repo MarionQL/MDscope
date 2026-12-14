@@ -248,10 +248,11 @@ def test_fixed_atlas_annotation_admission_and_equivalent_deduplication(tmp_path,
     with monkeypatch.context() as guard:
         guard.setattr(pairwise, "sequence_overlays", lambda *args: pytest.fail("constructed excessive overlays"))
         guard.setattr(spatial, "Figure", lambda *args, **kwargs: pytest.fail("constructed excessive artists"))
-        with pytest.raises(ValueError, match="Atlas annotation artists exceed"):
-            publish_project(config(selection, annotations={"sequence": annotations}), stats, tmp_path / "refused",
-                            budget_bytes=36 << 20)
-    assert not (tmp_path / "refused").exists() and not list(tmp_path.glob(".publication-*"))
+        (decision,) = publish_project(config(selection, annotations={"sequence": annotations}), stats,
+                                      tmp_path / "refused", budget_bytes=36 << 20)
+    assert decision["status"] == "skipped" and "Atlas annotation artists exceed" in decision["reason"]
+    assert not list(tmp_path.glob(".publication-*"))
+    assert sorted(path.name for path in (tmp_path / "refused").iterdir()) == ["manifest.json", "records.jsonl"]
 
     duplicated = [*annotations[:16], *({**item, "run": "dssp", "color": "#82949C"}
                                        for item in annotations[:16] * 31)]
@@ -271,7 +272,7 @@ def test_fixed_atlas_annotation_admission_and_equivalent_deduplication(tmp_path,
 
 
 def test_unbounded_ordering_input_refused_before_plan_and_connectivity_normalization(tmp_path, monkeypatch):
-    from mdscope.reporting import production
+    from mdscope.reporting import selection
 
     key = MeasurementKey("contact_occupancy", "annotations", "review")
     stats, output = tmp_path / "stats", tmp_path / "out"
@@ -280,7 +281,7 @@ def test_unbounded_ordering_input_refused_before_plan_and_connectivity_normaliza
     presentation = figure(key, "pairwise", pair_order=[[item["id"] for item in nodes], ["column"]],
                           connectivity={"local_separation": 2, "tracks": [{"label": "L", "nodes": nodes},
                                        {"label": "R", "nodes": [{"id": "column", "position": 1}]}]})
-    monkeypatch.setattr(production, "saved_figure_requests", lambda *_: pytest.fail("normalized unadmitted metadata"))
+    monkeypatch.setattr(selection, "saved_figure_request", lambda *_: pytest.fail("normalized unadmitted metadata"))
     with pytest.raises(ValueError, match="presentation metadata exceeds"):
         publish_project(config(presentation), stats, output, budget_bytes=256 << 10)
     assert not output.exists()
@@ -295,7 +296,7 @@ def test_presentation_and_inventory_share_admission_before_json(tmp_path, monkey
     write_statistics(stats, (row for n in range(12) for row in pair_records(key, (f"left{n}", "right"), .4, .5)))
     annotations = [{"kind": "line", "chain": "A", "position": i + 1, "label": f"Landmark {i}"} for i in range(20)]
     setup = config(figure(key, "pairwise"), annotations={"sequence": annotations})
-    presentation = saved_presentation_charge(setup["saved_publication"], 1 << 20)
+    presentation = saved_presentation_charge(setup["publication"], 1 << 20)
     inventory = 8 * (stats / "manifest.json").stat().st_size
     allowance = max(presentation, inventory)
     assert presentation <= allowance and inventory <= allowance < presentation + inventory

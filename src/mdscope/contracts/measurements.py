@@ -326,7 +326,7 @@ _DEFINITIONS = (
     EstimatorDefinition(
         'rmsd', 'structure', ('selection',), (),
         'Å', 'fitted', 'configured',
-        'Mean RMSD using explicit fit selection, reference and measurement selection.',
+        'Mean RMSD in the run\'s named fit (sites and reference) over the measured selection.',
         ('aligned_rmsd',), 'valid_eligible_observations', ('scalar',),
     ),
     EstimatorDefinition(
@@ -504,6 +504,14 @@ _EVIDENCE_ROLES = {
 def estimator_definitions() -> tuple[EstimatorDefinition, ...]:
     """Return the approved definitions in inventory order."""
     return _DEFINITIONS
+
+
+def family_estimators(family: str) -> tuple[str, ...]:
+    """Return the estimator IDs of one catalog family in inventory order."""
+    members = tuple(definition.id for definition in _DEFINITIONS if definition.family == family)
+    if not members:
+        raise ValueError(f"Unknown estimator family {family!r}")
+    return members
 
 
 def estimator_definition(estimator_id: str) -> EstimatorDefinition:

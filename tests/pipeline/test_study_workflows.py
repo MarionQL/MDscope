@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from mdscope import cli
+from mdscope.core.census import SCHEME
 from mdscope.core.provenance import file_digest
 from tests.study_fixture import write_study
 
@@ -72,8 +73,8 @@ def test_replay_hashes_nothing_and_reopens_no_trajectory(study, monkeypatch, cap
     from mdscope.core import provenance
     from mdscope.pipeline import runner
 
-    edit(study, lambda cfg: cfg["analyses"]["membrane"]["runs"].update(
-        fixed={"estimator": "lipid_order", "carbons": "name C1 C2 C3", "leaflets": "fixed"}))
+    edit(study, lambda cfg: cfg["analyses"]["membrane"]["lipid_order"].update(
+        fixed={"carbons": "name C1 C2 C3", "leaflets": "fixed"}))
     opened = []
     universe = runner._universe
 
@@ -145,18 +146,158 @@ def test_replica_topology_override_with_more_solvent_and_ordered_fit_reference(t
     _solvated(root, "reference.pdb", "reference_solvated")
     edit(config, lambda cfg: cfg["systems"]["enriched"]["replicas"].update(r2={
         "topology": "enriched_solvated.pdb", "trajectory": "enriched_solvated_r2.xtc",
-        "fit_reference": "reference_solvated.pdb"}))
+        "fit_references": {"peptide": "reference_solvated.pdb"}}))
     capsys.readouterr()
     assert run("validate", config, "--bind") == 0
     out = capsys.readouterr().out
-    assert "enriched_solvated.pdb): 592 atoms" in out and "fit: 3 sites on reference_solvated.pdb" in out
+    assert "enriched_solvated.pdb): 592 atoms" in out and "fits.peptide: 3 sites of enriched_solvated.pdb on reference_solvated.pdb" in out
     assert run("execute", config) == 0 and run("statistics", config) == 0
     receipts = {replica: json.loads((root / f"results/replicas/enriched/{replica}/inputs.json").read_text())
                 for replica in ("r1", "r2")}
     assert receipts["r1"]["topology_id"] != receipts["r2"]["topology_id"]
     records = [json.loads(line) for line in (root / "results/statistics/records.jsonl").read_text().splitlines()]
     rmsf = [row for row in records if row["measurement"]["estimator_id"] == "rmsf" and row["record_kind"] == "system"]
-    assert {tuple(row["system"]) for row in rmsf} == {("synthetic-bilayer", "plain"), ("synthetic-bilayer", "enriched")}
+    assert {row["system"] for row in rmsf} == {"plain", "enriched"}
+    assert receipts["r1"]["census"] == receipts["r2"]["census"]
+
+
+def test_a_replica_writing_each_lipid_in_another_atom_order_binds_the_same_census(tmp_path, capsys):
+    """Molecular identity is independent of the order a topology writes each molecule's atoms in (#406)."""
+    config = write_study(tmp_path)
+    source = mda.Universe(str(tmp_path / "enriched.pdb"), str(tmp_path / "enriched_r2.xtc"))
+    order = np.concatenate([residue.atoms.indices[::-1] if residue.resname in ("DPPC", "POPC")
+                            else residue.atoms.indices for residue in source.residues])
+    assert (order != np.arange(len(order))).any()
+    source.atoms[order].write(tmp_path / "enriched_reordered.pdb", bonds="all")
+    with mda.Writer(str(tmp_path / "enriched_reordered_r2.xtc"), len(order)) as writer:
+        for _ in source.trajectory:
+            writer.write(source.atoms[order])
+    # A fit reference follows its topology's atom order.
+    mda.Universe(str(tmp_path / "reference.pdb")).atoms[order].write(tmp_path / "reference_reordered.pdb")
+    edit(config, lambda cfg: cfg["systems"]["enriched"]["replicas"].update(r2={
+        "topology": "enriched_reordered.pdb", "trajectory": "enriched_reordered_r2.xtc",
+        "fit_references": {"peptide": "reference_reordered.pdb"}}))
+    capsys.readouterr()
+    assert run("validate", config, "--bind") == 0
+    assert run("execute", config) == 0 and run("statistics", config) == 0
+    receipts = {replica: json.loads((tmp_path / f"results/replicas/enriched/{replica}/inputs.json").read_text())
+                for replica in ("r1", "r2")}
+    assert receipts["r1"]["sources"]["topology"]["identity"] != receipts["r2"]["sources"]["topology"]["identity"]
+    assert receipts["r1"]["census"] == receipts["r2"]["census"]
+
+
+def test_a_saved_census_of_another_signature_scheme_is_not_reused(study, tmp_path, capsys):
+    path = study.parent / "results/replicas/plain/r1/inputs.json"
+    receipt = json.loads(path.read_text())
+    # The first canonical-graph scheme, whose first-versus-last check accepted order-dependent forms.
+    receipt["census"]["scheme"] = "canonical-molecular-graph/1"
+    path.write_text(json.dumps(receipt))
+    capsys.readouterr()
+    assert run("statistics", study, "--output", tmp_path / "saved") == 2
+    assert "plain/r1 needs a fresh input receipt" in capsys.readouterr().err
+    assert not (tmp_path / "saved").exists()
+    # Execution recomputes the census from the topology and keeps the evidence.
+    before = {name: digest for name, digest in digests(study.parent).items() if "/evidence/" in f"/{name}"}
+    assert run("execute", study) == 0
+    assert json.loads(path.read_text())["census"]["scheme"] == SCHEME != "canonical-molecular-graph/1"
+    assert {name: digest for name, digest in digests(study.parent).items() if "/evidence/" in f"/{name}"} == before
+
+
+def test_replica_specific_solvent_counts_are_admitted_only_where_no_measurement_counts_them(tmp_path, capsys):
+    """Owner-approved #406 policy: solvent may differ in count between replicas only where it is declared."""
+    config = write_study(tmp_path)
+    # Plain replicas hold 12 waters each; enriched replicas 10 and 14.
+    waters = {("plain", "r1"): 12, ("plain", "r2"): 12, ("enriched", "r1"): 10, ("enriched", "r2"): 14}
+    for (system, replica), extra in waters.items():
+        name = f"{system}_{replica}_solvated"
+        merged, water = _solvated(tmp_path, f"{system}.pdb", name, extra)
+        source = mda.Universe(str(tmp_path / f"{system}.pdb"), str(tmp_path / f"{system}_{replica}.xtc"))
+        with mda.Writer(str(tmp_path / f"{name}.xtc"), merged.atoms.n_atoms) as writer:
+            for ts in source.trajectory:
+                merged.atoms.positions = np.r_[source.atoms.positions, water]
+                merged.dimensions = ts.dimensions
+                merged.trajectory.ts.time = ts.time
+                writer.write(merged.atoms)
+
+    def solvated(cfg):
+        cfg["populations"]["SOL"] = "resname SOL and name OW"
+        cfg["systems"]["plain"]["composition"]["SOL"] = 12
+        cfg["systems"]["enriched"]["composition"] = {"SOL": "replica_specific"}
+        for system in ("plain", "enriched"):
+            cfg["systems"][system]["replicas"] = {replica: {
+                "topology": f"{system}_{replica}_solvated.pdb", "trajectory": f"{system}_{replica}_solvated.xtc"}
+                for replica in ("r1", "r2")}
+        cfg["analyses"] = {"geometry": cfg["analyses"]["geometry"], "contacts": {"contact_count": {"water": {
+            "left": "@peptide", "right": "resname SOL", "cutoff_A": 6.0, "axis_kinds": ["residue", "molecular_type"]}}}}
+        for key in ("fits", "publication"):
+            cfg.pop(key)
+
+    edit(config, solvated)
+    capsys.readouterr()
+    assert run("validate", config, "--bind") == 0
+    out = capsys.readouterr().out
+    assert "enriched_r1_solvated.pdb): 592 atoms; populations DPPC=36, POPC=36, SOL=10" in out
+    assert "enriched_r2_solvated.pdb): 596 atoms; populations DPPC=36, POPC=36, SOL=14" in out
+    assert run("execute", config) == 0 and run("statistics", config) == 0
+    records = [json.loads(line) for line in (tmp_path / "results/statistics/records.jsonl").read_text().splitlines()]
+    assert {(row["measurement"]["estimator_id"], row["system"]) for row in records if row["record_kind"] == "system"
+            } >= {("contact_count", "enriched"), ("endpoint_distance", "enriched")}
+    # A measurement whose eligible population counts the solvent is refused where the counts differ.
+    edit(config, lambda cfg: cfg["analyses"].update(structure={"sasa": {"water": {
+        "target_selection": "resname SOL", "grouping": "molecular_type", "n_points": 100}}}))
+    assert run("execute", config) == 0
+    capsys.readouterr()
+    assert run("statistics", config, "--output", tmp_path / "counted") == 2
+    assert ("sasa/water counts the replica-specific population SOL, whose bound molecules differ between replicas "
+            "of enriched") in capsys.readouterr().err
+    assert not (tmp_path / "counted").exists()
+    # Undeclared, the same replicas are refused before anything is read or written.
+    edit(config, lambda cfg: cfg["systems"]["enriched"].pop("composition"))
+    assert run("validate", config, "--bind") == 2
+    assert ("bind different molecular populations: DPPC=36, POPC=36, SOL=10 versus DPPC=36, POPC=36, SOL=14"
+            in capsys.readouterr().err)
+
+
+def test_a_study_contrast_leaves_single_origin_msd_per_replica(tmp_path):
+    """The configured contrast compares systems; a single-origin MSD history is inferred per replica beside it."""
+    config = edit(write_study(tmp_path), lambda cfg: (
+        cfg["analyses"].update(displacement={"single_origin_msd": {"heads": {"anchors": "@heads"}}}),
+        [replica.update(msd_trajectory=replica["trajectory"])
+         for system in cfg["systems"].values() for replica in system["replicas"].values()]))
+    assert run("execute", config) == 0 and run("statistics", config) == 0
+    records = [json.loads(line) for line in (tmp_path / "results/statistics/records.jsonl").read_text().splitlines()]
+    msd = [row for row in records if row["measurement"]["estimator_id"] == "single_origin_msd"]
+    assert msd and {row["record_kind"] for row in msd} == {"replica"}
+    assert {row["reference_system"] for row in records if row["record_kind"] == "contrast"} == {"enriched"}
+
+
+def test_replicas_binding_different_populations_are_refused_before_any_write(tmp_path, capsys):
+    """Replica topologies that bind another molecular census are refused topology-only, before writing (#406)."""
+    config = write_study(tmp_path)
+    lines = (tmp_path / "enriched.pdb").read_text().splitlines()
+    atoms = [line.startswith(("ATOM", "HETATM")) for line in lines]
+    # Every POPC's H1A renamed: equal counts, another molecule type for one replica.
+    renamed = [line[:12] + " H1X" + line[16:] if atom and line[17:21] == "POPC" and line[12:16] == " H1A" else line
+               for line, atom in zip(lines, atoms)]
+    (tmp_path / "enriched_renamed.pdb").write_text("\n".join(renamed) + "\n")
+    # One POPC relabelled DPPC: its anchor now marks a molecule of another type within DPPC.
+    resid = next(line[22:26] for line, atom in zip(lines, atoms) if atom and line[17:21] == "POPC")
+    relabelled = [line.replace("POPC", "DPPC") if atom and line[17:21] == "POPC" and line[22:26] == resid else line
+                  for line, atom in zip(lines, atoms)]
+    (tmp_path / "enriched_relabelled.pdb").write_text("\n".join(relabelled) + "\n")
+    cases = {"enriched_renamed.pdb": "Replicas enriched/r1 and enriched/r2 of system enriched bind different "
+                                     "molecular populations: equal counts but different molecular signatures",
+             "enriched_relabelled.pdb": "populations.DPPC anchors 2 different molecule types (36, 1 molecules)"}
+    original = config.read_text()
+    for topology, message in cases.items():
+        config.write_text(original)
+        edit(config, lambda cfg: cfg["systems"]["enriched"]["replicas"]["r2"].update(topology=topology))
+        capsys.readouterr()
+        assert run("validate", config, "--bind") == 2
+        assert message in capsys.readouterr().err
+        assert run("execute", config) == 2
+        assert message in capsys.readouterr().err
+        assert not (tmp_path / "results").exists()
 
 
 def test_equal_size_reordered_fit_reference_is_refused(tmp_path, capsys):
@@ -165,7 +306,7 @@ def test_equal_size_reordered_fit_reference_is_refused(tmp_path, capsys):
     order = np.arange(reference.atoms.n_atoms)
     order[[0, 1]] = order[[1, 0]]  # first lipid's P and C1 swap places; the atom count is unchanged
     reference.atoms[order].write(tmp_path / "reordered.pdb")
-    edit(config, lambda cfg: cfg["fit"].update(reference="reordered.pdb"))
+    edit(config, lambda cfg: cfg["fits"]["peptide"].update(reference="reordered.pdb"))
     capsys.readouterr()
     assert run("validate", config, "--bind") == 2
     assert "does not follow the topology's atom order" in capsys.readouterr().err
@@ -173,17 +314,26 @@ def test_equal_size_reordered_fit_reference_is_refused(tmp_path, capsys):
 
 
 def test_declared_population_without_anchors_is_refused(tmp_path, capsys):
+    """A selection that binds nothing is absence only where the composition declares it (#406)."""
     config = write_study(tmp_path)
-
-    def declare(cfg):
-        for system in cfg["systems"].values():
-            system["composition"]["CHOL"] = 5
-        cfg["populations"]["CHOL"] = "resname CHOL and name O3"
-
-    edit(config, declare)
+    edit(config, lambda cfg: cfg["populations"].update(CHOL="resname CHOL and name O3"))
     capsys.readouterr()
     assert run("validate", config, "--bind") == 2
-    assert "populations.CHOL selects 0 anchors, but systems.plain.composition declares 5" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "populations.CHOL binds no anchor" in error and "composition: {CHOL: 0}" in error
+    edit(config, lambda cfg: cfg["systems"]["plain"]["composition"].update(CHOL=5))
+    assert run("validate", config, "--bind") == 2
+    assert "populations.CHOL binds 0 molecules, but systems.plain.composition expects 5" in capsys.readouterr().err
+
+    def absent(cfg):
+        for system in cfg["systems"].values():
+            system.setdefault("composition", {})["CHOL"] = 0
+
+    edit(config, absent)
+    assert run("validate", config, "--bind") == 0
+    out = capsys.readouterr().out
+    assert "systems.plain (plain.pdb): 582 atoms; populations CHOL=0, DPPC=36, POPC=36" in out
+    assert not (tmp_path / "results").exists()
 
 
 def _burial(root, replica="plain/r1"):
@@ -238,7 +388,8 @@ def test_changed_sampling_refuses_saved_statistics(study, tmp_path, capsys):
     edit(study, lambda cfg: cfg.update(frames={"stride": 2}))
     capsys.readouterr()
     assert run("statistics", study, "--output", tmp_path / "second") == 2
-    assert "was executed with frames [0, None, 1], not the configured [0, None, 2]" in capsys.readouterr().err
+    assert ("was executed with frames 0 to the end, every frame, not the configured frames 0 to the end, "
+            "every 2 frames" in capsys.readouterr().err)
     assert not (tmp_path / "second").exists()
     # Planning the new sample refuses the existing evidence rather than replacing it.
     assert run("execute", study) == 2
@@ -298,15 +449,15 @@ def test_saved_generation_checks_source_and_population_declarations_after_reloca
     assert run("statistics", config, "--output", relocated / "refused") == 2
     assert "population anchor selections differ" in capsys.readouterr().err
     config.write_text(original)
-    edit(config, lambda cfg: cfg["fit"].update(selection="chainID A and backbone"))
+    edit(config, lambda cfg: cfg["fits"]["peptide"].update(reference="reference_moved.pdb"))
     assert run("statistics", config, "--output", relocated / "refused") == 2
-    assert "another reference than the configured fit" in capsys.readouterr().err
+    assert "was not fitted with the configured fits.peptide on this replica" in capsys.readouterr().err
     assert not (relocated / "refused").exists() and digests(relocated) == before
 
 
 def test_saved_fixed_cohort_requires_original_frame_and_axis(study, tmp_path, monkeypatch, capsys):
-    edit(study, lambda cfg: cfg["analyses"]["membrane"]["runs"].update(
-        fixed={"estimator": "lipid_order", "carbons": "name C1 C2 C3", "leaflets": "fixed"}))
+    edit(study, lambda cfg: cfg["analyses"]["membrane"]["lipid_order"].update(
+        fixed={"carbons": "name C1 C2 C3", "leaflets": "fixed"}))
     assert run("execute", study) == 0
     original = study.read_text()
     before = digests(study.parent)
@@ -332,7 +483,6 @@ def test_fit_reference_identifies_chains_with_repeated_residue_numbers(tmp_path)
     topology.add_TopologyAttr("resids", [1, 2, 3] * 2)
     topology.add_TopologyAttr("chainIDs", ["A"] * 3 + ["B"] * 3)
     topology.atoms.positions = [[0, 0, 0], [1, 1, 0], [0, 2, 0], [0, 0, 5], [1, 1, 5], [0, 2, 5]]
-    config = {"fit": {"selection": "all"}}
 
     def write(name, chains, order):
         reference = topology.copy()
@@ -342,18 +492,18 @@ def test_fit_reference_identifies_chains_with_repeated_residue_numbers(tmp_path)
         return path
 
     for name, chains in (("ordered", ("A", "B")), ("one_rename", ("X", "B"))):
-        fitted = fit_reference(config, topology, write(name, chains, np.arange(6)))
+        fitted = fit_reference("all", topology, write(name, chains, np.arange(6)))
         np.testing.assert_array_equal(fitted.positions, topology.atoms.positions)
     swapped = write("exchanged", ("A", "B"), np.r_[3:6, 0:3])
     with pytest.raises(ValueError, match="does not follow the topology's atom order"):
-        fit_reference(config, topology, swapped)
+        fit_reference("all", topology, swapped)
     ambiguous = write("ambiguous", ("X", "Y"), np.arange(6))
     with pytest.raises(ValueError, match="ambiguous or incompatible chain correspondence"):
-        fit_reference(config, topology, ambiguous)
+        fit_reference("all", topology, ambiguous)
     # A unique chemical signature permits both labels to change.
     topology.residues.resnames = ["ALA"] * 3 + ["GLY"] * 3
     renamed = write("renamed", ("X", "Y"), np.arange(6))
-    np.testing.assert_array_equal(fit_reference(config, topology, renamed).positions, topology.atoms.positions)
+    np.testing.assert_array_equal(fit_reference("all", topology, renamed).positions, topology.atoms.positions)
 
 
 def test_burial_metadata_admits_retained_manifests_and_reload_before_decode(study, monkeypatch):
@@ -410,27 +560,29 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
     assert not decoded
     sources, remaining = saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum)
     assert decoded == [path]
-    assert sources[request.key]["synthetic-bilayer", "plain", "r1"].root == path
+    assert sources[request.key]["plain", "r1"].root == path
     assert remaining == minimum - retained
 
 
 def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path, monkeypatch, capsys):
     config = write_study(tmp_path)
-    # The study must declare the species in at least one system. Replace
-    # plain's DPPC with a different synthetic lipid while enriched keeps DPPC.
+    # Replace plain's DPPC with a different synthetic lipid while enriched keeps DPPC.
     topology = tmp_path / "plain.pdb"
     topology.write_text(topology.read_text().replace("DPPC", "DSPC"))
 
     def with_absence(cfg):
-        composition = cfg["systems"]["plain"]["composition"]
-        composition["DSPC"] = composition.pop("DPPC")
+        cfg["systems"]["plain"]["composition"] = {"DSPC": 36, "DPPC": 0, "POPC": 36}
+        cfg["systems"]["enriched"]["composition"] = {"DSPC": 0}
         cfg["populations"]["DSPC"] = "resname DSPC and name P"
-        cfg["analyses"] = {"membrane": {"headgroup_selection": "name P"}}
-        cfg.pop("fit")
-        cfg.pop("saved_publication")
+        cfg["analyses"] = {"membrane": {"area_per_lipid": {"default": {"anchors": "name P"}}}}
+        cfg.pop("fits")
+        cfg.pop("publication")
 
     edit(config, with_absence)
     assert run("execute", config) == 0
+    receipt = json.loads((tmp_path / "results/replicas/plain/r1/inputs.json").read_text())
+    assert {name: entry["count"] for name, entry in receipt["census"]["species"].items()} == {
+        "DPPC": 0, "DSPC": 36, "POPC": 36}
     before = digests(tmp_path)
     for path in (*tmp_path.glob("*.pdb"), *tmp_path.glob("*.xtc")):
         path.unlink()
@@ -442,7 +594,7 @@ def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path,
     capsys.readouterr()
     refused = tmp_path / "refused"
     assert run("statistics", config, "--output", refused) == 2
-    assert "composition differs from the saved scientific system" in capsys.readouterr().err
+    assert "populations.DPPC binds 0 molecules, but systems.plain.composition expects 5" in capsys.readouterr().err
     assert not refused.exists()
     assert digests(tmp_path) == before
 
@@ -457,18 +609,24 @@ def test_saved_generation_requires_scientific_system_ids_but_allows_presentation
     assert run("statistics", study, "--output", valid) == 0
     original = study.read_text()
     refused = root / "refused"
-    for field in ("chemistry", "condition"):
+    for field in ("chemistry", "condition", "role"):
         study.write_text(original)
         edit(study, lambda cfg: cfg["systems"]["plain"].update({field: "different"}))
         capsys.readouterr()
         assert run("statistics", study, "--output", refused) == 2
-        assert f"{field} differs from the saved scientific system" in capsys.readouterr().err
+        assert f"systems.plain.{field} was removed (#406)" in capsys.readouterr().err
         assert not refused.exists()
+    study.write_text(original)
+    edit(study, lambda cfg: cfg["systems"]["plain"]["composition"].update(POPC=35))
+    assert run("statistics", study, "--output", refused) == 2
+    assert "populations.POPC binds 36 molecules, but systems.plain.composition expects 35" in capsys.readouterr().err
+    assert not refused.exists()
 
     def restyle(cfg):
         plain = cfg["systems"]["plain"]
-        plain.pop("role")
         plain.update(label="Renamed plain", color="#224466")
+        plain["replicas"]["r1"]["label"] = "First"
+        cfg["systems"]["enriched"].update(label="Renamed enriched")
 
     study.write_text(original)
     edit(study, restyle)
@@ -477,6 +635,41 @@ def test_saved_generation_requires_scientific_system_ids_but_allows_presentation
     assert (restyled / "records.jsonl").read_bytes() == (valid / "records.jsonl").read_bytes()
     assert run("publish", study, "--statistics", restyled, "--output", root / "published") == 0
     published = json.loads((root / "published" / "manifest.json").read_text())
-    assert next(item for item in published["systems"] if item["key"][-1] == "plain") == {
-        "key": ["synthetic-bilayer", "plain"], "label": "Renamed plain", "color": "#224466"}
+    assert published["systems"] == [
+        {"system": "plain", "label": "Renamed plain", "color": "#224466", "replicas": {"r1": "First"}},
+        {"system": "enriched", "label": "Renamed enriched", "color": "#006971", "replicas": {}}]
     assert digests(root) == before
+
+
+@pytest.mark.parametrize("generation", ["receipt", "evidence"])
+def test_earlier_persisted_generations_are_refused_before_any_write(study, capsys, generation):
+    """Version 1 receipts and evidence keyed replicas by project (#406); they are refused, never rewritten."""
+    root = study.parent
+    replica = root / "results/replicas/plain/r1"
+    receipt = json.loads((replica / "inputs.json").read_text())
+    assert receipt["version"] == 2 and receipt["replica"] == ["plain", "r1"]
+    if generation == "receipt":
+        receipt.update(version=1, replica=["synthetic-bilayer", "plain", "r1"])
+        (replica / "inputs.json").write_text(json.dumps(receipt))
+        message = "is not a version 2 input receipt"
+    else:
+        path = next(replica.glob("evidence/*/*/manifest.json"))
+        manifest = json.loads(path.read_text())
+        assert manifest["version"] == 2
+        path.write_text(json.dumps({**manifest, "version": 1}))
+        message = "this version reads version 2 generations"
+    before = digests(root)
+    capsys.readouterr()
+    for command in (("execute", study), ("statistics", study)):
+        assert run(*command) == 2
+        assert message in capsys.readouterr().err
+    assert digests(root) == before
+    assert not (root / "results/statistics").exists()
+
+
+def test_removed_project_namespace_is_refused_with_its_migration(tmp_path, capsys):
+    config = write_study(tmp_path)
+    edit(config, lambda cfg: cfg.update(project={"name": "synthetic-bilayer", "output": cfg.pop("output")}))
+    assert run("validate", config) == 2
+    assert "project was removed (#406)" in capsys.readouterr().err
+    assert not (tmp_path / "results").exists()

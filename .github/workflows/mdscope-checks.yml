@@ -158,6 +158,17 @@ jobs:
             /tmp/mdscope-ci-tests/test_large_complete_atlas_read0/out/
           if-no-files-found: error
           retention-days: 30
+      - name: Attach complete synthetic catalog publication for review
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mdscope-complete-catalog-publication
+          path: |
+            /tmp/mdscope-ci-tests/test_saved_only_statistics_and0/saved/authored.yaml
+            /tmp/mdscope-ci-tests/test_saved_only_statistics_and0/saved/study.yaml
+            /tmp/mdscope-ci-tests/test_saved_only_statistics_and0/saved/publication/
+          if-no-files-found: error
+          retention-days: 30
       - name: Generate current static architecture graphs
         if: matrix.python-version == '3.11'
         run: python scripts/architecture_map.py --output /tmp/mdscope-architecture

@@ -15,13 +15,8 @@ from mdscope.core import dssp_backend
 
 def document():
     return {
-        "project": {"name": "study"},
-        "analyses": {"dssp": {"runs": {
-            "first": {"selection": "protein"},
-            "second": {"selection": "chainID A"},
-            "disabled": False,
-            "inactive": {"selection": "protein", "enabled": False},
-        }}},
+        "analyses": {"structure": {"dssp": {"first": {"selection": "protein"}, "second": {"selection": "chainID A"},
+                                            "inactive": {"selection": "protein", "enabled": False}}}},
     }
 
 
@@ -51,9 +46,9 @@ def test_optional_version_schema_and_single_discovery(tmp_path, monkeypatch):
     resolved = load_config(source, check_paths=False)
     assert len(calls) == 1
     assert cfg == original == yaml.safe_load(source.read_text())
-    runs = resolved["analyses"]["dssp"]["runs"]
+    runs = resolved["analyses"]["structure"]["dssp"]
     assert runs["first"]["backend_version"] == runs["second"]["backend_version"] == "4.4.0"
-    assert runs["disabled"] is False and "backend_version" not in runs["inactive"]
+    assert "backend_version" not in runs["inactive"]
     exact = resolve_config(resolved)
     assert len(calls) == 1
     assert exact == resolve_config(original)
@@ -111,10 +106,13 @@ def test_explicit_and_disabled_versions_do_not_discover(monkeypatch):
 
     monkeypatch.setattr(dssp_backend, "mkdssp_backend", forbidden)
     cfg = document()
-    runs = cfg["analyses"]["dssp"]["runs"]
+    runs = cfg["analyses"]["structure"]["dssp"]
     runs["first"]["backend_version"] = "4.4.0"
-    runs["second"] = False
+    runs["second"]["enabled"] = False
     request, = resolve_config(cfg)
     assert dict(request.criterion_values)["backend_version"] == '"4.4.0"'
-    cfg["analyses"]["dssp"]["enabled"] = False
+    del runs["first"]["backend_version"]
+    cfg["analyses"]["structure"]["defaults"] = {"backend_version": "4.4.0"}
+    assert resolve_config(cfg) == (request,)   # a family default pins every DSSP run alike
+    cfg["analyses"]["structure"]["enabled"] = False
     assert not resolve_config(cfg)

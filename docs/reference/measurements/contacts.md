@@ -8,7 +8,7 @@
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.composition_enrichment.<run>` |
 | Units | Fold |
 | Grouping | molecular_type, region, leaflet |
 | Intrinsic axes | — |
@@ -24,11 +24,10 @@
 ```yaml
 analyses:
   contacts:
-    runs:
+    composition_enrichment:
       composition_enrichment:
-        estimator: composition_enrichment
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -38,7 +37,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.contact_count.<run>` |
 | Units | Pairs |
 | Grouping | reference, partner |
 | Intrinsic axes | — |
@@ -54,12 +53,14 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    contact_count:
       contact_count:
-        estimator: contact_count
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
+        axis_kinds:
+        - residue
+        - molecular_type
 ```
 
 ## atom_pair_contact_count
@@ -68,7 +69,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.atom_pair_contact_count.<run>` |
 | Units | Atom pairs |
 | Grouping | reference, partner |
 | Intrinsic axes | — |
@@ -84,12 +85,14 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    atom_pair_contact_count:
       atom_pair_contact_count:
-        estimator: atom_pair_contact_count
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
+        axis_kinds:
+        - residue
+        - molecular_type
 ```
 
 ## contact_neighbors_per_entity
@@ -98,7 +101,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.contact_neighbors_per_entity.<run>` |
 | Units | Entities/entity |
 | Grouping | reference_type, partner_type |
 | Intrinsic axes | — |
@@ -114,9 +117,8 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    contact_neighbors_per_entity:
       contact_neighbors_per_entity:
-        estimator: contact_neighbors_per_entity
         left: resname DPPC
         right: resname POPC
         cutoff_A: 4.5
@@ -131,7 +133,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.contact_pair_enrichment.<run>` |
 | Units | Fold |
 | Grouping | reference_type, partner_type |
 | Intrinsic axes | — |
@@ -147,9 +149,8 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    contact_pair_enrichment:
       contact_pair_enrichment:
-        estimator: contact_pair_enrichment
         left: resname DPPC
         right: resname POPC
         cutoff_A: 4.5
@@ -164,7 +165,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.contact_occupancy.<run>` |
 | Units | Fraction |
 | Grouping | reference, partner |
 | Intrinsic axes | — |
@@ -180,11 +181,10 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    contact_occupancy:
       contact_occupancy:
-        estimator: contact_occupancy
-        left: chainID A
-        right: resname DPPC POPC SOL
+        left: chainID A and resid 3 4
+        right: chainID B and resid 4
         cutoff_A: 4.5
 ```
 
@@ -194,7 +194,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.connected_partner_fraction.<run>`, `analyses.hydrogen_bonds.connected_partner_fraction.<run>` |
 | Units | Fraction |
 | Grouping | reference, partner |
 | Intrinsic axes | — |
@@ -210,12 +210,21 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    connected_partner_fraction:
       connected_partner_fraction:
-        estimator: connected_partner_fraction
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
+  hydrogen_bonds:
+    connected_partner_fraction:
+      connected_partner_fraction_hbond:
+        left: chainID A and name N
+        right: resname SOL
+        hydrogens: chainID A and name H
+        acceptors: resname SOL and name O
+        axis_kinds:
+        - union
+        - union
 ```
 
 ## residue_occlusion
@@ -224,7 +233,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.residue_occlusion.<run>` |
 | Units | Fraction |
 | Grouping | residue, partner |
 | Intrinsic axes | — |
@@ -240,11 +249,10 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    residue_occlusion:
       residue_occlusion:
-        estimator: residue_occlusion
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -254,7 +262,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.coordination_count.<run>` |
 | Units | Entities |
 | Grouping | target, molecular_type |
 | Intrinsic axes | — |
@@ -270,11 +278,10 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    coordination_count:
       coordination_count:
-        estimator: coordination_count
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -284,7 +291,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.normalized_coordination_count.<run>` |
 | Units | Entities/site |
 | Grouping | target, molecular_type |
 | Intrinsic axes | — |
@@ -300,11 +307,10 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    normalized_coordination_count:
       normalized_coordination_count:
-        estimator: normalized_coordination_count
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -314,7 +320,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.coordination_occupancy.<run>` |
 | Units | Fraction |
 | Grouping | target, molecular_type |
 | Intrinsic axes | — |
@@ -330,11 +336,10 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    coordination_occupancy:
       coordination_occupancy:
-        estimator: coordination_occupancy
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
 ```
 
@@ -344,7 +349,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.contacts` |
+| YAML | `analyses.contacts.shared_entity_bridge_occupancy.<run>`, `analyses.hydrogen_bonds.shared_entity_bridge_occupancy.<run>` |
 | Units | Fraction |
 | Grouping | reference, partner, bridge_type |
 | Intrinsic axes | — |
@@ -360,10 +365,16 @@ analyses:
 ```yaml
 analyses:
   contacts:
-    runs:
+    shared_entity_bridge_occupancy:
       shared_entity_bridge_occupancy:
-        estimator: shared_entity_bridge_occupancy
         left: chainID A
-        right: resname DPPC POPC SOL
+        right: resname DPPC POPC
         cutoff_A: 4.5
+  hydrogen_bonds:
+    shared_entity_bridge_occupancy:
+      shared_entity_bridge_occupancy_hbond:
+        left: chainID A and name N
+        right: resname DPPC POPC
+        hydrogens: chainID A and name H
+        acceptors: resname DPPC POPC and name OH
 ```

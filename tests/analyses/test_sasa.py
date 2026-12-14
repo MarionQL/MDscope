@@ -23,16 +23,16 @@ def test_source_sasa_periodic_sphere_and_matched_burial(tmp_path, monkeypatch):
     topology.add_TopologyAttr("chainIDs", ["A", "B"])
     topology.add_TopologyAttr("resnames", ["GLC", "GLC"])
     topology.add_TopologyAttr("resids", [1, 1])
-    runs = {"isolated": {"target_selection": "index 0", "occluder_selection": "index 0"},
-            "environment": {"target_selection": "index 0", "occluder_selection": "all",
-                            "reference_run": "isolated"}}
-    configured = {"analyses": {"sasa": {"enabled": True, "runs": runs, "periodic": True,
-                                       "n_points": 10000, "probe_radius_A": 1.4}}}
+    configured = {"analyses": {"structure": {
+        "defaults": {"target_selection": "index 0", "periodic": True, "n_points": 10000, "probe_radius_A": 1.4},
+        "sasa": {"isolated": {"occluder_selection": "index 0"}, "environment": {"occluder_selection": "all"}},
+        "sasa_burial": {"environment": {"isolated": "structure.sasa.isolated",
+                                        "environment": "structure.sasa.environment"}}}}}
     requests = measurement_requests(configured)
     parents = tuple(next(r for r in requests if r.key.run_id == name and r.key.estimator_id == "sasa")
                     for name in ("isolated", "environment"))
     burial = next(request for request in requests if request.key.estimator_id == "sasa_burial")
-    replica = ("fixture", "case", "replica")
+    replica = ("case", "replica")
     coords = np.array([[[1, 0, 0], [11, 0, 0]], [[1, 0, 0], [17.9, 0, 0]]], dtype=np.float32)
     opens = []
 
@@ -116,9 +116,9 @@ def test_bonded_lipid_weighting_and_incomplete_residue(tmp_path):
     topology.add_TopologyAttr("elements", ["C"] * 4)
     topology.add_TopologyAttr("bonds", [(0, 1), (1, 2)])
     topology.add_TopologyAttr("chainIDs", ["sugar"] * 4)
-    replica = ("fixture", "case", "r")
-    request, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "all",
-                                                           "grouping": "molecular_type"}}})
+    replica = ("case", "r")
+    request, = measurement_requests({"analyses": {"structure": {"sasa": {"default": {"target_selection": "all",
+                                                           "grouping": "molecular_type"}}}}})
     plan = plan_replica((request,), topology, tmp_path, replica=replica, trajectory_id="groups",
                         species_anchors={"lipid": np.array([0, 3]), "sterol": np.array([], dtype=np.int64)})
     coords = np.array([[[0., 0, 0], [10, 0, 0], [20, 0, 0], [30, 0, 0]]], dtype=np.float32)
@@ -145,7 +145,7 @@ def test_bonded_lipid_weighting_and_incomplete_residue(tmp_path):
     incomplete.add_TopologyAttr("chainIDs", ["sugar"] * 2)
     incomplete.add_TopologyAttr("resnames", ["GLC"])
     incomplete.add_TopologyAttr("resids", [1])
-    single, = measurement_requests({"analyses": {"sasa": {"enabled": True, "target_selection": "name C1"}}})
+    single, = measurement_requests({"analyses": {"structure": {"sasa": {"default": {"target_selection": "name C1"}}}}})
     root = tmp_path / "incomplete"
     missing = plan_replica((single,), incomplete, root, replica=replica, trajectory_id="partial")
 
@@ -168,11 +168,11 @@ def test_empty_targets_and_eligible_atom_policy(tmp_path):
     residue.add_TopologyAttr("resnames", ["GLC"])
     residue.add_TopologyAttr("resids", [1])
     coords = np.array([[[0., 0, 0], [1.4, 0, 0], [-1, 0, 0]]], dtype=np.float32)
-    replica = ("fixture", "case", "r")
+    replica = ("case", "r")
 
     def run(policy, selection):
-        request, = measurement_requests({"analyses": {"sasa": {
-            "enabled": True, "target_selection": selection, "eligible_atoms": policy}}})
+        request, = measurement_requests({"analyses": {"structure": {"sasa": {"default": {
+            "target_selection": selection, "eligible_atoms": policy}}}}})
         root = tmp_path / f"{policy}-{len(selection)}"
         plan = plan_replica((request,), residue, root, replica=replica, trajectory_id="policy")
         manifest = streaming.run_replica(plan, build_observers(plan),
@@ -190,7 +190,7 @@ def test_empty_targets_and_eligible_atom_policy(tmp_path):
     with pytest.raises(ValueError, match="'heavy' eligible-atom policy"):
         run("heavy", "all")
     with pytest.raises(ValueError, match="eligible_atoms must be one of"):
-        measurement_requests({"analyses": {"sasa": {"target_selection": "all", "eligible_atoms": "polar"}}})
+        measurement_requests({"analyses": {"structure": {"sasa": {"default": {"target_selection": "all", "eligible_atoms": "polar"}}}}})
     # An empty target population is refused before any frame is read.
     with pytest.raises(ValueError, match="'target' matched zero atoms"):
         run("all", "name ZZZ")

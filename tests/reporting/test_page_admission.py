@@ -11,8 +11,8 @@ from tests.reporting.test_saved_profiles import A, B, config, figure, record
 
 STYLED = {"font_size": 14, "small_font_size": 12, "line_scale": 2, "size_scale": 1.5}
 OVERSIZED = {"dpi": 600, "size_scale": 3}
-SYSTEMS = [{"project": "project", "system": "A", "role": "without_glycolipids"},
-           {"project": "project", "system": "B", "role": "with_glycolipids"}]
+SYSTEMS = [{"system": "A", "color": "#AA4B26"},
+           {"system": "B", "color": "#006971"}]
 
 
 def _scalar(root):
@@ -23,7 +23,7 @@ def _scalar(root):
                                                                           units="Å²/lipid"),
                  record(key, (leaflet,), (), b - a, system=B, reference=A, units="Å²/lipid")]
     write_statistics(root, rows)
-    return lambda style: {"scalar_publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
+    return lambda style: {"publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
 
 
 def _structural(root):
@@ -35,7 +35,7 @@ def _structural(root):
         rows += [record(key, group, (position,), a, units="Å"), record(key, group, (position,), b, system=B, units="Å"),
                  record(key, group, (position,), b - a, system=B, reference=A, units="Å")]
     write_statistics(root, rows)
-    return lambda style: {"structural_publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
+    return lambda style: {"publication": {"systems": SYSTEMS, "formats": ["svg"], "style": style}}
 
 
 def _pairwise(root):
@@ -87,7 +87,7 @@ def test_non_default_style_propagates_to_every_page(family, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("family", sorted(FAMILIES))
-def test_oversized_pages_are_refused_before_any_figure_is_allocated(family, tmp_path, monkeypatch):
+def test_oversized_pages_are_skipped_before_any_figure_is_allocated(family, tmp_path, monkeypatch):
     import matplotlib.figure
 
     cfg = FAMILIES[family](tmp_path / "statistics")
@@ -99,9 +99,13 @@ def test_oversized_pages_are_refused_before_any_figure_is_allocated(family, tmp_
         original(self, *args, **kwargs)
 
     monkeypatch.setattr(matplotlib.figure.Figure, "__init__", track)
-    with pytest.raises(ValueError, match="lower style.dpi or style.size_scale"):
-        publish_project(cfg(OVERSIZED), tmp_path / "statistics", tmp_path / "large")
-    assert not (tmp_path / "large").exists() and not allocated
+    decisions = publish_project(cfg(OVERSIZED), tmp_path / "statistics", tmp_path / "large")
+    # The oversized page is skipped before any figure is allocated; the exact export is still published.
+    assert not allocated and decisions and {item["status"] for item in decisions} == {"skipped"}
+    assert all("lower style.dpi or style.size_scale" in item["reason"] for item in decisions)
+    assert ((tmp_path / "large" / "records.jsonl").read_bytes()
+            == (tmp_path / "statistics" / "records.jsonl").read_bytes())
+    assert sorted(path.name for path in (tmp_path / "large").iterdir()) == ["manifest.json", "records.jsonl"]
 
 
 def test_page_admission_uses_the_rendered_page_size():
@@ -113,3 +117,34 @@ def test_page_admission_uses_the_rendered_page_size():
         width, height = page(default)
         assert page(large) == pytest.approx((3 * width, 3 * height))
         assert layout.page_charge(*page(large), 10, large) > 100 * layout.page_charge(width, height, 10, default)
+
+
+def test_a_scalar_page_whose_every_estimate_is_missing_keeps_its_layout(tmp_path, monkeypatch):
+    import warnings
+
+    from mdscope.contracts.outputs import ObservationState
+    from mdscope.reporting import render
+
+    key = MeasurementKey("rmsd", "core", "rmsd-id")
+    missing = ObservationState.MISSING_OBSERVATION
+    write_statistics(tmp_path / "statistics", [
+        record(key, ("core",), (), None, units="Å", state=missing),
+        record(key, ("core",), (), None, system=B, units="Å", state=missing),
+        record(key, ("core",), (), None, system=B, reference=A, units="Å", state=missing)])
+    drawn = {}
+    save = render.save_figure
+
+    def capture(figure, identifier, destination, formats, style):
+        absolute = figure.axes[0]
+        drawn["xlim"], drawn["missing"] = absolute.get_xlim(), [text.get_position()[0] for text in absolute.texts]
+        return save(figure, identifier, destination, formats, style)
+
+    monkeypatch.setattr(render, "save_figure", capture)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        decisions = publish_project({"publication": {"systems": SYSTEMS, "formats": ["svg"]}},
+                                    tmp_path / "statistics", tmp_path / "publication")
+    assert [item["status"] for item in decisions] == ["generated"]
+    # Each system keeps its slot and its "Missing" mark inside the panel.
+    low, high = drawn["xlim"]
+    assert drawn["missing"] == [0, 1] and low < 0 and high > 1

@@ -8,6 +8,7 @@ from math import isfinite, prod
 
 import numpy as np
 
+from ..errors import ResourceRefusal
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition, saved_geometries
@@ -199,15 +200,15 @@ def _saved_plans(request, keys, inventory, systems):
         if geometry != "unavailable":
             if geometry not in saved_geometries(definition.id):
                 raise ValueError(f"{definition.id} records resolve to undeclared {geometry} results")
-            chosen = default_composition("saved_publication", geometry)
+            chosen = default_composition("saved", geometry)
             if request.composition is not None:
                 if geometry not in require_composition(request.composition, request.family).geometries:
                     raise ValueError(f"{request.measurement.estimator_id}/{request.measurement.run_id} resolves to "
                                      f"saved {geometry} results, which composition {request.composition} cannot draw; "
-                                     f"use {default_composition('saved_publication', geometry)} or omit composition")
+                                     f"use {default_composition('saved', geometry)} or omit composition")
                 chosen = request.composition
         identity = (request, geometry, axes, slice_at)
-        if chosen and request.composition not in (None, default_composition("saved_publication", geometry)):
+        if chosen and request.composition not in (None, default_composition("saved", geometry)):
             identity += (chosen,)
         identifier = "saved_" + sha256(repr(identity).encode()).hexdigest()[:16]
         return SavedFigurePlan(identifier, request.family, tuple(members), systems, axes,
@@ -358,7 +359,7 @@ def saved_rows(plan, keys, inventory, read, *, budget_bytes):
     """Admit receipt ranges plus object and indexing charges before decoding."""
     charge = saved_row_charge(keys, inventory)
     if charge > budget_bytes:
-        raise ValueError("Saved panel exceeds the numerical budget; select a smaller panel or raise budget_bytes")
+        raise ResourceRefusal("Saved panel exceeds the numerical budget; select a smaller panel or raise budget_bytes")
     return prepare_figure(replace(plan, record_keys=tuple(keys)), read(keys, budget_bytes))
 
 
@@ -419,7 +420,7 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
         count += 2 * sum(sequence_annotation_charge(annotations, facet[0], positions)[1]
                          for facet, positions in contexts.items())
     if count * 16_384 > budget_bytes:
-        raise ValueError("Saved rendering panel exceeds the presentation budget; narrow the selection or raise budget_bytes")
+        raise ResourceRefusal("Saved rendering panel exceeds the presentation budget; narrow the selection or raise budget_bytes")
     n_groups = len({key[1] for key in plan.record_keys})
     if plan.geometry == "map":
         width, height = map_page(min(MAP_PANELS, n_groups * len(systems) ** 2), style)
@@ -430,7 +431,7 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
     charge = admit_page(width, height, count, budget_bytes, style)
     available = budget_bytes - charge
     if saved_row_charge(plan.record_keys, inventory) > available:
-        raise ValueError("Saved panel exceeds the numerical budget; narrow the selection or raise budget_bytes")
+        raise ResourceRefusal("Saved panel exceeds the numerical budget; narrow the selection or raise budget_bytes")
     return available
 
 

@@ -8,7 +8,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.membrane import leaflet_apl
-from .common import admit_replicas, common_window, validate_policy
+from .common import admit_replicas, check_contrast, common_window, validate_policy
 from .scalar import infer_scalar
 
 
@@ -71,12 +71,10 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     n_frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     if 192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1) > read_budget:
         raise ValueError("Scalar inference exceeds byte budget")
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2
-                                 or set(contrast) != set(definitions)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    check_contrast(contrast, definitions)
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(definitions[r[:2]]), m.binding.eligible_population)
+                [(r, m.scientific_id, asdict(definitions[r[0]]), m.binding.eligible_population)
                  for r, m in manifests.items()])
     for group in (("lower",), ("upper",)):
         series = (_replica_series(replica, manifest, saved[replica].root, window, group, read_budget)

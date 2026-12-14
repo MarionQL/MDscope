@@ -8,7 +8,7 @@
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.displacement` |
+| YAML | `analyses.displacement.diffusion_coefficient.<run>` |
 | Units | nm²/ns |
 | Grouping | molecular_type, leaflet |
 | Intrinsic axes | — |
@@ -24,9 +24,8 @@
 ```yaml
 analyses:
   displacement:
-    runs:
+    diffusion_coefficient:
       diffusion_coefficient:
-        estimator: diffusion_coefficient
         anchors: resname DPPC POPC and name P
         fit_window_ps:
         - 100
@@ -39,7 +38,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.displacement` |
+| YAML | `analyses.displacement.single_origin_msd.<run>` |
 | Units | Å² |
 | Grouping | molecular_type, leaflet |
 | Intrinsic axes | lag_ps |
@@ -55,9 +54,8 @@ analyses:
 ```yaml
 analyses:
   displacement:
-    runs:
+    single_origin_msd:
       single_origin_msd:
-        estimator: single_origin_msd
         anchors: resname DPPC POPC and name P
 ```
 
@@ -67,7 +65,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.displacement` |
+| YAML | `analyses.displacement.multi_origin_msd.<run>` |
 | Units | Å² |
 | Grouping | molecular_type, leaflet |
 | Intrinsic axes | lag_ps |
@@ -83,8 +81,7 @@ analyses:
 ```yaml
 analyses:
   displacement:
-    runs:
+    multi_origin_msd:
       multi_origin_msd:
-        estimator: multi_origin_msd
         anchors: resname DPPC POPC and name P
 ```

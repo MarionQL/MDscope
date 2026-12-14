@@ -24,7 +24,7 @@ from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import admit_replicas, common_window, ratio_linearization, ratio_of_sums, validate_policy
+from .common import admit_replicas, check_contrast, common_window, ratio_linearization, ratio_of_sums, validate_policy
 from .scalar import infer_scalar
 from .selection import SCREEN_THRESHOLD, occupancy_union
 
@@ -86,8 +86,8 @@ def group_inventory(manifests):
     identities = {}
     for replica, manifest in manifests.items():
         groups = frozenset(stream.group for stream in manifest.streams)
-        if identities.setdefault(replica[:2], groups) != groups:
-            raise ValueError(f"Pair identities differ between replicas of {replica[:2]}; "
+        if identities.setdefault(replica[0], groups) != groups:
+            raise ValueError(f"Pair identities differ between replicas of {replica[0]}; "
                              f"{replica} does not correspond to its system")
     return identities
 
@@ -153,7 +153,7 @@ def screen_occupancies(replicas, occupancies, threshold=SCREEN_THRESHOLD):
     """Equal-replica system occupancies for the union screen; absent systems are left out."""
     systems = defaultdict(list)
     for replica in replicas:
-        systems[replica[:2]].append(occupancies[replica])
+        systems[replica[0]].append(occupancies[replica])
     mapping = {}
     for system, values in systems.items():
         if all(value is False for value in values):
@@ -205,8 +205,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
     read_budget = budget_bytes // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
     group_inventory(manifests)
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) != set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems")
+    check_contrast(contrast, systems)
     definition = estimator_definition(request.key.estimator_id)
     terms = FRAME_TERMS[definition.id]
     ratio = definition.id in _RATIO_OF_SUMS
@@ -221,7 +220,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
     # (INFERENCE_FRAME_BYTES per frame), its replica, system and contrast draw
     # distributions and its records with their draw coordinates.
     per_group = frames * (1 + 8 * len(roles))
-    largest = max(Counter(replica[:2] for replica in manifests).values())
+    largest = max(Counter(replica[0] for replica in manifests).values())
     fixed = (8 * frames + INFERENCE_FRAME_BYTES * frames
              + 32 * policy.draws * (len(manifests) + len(systems) + 1)
              + RECORD_BYTES * (len(manifests) + len(systems) + 1) + KEY_BYTES * largest * largest)
@@ -230,7 +229,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
                          "lower the draw count or narrow the inference window")
     tile_groups = min(tile_groups, (budget_bytes - read_budget - fixed) // per_group)
     identity = (asdict(request.key), asdict(window), asdict(policy),
-                [(r, m.scientific_id, asdict(systems[r[:2]])) for r, m in manifests.items()])
+                [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     groups = sorted({stream.group for m in manifests.values() for stream in m.streams})
     for start in range(0, len(groups), tile_groups):
         tile = tuple(groups[start:start + tile_groups])

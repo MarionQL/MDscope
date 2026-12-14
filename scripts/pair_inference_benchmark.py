@@ -33,10 +33,10 @@ from mdscope.contracts.statistics import InferencePolicy, ReplicaSource, SystemD
 from mdscope.core.evidence_io import write_evidence
 from mdscope.statistics.pairwise import infer_pairwise
 
-REQUEST, = measurement_requests({"analyses": {"hydrogen_bonds": {"runs": {"occupancy": {
-    "estimator": "hydrogen_bond_occupancy", "left": "chainID A", "right": "chainID A",
+REQUEST, = measurement_requests({"analyses": {"hydrogen_bonds": {"hydrogen_bond_occupancy": {"occupancy": {
+    "left": "chainID A", "right": "chainID A",
     "hydrogens": "name H", "acceptors": "name O"}}}}})
-SYSTEMS = (("bench", "X"), ("bench", "Y"))
+SYSTEMS = ("X", "Y")
 
 
 def _rss_mib():
@@ -53,7 +53,7 @@ def write_fixture(root, *, groups, replicas, frames, qualified, seed):
     sources = {}
     for system in SYSTEMS:
         for index in range(replicas):
-            replica = (*system, str(index + 1))
+            replica = (system, str(index + 1))
             ident = f"{abs(hash(replica)) % 2 ** 64:064x}"
             binding = EvidenceBinding(REQUEST.key, ident, ident, ident, False, REQUEST.grouping)
             grid = FrameGrid(replica, np.arange(frames), np.arange(frames), np.arange(frames, dtype=float),
@@ -73,8 +73,9 @@ def write_fixture(root, *, groups, replicas, frames, qualified, seed):
                                      support))
             path = root / "-".join(replica)
             write_evidence(path, batches, REQUEST, encoding="npy")
-            sources[replica] = ReplicaSource(path, binding, SystemDefinition((("protein", 1),), "benchmark",
-                                                                             system[1]))
+            # Synthetic evidence has no topology: one protein with a fixed synthetic signature.
+            sources[replica] = ReplicaSource(path, binding, SystemDefinition((("protein", 1, "0" * 64),),
+                                                                             ("names",)))
     return sources
 
 

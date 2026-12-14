@@ -199,11 +199,11 @@ Measure the square root of the weighted mean squared distance from the weighted 
 
 ### rmsd
 
-After superposing on the explicit reference with the fit selection, compute $\sqrt{N^{-1}\sum_i\|\mathbf r_i^{\mathrm{fit}}-\mathbf r_i^{\mathrm{ref}}\|^2}$ over corresponding measured atoms. Alignment removes chosen rigid-body motion and leaves deviations relative to the chosen reference.
+After superposing each frame on the reference of the run's named fit (`fit: <name>`, defined under `fits`) by that fit's sites, compute $\sqrt{N^{-1}\sum_i\|\mathbf r_i^{\mathrm{fit}}-\mathbf r_i^{\mathrm{ref}}\|^2}$ over corresponding measured atoms. Alignment removes chosen rigid-body motion and leaves deviations relative to the chosen reference.
 
 ### rmsf
 
-Compute the root mean square fluctuation about each aligned site's temporal mean and reduce at the configured residue resolution. This describes fluctuations over the selected window, with sensitivity to fit and atom selection.
+Compute the root mean square fluctuation about each aligned site's temporal mean and reduce at the configured residue resolution. Each run names its fit, so one study can report a chain's internal flexibility (fit on that chain) beside its motion relative to a partner (fit on the partner) from one trajectory pass. This describes fluctuations over the selected window, with sensitivity to the fit and atom selection; the fit's selection is part of the measurement's identity and its name is not.
 
 ### dssp
 

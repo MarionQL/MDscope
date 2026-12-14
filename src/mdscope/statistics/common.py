@@ -16,6 +16,18 @@ from ..contracts.outputs import PhysicalWindow
 from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes, verify_evidence
 
 
+def check_contrast(contrast, systems):
+    """Refuse a direct contrast unless it names two distinct systems whose evidence is being inferred.
+
+    Any number of systems may be inferred together: each system's mean and
+    draws are keyed by its own name, and the one contrast reads only its two
+    systems, so the other systems do not change it.
+    """
+    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or not set(contrast) <= set(systems)):
+        raise ValueError("Choose two explicitly configured independent systems for the contrast; the saved evidence "
+                         f"holds {', '.join(sorted(map(str, systems)))}")
+
+
 def validate_policy(policy):
     """Refuse resampling settings that cannot define a reproducible draw."""
     if (any(type(n) is not int or n < 1 for n in (policy.draws, policy.min_effective, policy.min_blocks))
@@ -54,9 +66,11 @@ def admit_replicas(request, sources, *, budget_bytes):
     """Admit exact saved evidence of equivalent replicas, grouped by system.
 
     Returns the verified manifests by replica and the configured system
-    definition by system key. Every replica of one system must declare an
-    equal definition and bind equal marker and eligible molecular
-    populations, and a bound population must equal the declared composition.
+    definition by system key. Every replica of one system must carry an
+    equal topology-derived definition and bind equal marker and eligible
+    molecular populations, and a bound population must equal the census.
+    Marker counts of a replica-specific population are the replica's own;
+    an eligible population that counts it must still be equal.
     """
     if request.key.scientific_id != request.scientific_fingerprint() or not sources:
         raise ValueError("Saved inference requires an exact configured request and evidence")
@@ -68,15 +82,30 @@ def admit_replicas(request, sources, *, budget_bytes):
                 or binding.grouping_axes != request.grouping or manifest.coordinate_role != request.coordinate_role
                 or tuple(key for key, _ in manifest.dependencies) != request.dependencies):
             raise ValueError(f"Incompatible saved {request.key.estimator_id} identity for {replica}")
-        system = replica[:2]
+        system = replica[0]
         if systems.setdefault(system, source.system) != source.system:
             raise ValueError(f"Incompatible scientific replica definitions for {system}")
-        bound = (binding.marker_population, binding.eligible_population)
+        # A replica-specific population's count is the replica's own; it is held to the replica's census when
+        # the saved sources are read, and never compared between replicas.
+        variable = source.system.replica_specific()
+        markers = tuple(entry for entry in binding.marker_population if entry[0] not in variable)
+        bound = (markers, binding.eligible_population)
         if populations.setdefault(system, bound) != bound:
+            first = populations[system][1]
+            changed = {str(name).partition("=")[0] for name, *_ in set(first) ^ set(binding.eligible_population)}
+            # Eligible entries name a species (``species`` or ``species=sites``) or a residue (``chain:RES:id``).
+            depends = sorted(name for name in variable
+                             if any(entry == name or f":{name}:" in entry for entry in changed))
+            if depends:
+                raise ValueError(f"{request.key.estimator_id}/{request.key.run_id} counts the replica-specific "
+                                 f"population {', '.join(depends)}, whose bound molecules differ between replicas of "
+                                 f"{system}: a measurement whose groups or denominators depend on it compares only "
+                                 "replicas that bind equal counts. Use separate systems, or a measurement that does "
+                                 "not count it")
             raise ValueError(f"Bound molecular populations differ between replicas of {system}")
-        composition = dict(source.system.composition)
-        if any(composition.get(name) != n for name, n in binding.marker_population):
-            raise ValueError(f"Declared composition differs from the bound molecular population for {replica}")
+        census = source.system.counts()
+        if binding.bonded_population_bound and dict(markers) != {name: n for name, n in census.items() if n}:
+            raise ValueError(f"The attested topology census differs from the bound molecular population for {replica}")
         verify_evidence(manifest, source.root, budget_bytes=budget_bytes)
         manifests[replica] = manifest
     return manifests, systems

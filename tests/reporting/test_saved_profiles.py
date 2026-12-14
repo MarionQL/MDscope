@@ -13,7 +13,7 @@ from mdscope.contracts.statistics import ConditionalSupport, RESAMPLING_ALGORITH
 from mdscope.reporting.production import publish_project
 from mdscope.statistics.manifest import write_statistics
 
-A, B = ("project", "A"), ("project", "B")
+A, B = "A", "B"
 WINDOW = PhysicalWindow(0, 10)
 
 
@@ -30,10 +30,11 @@ def record(key, group, coordinate, value, *, system=A, reference=None, units="Fr
 
 
 def config(*figures, **options):
-    return {"saved_publication": {
-        "systems": [{"project": "project", "system": "A", "role": "without_glycolipids"},
-                    {"project": "project", "system": "B", "role": "with_glycolipids"}],
-        "formats": ["svg"], "figures": list(figures), **options,
+    # Explicit figures only: these tests check each saved composition in isolation.
+    return {"publication": {
+        "systems": [{"system": "A", "color": "#AA4B26"},
+                    {"system": "B", "color": "#006971"}],
+        "formats": ["svg"], "baseline": False, "figures": list(figures), **options,
     }}
 
 
@@ -183,7 +184,7 @@ def test_saved_history_requires_opt_in_and_does_not_publish_replica_records_by_d
     key = MeasurementKey("single_origin_msd", "history", "msd-id")
     stats = tmp_path / "stats"
     rows = [replace(record(key, ("upper",), (time,), time ** 2, units="Å²"), record_kind="replica",
-                    replica=(*A, "r1")) for time in (0., 1., 3.)]
+                    replica=(A, "r1")) for time in (0., 1., 3.)]
     write_statistics(stats, rows)
     baseline, explicit = tmp_path / "baseline", tmp_path / "history"
     publish_project(config(figure(key, "profile")), stats, baseline)
@@ -304,7 +305,7 @@ def test_slices_with_unequal_values_share_norm_and_mark_omitted_cells(tmp_path, 
     assert marked.count((0., 0., "|")) == 2
 
 
-def test_large_spatial_refuses_before_decoding_or_overwrite(tmp_path, monkeypatch):
+def test_large_spatial_is_skipped_before_decoding_and_never_overwrites(tmp_path, monkeypatch):
     from mdscope.reporting import saved_products
 
     key = MeasurementKey("density_2d", "large_grid", "grid")
@@ -313,9 +314,8 @@ def test_large_spatial_refuses_before_decoding_or_overwrite(tmp_path, monkeypatc
                              for i in range(30) for j in range(30) for system in (A, B)))
     cfg = config(figure(key, "profile"))
     monkeypatch.setattr(saved_products, "_decode_record", lambda *args: pytest.fail("oversized projection decoded"))
-    with pytest.raises(ValueError, match="presentation budget"):
-        publish_project(cfg, stats, output, budget_bytes=60 << 20)
-    assert not output.exists()
+    (decision,) = publish_project(cfg, stats, tmp_path / "skipped", budget_bytes=60 << 20)
+    assert decision["status"] == "skipped" and "presentation budget" in decision["reason"]
     output.mkdir()
     protected = output / "existing"
     protected.write_bytes(b"previous generation")
@@ -359,7 +359,7 @@ def test_disposable_composition_extends_the_authority_without_touching_science(t
         yield fig
 
     monkeypatch.setitem(authority.COMPOSITIONS, "lollipop", authority.Composition(
-        "lollipop", "saved_publication", "profile", ("ordered",), "Disposable stems of ordered profiles"))
+        "lollipop", "saved", "profile", ("ordered",), "Disposable stems of ordered profiles"))
     monkeypatch.setitem(spatial.PAGE_COMPOSITIONS, "lollipop", lollipops)
     cfg = config({"measurement": asdict(key), "composition": "lollipop"}, formats=["svg"])
     publish_project(cfg, stats, alternate)
@@ -398,11 +398,11 @@ def test_categorical_alignment_distinguishes_absence_missing_and_zero(tmp_path_f
             row(1, 0.), row(1, .4, system=B, screen="screened"),
             row(1, None, system=B, reference=A, state=missing),
             *[row(i, 1.) for i in range(2, 25) if i != 23],
-            replace(row(23, .6), record_kind="replica", replica=(*A, "r1")),
+            replace(row(23, .6), record_kind="replica", replica=(A, "r1")),
             row(24, .5, system=B, reference=A)]
     write_statistics(stats, sorted(rows, key=lambda item: item.group))
     setup = config(figure(key, "categorical"), study_label="Synthetic engineering stress test", formats=["svg", "png"])
-    setup["saved_publication"]["systems"].append({"project": "project", "system": "C", "color": "#444444"})
+    setup["publication"]["systems"].append({"system": "C", "color": "#444444"})
     seen = []
     save = spatial.save_figure
 
@@ -430,7 +430,7 @@ def test_categorical_alignment_distinguishes_absence_missing_and_zero(tmp_path_f
     assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
 
 
-def test_sequence_profile_rejects_excessive_annotation_artists_before_read(tmp_path, monkeypatch):
+def test_sequence_profile_skips_excessive_annotation_artists_before_read(tmp_path, monkeypatch):
     from mdscope.reporting import saved_products
 
     key = MeasurementKey("dssp", "saved", "annotation-bound")
@@ -438,10 +438,10 @@ def test_sequence_profile_rejects_excessive_annotation_artists_before_read(tmp_p
     write_statistics(stats, [record(key, ("A", "A:ALA:1", "helix"), (1,), .4, system=system) for system in (A, B)])
     config_items = [{"kind": "line", "chain": "A", "position": 1, "label": f"Landmark {i}"} for i in range(250)]
     monkeypatch.setattr(saved_products, "_decode_record", lambda *_: pytest.fail("decoded an unadmitted sequence panel"))
-    with pytest.raises(ValueError, match="presentation budget"):
-        publish_project(config(figure(key, "profile"), annotations={"sequence": config_items}), stats, output,
-                        budget_bytes=36 << 20)
-    assert not output.exists()
+    (decision,) = publish_project(config(figure(key, "profile"), annotations={"sequence": config_items}), stats,
+                                  output, budget_bytes=36 << 20)
+    assert decision["status"] == "skipped" and "presentation budget" in decision["reason"]
+    assert sorted(path.name for path in output.iterdir()) == ["manifest.json", "records.jsonl"]
 
 
 def test_publication_context_requires_matching_canonical_fingerprint(tmp_path):
@@ -484,8 +484,8 @@ def test_scalar_publication_splits_circular_confidence_arc_at_seam(tmp_path, mon
         return save(fig, *args)
 
     monkeypatch.setattr(render, "save_figure", capture)
-    config_scalar = {"scalar_publication": {key: value for key, value in config()["saved_publication"].items()
-                                             if key != "figures"}}
+    config_scalar = {"publication": {key: value for key, value in config()["publication"].items()
+                                      if key not in ("figures", "baseline")}}
     out = tmp_path / "figures"
     publish_project(config_scalar, stats, out)
     assert [[0., 177.], [0., 180.]] in segments

@@ -3,39 +3,97 @@
 ```mermaid
 flowchart LR
     Y[Study YAML] --> S[systems → replicas → source files]
-    Y --> B[populations, selections, frames, fit]
-    Y --> A[analyses → owner → named runs]
+    Y --> B[populations, selections, frames, fits]
+    Y --> A[analyses → family → estimator → named run]
     Y --> I[statistics → window, support, contrast]
-    Y --> P[publication → systems, figures, style]
+    Y --> P[publication → baseline figures and overrides]
     Y --> E[execution → chunks and budgets]
+```
+
+The smallest study names one system, its replicas and one measurement:
+
+```yaml
+systems:
+  control:
+    topology: inputs/control.pdb
+    replicas:
+      r1: {trajectory: inputs/control-r1.xtc}
+      r2: {trajectory: inputs/control-r2.xtc}
+fits:
+  chain_a_ca: {selection: chainID A and name CA}
+analyses:
+  structure:
+    rmsd:
+      backbone: {selection: chainID A and name CA, fit: chain_a_ca}
 ```
 
 | Setting | What to specify |
 |---|---|
-| System identity | Stable system name, chemistry and condition. Labels and colors are presentation settings. |
-| Replicas | Independent simulations. Each has its own trajectory and can override the system topology, including replica-specific solvent counts. |
-| Populations | One selected anchor per molecule. Declare counts, including zero for a configured absent species. |
-| Named runs | Use descriptive names for distinct cutoffs, selections or other scientific settings. Names contribute to identity. |
-| Frames | Select source frame indices with `frames.start`, `stop` (exclusive) and `stride`. Statistics windows refer to physical time in ps. |
-| Fit | Choose corresponding atoms and an optional reference. The reference must preserve unambiguous chain, residue and atom correspondence. |
-| MSD | Set the replica's validated unwrapped `msd_trajectory` with matching atoms and frame times. |
-| Publication | Choose one publication section for a generation. |
+| `output` | Results directory, relative to the YAML file (default `mdscope_results`). |
+| `systems` | Stable system names. A system names its topology, or each replica names its own; `composition` optionally asserts population counts against the census each topology binds. `label` and `color` are presentation only. |
+| Replicas | Independent simulations under `systems.<name>.replicas`. Each has a trajectory and may override the topology, the unwrapped `msd_trajectory` and `fit_references`. A replica topology may hold different numbers of molecules that no population names (for example bulk water or ions), or of a population its system declares `replica_specific`, and a different atom order. |
+| `populations` | One anchor atom per molecule of each species. A molecule type is its canonical bonded graph (atom names, residue names and the types, elements, masses and charges the topology provides, bonds and anchor), whatever order the topology writes atoms, residues or bonds in; the file's exact bytes are a separate identity. The canonical order is found by an exact, bounded search; a molecule whose equivalence cannot be established within that bound is refused (no molecule type of the pinned membrane topologies comes near it). A count of zero under `composition` declares an absent species. Every replica of a system must bind the same molecule type of every configured population, and the same count unless the system declares the population `replica_specific` (`composition: {SOL: replica_specific}`): solvent or ions that legitimately differ between independently prepared replicas. Such a population must be present in every replica, and each replica keeps its own count. A measurement whose groups or denominators count it (its eligible molecules, such as a per-molecular-type SASA of the water) still compares only replicas that bind equal counts, and is refused otherwise; one that only uses it as partners (water as a contact partner, say) is compared. Nothing is inferred from residue names. |
+| `selections` | A named library of MDAnalysis expressions. Any atom-selection option, fit selection or population anchor may be the quoted reference `"@name"`; references are expanded before identity, so renaming one changes nothing. |
+| `analyses` | `family.estimator.run` (for example `contacts.contact_occupancy.dimer`). Run names are part of each measurement's identity and its path. A family's `defaults` fill options its runs omit: run > family default > estimator default. |
+| `frames` | Source-frame indices (`unit: frame`, the default) or physical time (`unit: ps` or `ns`), with an exclusive `stop` and a `stride`. Physical times are resolved per replica on stored trajectory timestamps; see [physical-time sampling](#physical-time-sampling). |
+| `fits` | Named alignments `{selection, reference}`. Each RMSD and RMSF run names one with `fit: <name>`. Reference precedence: `replicas.<r>.fit_references.<name>` > `fits.<name>.reference` > topology coordinates. |
+| Bins | Density and RDF runs take regular `bins: {start, stop, width}` in Å (per axis for 2D and 3D grids), or explicit `edges_A`; never both. |
+| `publication` | Draws a baseline figure for every measurement. `publication.figures.<family.estimator.run>` overrides one. See [publication](publication.md). |
 
 ```mermaid
 flowchart LR
-    S[System or condition] --> R1[Independent replica 1]
+    S[System] --> R1[Independent replica 1]
     S --> R2[Independent replica 2]
     R1 --> F1[Ordered frames]
     R2 --> F2[Ordered frames]
 ```
 
-| Example | Use |
-|---|---|
-| [Starter](../../examples/starter.yaml) | One active Cα RMSD run, with optional analyses commented out |
-| [Complete catalog example](../../examples/estimator_reference.yaml) | Schema and planning coverage for every estimator |
-| [Domain-specific examples](../../examples) | Patterns for soluble proteins, oligomers and membranes |
+## Physical-time sampling
+
+With `frames: {unit: ps | ns, start, stop, stride}`, each replica's sample is resolved on the timestamps its trajectory stores, and `ns` is the same request as the equivalent `ps`. The first sampled frame is the first whose recorded time is at or after `start`; frames at or after `stop` are excluded; the stride must be an exact whole number of stored intervals.
+
+Stored times are not compared within a fixed tolerance. XTC files store single-precision times, which at 1 μs are known only to about ±0.03 ps. MDscope rebuilds the exact decimal grid (`first + k × interval`, with the fewest decimal digits) that every stored time of the window agrees with at its precision, and compares the bounds and stride with that grid exactly. It refuses rather than rounds:
+
+- times closer together than their stored precision, or not on one regular grid;
+- times that fit two equally short grids;
+- a `start` or `stop` within a stored time's precision that is not its recorded time (it cannot be placed before or after that frame);
+- a stride that is not a whole number of intervals.
+
+Reading the timestamps is the only trajectory access planning adds, and only for physical sampling. XTC times are read from the frame headers at MDAnalysis' frame offsets, without decoding coordinates. Other formats need one extra pass that decodes every frame once, which `execute` discloses. Reading and resolving the times peaks at about 57 bytes per stored frame. Before anything is read, a trajectory is admitted at 96 bytes per frame within a 512 MiB timestamp bound (about 5.6 million stored frames); a longer one is refused, with frame-index sampling suggested instead. The bound covers what MDscope itself allocates to read and resolve timestamps once the trajectory reader is open, not what the reader library allocates to open the file (for example its frame offsets). The resolution is kept, so a replay of unchanged inputs reads nothing. `plan` and `validate --bind` never open a trajectory.
+
+Frame-index sampling stays available for input that is refused. `execute` prints each replica's resolution; the exact grid is recorded in `inputs.json`, with the stored times of the window's edges: the frame before the first included frame, the first and last included frames, and the first excluded frame. Every stored time is compared at its own precision (single precision: half a float32 spacing at that time) during resolution, while streaming, in published evidence and when an interrupted run is recovered. Before a saved resolution is reused, nothing it records is trusted on its own: the frame step must follow from the requested stride and the recorded interval, the storage must be one the trajectory format allows (XTC: single precision), the attested trajectory time receipt must be well formed, its first and last times must lie on the grid, and the recorded edges must reproduce the selection the request makes, so a window cannot be widened or narrowed while keeping its old frames. Every saved sample's source frame and stored time, and every committed part of an interrupted run, must then match the resolution, or the inputs are refused without writes. Without rereading the trajectory, MDscope cannot establish the stored times of frames it did not sample, nor which of several agreeing decimal grids they would select; it trusts the time receipt and edges as recorded, and a deliberate rewrite of every receipt and digest is outside what it detects. Remove `inputs.json` to resolve again from the trajectory.
+
+## Examples at three levels
+
+| Level | Example | Use |
+|---|---|---|
+| Minimal | [Starter](../../examples/starter.yaml) | One active Cα RMSD run, with optional analyses commented out |
+| Realistic | [Membrane composition](../../examples/membrane_composition.yaml), [syndecan-4 and glycolipids](../../examples/sdc4_glycolipids.yaml), [oligomer interface](../../examples/oligomer_interface.yaml), [soluble PDZ](../../examples/soluble_pdz.yaml) | Domain studies with named selections, family defaults, several fits and publication overrides |
+| Complete | [Every estimator](../../examples/estimator_reference.yaml) and its [explicit form](../../examples/estimator_reference.explicit.yaml) | Every estimator, then the same study with every selection expanded and every default stated |
 
 Replace paths, molecule counts and selectors. Use `mdscope validate study.yaml --bind` to check selections against the configured topologies. Use the [option reference](../reference/configuration.md) for omitted defaults.
+
+## Resolve the explicit form
+
+```bash
+mdscope resolve study.yaml --output study.explicit.yaml --receipt study.resolution.json
+```
+
+`resolve` writes a new YAML beside the original that requests exactly the same measurements. In that YAML:
+
+- every `"@name"` reference is expanded and `selections` is dropped;
+- family `defaults` are written into the runs that take them;
+- every omitted option with a declared default is stated where the run uses it;
+- omitted DSSP backend versions are pinned.
+
+The optional receipt records:
+
+- every measurement's path, scientific identity, options and dependencies;
+- where each option came from: the run, a family default or an estimator default;
+- each fit's reference per replica, and where that reference came from;
+- the DSSP pins and the canonical sampling request.
+
+Neither file can replace an existing file, and nothing is written unless the explicit form requests the same measurements. Resolution reads no topology or trajectory. The topology census, bound atom identities and physical sampling grids are recorded in each replica's `inputs.json` by `validate --bind` and `execute`. The explicit form reuses its source's evidence and statistics unchanged.
 
 ### Associate the schema
 
@@ -58,10 +116,10 @@ The schema supplies field and choice completion. Bound validation also checks mo
 Omit `backend_version` from enabled DSSP runs to discover the installed version automatically. Remove illustrative version pins when adapting templates.
 
 ```bash
-mdscope resolve study.yaml --output study.resolved.yaml
+mdscope resolve study.yaml --output study.explicit.yaml
 ```
 
-The command writes a new YAML beside the original, preserving relative paths and the exact version in each active DSSP request. It never replaces an existing file. Keep your commented original for editing and the resolved YAML for execution, saved statistics and publication.
+The explicit YAML keeps relative paths and records the exact version in each active DSSP request. Keep your commented original for editing, and the explicit YAML for execution, saved statistics and publication.
 
 | Configuration | Behavior |
 |---|---|

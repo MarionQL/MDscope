@@ -91,7 +91,7 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
                        else ObservationState.INVALID_DENOMINATOR)
                  if n else ObservationState.MISSING_OBSERVATION)
         record = StatisticalRecord(
-            measurement, group, coordinate, units, window, "replica", replica[:2], replica, None,
+            measurement, group, coordinate, units, window, "replica", replica[0], replica, None,
             point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
             None, None, None, "unsupported", screening, None, policy.seed, (block,),
             (grid_receipt,), (evidence_receipt,), effective_observations=(effective,),
@@ -101,7 +101,7 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
         )
         if replica in distributions:
             record = _with_interval(record, distributions.pop(replica), policy, "moving_block")
-        by_system[replica[:2]].append(record)
+        by_system[replica[0]].append(record)
         yield record
 
     systems = {}

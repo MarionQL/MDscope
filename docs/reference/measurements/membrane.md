@@ -8,7 +8,7 @@
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.membrane` |
+| YAML | `analyses.membrane.bilayer_normal.<run>` |
 | Units | ° |
 | Grouping | leaflet |
 | Intrinsic axes | — |
@@ -24,9 +24,8 @@
 ```yaml
 analyses:
   membrane:
-    runs:
+    bilayer_normal:
       bilayer_normal:
-        estimator: bilayer_normal
         anchors: resname DPPC POPC and name P
 ```
 
@@ -36,7 +35,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.membrane` |
+| YAML | `analyses.membrane.thickness.<run>` |
 | Units | Å |
 | Grouping | bilayer |
 | Intrinsic axes | — |
@@ -52,9 +51,8 @@ analyses:
 ```yaml
 analyses:
   membrane:
-    runs:
+    thickness:
       thickness:
-        estimator: thickness
         anchors: resname DPPC POPC and name P
 ```
 
@@ -64,7 +62,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.membrane` |
+| YAML | `analyses.membrane.area_per_lipid.<run>` |
 | Units | Å² |
 | Grouping | leaflet |
 | Intrinsic axes | — |
@@ -80,7 +78,9 @@ analyses:
 ```yaml
 analyses:
   membrane:
-    headgroup_selection: resname DPPC POPC and name P
+    area_per_lipid:
+      leaflets:
+        anchors: resname DPPC POPC and name P
 ```
 
 ## lipid_order
@@ -89,7 +89,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.membrane` |
+| YAML | `analyses.membrane.lipid_order.<run>` |
 | Units | Dimensionless |
 | Grouping | molecular_type, leaflet |
 | Intrinsic axes | — |
@@ -105,9 +105,8 @@ analyses:
 ```yaml
 analyses:
   membrane:
-    runs:
+    lipid_order:
       lipid_order:
-        estimator: lipid_order
         carbons: resname DPPC POPC and name C2 C3
         leaflets: dynamic
 ```
@@ -118,7 +117,7 @@ analyses:
 
 | Contract | Value |
 |---|---|
-| YAML owner | `analyses.membrane` |
+| YAML | `analyses.membrane.signed_surface_distance.<run>` |
 | Units | Å |
 | Grouping | residue, surface |
 | Intrinsic axes | — |
@@ -134,9 +133,8 @@ analyses:
 ```yaml
 analyses:
   membrane:
-    runs:
+    signed_surface_distance:
       signed_surface_distance:
-        estimator: signed_surface_distance
         anchors: resname DPPC POPC and name P
         target: chainID A and name CA
         surface: midplane

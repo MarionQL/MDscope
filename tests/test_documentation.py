@@ -91,3 +91,22 @@ def test_gallery_contains_informative_supported_examples():
     assert len({row["group"][0] for row in pairs}) == 3
     assert len({row["group"][1] for row in pairs}) == 4
     assert any(row["confidence_interval"] is not None for row in pairs)
+
+
+def test_contributor_family_map_lists_every_family_and_existing_code():
+    """docs/developer/extending.md maps each configured family to an expander and paths that exist."""
+    import re
+
+    from mdscope.config import runs
+    from mdscope.config.options import ANALYSES
+
+    path = Path(__file__).resolve().parents[1] / "docs" / "developer" / "extending.md"
+    text = path.read_text()
+    table = text.split("## Where each family lives", 1)[1].split("\n\n## ", 1)[0]
+    rows = [line for line in table.splitlines() if re.match(r"\| `[a-z_]+` \|", line)]
+    assert [re.match(r"\| `([a-z_]+)`", row)[1] for row in rows] == list(ANALYSES)
+    for row in rows:
+        expander = re.search(r"\| `(_[a-z_]+_requests)`", row)[1]
+        assert callable(getattr(runs, expander)), expander
+    for target in re.findall(r"\]\(([^)#]+)\)", text):
+        assert (path.parent / target).resolve().exists(), target

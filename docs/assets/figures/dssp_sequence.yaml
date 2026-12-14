@@ -1,15 +1,14 @@
 {
-  "saved_publication": {
+  "publication": {
+    "baseline": false,
     "systems": [
       {
-        "project": "fixture",
         "system": "A",
-        "role": "without_glycolipids"
+        "color": "#AA4B26"
       },
       {
-        "project": "fixture",
         "system": "B",
-        "role": "with_glycolipids"
+        "color": "#006971"
       }
     ],
     "figures": [

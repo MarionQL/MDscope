@@ -1,14 +1,13 @@
 {
-  "saved_publication": {
+  "publication": {
+    "baseline": false,
     "systems": [
       {
-        "project": "project",
         "system": "X",
         "label": "Synthetic system X",
         "color": "#AA4B26"
       },
       {
-        "project": "project",
         "system": "Y",
         "label": "Synthetic system Y",
         "color": "#006971"
