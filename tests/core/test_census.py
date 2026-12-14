@@ -210,12 +210,105 @@ def test_random_relabelling_gives_one_canonical_form():
         assert relabelled == reference
 
 
-def test_atoms_the_graph_cannot_order_canonically_are_refused():
-    # The Frucht graph: every atom alike and three-bonded, yet no two atoms interchangeable.
-    bonds = [(i, (i + 1) % 7) for i in range(7)] + [(0, 7), (1, 7), (2, 8), (3, 9), (4, 9), (5, 10), (6, 10),
+def _relabelled(labels, bonds, order, anchor=None):
+    """The molecule written in another atom order: new atom ``i`` is old atom ``order[i]``."""
+    position = {old: new for new, old in enumerate(order)}
+    return ([labels[i] for i in order], [(position[a], position[b]) for a, b in bonds],
+            None if anchor is None else position[anchor])
+
+
+def _isomorphic(first, second):
+    """Independent oracle: an exhaustive search for a label-, bond- and anchor-preserving atom map."""
+    from itertools import permutations
+
+    (labels, bonds, anchor), (other_labels, other_bonds, other_anchor) = first, second
+    edges, other_edges = {frozenset(b) for b in bonds}, {frozenset(b) for b in other_bonds}
+    if sorted(labels) != sorted(other_labels) or len(edges) != len(other_edges):
+        return False
+    return any(all(labels[i] == other_labels[m[i]] for i in range(len(labels)))
+               and {frozenset((m[a], m[b])) for a, b in bonds} == other_edges
+               and (anchor is None) == (other_anchor is None) and (anchor is None or m[anchor] == other_anchor)
+               for m in permutations(range(len(labels))))
+
+
+# Reported in the independent review of #408: every atom alike, so refinement alone cannot order them, and
+# the earlier first-versus-last check accepted these two orders with two different forms.
+REVIEW_GRAPH = [(0, 1), (0, 6), (0, 7), (1, 3), (1, 7), (2, 4), (2, 5), (2, 7), (3, 4), (3, 6), (4, 5), (5, 6)]
+
+
+def test_the_reviewed_graph_has_one_canonical_form_in_every_atom_order():
+    import numpy as np
+
+    labels = [("C",)] * 8
+    first = canonical_form(*_relabelled(labels, REVIEW_GRAPH, [5, 7, 2, 4, 1, 6, 3, 0])[:2])
+    second = canonical_form(*_relabelled(labels, REVIEW_GRAPH, [7, 1, 5, 4, 0, 6, 3, 2])[:2])
+    assert first == second == canonical_form(labels, REVIEW_GRAPH)
+    rng = np.random.default_rng(406)
+    for _ in range(50):
+        assert canonical_form(*_relabelled(labels, REVIEW_GRAPH, rng.permutation(8).tolist())[:2]) == first
+
+
+# Vertex-transitive, asymmetric regular, and attributed graphs in which every atom has the same number of bonds.
+HARD_GRAPHS = {
+    "reviewed": ([("C",)] * 8, REVIEW_GRAPH),
+    "cube": ([("C",)] * 8, [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6),
+                            (3, 7)]),
+    "wagner": ([("C",)] * 8, [(i, (i + 1) % 8) for i in range(8)] + [(i, i + 4) for i in range(4)]),
+    "two squares": ([("C",)] * 8, [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 2), (4, 6)]),
+    "octagon": ([("C",)] * 8, [(i, (i + 1) % 8) for i in range(8)]),
+    "labelled cube": ([("C",), ("N",)] * 4, [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
+                                             (0, 4), (1, 5), (2, 6), (3, 7)]),
+}
+
+
+@pytest.mark.parametrize("anchor", [None, 0, 5])
+def test_canonical_forms_are_equal_exactly_for_isomorphic_molecules(anchor):
+    import numpy as np
+
+    rng = np.random.default_rng(8)
+    variants = [(name, _relabelled(labels, bonds, rng.permutation(len(labels)).tolist(), anchor))
+                for name, (labels, bonds) in HARD_GRAPHS.items() for _ in range(2)]
+    for index, (_, first) in enumerate(variants):
+        for _, second in variants[index:]:
+            assert (canonical_form(*first) == canonical_form(*second)) == _isomorphic(first, second)
+
+
+def test_symmetric_graphs_beyond_refinement_are_canonical_within_the_search_bound():
+    import numpy as np
+
+    # The Frucht graph (no symmetry), the Petersen graph (120 symmetries) and forty identical pairs of
+    # atoms that the bonds cannot tell apart (2**40 orders, found equivalent by searched automorphisms).
+    frucht = [(i, (i + 1) % 7) for i in range(7)] + [(0, 7), (1, 7), (2, 8), (3, 9), (4, 9), (5, 10), (6, 10),
                                                     (7, 11), (8, 11), (8, 9), (10, 11)]
-    with pytest.raises(ValueError, match="cannot be put in one canonical order"):
-        canonical_form([("C",)] * 12, bonds)
+    petersen = [(i, (i + 1) % 5) for i in range(5)] + [(i, i + 5) for i in range(5)] + [
+        (5 + i, 5 + (i + 2) % 5) for i in range(5)]
+    chain = [(i, i + 1) for i in range(39)] + [(i, 40 + 2 * i + k) for i in range(40) for k in (0, 1)]
+    rng = np.random.default_rng(9)
+    for labels, bonds in (([("C",)] * 12, frucht), ([("C",)] * 10, petersen),
+                          ([("C",)] * 40 + [("H",)] * 80, chain)):
+        reference = canonical_form(labels, bonds)
+        for _ in range(5):
+            assert canonical_form(*_relabelled(labels, bonds, rng.permutation(len(labels)).tolist())[:2]) == reference
+
+
+def test_a_molecule_beyond_the_search_bound_is_refused(monkeypatch):
+    from mdscope.core import census as module
+
+    monkeypatch.setattr(module, "CANONICAL_NODES", 3)
+    with pytest.raises(ValueError, match="was not established within 3 search nodes"):
+        canonical_form([("C",)] * 8, REVIEW_GRAPH)
+    monkeypatch.setattr(module, "CANONICAL_NODES", 4096)
+    monkeypatch.setattr(module, "CANONICAL_WORK", 8 * 3)  # Three nodes of an eight-atom molecule.
+    with pytest.raises(ValueError, match="24 node-atoms"):
+        canonical_form([("C",)] * 8, REVIEW_GRAPH)
+    monkeypatch.setattr(module, "CANONICAL_WORK", 2 ** 22)
+    monkeypatch.setattr(module, "CANONICAL_DEPTH", 1)  # The reviewed graph needs two individualized atoms.
+    with pytest.raises(ValueError, match="1 individualized atoms"):
+        canonical_form([("C",)] * 8, REVIEW_GRAPH)
+    # A molecule the bonded graph orders completely needs one node and no individualized atom.
+    monkeypatch.setattr(module, "CANONICAL_NODES", 1)
+    monkeypatch.setattr(module, "CANONICAL_DEPTH", 0)
+    assert canonical_form([("P",), ("C1",), ("C2",)], [(0, 1), (1, 2)])["atoms"]
 
 
 # Replica-specific populations -------------------------------------------------------------------------------------

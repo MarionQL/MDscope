@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from mdscope import cli
+from mdscope.core.census import SCHEME
 from mdscope.core.provenance import file_digest
 from tests.study_fixture import write_study
 
@@ -188,7 +189,8 @@ def test_a_replica_writing_each_lipid_in_another_atom_order_binds_the_same_censu
 def test_a_saved_census_of_another_signature_scheme_is_not_reused(study, tmp_path, capsys):
     path = study.parent / "results/replicas/plain/r1/inputs.json"
     receipt = json.loads(path.read_text())
-    receipt["census"]["scheme"] = "topology-order/0"
+    # The first canonical-graph scheme, whose first-versus-last check accepted order-dependent forms.
+    receipt["census"]["scheme"] = "canonical-molecular-graph/1"
     path.write_text(json.dumps(receipt))
     capsys.readouterr()
     assert run("statistics", study, "--output", tmp_path / "saved") == 2
@@ -197,7 +199,7 @@ def test_a_saved_census_of_another_signature_scheme_is_not_reused(study, tmp_pat
     # Execution recomputes the census from the topology and keeps the evidence.
     before = {name: digest for name, digest in digests(study.parent).items() if "/evidence/" in f"/{name}"}
     assert run("execute", study) == 0
-    assert json.loads(path.read_text())["census"]["scheme"] == "canonical-molecular-graph/1"
+    assert json.loads(path.read_text())["census"]["scheme"] == SCHEME != "canonical-molecular-graph/1"
     assert {name: digest for name, digest in digests(study.parent).items() if "/evidence/" in f"/{name}"} == before
 
 

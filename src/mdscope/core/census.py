@@ -36,9 +36,11 @@ and the type, element, mass and charge attributes the topology provides, its
 internal bonds and its anchor, in a canonical atom order that does not depend
 on the order atoms, residues or bonds are written in (``canonical_form``).
 Two molecules share a signature exactly when their labelled graphs, anchors
-included, are isomorphic. A molecule whose canonical order depends on an
-arbitrary choice between atoms that are not interchangeable is refused as
-ambiguous rather than given an order-dependent signature. The signature
+included, are isomorphic. The canonical order comes from an exact
+individualization-refinement search with automorphism pruning, bounded per
+molecule type (``CANONICAL_NODES``); a molecule whose equivalence cannot be
+established within that bound is refused rather than given an
+order-dependent signature. The signature
 compares molecules across replicas and topologies; it does not prove that two
 topologies share a force field or a simulation protocol.
 """
@@ -54,7 +56,16 @@ SIGNATURE_ATTRIBUTES = ("names", "resnames", "types", "elements", "masses", "cha
 # A composition value declaring a population whose count may differ between a system's replicas.
 REPLICA_SPECIFIC = "replica_specific"
 # The signature scheme a census records; a saved census of another scheme is recomputed or refused.
-SCHEME = "canonical-molecular-graph/1"
+SCHEME = "canonical-molecular-graph/2"
+# Bound of one molecule type's canonical-order search (``canonical_form``). Each refined node
+# costs time in proportion to the molecule's atoms, and each searched leaf or automorphism keeps
+# one atom order, so nodes × atoms bounds time and memory (2**22: at most 32 MiB per store of
+# int64 orders). Molecules the bonded graph orders completely need one node: every molecule type
+# of the pinned membrane topologies, a 4,722-atom protein included. Each independent symmetric
+# group adds about one path per tied atom.
+CANONICAL_NODES = 4096
+CANONICAL_WORK = 2 ** 22
+CANONICAL_DEPTH = 256
 _MASK = np.uint64(2 ** 64 - 1)
 
 
@@ -85,19 +96,98 @@ def _refine(colors, bonds):
     return colors
 
 
-def _canonical_order(colors, bonds, pick):
-    """Atom order of a discrete refinement, individualizing ``pick``-chosen atoms of the first tied cell."""
-    colors = _refine(colors, bonds)
-    while len(np.unique(colors)) < len(colors):
+def _individualize(colors, members, chosen, bonds):
+    """Refined colors after ``chosen`` is split from its cell ``members``; the other cells keep their order."""
+    cell = int(colors[chosen])
+    colors = 2 * colors
+    colors[members] = 2 * cell + 1
+    colors[chosen] = 2 * cell
+    return _refine(np.unique(colors, return_inverse=True)[1].reshape(-1), bonds)
+
+
+def _form(order, labels, bonds, anchor):
+    """``(key, form)`` of the labelled graph written in ``order``; equal keys mean an automorphism."""
+    position = np.empty_like(order)
+    position[order] = np.arange(len(order))
+    form = {"atoms": [list(labels[i]) for i in order],
+            "bonds": sorted(sorted(pair) for pair in position[bonds].tolist()),
+            "anchor": None if anchor is None else int(position[anchor])}
+    return json.dumps(form, separators=(",", ":")), form
+
+
+def _canonical_search(colors, labels, bonds, anchor):
+    """The least leaf form of the individualization-refinement search tree, with automorphism pruning.
+
+    Refinement and individualization are equivariant, so the set of leaf forms
+    depends only on the labelled graph and its least element is canonical.
+    Two leaves with equal forms give an automorphism, verified to map the
+    first leaf's individualized atoms onto the second's; its subtree is then
+    an image of one already searched, and atoms one verified automorphism
+    fixing a node's individualized atoms maps onto each other give equivalent
+    children. Only searched leaves, never assumed symmetries, prune. More than
+    ``CANONICAL_NODES`` refined nodes, ``CANONICAL_WORK`` refined node-atoms or
+    ``CANONICAL_DEPTH`` individualized atoms refuse the molecule.
+    """
+    found, generators, best = {}, [], [None, None]
+    nodes = [0]
+
+    def same_orbit(path, a, b):
+        stabilizer = [gamma for gamma in generators if not path or np.array_equal(gamma[path], path)]
+        if not stabilizer:
+            return False
+        parent = np.arange(len(colors))
+
+        def root(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for gamma in stabilizer:
+            for x, y in enumerate(gamma.tolist()):
+                rx, ry = root(x), root(y)
+                if rx != ry:
+                    parent[max(rx, ry)] = min(rx, ry)
+        return root(a) == root(b)
+
+    def search(colors, path):
+        nodes[0] += 1
+        if (nodes[0] > CANONICAL_NODES or nodes[0] * len(colors) > CANONICAL_WORK
+                or len(path) > CANONICAL_DEPTH):
+            raise ValueError(f"its canonical order was not established within {CANONICAL_NODES} search nodes, "
+                             f"{CANONICAL_WORK} node-atoms and {CANONICAL_DEPTH} individualized atoms; a molecule "
+                             "whose equivalence cannot be proven within that bound is refused")
         sizes = np.bincount(colors)
-        cell = int(np.flatnonzero(sizes > 1)[0])
-        members = np.flatnonzero(colors == cell)
-        chosen = members[0] if pick == "first" else members[-1]
-        colors = 2 * colors  # Keep the order of the other cells; split this one in two.
-        colors[members] = 2 * cell + 1
-        colors[chosen] = 2 * cell
-        colors = _refine(np.unique(colors, return_inverse=True)[1].reshape(-1), bonds)
-    return np.argsort(colors, kind="stable")
+        tied = np.flatnonzero(sizes > 1)
+        if not tied.size:
+            order = np.argsort(colors, kind="stable")
+            key, form = _form(order, labels, bonds, anchor)
+            if key in found:
+                other_path, other_order = found[key]
+                gamma = np.empty_like(order)
+                gamma[other_order] = order
+                common = next((i for i, (a, b) in enumerate(zip(other_path, path)) if a != b), len(path))
+                generators.append(gamma)
+                if common < len(path) and np.array_equal(gamma[other_path[:common + 1]], path[:common + 1]):
+                    return common  # This subtree is the image of one searched under gamma.
+                return len(path)
+            found[key] = (path, order)
+            if best[0] is None or key < best[0]:
+                best[:] = [key, form]
+            return len(path)
+        members = np.flatnonzero(colors == int(tied[0]))
+        depth, searched = len(path), []
+        for chosen in members.tolist():
+            if any(same_orbit(path, chosen, other) for other in searched):
+                continue
+            target = search(_individualize(colors, members, chosen, bonds), path + [chosen])
+            searched.append(chosen)
+            if target < depth:
+                return target
+        return depth
+
+    search(_refine(colors, bonds), [])
+    return best[1]
 
 
 def canonical_form(labels, bonds, anchor=None):
@@ -105,25 +195,16 @@ def canonical_form(labels, bonds, anchor=None):
 
     ``labels`` are per-atom label tuples, ``bonds`` local index pairs and
     ``anchor`` the local index of the anchor (or ``None``). Equal forms mean
-    isomorphic labelled graphs. Ties are broken by individualizing the first
-    and, separately, the last atom of each tied cell; when the two orders give
-    different forms the tie was not a symmetry, and the molecule is refused.
+    isomorphic labelled graphs: the form is the least leaf of an exact,
+    bounded individualization-refinement search (``_canonical_search``), so it
+    does not depend on the order atoms or bonds are given in. A molecule
+    whose search exceeds its bound is refused, never given an
+    order-dependent form.
     """
     keys = [json.dumps([list(label), index == anchor]) for index, label in enumerate(labels)]
     _, colors = np.unique(np.asarray(keys), return_inverse=True)
     bonds = np.asarray(bonds, dtype=np.int64).reshape(-1, 2)
-    forms = []
-    for pick in ("first", "last"):
-        order = _canonical_order(colors.reshape(-1).astype(np.int64), bonds, pick)
-        position = np.empty_like(order)
-        position[order] = np.arange(len(order))
-        forms.append({"atoms": [list(labels[i]) for i in order],
-                      "bonds": sorted(sorted(pair) for pair in position[bonds].tolist()),
-                      "anchor": None if anchor is None else int(position[anchor])})
-    if forms[0] != forms[1]:
-        raise ValueError("its atoms cannot be put in one canonical order: atoms that the graph does not tell "
-                         "apart are not interchangeable")
-    return forms[0]
+    return _canonical_search(colors.reshape(-1).astype(np.int64), labels, bonds, anchor)
 
 
 def resolve_anchors(universe, populations, where=""):
