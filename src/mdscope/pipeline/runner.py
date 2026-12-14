@@ -137,7 +137,7 @@ def resolve_sampling(request, trajectory_id, open_trajectory, previous, label):
         return frames, sample_times, previous
     universe = open_trajectory()
     try:
-        grid = time_grid(universe)
+        grid = time_grid(universe, label)
     finally:
         universe.trajectory.close()
     frames, sample_times, report = resolve(request, grid, label)

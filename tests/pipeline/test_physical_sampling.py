@@ -731,3 +731,55 @@ def test_saved_only_inference_holds_every_saved_frame_to_the_resolution(tmp_path
     assert run("statistics", config, "--output", tmp_path / "off") == 2
     assert "sample 4 is off the resolved physical sampling grid" in capsys.readouterr().err
     assert not (tmp_path / "off").exists() and digests(tmp_path) == before
+
+
+# Timestamp resource admission ---------------------------------------------------------------------------------------
+
+class _Enormous:
+    """An XTC reader of a billion frames that fails on any read, offset or time."""
+
+    format = "XTC"
+    n_atoms = 1
+
+    def __len__(self):
+        return 10 ** 9
+
+    def __getattr__(self, name):
+        pytest.fail(f"an enormous trajectory was read ({name}) before its timestamps were admitted")
+
+
+def test_an_enormous_trajectory_is_refused_before_any_timestamp_array_exists():
+    import tracemalloc
+    from types import SimpleNamespace
+
+    from mdscope.core.sampling import TIMESTAMP_BUDGET_BYTES, time_grid
+
+    tracemalloc.start()
+    with pytest.raises(ValueError, match=f"plain/r1: resolving physical sampling on 1000000000 stored frames needs "
+                                         f"about 96000000000 bytes of timestamps, beyond the {TIMESTAMP_BUDGET_BYTES}"
+                                         "-byte timestamp bound; use frames.unit: frame"):
+        time_grid(SimpleNamespace(trajectory=_Enormous()), "plain/r1")
+    assert tracemalloc.get_traced_memory()[1] < 1 << 20
+    tracemalloc.stop()
+    with pytest.raises(ValueError, match="beyond the .*-byte timestamp bound"):
+        resolve(ps(), SimpleNamespace(format="XTC", times=np.broadcast_to(np.float64(0), 10 ** 9)))
+
+
+def test_timestamps_are_admitted_up_to_their_bound_and_a_saved_resolution_needs_none(tmp_path, monkeypatch, capsys):
+    from mdscope.core import sampling
+
+    config = sampled(write_study(tmp_path), {"unit": "ps", "start": 15, "stride": 20})
+    monkeypatch.setattr(sampling, "TIMESTAMP_BUDGET_BYTES", sampling.TIMESTAMP_BYTES_PER_FRAME * FRAMES - 1)
+    capsys.readouterr()
+    assert run("execute", config) == 2
+    assert (f"plain/r1: resolving physical sampling on {FRAMES} stored frames needs about "
+            f"{sampling.TIMESTAMP_BYTES_PER_FRAME * FRAMES} bytes") in capsys.readouterr().err
+    assert not digests(tmp_path)
+    monkeypatch.setattr(sampling, "TIMESTAMP_BUDGET_BYTES", sampling.TIMESTAMP_BYTES_PER_FRAME * FRAMES)
+    assert run("execute", config) == 0
+    before = digests(tmp_path)
+    # A saved resolution, saved-only inference and topology-only planning read no timestamps.
+    monkeypatch.setattr(sampling, "TIMESTAMP_BUDGET_BYTES", 0)
+    assert run("execute", config) == 0 and digests(tmp_path) == before
+    assert run("statistics", config, "--output", tmp_path / "saved") == 0
+    assert run("plan", config, "--bind") == 0

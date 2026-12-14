@@ -380,6 +380,25 @@ class TimeGrid:
                 "times_sha256": sha256(times.tobytes()).hexdigest()}
 
 
+# Timestamp admission. Reading a trajectory's times and resolving a request on
+# them peaks at about 57 bytes per stored frame (28 to read XTC headers; the
+# 8-byte times plus 49 to resolve), measured with tracemalloc. 96 bytes per
+# frame bounds that with room to spare, and 512 MiB admits about 5.6 million
+# stored frames, e.g. 5.6 μs saved every picosecond. Frame-index sampling
+# needs no timestamps and stays available beyond it.
+TIMESTAMP_BYTES_PER_FRAME = 96
+TIMESTAMP_BUDGET_BYTES = 512 << 20
+
+
+def admit_timestamps(n_frames, where="trajectory"):
+    """Refuse, before any trajectory-length array exists, timestamps whose resolution would exceed its bound."""
+    needed = TIMESTAMP_BYTES_PER_FRAME * int(n_frames)
+    if needed > TIMESTAMP_BUDGET_BYTES:
+        raise ValueError(f"{where}: resolving physical sampling on {n_frames} stored frames needs about {needed} "
+                         f"bytes of timestamps, beyond the {TIMESTAMP_BUDGET_BYTES}-byte timestamp bound; use "
+                         "frames.unit: frame for this trajectory")
+
+
 # How a time grid was read, as ``execute`` discloses it. Decoding is one extra pass over the trajectory.
 READS = {"frame headers": "times read from XTC frame headers",
          "decoded frames": "an extra pass decoded every frame once for its time"}
@@ -418,12 +437,13 @@ def _xtc_header_times(reader):
     return header[:, 3:].copy().view(">f4").reshape(-1).astype(np.float64)
 
 
-def time_grid(universe):
+def time_grid(universe, where="trajectory"):
     """Read every stored timestamp of ``universe``'s trajectory once, refusing a format without them.
 
     XTC times are read from the frame headers at the reader's frame offsets
     (no coordinate is decompressed) and checked against the first and last
-    decoded frames. Other formats decode every frame once.
+    decoded frames. Other formats decode every frame once. The frame count is
+    admitted (``admit_timestamps``) before anything is read.
     """
     reader = universe.trajectory
     formats = getattr(type(reader), "format", None)
@@ -433,6 +453,7 @@ def time_grid(universe):
         raise ValueError(f"{type(reader).__name__} files store no per-frame timestamps (times would be frame × dt); "
                          "physical-time sampling needs XTC, TRR, TNG, NetCDF or H5MD trajectories. Use "
                          "frames.unit: frame for this input")
+    admit_timestamps(len(reader), where)
     times = _xtc_header_times(reader) if "XTC" in found else None
     if times is not None:
         decoded = [float(reader[index].time) for index in sorted({0, len(times) - 1})]
@@ -457,6 +478,7 @@ def resolve(request, grid, where="trajectory"):
     within a stored timestamp's precision but not equal to its reconstructed
     time is ambiguous and refused.
     """
+    admit_timestamps(len(grid.times), where)
     times = np.asarray(grid.times, dtype=np.float64)
     if not len(times):
         raise ValueError(f"{where} has no frames")
