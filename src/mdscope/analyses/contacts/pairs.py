@@ -58,6 +58,10 @@ def _guard(cell, positions, cutoff, atoms):
 # buffers (about 90 B per pair, released when its search returns) are
 # within this estimate.
 CANDIDATE_BYTES = 160
+# Candidate scratch beyond this buys no speed (a 33,468-atom frame ran
+# faster in 40 MiB batches than in 1.6 GiB ones), so a large allowance is not
+# spent on it.
+CANDIDATE_SCRATCH_CAP = 64 << 20
 # Bytes per searched atom of the candidate census and grid; RDF still sizes its own search with it.
 SITE_BYTES = 384
 # Bytes per reduction group kept for the stream (labels, lookup, possible
@@ -518,7 +522,7 @@ class ContactSearch:
         sites = (len(self.left) + len(self.right)) * SITE_BYTES
         allowance.require_batch(f"The contact search over {len(self.left) + len(self.right)} atoms",
                                 sites + CANDIDATE_BYTES, "Run with more memory or narrow the selections.")
-        self.allowance, self.candidate_bytes = allowance, allowance.batch - sites
+        self.allowance, self.candidate_bytes = allowance, min(allowance.batch - sites, CANDIDATE_SCRATCH_CAP)
         self.reductions = []
         for (criterion, reduction), grouped in members.items():
             options = {key: json.loads(value) for key, value in criterion}
