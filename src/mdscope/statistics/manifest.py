@@ -26,7 +26,9 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
     the receipt names them, and every contrast record of that pair is the
     named contrast. ``incompatible`` maps ``(MeasurementKey, reference,
     target, reason)`` to the number of groups whose contrast was not
-    supported; the receipt lists them. None changes a record.
+    supported; the receipt lists them. None changes a record. Each range
+    lists the systems whose records it holds, so publication can plan a
+    system subset without decoding values.
     """
     alignments = alignments or {}
     destination = Path(destination)
@@ -45,7 +47,7 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                 entry, digest = ranges.setdefault(key, ({"offset": stream.tell(), "bytes": 0, "rows": 0,
                     "measurement": asdict(record.measurement), "group": record.group,
                     "coordinate": record.metric_coordinate, "units": record.units,
-                    "window": asdict(record.window),
+                    "window": asdict(record.window), "systems": [],
                     **({"alignment": alignments[record.measurement]} if record.measurement in alignments else {})},
                     sha256()))
                 features = record.pair_features
@@ -53,6 +55,9 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                     entry["pair_features"] = features
                 if entry.get("pair_features") != features:
                     raise ValueError("Incompatible feature identities within a statistical range")
+                for system in (record.reference_system, record.system):
+                    if system is not None and system not in entry["systems"]:
+                        entry["systems"].append(system)
                 if stream.tell() != entry["offset"] + entry["bytes"]:
                     raise ValueError("Statistical records must be contiguous per exact scalar identity")
                 if entry["units"] != record.units or entry["window"] != asdict(record.window):

@@ -417,39 +417,63 @@ def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path
     from mdscope.statistics.dispatch import infer_configured
 
     request, = measurement_requests(fitted({"domain": {"selection": "name M"}}))
-    sources = {}
     specs = ((np.arange(5), 0), (np.array([4, 2, 3, 0, 1]), 2))
-    for index, (order, solvent) in enumerate(specs):
-        topology = mda.Universe.empty(5 + solvent, n_residues=5 + solvent,
-                                      atom_resindex=np.arange(5 + solvent), trajectory=True)
-        topology.add_TopologyAttr("names", list(np.array(["F"] * 3 + ["M"] * 2)[order]) + ["OW"] * solvent)
-        topology.add_TopologyAttr("resnames", ["ALA"] * 5 + ["SOL"] * solvent)
-        resids = order + 1
-        if index and variant == "ambiguous":
-            resids[resids == 5] = 4
-        topology.add_TopologyAttr("resids", list(resids) + [100, 101][:solvent])
-        topology.add_TopologyAttr("chainIDs", ["A"] * 5 + ["W"] * solvent)
-        coords = np.vstack((REFERENCE[order], np.full((solvent, 3), 12.)))
-        if index and variant in {"fit", "measurement"}:
-            changed, = np.flatnonzero(order == (1 if variant == "fit" else 4))
-            coords[changed, 2] += .25
-        fit_atoms = np.flatnonzero(order < 3)
-        fit = FitReference(fit_atoms, coords[fit_atoms], coords)
-        root = tmp_path / str(index)
-        replica = (str(index), "r1")
-        plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fits=fit)
-        xyz = np.vstack((ROTATED[order], np.full((solvent, 3), 14.))).astype(np.float32)
-        manifests = run_replica(plan, build_observers(plan),
-                                lambda: topology.copy().load_new(xyz[None], format=MemoryReader),
-                                root, chunk_frames=1, encoding="npy")
-        sources[replica] = ReplicaSource(evidence_root(root, request.key), manifests[request.key].binding,
-                                         census_definition((("peptide", 1),)))
+
+    def build(systems):
+        sources = {}
+        for index, (order, solvent) in enumerate(specs):
+            topology = mda.Universe.empty(5 + solvent, n_residues=5 + solvent,
+                                          atom_resindex=np.arange(5 + solvent), trajectory=True)
+            topology.add_TopologyAttr("names", list(np.array(["F"] * 3 + ["M"] * 2)[order]) + ["OW"] * solvent)
+            topology.add_TopologyAttr("resnames", ["ALA"] * 5 + ["SOL"] * solvent)
+            resids = order + 1
+            if index and variant == "ambiguous":
+                resids[resids == 5] = 4
+            topology.add_TopologyAttr("resids", list(resids) + [100, 101][:solvent])
+            topology.add_TopologyAttr("chainIDs", ["A"] * 5 + ["W"] * solvent)
+            coords = np.vstack((REFERENCE[order], np.full((solvent, 3), 12.)))
+            if index and variant in {"fit", "measurement"}:
+                changed, = np.flatnonzero(order == (1 if variant == "fit" else 4))
+                coords[changed, 2] += .25
+            fit_atoms = np.flatnonzero(order < 3)
+            fit = FitReference(fit_atoms, coords[fit_atoms], coords)
+            replica = (systems[index], f"r{index}")
+            root = tmp_path / "-".join(replica)
+            plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=str(index), fits=fit)
+            xyz = np.vstack((ROTATED[order], np.full((solvent, 3), 14.))).astype(np.float32)
+            manifests = run_replica(plan, build_observers(plan),
+                                    lambda: topology.copy().load_new(xyz[None], format=MemoryReader),
+                                    root, chunk_frames=1, encoding="npy")
+            sources[replica] = ReplicaSource(evidence_root(root, request.key), manifests[request.key].binding,
+                                             census_definition((("peptide", 1),)))
+        return sources
+
+    # The two topologies as replicas of one system, and as two systems.
+    within, between = build(("S", "S")), build(("P", "Q"))
     before = {path: file_digest(path) for path in tmp_path.rglob("*") if path.is_file()}
     monkeypatch.setattr(mda, "Universe", lambda *a, **k: pytest.fail("saved RMSD opened raw inputs"))
     if variant == "equivalent":
-        rows = list(infer_configured(request, {request.key: sources}))
-        assert [row.value for row in rows] == pytest.approx([np.sqrt(2)] * 4, abs=1e-6)
+        rows = list(infer_configured(request, {request.key: within}))
+        assert [row.value for row in rows] == pytest.approx([np.sqrt(2)] * 3, abs=1e-6)
+        rows = list(infer_configured(request, {request.key: between}, contrasts=(("P", "Q"),)))
+        assert [row.value for row in rows] == pytest.approx([np.sqrt(2)] * 4 + [0], abs=1e-6)
+    elif variant == "ambiguous":
+        for sources in (within, between):
+            with pytest.raises(ValueError, match="canonical fit and measurement reference"):
+                list(infer_configured(request, {request.key: sources}))
     else:
-        with pytest.raises(ValueError, match="canonical fit and measurement reference"):
-            list(infer_configured(request, {request.key: sources}))
+        # Within a system the correspondence is strict.
+        with pytest.raises(ValueError, match="canonical fit and measurement reference sites within S"):
+            list(infer_configured(request, {request.key: within}))
+        # Between systems each keeps its estimate; only their direct comparison is unsupported.
+        rows = list(infer_configured(request, {request.key: between}))
+        assert [(row.record_kind, row.system) for row in rows] == [
+            ("replica", "P"), ("replica", "Q"), ("system", "P"), ("system", "Q")]
+        reported = []
+        assert list(infer_configured(request, {request.key: between}, contrasts=(("P", "Q"),),
+                                     incompatible=lambda pair, reason: reported.append((pair, reason)))) == rows
+        assert reported == [(("P", "Q"), "RMSD needs both systems to publish one canonical fit and measurement "
+                                         "correspondence")]
+        with pytest.raises(ValueError, match="canonical fit and measurement correspondence"):
+            list(infer_configured(request, {request.key: between}, contrasts=(("P", "Q"),)))
     assert before == {path: file_digest(path) for path in tmp_path.rglob("*") if path.is_file()}

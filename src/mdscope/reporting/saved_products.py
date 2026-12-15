@@ -19,7 +19,8 @@ def read_statistics_inventory(root, *, budget_bytes, named_contrasts=False):
     draws. Earlier generations stay verifiable archives and are refused here,
     never relabelled, redrawn or rewritten. With ``named_contrasts`` the
     receipt's ``{name: (reference, target)}`` is returned too, from the same
-    admitted bytes.
+    admitted bytes. A range's ``systems``, when recorded, names the systems
+    whose records it holds.
     """
     root = Path(root)
     with (root / "manifest.json").open("rb") as stream:
@@ -46,6 +47,10 @@ def read_statistics_inventory(root, *, budget_bytes, named_contrasts=False):
             raise ValueError("Invalid scalar range inventory")
         if "pair_features" in item:
             item["pair_features"] = _pair_features(item["pair_features"])
+        if "systems" in item and (not isinstance(item["systems"], list) or not item["systems"]
+                                  or len(set(item["systems"])) != len(item["systems"])
+                                  or not all(isinstance(system, str) and system for system in item["systems"])):
+            raise ValueError("Invalid scalar range systems")
         inventory[key] = item
         offset += item["bytes"]
         rows += item["rows"]

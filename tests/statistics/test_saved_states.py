@@ -4,7 +4,9 @@ import numpy as np
 import pytest
 
 from mdscope.config.runs import measurement_requests
-from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
+from mdscope.contracts.measurements import DSSP_STATES
+from mdscope.contracts.outputs import (EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState,
+                                       RMSD_CORRESPONDENCE_PREFIX)
 from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import write_evidence
 from tests.system_definitions import census_definition
@@ -248,3 +250,144 @@ def test_framewise_indicator_working_set_budget(tmp_path_factory, monkeypatch, f
         "numerical_working_set_charge_bytes": working, "python_tracemalloc_peak_bytes": peak,
         "records": emitted,
     }, indent=2) + "\n")
+
+
+def _framewise_study(tmp_path, request, role, unit, design, *, correspondence=None):
+    """Save ``{system: (groups, (replica values, ...))}``; a frame's value is its replica's constant."""
+    sources = {}
+    for system, (groups, levels) in design.items():
+        for index, level in enumerate(levels):
+            replica = (system, str(index))
+            values = np.tile(np.r_[level - .5, level + .5], (8, 1)).reshape(16, 1)[:, [0] * len(groups)]
+            if correspondence is None:
+                sources[replica] = saved_states(tmp_path, request, role, unit, replica, groups, values, True)
+                continue
+            # One canonical fit and measurement correspondence per system (oligomers of different size).
+            fit = "fit-" + correspondence[system]
+            binding = EvidenceBinding(request.key, "a" * 64, "b" * 64, "c" * 64, False, request.grouping,
+                                      fit_correspondence=correspondence[system])
+            grid = FrameGrid(replica, np.arange(16), np.arange(16), np.arange(16, dtype=float),
+                             np.ones(16, bool), "d" * 64, "fitted", "trajectory", fit)
+            state = np.full(values.shape, ObservationState.OBSERVED, "uint8")
+            root = tmp_path / "-".join(replica)
+            write_evidence(root, (EvidenceBatch(binding, grid, role, unit, groups, values, state,
+                                                np.ones(values.shape, bool)),), request, encoding="npy")
+            source = ReplicaSource(root, binding, census_definition((("target", 1),)), fit)
+            sources[replica] = source
+    return sources
+
+
+def _infer_reported(request, sources, contrasts):
+    reported = []
+    rows = list(infer_configured(request, {request.key: sources}, POLICY, contrasts=contrasts,
+                                 incompatible=lambda pair, reason: reported.append((pair, reason))))
+    return rows, reported
+
+
+def _separately(request, sources, rows, contrasts):
+    """Each kept contrast is the record of its own single-contrast inference; system rows are the no-contrast rows."""
+    for pair in contrasts:
+        alone, _ = _infer_reported(request, sources, (pair,))
+        assert [r for r in alone if r.record_kind == "contrast"] == [
+            r for r in rows if r.record_kind == "contrast" and (r.reference_system, r.system) == pair]
+    assert [r for r in rows if r.record_kind != "contrast"] == [
+        r for r in _infer_reported(request, sources, ())[0] if r.record_kind != "contrast"]
+
+
+def test_rmsd_fit_correspondence_is_compared_per_contrast(tmp_path):
+    """Hexamers H1/H2 and octamers O1/O2 bind different canonical fit and measurement sites."""
+    request, = measurement_requests({"fits": {"core": {"selection": "name CA"}}, "analyses": {"structure": {
+        "rmsd": {"backbone": {"selection": "name CA", "fit": "core"}}}}})
+    groups = (("backbone",),)
+    design = {"H1": (groups, (1., 2.)), "H2": (groups, (3., 4.)), "O1": (groups, (2., 2.)), "O2": (groups, (5., 7.))}
+    prefix = RMSD_CORRESPONDENCE_PREFIX
+    correspondence = {"H1": prefix + "hex", "H2": prefix + "hex", "O1": prefix + "oct", "O2": prefix + "oct"}
+    sources = _framewise_study(tmp_path, request, "aligned_rmsd", "Å", design, correspondence=correspondence)
+    contrasts = (("H1", "H2"), ("O1", "O2"), ("H2", "O1"), ("H2", "H1"))
+    rows, reported = _infer_reported(request, sources, contrasts)
+    # Every system keeps its estimate: the mean of its replica means.
+    assert {r.system: r.value for r in rows if r.record_kind == "system"} == pytest.approx(
+        {"H1": 1.5, "H2": 3.5, "O1": 2., "O2": 6.})
+    kept = {(r.reference_system, r.system): r for r in rows if r.record_kind == "contrast"}
+    assert list(kept) == [("H1", "H2"), ("O1", "O2"), ("H2", "H1")]
+    assert kept["H1", "H2"].value == pytest.approx(2.) and kept["O1", "O2"].value == pytest.approx(4.)
+    low, high = kept["H1", "H2"].confidence_interval
+    assert kept["H2", "H1"].value == pytest.approx(-2.) and kept["H2", "H1"].confidence_interval == (-high, -low)
+    assert reported == [(("H2", "O1"), "RMSD needs both systems to publish one canonical fit and measurement "
+                                        "correspondence")]
+    _separately(request, sources, rows, contrasts[:2] + contrasts[3:])
+    with pytest.raises(ValueError, match="canonical fit and measurement correspondence"):
+        list(infer_configured(request, {request.key: sources}, POLICY, contrasts=contrasts))
+    # Within one system the correspondence stays strict.
+    other = _framewise_study(tmp_path / "other", request, "aligned_rmsd", "Å", {"H1": (groups, (1., 2.))},
+                             correspondence={"H1": prefix + "oct"})
+    mixed = {("H1", "0"): sources[("H1", "0")], ("H1", "1"): other[("H1", "1")]}
+    with pytest.raises(ValueError, match="reference sites within H1"):
+        list(infer_configured(request, {request.key: mixed}, POLICY))
+
+
+def test_dssp_residues_are_inferred_over_the_systems_that_publish_them(tmp_path):
+    """Hexamers publish A:GLY:2; octamers publish A:ALA:2 at the same position, never matched to it."""
+    request, = measurement_requests({"analyses": {"structure": {"dssp": {"full": {
+        "selection": "protein", "backend_version": "fixture",
+    }}}}})
+    shared, glycine, alanine = ("A", "A:LEU:1"), ("A", "A:GLY:2"), ("A", "A:ALA:2")
+    helix, coil = DSSP_STATES.index("H"), DSSP_STATES.index("C")
+    sources = {}
+    for system, residue, helical in (("H1", glycine, (2, 4)), ("H2", glycine, (6, 8)),
+                                     ("O1", alanine, (4, 4)), ("O2", alanine, (8, 8))):
+        for index, count in enumerate(helical):
+            replica = (system, str(index))
+            # Residue 1 is helical in ``count`` of every 8 frames; residue 2 in the complementary frames.
+            first = np.tile(np.arange(8) < count, 2)
+            codes = np.column_stack((np.where(first, helix, coil), np.where(first, coil, helix))).astype(np.uint8)
+            sources[replica] = saved_states(tmp_path, request, "residue_state", "DSSP code", replica,
+                                            (shared, residue), codes, True)
+    contrasts = (("H1", "H2"), ("O1", "O2"), ("H1", "O1"), ("O2", "H2"))
+    rows, reported = _infer_reported(request, sources, contrasts)
+    contrast = {(r.group, r.reference_system, r.system): r.value for r in rows if r.record_kind == "contrast"}
+    # Shared residue: every pair is compared, with helix occupancies count/8 averaged over replicas.
+    assert contrast[(*shared, "H"), "H1", "H2"] == pytest.approx(.5)
+    assert contrast[(*shared, "H"), "H1", "O1"] == pytest.approx(.125)
+    assert contrast[(*shared, "H"), "O2", "H2"] == pytest.approx(-.125)
+    # Position 2: only same-residue systems are compared; the cross pairs are reported once per residue.
+    assert contrast[(*glycine, "H"), "H1", "H2"] == pytest.approx(-.5)
+    assert contrast[(*alanine, "H"), "O1", "O2"] == pytest.approx(-.5)
+    assert not any(key[0] in (glycine[0],) and key[1] in (glycine[1], alanine[1]) and {key[-2], key[-1]} not in (
+        {"H1", "H2"}, {"O1", "O2"}) for key in contrast)
+    reason = "A compared system does not publish the exact dssp group"
+    assert sorted(reported) == sorted([(("H1", "O1"), reason), (("O2", "H2"), reason)] * 2)
+    systems = {(r.group[:2], r.system) for r in rows if r.record_kind == "system"}
+    assert systems == {(shared, s) for s in ("H1", "H2", "O1", "O2")} | {
+        (glycine, "H1"), (glycine, "H2"), (alanine, "O1"), (alanine, "O2")}
+    # Joint categorical draws: the helix and coil intervals of one residue are exact mirrors.
+    bounds = {(r.group, r.reference_system, r.system): r.confidence_interval
+              for r in rows if r.record_kind == "contrast"}
+    low, high = bounds[(*glycine, "H"), "H1", "H2"]
+    assert bounds[(*glycine, "C"), "H1", "H2"] == pytest.approx((-high, -low))
+    _separately(request, sources, rows, contrasts[:2])
+
+
+def test_residue_distance_groups_are_compared_only_between_systems_that_publish_them(tmp_path):
+    request, = measurement_requests({"analyses": {"geometry": {"minimum_distance_proximity": {"contacts": {
+        "sites": ["resid 1-5", "resid 10"]}}}}})
+    shared, glycine, alanine = ("A:LEU:1", "lipid"), ("A:GLY:2", "lipid"), ("A:ALA:2", "lipid")
+    design = {"H1": ((shared, glycine), (3., 5.)), "H2": ((shared, glycine), (6., 8.)),
+              "O1": ((shared, alanine), (4., 4.)), "O2": ((shared, alanine), (9., 9.))}
+    sources = _framewise_study(tmp_path, request, "complete_minimum", "Å", design)
+    contrasts = (("H1", "H2"), ("O2", "O1"), ("H2", "O2"))
+    rows, reported = _infer_reported(request, sources, contrasts)
+    contrast = {(r.group, r.reference_system, r.system): r for r in rows if r.record_kind == "contrast"}
+    assert {key: row.value for key, row in contrast.items()} == pytest.approx({
+        (shared, "H1", "H2"): 3., (shared, "O2", "O1"): -5., (shared, "H2", "O2"): 2.,
+        (glycine, "H1", "H2"): 3., (alanine, "O2", "O1"): -5.})
+    assert {row.metric_coordinate for row in contrast.values()} == {(1,), (2,)}
+    assert reported == [(("H2", "O2"), "A compared system does not publish the exact minimum_distance_proximity "
+                                       "group")] * 2
+    _separately(request, sources, rows, contrasts[:2])
+    # Within one system every replica must publish the same residues.
+    other = _framewise_study(tmp_path / "other", request, "complete_minimum", "Å",
+                             {"H1": ((shared, alanine), (3., 5.))})
+    mixed = {("H1", "0"): sources[("H1", "0")], ("H1", "1"): other[("H1", "1")]}
+    with pytest.raises(ValueError, match="group or unit inventory"):
+        list(infer_configured(request, {request.key: mixed}, POLICY))

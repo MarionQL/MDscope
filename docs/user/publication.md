@@ -39,7 +39,7 @@ publication:
   contrasts: [gm3_removal]
 ```
 
-Omitting `contrasts` draws every saved contrast between the published systems. An unknown name, or a name whose systems are not both published, is refused. Names that label the same ordered pair draw it once. The exact numerical export always keeps every saved record, and the publication receipt lists the drawn contrasts by name.
+Omitting `contrasts` draws every saved contrast between the published systems. An unknown name, or a name whose systems are not both published, is refused. Names that label the same ordered pair draw it once. The exact numerical export always keeps every saved record, and the publication receipt lists the drawn contrasts by name. Systems may publish different residues, as oligomers of different sizes do: a figure plans only the residues and groups its published systems hold, so a compatible subset publishes normally. Residues are never matched by sequence position. If the published systems hold different residues at one position, such as GLY 2 in some and ALA 2 in others, the profile names both and is not drawn. Its baseline figure is marked unsupported, while a profile you explicitly selected stops the publication. Publish the systems that share the residue instead.
 
 ## Override one measurement
 

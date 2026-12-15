@@ -14,7 +14,7 @@ from ..analyses.displacement import (
 from ..contracts.outputs import ObservationState, PhysicalWindow, displacement_groups
 from ..contracts.statistics import InferencePolicy, StatisticalRecord
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, check_contrasts, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, common_window, contrast_record_bytes, validate_policy
 from .scalar import _aggregate, direct_contrasts
 
 OBSERVED = ObservationState.OBSERVED
@@ -169,8 +169,10 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
     contrasts = check_contrasts(contrasts, systems)
     # All replicas' lag values and counts (plus elapsed times for histories)
-    # coexist for a group. Leave a separate half for the projected reader.
-    scratch = remaining - read_budget - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())
+    # coexist for a group, with the contrast records held at once. Leave a
+    # separate half for the projected reader.
+    scratch = (remaining - read_budget - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())
+               - contrast_record_bytes(contrasts))
     interval = json.loads(dict(request.criterion_values)["fit_window_ps"]) if diffusion else None
     window = common_window(manifests, policy) if not (single or diffusion) else None
     cohorts = [displacement_groups(m.binding) for m in manifests.values()]

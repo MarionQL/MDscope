@@ -165,6 +165,8 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
     infer = {"scalar": infer_measurement, "displacement": infer_measurement, "membrane": infer_membrane,
              "composition": infer_composition, "distributions": infer_distributions,
              "pairwise": infer_pairwise, "framewise": infer_framewise}[adapter]
+    if adapter == "framewise":
+        options["incompatible"] = incompatible
     yield from infer(request, own, policy, **options)
 
 

@@ -68,8 +68,12 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     # Figures draw only the published systems and the contrasts between them; the export keeps every record.
     records_drawn, contrasts = record_selection(systems, named, spec.get("contrasts"))
     paths = {key: measurement_path(request) for key, request in context.items()}
-    selection = select_figures(spec, inventory, systems, context=context if measurement_context is not None else None,
-                               paths=paths)
+    # Plan only the ranges holding a published system: a residue that only unpublished systems have (another
+    # oligomer's) is not drawn. A range without recorded systems is planned, as before they were recorded.
+    planned_ranges = {key: item for key, item in inventory.items()
+                      if "systems" not in item or not records_drawn.systems.isdisjoint(item["systems"])}
+    selection = select_figures(spec, planned_ranges, systems,
+                               context=context if measurement_context is not None else None, paths=paths)
     requests = selection.saved
     # Inventory decoding and the concurrently retained plan/annotation indexes
     # have their own half. The other half admits one projection and page.
@@ -98,7 +102,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
         raise ValueError("publication.compositions names scalars, but no scalar forest is drawn")
     if selection.structural:
         planned.extend(plan_structural_figures(selection.structural, systems))
-    planned.extend(plan_saved_figures(inventory, systems, requests))
+    planned.extend(plan_saved_figures(planned_ranges, systems, requests))
     planned = tuple(planned)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".publication-", dir=destination.parent) as temporary:
