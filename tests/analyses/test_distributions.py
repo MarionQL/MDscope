@@ -270,7 +270,7 @@ def test_pooled_radial_draws_and_direct_contrasts(tmp_path):
                                              census_definition((("fixture", 1),)))
     policy = InferencePolicy(draws=31, block_frames=2, min_effective=1, min_blocks=2)
     ordered = ("one", "two")
-    records = list(infer_distributions(req, sources, policy, contrast=ordered))
+    records = list(infer_distributions(req, sources, policy, contrasts=(ordered,)))
     for record in records:
         if record.replica:
             assert record.value == pytest.approx(expected[record.replica])
@@ -287,7 +287,7 @@ def test_pooled_radial_draws_and_direct_contrasts(tmp_path):
     contrast = next(r for r in records if r.record_kind == "contrast")
     means = [np.mean([v for r, v in expected.items() if r[0] == system]) for system in ordered]
     assert contrast.value == pytest.approx(means[1] - means[0])
-    reverse = list(infer_distributions(req, dict(reversed(tuple(sources.items()))), policy, contrast=ordered[::-1]))
+    reverse = list(infer_distributions(req, dict(reversed(tuple(sources.items()))), policy, contrasts=(ordered[::-1],)))
     reverse_contrast = next(r for r in reverse if r.record_kind == "contrast")
     assert reverse_contrast.value == -contrast.value
     assert reverse_contrast.confidence_interval == tuple(-x for x in contrast.confidence_interval[::-1])

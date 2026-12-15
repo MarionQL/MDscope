@@ -67,7 +67,7 @@ analyses:
       backbone: {{selection: "@peptide_ca", fit: peptide}}
 fits:
   peptide: {{selection: "@peptide_ca", reference: reference.pdb}}
-statistics: {{draws: 200, min_effective: 4, min_blocks: 2, contrast: [enriched, plain]}}
+statistics: {{draws: 200, min_effective: 4, min_blocks: 2, contrasts: {{plain_minus_enriched: [enriched, plain]}}}}
 publication:
   study_label: Synthetic lattice bilayer
   formats: [svg]

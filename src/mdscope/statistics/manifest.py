@@ -11,7 +11,8 @@ from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
 
 
-def write_statistics(destination, records, *, unavailable=(), alignments=None, grids=None):
+def write_statistics(destination, records, *, unavailable=(), alignments=None, grids=None, contrasts=None,
+                     incompatible=None):
     """Commit one JSON-lines record set and its receipt in a single rename.
 
     ``unavailable`` lists ``(MeasurementKey, reason)`` of configured runs
@@ -20,7 +21,14 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
     alignment it was measured in (fit name, selection, authored reference
     and bound fit reference identity per replica), recorded with each of its ranges as provenance. ``grids``
     is the automatic grid resolution the evidence was measured on (``pipeline.grids.resolution``), from which
-    publication recomputes the measured requests. None changes a record.
+    publication recomputes the measured requests. ``contrasts`` maps each
+    configured contrast name to its ordered ``(reference, target)`` systems;
+    the receipt names them, and every contrast record of that pair is the
+    named contrast. ``incompatible`` maps ``(MeasurementKey, reference,
+    target, reason)`` to the number of groups whose contrast was not
+    supported; the receipt lists them. None changes a record. Each range
+    lists the systems whose records it holds, so publication can plan a
+    system subset without decoding values.
     """
     alignments = alignments or {}
     destination = Path(destination)
@@ -39,7 +47,7 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                 entry, digest = ranges.setdefault(key, ({"offset": stream.tell(), "bytes": 0, "rows": 0,
                     "measurement": asdict(record.measurement), "group": record.group,
                     "coordinate": record.metric_coordinate, "units": record.units,
-                    "window": asdict(record.window),
+                    "window": asdict(record.window), "systems": [],
                     **({"alignment": alignments[record.measurement]} if record.measurement in alignments else {})},
                     sha256()))
                 features = record.pair_features
@@ -47,6 +55,9 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                     entry["pair_features"] = features
                 if entry.get("pair_features") != features:
                     raise ValueError("Incompatible feature identities within a statistical range")
+                for system in (record.reference_system, record.system):
+                    if system is not None and system not in entry["systems"]:
+                        entry["systems"].append(system)
                 if stream.tell() != entry["offset"] + entry["bytes"]:
                     raise ValueError("Statistical records must be contiguous per exact scalar identity")
                 if entry["units"] != record.units or entry["window"] != asdict(record.window):
@@ -76,5 +87,11 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                         for entry, digest in ranges.values()],
             **({"unavailable": [{"measurement": asdict(key), "reason": reason} for key, reason in unavailable]}
                if unavailable else {}),
-            **({"grids": grids} if grids is not None else {})})
+            **({"grids": grids} if grids is not None else {}),
+            **({"contrasts": {name: {"reference": reference, "target": target}
+                              for name, (reference, target) in contrasts.items()}} if contrasts else {}),
+            **({"incompatible_contrasts": [
+                {"measurement": asdict(key), "reference": reference, "target": target, "reason": reason,
+                 "groups": groups} for (key, reference, target, reason), groups in incompatible.items()]}
+               if incompatible else {})})
         stage.rename(destination)

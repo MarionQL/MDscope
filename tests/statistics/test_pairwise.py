@@ -121,8 +121,8 @@ def _by_group(records):
 
 def test_screen_skips_only_inference_and_keeps_every_unfiltered_point(tmp_path):
     sources = _sources(tmp_path)
-    screened = _by_group(infer_pairwise(COUNT, sources, POLICY, contrast=(X, Y)))
-    everything = _by_group(infer_pairwise(COUNT, sources, POLICY, contrast=(X, Y), threshold=0))
+    screened = _by_group(infer_pairwise(COUNT, sources, POLICY, contrasts=((X, Y),)))
+    everything = _by_group(infer_pairwise(COUNT, sources, POLICY, contrasts=((X, Y),), threshold=0))
     assert set(screened) == set(PRESENT)
     status = {group: {r.screening_status for r in records} for group, records in screened.items()}
     assert status == {("exact", "p"): {"qualified"}, ("below", "p"): {"screened"}, ("low", "p"): {"qualified"},
@@ -156,9 +156,9 @@ def test_screen_skips_only_inference_and_keeps_every_unfiltered_point(tmp_path):
 
 def test_tiles_and_reversal_reuse_canonical_draws_and_exact_percentiles(tmp_path, monkeypatch):
     sources = _sources(tmp_path)
-    reference = list(infer_pairwise(COUNT, sources, POLICY, contrast=(X, Y)))
-    assert list(infer_pairwise(COUNT, sources, POLICY, contrast=(X, Y), tile_groups=1)) == reference
-    reversed_ = list(infer_pairwise(COUNT, sources, POLICY, contrast=(Y, X), tile_groups=2))
+    reference = list(infer_pairwise(COUNT, sources, POLICY, contrasts=((X, Y),)))
+    assert list(infer_pairwise(COUNT, sources, POLICY, contrasts=((X, Y),), tile_groups=1)) == reference
+    reversed_ = list(infer_pairwise(COUNT, sources, POLICY, contrasts=((Y, X),), tile_groups=2))
     for forward, backward in zip(reference, reversed_):
         if forward.record_kind != "contrast":
             assert forward == backward
@@ -171,7 +171,7 @@ def test_tiles_and_reversal_reuse_canonical_draws_and_exact_percentiles(tmp_path
     tiles = []
     read = pairwise._read_tile
     monkeypatch.setattr(pairwise, "_read_tile", lambda *a, **k: tiles.append(len(a[5])) or read(*a, **k))
-    assert list(infer_pairwise(COUNT, sources, POLICY, contrast=(X, Y), tile_groups=2)) == reference
+    assert list(infer_pairwise(COUNT, sources, POLICY, contrasts=((X, Y),), tile_groups=2)) == reference
     assert max(tiles) == 2 and sum(tiles) == len(sources) * len(PRESENT)
     # Independent replica draws for one qualifying group: exact linear percentiles of all draws.
     replica = (X, "1")
@@ -204,7 +204,7 @@ def test_budget_and_identity_refusals(tmp_path):
     with pytest.raises(ValueError, match="exceed the inference budget"):
         list(infer_pairwise(COUNT, sources, replace(POLICY, draws=10 ** 6)))
     with pytest.raises(ValueError, match="independent systems"):
-        list(infer_pairwise(COUNT, sources, POLICY, contrast=(X, X)))
+        list(infer_pairwise(COUNT, sources, POLICY, contrasts=((X, X),)))
     key = (X, "2")
     sources[key] = replace(sources[key], system=_system(sources[key].binding, {"POPC": 0}))
     with pytest.raises(ValueError, match="Incompatible scientific replica definitions"):
@@ -264,7 +264,7 @@ def test_hydrogen_bond_evidence_reaches_screened_pair_rows(tmp_path):
     for run_id in ("occupancy", "count"):
         request = runs[(X, "1")][run_id][0]
         sources = {replica: run[run_id][1] for replica, run in runs.items()}
-        records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
+        records = _by_group(infer_pairwise(request, sources, POLICY, contrasts=((X, Y),)))
         pair = {(r.record_kind, r.system): r for r in records[PAIR]}
         assert {r.screening_status for r in records[PAIR]} == {"qualified"}
         # One triplet per present frame, so the count equals the occupancy here.
@@ -285,7 +285,7 @@ def test_participation_profiles_are_not_screened_as_pair_identities(tmp_path):
         request = runs[(X, "1")][run_id][0]
         sources = {replica: run[run_id][1] for replica, run in runs.items()}
         # A threshold above every occupancy screens each residue pair out of inference.
-        inferred[run_id] = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y), threshold=.9))
+        inferred[run_id] = _by_group(infer_pairwise(request, sources, POLICY, contrasts=((X, Y),), threshold=.9))
     assert {r.screening_status for r in inferred["count"][PAIR]} == {"screened"}
     assert all(r.confidence_interval is None for r in inferred["count"][PAIR])
     # A residue's participation (every incident triplet, whatever its partner) is a residue profile,
@@ -370,7 +370,7 @@ def test_same_type_and_disjoint_directional_normalization_match_hand_references(
     for run_id in runs:
         request = built[(X, "1")][run_id][0]
         sources = {replica: run[run_id][1] for replica, run in built.items()}
-        records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y), threshold=0))
+        records = _by_group(infer_pairwise(request, sources, POLICY, contrasts=((X, Y),), threshold=0))
         for (name, group), value in per_frame.items():
             if name != run_id:
                 continue
@@ -390,7 +390,7 @@ def test_unique_hbonded_partners_are_screened_per_residue_type_identity(tmp_path
     built = {replica: _water_replica(tmp_path, replica, pattern, runs) for replica, pattern in patterns.items()}
     request = built[(X, "1")]["unique"][0]
     sources = {replica: run["unique"][1] for replica, run in built.items()}
-    records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
+    records = _by_group(infer_pairwise(request, sources, POLICY, contrasts=((X, Y),)))
     bonded = {replica: np.mean(pattern) for replica, pattern in patterns.items()}
     # Per bonded frame SOL 2 donates to TIP 4 and TIP 5 donates to SOL 3; SOL 1 bonds only SOL 2.
     for residue, per_frame, status in (("W:SOL:2", 1., "qualified"), ("W:SOL:3", 1., "qualified"),
@@ -417,7 +417,7 @@ def test_hbond_population_estimators_reach_screened_equal_target_means(tmp_path)
         request = built[(X, "1")][run_id][0]
         sources = {replica: run[run_id][1] for replica, run in built.items()}
         rows = {(r.record_kind, r.replica or r.system): r
-                for r in infer_pairwise(request, sources, POLICY, contrast=(X, Y))}
+                for r in infer_pairwise(request, sources, POLICY, contrasts=((X, Y),))}
         # A population × type group is an interaction identity, screened on any SOL-TIP H-bond.
         assert {r.screening_status for r in rows.values()} == {"qualified"}
         for replica in patterns:
@@ -506,7 +506,7 @@ def test_pair_enrichment_ratio_of_sums_and_hierarchical_contrast_match_independe
     replicas = [(X, "1"), (X, "2"), (X, "3"), (Y, "1"), (Y, "2"), (Y, "3")]
     counts = {r: rng.poisson([1.5, 2.5, .7] if r[0] == X else [.8, 3.5, 1.2], size=(40, 3)) for r in replicas}
     request, sources = _enrichment_sources(tmp_path, counts, POSSIBLE)
-    records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
+    records = _by_group(infer_pairwise(request, sources, POLICY, contrasts=((X, Y),)))
     rows = {r: np.column_stack([c[:, GROUP], c.sum(axis=1)]) for r, c in counts.items()}
     got = {(r.record_kind, r.replica or r.system): r for r in records[GROUPS[GROUP]]}
     points = {r: _reference_ratio(rows[r]) for r in replicas}
@@ -523,7 +523,7 @@ def test_pair_enrichment_ratio_of_sums_and_hierarchical_contrast_match_independe
     assert got["system", X].confidence_interval == pytest.approx(interval(draws[X]), rel=1e-12)
     assert got["contrast", Y].confidence_interval == pytest.approx(interval(draws[Y] - draws[X]), rel=1e-12)
     assert got["contrast", Y].interval_method == "direct_hierarchical_moving_block"
-    reversed_ = {(r.record_kind, r.system): r for r in infer_pairwise(request, sources, POLICY, contrast=(Y, X))
+    reversed_ = {(r.record_kind, r.system): r for r in infer_pairwise(request, sources, POLICY, contrasts=((Y, X),))
                  if r.group == GROUPS[GROUP]}
     assert reversed_["contrast", X].confidence_interval == pytest.approx(
         tuple(-x for x in interval(draws[Y] - draws[X])[::-1]), rel=1e-12)
@@ -537,7 +537,7 @@ def test_undefined_enrichment_draws_make_the_interval_unsupported(tmp_path):
     counts[(X, "1")][1:] = 0
     request, sources = _enrichment_sources(tmp_path, counts, POSSIBLE)
     got = {(r.record_kind, r.replica or r.system): r for r in infer_pairwise(request, sources, POLICY,
-                                                                              contrast=(X, Y))
+                                                                              contrasts=((X, Y),))
            if r.group == GROUPS[GROUP]}
     first = counts[(X, "1")][0]
     # The point is defined; no draw with a zero summed denominator is dropped or ranked.
@@ -607,7 +607,7 @@ def test_coordination_products_and_bridges_reach_inference_with_shape_aware_scre
     for run_id in runs:
         request = built[(X, "1")][run_id][0]
         sources = {replica: run[run_id][1] for replica, run in built.items()}
-        records = _by_group(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
+        records = _by_group(infer_pairwise(request, sources, POLICY, contrasts=((X, Y),)))
         for (name, group), f in expected.items():
             if name != run_id:
                 continue
@@ -642,7 +642,7 @@ def test_contact_counts_and_neighbors_per_entity_reach_inference(tmp_path):
     for (run_id, group), f in expected.items():
         request = built[(X, "1")][run_id][0]
         rows = {(r.record_kind, r.replica or r.system): r for r in _by_group(infer_pairwise(
-            request, {replica: run[run_id][1] for replica, run in built.items()}, POLICY, contrast=(X, Y)))[group]}
+            request, {replica: run[run_id][1] for replica, run in built.items()}, POLICY, contrasts=((X, Y),)))[group]}
         for replica in w1:
             assert rows["replica", replica].value == pytest.approx(f(*mean[replica]))
         systems = {s: np.mean([f(*mean[r]) for r in w1 if r[0] == s]) for s in (X, Y)}
@@ -701,7 +701,7 @@ def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monke
     # interns each path component, and growing the interpreter-wide interned-string table is one
     # block (3.8 MB at 2**18 slots, 7.7 MB at 2**19 on Python 3.13) whose timing the strings
     # earlier tests interned decide, not memory the measured run owns.
-    reference = [r.value for r in infer_pairwise(PER_REFERENCE, sources, policy, contrast=(X, Y),
+    reference = [r.value for r in infer_pairwise(PER_REFERENCE, sources, policy, contrasts=((X, Y),),
                                                  budget_bytes=budget, tile_groups=1)]
     # Interned path parts are mortal on Python 3.13: freed after the reference run and interned again
     # by the next, each insertion takes a fresh slot of the interpreter-wide table, so its rebuild
@@ -725,7 +725,7 @@ def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monke
     tracemalloc.start()
     try:
         base = tracemalloc.get_traced_memory()[0]
-        for record in infer_pairwise(PER_REFERENCE, sources, policy, contrast=(X, Y), budget_bytes=budget):
+        for record in infer_pairwise(PER_REFERENCE, sources, policy, contrasts=((X, Y),), budget_bytes=budget):
             records.append(record.value)
             del record
         peak = tracemalloc.get_traced_memory()[1] - base

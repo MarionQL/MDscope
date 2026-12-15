@@ -823,8 +823,8 @@ statistics:
   min_effective: 20
   # @option Minimum blocks for an interval. Default: 10.
   min_blocks: 10
-  # @option Two systems [reference, target] (target minus reference), or null for no contrast.
-  contrast: null
+  # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
+  contrasts: null
   # @option Inference scratch bound per measurement (resources only). Default: 67108864.
   budget_bytes: 67108864
 leaflet_cohort:

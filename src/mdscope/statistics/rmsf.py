@@ -10,22 +10,23 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrast, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, compatible_contrasts, common_window, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
-def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definition, contrast=None,
-               budget_bytes=64 << 20):
+def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definition, contrasts=(),
+               budget_bytes=64 << 20, incompatible=None):
     """Infer one canonical chain/residue profile position with bounded site scratch.
 
     ``sources`` map replicas to ``ReplicaSource`` and pass the shared
     admission. ``group`` is the canonical (chain, ``chain:RESNAME:resid``)
     identity that every replica must publish; ``fit_definition`` names the
-    configured fit. Within one topology every replica must use one exact fit
-    reference, and across topologies every replica must bind the same
-    canonical fit correspondence: the same canonical fit sites with the same
-    reference coordinates. Every replica must publish the same named site
-    population.
+    configured fit. Within one system every replica of one topology must use
+    one exact fit reference, and the replicas of one system must bind the same canonical
+    fit correspondence (the same canonical fit sites with the same reference
+    coordinates) and publish the same named site population. A contrast
+    needs its two systems to share both; another is passed to
+    ``incompatible(pair, reason)`` or, with no reporter, refused.
 
     A frame supports the residue only when every required site is observed.
     A frame missing any site is a missing observation: the point estimate
@@ -39,12 +40,13 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
     read_budget = budget_bytes // 2
     manifests, definitions = admit_replicas(request, sources, budget_bytes=read_budget)
     mode = json.loads(dict(request.criterion_values)["sites"])
-    fits, site_axis = {}, None
-    correspondence = {m.binding.fit_correspondence for m in manifests.values()}
+    fits, signatures = {}, {}
     for replica, manifest in manifests.items():
-        if (not manifest.fit_reference_id or len(correspondence) != 1 or not manifest.binding.fit_correspondence
-                or fits.setdefault(manifest.binding.topology_id, manifest.fit_reference_id)
-                != manifest.fit_reference_id):
+        correspondence = manifest.binding.fit_correspondence
+        if (not manifest.fit_reference_id or not correspondence
+                or fits.setdefault((replica[0], manifest.binding.topology_id), manifest.fit_reference_id)
+                != manifest.fit_reference_id
+                or signatures.setdefault(replica[0], (correspondence,))[0] != correspondence):
             raise ValueError("Incompatible scientific RMSF fit correspondence")
         stream = next((s for s in manifest.streams if s.group == group), None)
         if stream is None:
@@ -52,12 +54,15 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
         sites = stream.intrinsic_axes[0] if len(stream.intrinsic_axes) == 2 else ()
         if (stream.intrinsic_axes[1:] != (("x", "y", "z"),) or not sites
                 or len(set(sites)) != len(sites) or (mode == "ca" and (len(sites) != 1 or not sites[0].endswith(":CA")))
-                or (site_axis is not None and site_axis != sites)):
+                or signatures[replica[0]][1:] not in ((), (sites,))):
             raise ValueError("Incompatible selected site population for the canonical RMSF residue")
-        site_axis = sites
-    check_contrast(contrast, definitions)
+        signatures[replica[0]] = (correspondence, sites)
+    largest = max(len(sites) for _, sites in signatures.values())
+    contrasts = compatible_contrasts(check_contrasts(contrasts, definitions), signatures,
+                                     "Incompatible scientific RMSF fit correspondence or site population", incompatible)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    if frames * (64 + 256 * len(site_axis)) + 32 * policy.draws * (len(definitions) + 1) > read_budget:
+    if (frames * (64 + 256 * largest) + 32 * policy.draws * (len(definitions) + 1)
+            + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("RMSF aligned residue evidence exceeds the scalar scratch budget")
     window = common_window(manifests, policy)
     identity = (asdict(request.key), group, asdict(window), asdict(policy), fit_definition,
@@ -67,7 +72,7 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
         for replica, manifest in manifests.items():
             source = sources[replica]
             size = manifest.frames.stop - manifest.frames.start
-            coords, times = np.empty((size, len(site_axis), 3)), np.empty(size)
+            coords, times = np.empty((size, len(signatures[replica[0]][1]), 3)), np.empty(size)
             used = 0
             for batch in iter_evidence(manifest, source.root, replica=replica, key=request.key, window=window,
                                        groups=(group,), roles=("aligned_positional_evidence",),
@@ -81,18 +86,16 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
                              ObservationState.MISSING_OBSERVATION)
             yield replica, times[:used], coords, state, manifest.grid_sha256, manifest.scientific_id
 
-    residues = np.zeros(len(site_axis), dtype=int)
-
     def estimate(coords):
-        return residue_rmsf(coords, residues)[0]
+        return residue_rmsf(coords, np.zeros(coords.shape[1], dtype=int))[0]
 
     def diagnostics(coords):
         # Preserve gaps and use the slowest of Cartesian and fluctuation-power
         # traces. Incomplete temporal support remains point-only.
         center = coords.mean(axis=0) if len(coords) else np.zeros(coords.shape[1:])
         power = np.sum((coords - center) ** 2, axis=2)
-        return (*coords.reshape(len(coords), 3 * len(site_axis)).T, *power.T)
+        return (*coords.reshape(len(coords), 3 * coords.shape[1]).T, *power.T)
 
-    yield from infer_scalar(request.key, group, "Å", window, series(), policy, identity, contrast,
+    yield from infer_scalar(request.key, group, "Å", window, series(), policy, identity, contrasts,
                            nonlinear=estimate, diagnostics=diagnostics,
                            coordinate=(residue_number(group[1]),))

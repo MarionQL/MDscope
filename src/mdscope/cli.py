@@ -290,6 +290,7 @@ def statistics(cfg, base, requests, destination, *, log=print):
     destination and every replica's receipt are checked before any evidence
     is read; each inference then admits only the manifests it reads.
     """
+    from .config import named_contrasts
     from .config.options import setting
     from .contracts.statistics import InferencePolicy
     from .pipeline.grids import resolution_bytes, saved_resolution
@@ -330,9 +331,17 @@ def statistics(cfg, base, requests, destination, *, log=print):
         raise ValueError("No configured run has saved inference; mdscope catalog lists availability")
     saved_sources(cfg, base, requests, (), budget_bytes=budget)  # every replica's receipt and sample
     stored = {request.key for request in frame_requests(requests) + burial_requests(requests)}
-    contrast = setting(cfg, "statistics", "contrast")
-    contrast = tuple(contrast) if contrast else None
+    contrasts = named_contrasts(cfg.get("statistics"), cfg["systems"])
+    pairs = tuple(dict.fromkeys(contrasts.values()))
+    # Contrasts a structural group cannot support: counted per measurement, pair and reason, never silently dropped.
+    incompatible = {}
     alignments = alignment_provenance(cfg, requests)
+
+    def reporter(key):
+        def report(pair, reason):
+            entry = (key, *pair, reason)
+            incompatible[entry] = incompatible.get(entry, 0) + 1
+        return report
 
     def records():
         for request in supported:
@@ -348,14 +357,16 @@ def statistics(cfg, base, requests, destination, *, log=print):
             definition = (f"{alignment['selection']} @ {', '.join(sorted(set(alignment['references'].values())))}"
                           if alignment else None)
             # A single-origin MSD is a per-replica time history: no system contrast applies to it.
+            # Names label the generation; inference reads each ordered system pair once.
             yield from infer_configured(
                 request, sources, policy, parents=tuple(by_key[key] for key in request.dependencies),
-                contrast=None if request.key.estimator_id == "single_origin_msd" else contrast,
-                budget_bytes=remaining, fit_definition=definition)
+                contrasts=() if request.key.estimator_id == "single_origin_msd" else pairs,
+                budget_bytes=remaining, fit_definition=definition,
+                incompatible=reporter(request.key))
             del sources
 
     return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments,
-                            grids=grids)
+                            grids=grids, contrasts=contrasts, incompatible=incompatible)
 
 
 def alignment_provenance(cfg, requests):

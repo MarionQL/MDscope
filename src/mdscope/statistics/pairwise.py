@@ -24,7 +24,8 @@ from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import admit_replicas, check_contrast, common_window, ratio_linearization, ratio_of_sums, validate_policy
+from .common import (KEY_BYTES, RECORD_BYTES, admit_replicas, check_contrasts, common_window,
+                     contrast_record_bytes, ratio_linearization, ratio_of_sums, validate_policy)
 from .scalar import infer_scalar
 from .selection import SCREEN_THRESHOLD, occupancy_union
 
@@ -69,9 +70,6 @@ _PRESENCE = {"coordination_count": "unique_partner_count", "normalized_coordinat
 # products and quotient or its autocorrelation FFT buffers (96), and one
 # resampled copy of a ratio's frame pairs (16).
 INFERENCE_FRAME_BYTES = 128
-# Bytes per replica, system or contrast record (fields, receipts and windows),
-# and per draw coordinate key of a system's occurrence × replica streams.
-RECORD_BYTES, KEY_BYTES = 4096, 256
 # Denominators that vary with the frame's events need the ratio of sums.
 _RATIO_OF_SUMS = frozenset({"contact_pair_enrichment"})
 
@@ -184,7 +182,7 @@ def _frame_values(series, terms, ratio):
         return np.where(observed & (denominator > 0), numerator / denominator, np.nan)
 
 
-def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None, threshold=SCREEN_THRESHOLD,
+def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), threshold=SCREEN_THRESHOLD,
                    budget_bytes=64 << 20, tile_groups=256):
     """Yield every group's unfiltered records, with inference unless a pairwise identity is screened out.
 
@@ -205,7 +203,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
     read_budget = budget_bytes // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
     group_inventory(manifests)
-    check_contrast(contrast, systems)
+    contrasts = check_contrasts(contrasts, systems)
     definition = estimator_definition(request.key.estimator_id)
     terms = FRAME_TERMS[definition.id]
     ratio = definition.id in _RATIO_OF_SUMS
@@ -217,13 +215,13 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
     # The decoder's stripe lease has one half of the budget; the other half holds what
     # is live while a group is inferred, across all replicas: one time column, every
     # tile group's states and role values, the inferred group's scratch
-    # (INFERENCE_FRAME_BYTES per frame), its replica, system and contrast draw
-    # distributions and its records with their draw coordinates.
+    # (INFERENCE_FRAME_BYTES per frame), its replica, system and one contrast's draw
+    # distributions and its records (contrast records while held) with their draw coordinates.
     per_group = frames * (1 + 8 * len(roles))
     largest = max(Counter(replica[0] for replica in manifests).values())
     fixed = (8 * frames + INFERENCE_FRAME_BYTES * frames
              + 32 * policy.draws * (len(manifests) + len(systems) + 1)
-             + RECORD_BYTES * (len(manifests) + len(systems) + 1) + KEY_BYTES * largest * largest)
+             + RECORD_BYTES * (len(manifests) + len(systems)) + contrast_record_bytes(contrasts) + KEY_BYTES * largest * largest)
     if fixed + per_group > budget_bytes - read_budget:
         raise ValueError("One pair group's evidence and draws exceed the inference budget; raise budget_bytes, "
                          "lower the draw count or narrow the inference window")
@@ -243,7 +241,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrast=None,
                                          threshold) if screened else None)
             yield from infer_scalar(request.key, group, definition.units, window,
                                     _group_series(manifests, columns, terms, ratio), policy, identity,
-                                    contrast, nonlinear=ratio_of_sums if ratio else None,
+                                    contrasts, nonlinear=ratio_of_sums if ratio else None,
                                     diagnostics=ratio_linearization if ratio else None, screen=screen)
             del columns
         # The completed tile is released before the next one is decoded.

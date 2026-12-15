@@ -16,16 +16,70 @@ from ..contracts.outputs import PhysicalWindow
 from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes, verify_evidence
 
 
-def check_contrast(contrast, systems):
-    """Refuse a direct contrast unless it names two distinct systems whose evidence is being inferred.
+def check_contrasts(contrasts, systems):
+    """Refuse direct contrasts unless each names two distinct systems whose evidence is being inferred.
 
-    Any number of systems may be inferred together: each system's mean and
-    draws are keyed by its own name, and the one contrast reads only its two
-    systems, so the other systems do not change it.
+    ``contrasts`` is a tuple of ordered ``(reference, target)`` pairs, empty
+    for none. Any number of systems and contrasts may be inferred together:
+    each system's mean and draws are keyed by its own name, and each contrast
+    reads only its two systems, so neither the other systems nor the other
+    contrasts change it. An ordered pair may appear once; its reversal is a
+    distinct ordered contrast projected from the same canonical record.
     """
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or not set(contrast) <= set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems for the contrast; the saved evidence "
-                         f"holds {', '.join(sorted(map(str, systems)))}")
+    contrasts = tuple(contrasts)
+    if any(len(pair) != 2 or len(set(pair)) != 2 or not set(pair) <= set(systems) for pair in contrasts):
+        raise ValueError("Choose two explicitly configured independent systems for each contrast; the saved "
+                         f"evidence holds {', '.join(sorted(map(str, systems)))}")
+    if len(set(map(tuple, contrasts))) != len(contrasts):
+        raise ValueError("An ordered contrast is requested more than once")
+    return tuple(map(tuple, contrasts))
+
+
+# Bytes per replica, system or contrast record (fields, receipts and windows),
+# and per draw coordinate key of a system's occurrence × replica streams.
+RECORD_BYTES, KEY_BYTES = 4096, 256
+
+
+def contrast_record_bytes(contrasts):
+    """Bytes of the contrast records held at once: the one being built and every one awaiting its reversal.
+
+    ``scalar.direct_contrasts`` keeps a canonical record only while the
+    reverse order of its pair is still to be yielded, so at most the pairs
+    requested in both orders are held besides the current one.
+    """
+    pairs = {tuple(pair) for pair in contrasts}
+    reversed_ = sum((target, reference) in pairs for reference, target in pairs) // 2
+    return RECORD_BYTES * (bool(pairs) + reversed_)
+
+
+def compatible_contrasts(contrasts, signatures, reason, incompatible=None):
+    """Keep the contrasts whose two systems share one between-system signature.
+
+    ``signatures`` maps each system that has the group to what a direct
+    comparison needs equal (site chemistry, fit correspondence and site
+    population); a system missing from it does not publish the group, and
+    a contrast of two such systems does not compare the group at all, so it
+    is neither inferred nor reported. An empty signature is an absent
+    population, comparable with any system.
+    Another contrast is passed to ``incompatible(pair, reason)``, or refused
+    when no reporter is given. System estimates are unaffected either way.
+    """
+    kept = []
+    for reference, target in contrasts:
+        if reference not in signatures and target not in signatures:
+            continue
+        if reference not in signatures or target not in signatures:
+            compatible = False
+        else:
+            left, right = signatures[reference], signatures[target]
+            compatible = not left or not right or left == right
+        if compatible:
+            kept.append((reference, target))
+        elif incompatible is None:
+            raise ValueError(reason)
+        else:
+            incompatible((reference, target), reason)
+    return tuple(kept)
 
 
 def validate_policy(policy):

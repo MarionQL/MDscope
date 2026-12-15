@@ -20,7 +20,8 @@ from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_
                       profile_read_budget, saved_rows, summarize_display)
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
-from .saved_products import iter_statistical_records, read_statistics_inventory
+from .saved_products import (iter_statistical_records, read_statistics_inventory, record_selection,
+                             verify_range_systems)
 from .selection import dispositions, select_figures
 from .spatial import render_atlas, render_spatial
 
@@ -63,11 +64,20 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     style = figure_style(spec.get("style"))
     annotations = saved_sequence_annotations(spec)
     structural_annotations = sequence_annotations(spec)
-    manifest_digest, statistics_digest, inventory = read_statistics_inventory(
-        statistics_root, budget_bytes=read_budget - metadata)
+    manifest_digest, statistics_digest, inventory, named = read_statistics_inventory(
+        statistics_root, budget_bytes=read_budget - metadata, named_contrasts=True)
+    # Figures draw only the published systems and the contrasts between them; the export keeps every record.
+    records_drawn, contrasts = record_selection(systems, named, spec.get("contrasts"))
     paths = {key: measurement_path(request) for key, request in context.items()}
-    selection = select_figures(spec, inventory, systems, context=context if measurement_context is not None else None,
-                               paths=paths)
+    # Plan only the ranges holding a published system: a residue that only unpublished systems have (another
+    # oligomer's) is not drawn. A range without recorded systems is planned, as before they were recorded.
+    planned_ranges = {key: item for key, item in inventory.items()
+                      if "systems" not in item or not records_drawn.systems.isdisjoint(item["systems"])}
+    # Those ranges are read row by row to confirm the systems that left them out.
+    verify_range_systems(statistics_root, inventory, [key for key in inventory if key not in planned_ranges],
+                         budget_bytes=read_budget // 8)
+    selection = select_figures(spec, planned_ranges, systems,
+                               context=context if measurement_context is not None else None, paths=paths)
     requests = selection.saved
     # Inventory decoding and the concurrently retained plan/annotation indexes
     # have their own half. The other half admits one projection and page.
@@ -96,7 +106,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
         raise ValueError("publication.compositions names scalars, but no scalar forest is drawn")
     if selection.structural:
         planned.extend(plan_structural_figures(selection.structural, systems))
-    planned.extend(plan_saved_figures(inventory, systems, requests))
+    planned.extend(plan_saved_figures(planned_ranges, systems, requests))
     planned = tuple(planned)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".publication-", dir=destination.parent) as temporary:
@@ -131,7 +141,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                     def load(keys, available=read_budget, active=plan):
                         def read(exact_keys, budget):
                             return iter_statistical_records(statistics_root, inventory,
-                                                            replace(active, record_keys=exact_keys), budget_bytes=budget)
+                                                            replace(active, record_keys=exact_keys), budget_bytes=budget,
+                                                            selection=records_drawn)
                         return saved_rows(active, keys, inventory, read, budget_bytes=available)
 
                     paths = ()
@@ -185,7 +196,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                     if not paths:
                         entry["unavailable_reason"] = "No matching saved display records"
                 else:
-                    records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget)
+                    records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget,
+                                                       selection=records_drawn)
                     rows = prepare_figure(plan, records)
                     if plan.composition == "structural_profile":
                         paths = render_structural(plan, rows, systems, structural_annotations, formats=formats,
@@ -225,6 +237,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                          "replicas": {replica: name for (system, replica), name in
                                       getattr(systems, "replicas", {}).items() if system == key}}
                         for key, (label, color) in systems.items()],
+            "contrasts": {name: {"reference": reference, "target": target}
+                          for name, (reference, target) in contrasts.items()},
             "artifacts": {path.name: file_digest(path) for path in generated},
         })
         stage.rename(destination)

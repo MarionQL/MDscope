@@ -29,11 +29,13 @@ from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
 from ..core.evidence_io import iter_evidence
-from .common import (admit_manifest_metadata, admit_replicas, check_contrast, common_window, draw_key, draw_rng,
+from .common import (admit_manifest_metadata, admit_replicas, check_contrasts, common_window, compatible_contrasts,
+                     contrast_record_bytes,
+                     draw_key, draw_rng,
                      interval, ratio_linearization, ratio_of_sums, validate_policy)
 from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
                        presence_occupancy, screen_occupancies)
-from .scalar import infer_scalar, ordered_contrast
+from .scalar import direct_contrasts, infer_scalar
 from .selection import SCREEN_THRESHOLD
 from .surface import surface_group_chemistry
 
@@ -78,12 +80,13 @@ def _manifest_knot_bound(manifest, horizon):
     return _knot_bound(samples, horizon, spacing)
 
 
-def _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots):
+def _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots, *, contrast_bytes=0):
     """Bytes beyond the decoder lease, from dimensions alone: no grid or array is built first.
 
     One identity is live at a time: its replica curves, their evaluation at
     every coordinate and its records. ``knots`` bounds each replica's
-    retained horizon-restricted knots.
+    retained horizon-restricted knots; ``contrast_bytes`` is the contrast
+    records held at once (``common.contrast_record_bytes``).
     """
     replicas, total = len(manifests), sum(knots.values())
     largest = max(sum(1 for r in manifests if r[0] == system) for system in systems)
@@ -94,9 +97,10 @@ def _episode_charge(manifests, metadata, systems, policy, grid_points, survival,
             # the knot union, grid snapping and evaluation scratch.
             + 8 * coordinates * (4 * replicas + 8)
             + (0 if survival else (2 * STEP_BYTES + 32 * replicas) * total)  # RMST steps and mean-curve scratch
-            # Cluster index tables, and one coordinate's resampled values, means and contrast draws.
-            + 8 * policy.draws * (replicas + 2 * largest + 6)
-            + RECORD_BYTES * (replicas + len(systems) + 1) + metadata)
+            # Cluster index tables, and one coordinate's resampled values, every system's means
+            # (shared by all contrasts) and one contrast's draws.
+            + 8 * policy.draws * (replicas + 2 * largest + 6 + len(systems))
+            + RECORD_BYTES * (replicas + len(systems)) + contrast_bytes + metadata)
 
 
 def _criterion(request):
@@ -259,7 +263,7 @@ def _mean_steps(curves, horizon):
                  for k, n, d, c, v in zip(knots, at_risk, completed, censored, survival))
 
 
-def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contrast=None,
+def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contrasts=(),
                    threshold=SCREEN_THRESHOLD, budget_bytes=64 << 20):
     """Yield replica, equal-replica system and direct contrast RMST or survival records per event identity.
 
@@ -290,7 +294,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     role = EVENT_ROLES[parent.key.estimator_id]
     read_budget, available, metadata = admit_manifest_metadata("Episode", sources.values(), budget_bytes)
     manifests, systems = admit_replicas(parent, sources, budget_bytes=read_budget)
-    check_contrast(contrast, systems)
+    contrasts = check_contrasts(contrasts, systems)
     # The rest holds the parent manifests, one replica's history and episode scratch, one
     # identity's replica curves restricted to the horizon and evaluated at every coordinate, the
     # cluster index tables, one coordinate's draws, records and steps. The optional grid is counted
@@ -299,7 +303,8 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     knots = {r: _manifest_knot_bound(m, horizon) for r, m in manifests.items()}
 
     def admit():
-        if _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots) > available:
+        if _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots,
+                           contrast_bytes=contrast_record_bytes(contrasts)) > available:
             raise ValueError("Episode inference exceeds its byte budget; raise budget_bytes, lower the draw "
                              "count, shorten horizon_ps or coarsen duration_step_ps")
 
@@ -344,7 +349,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
         del curves  # The evaluated curves keep the same steps.
         yield from _episode_records(request, group, durations, units, window, manifests, systems, evaluated,
                                     supports, counts, spans, screening, screen is None or screen.status == "qualified",
-                                    policy, identity, contrast, survival, horizon, cadence)
+                                    policy, identity, contrasts, survival, horizon, cadence)
 
     # Every replica of one system publishes the same identities; a system without one is an absent population.
     for group in sorted(set().union(*group_inventory(manifests).values())):
@@ -352,7 +357,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
 
 
 def _episode_records(request, group, durations, units, window, manifests, systems, curves, supports, counts, spans,
-                     screening, draws_allowed, policy, identity, contrast, survival, horizon, interval):
+                     screening, draws_allowed, policy, identity, contrasts, survival, horizon, interval):
     by_system = {system: [r for r in manifests if r[0] == system] for system in systems}
     included = {system: [r for r in replicas if supports[r].status == "supported"]
                 for system, replicas in by_system.items()}
@@ -394,7 +399,7 @@ def _episode_records(request, group, durations, units, window, manifests, system
                              sample_windows_ps=(spans[replica],), episode_support=support)
             records[replica] = record
             yield record
-        system_records = {}
+        system_records, system_draws = {}, {}
         for system, members in by_system.items():
             contributing = included[system]
             points = [values[r][index] for r in contributing]
@@ -422,11 +427,13 @@ def _episode_records(request, group, durations, units, window, manifests, system
                              small_replica_warning=len(contributing) < 5,
                              sample_windows_ps=tuple(spans[r] for r in members), episode_support=support)
             if system in resamples:
-                record = _with_interval(record, draws(system, index), policy, "replica_cluster_percentile")
+                # One coordinate's system draws, shared by its interval and every contrast that reads the system.
+                system_draws[system] = draws(system, index)
+                record = _with_interval(record, system_draws[system], policy, "replica_cluster_percentile")
             system_records[system] = record
             yield record
-        if contrast is not None:
-            low, high = sorted(contrast)
+
+        def canonical(low, high):
             left, right = system_records[low], system_records[high]
             value = right.value - left.value if left.value is not None and right.value is not None else None
             record = replace(
@@ -444,9 +451,11 @@ def _episode_records(request, group, durations, units, window, manifests, system
                 uncertainty_status="unsupported", bootstrap_draws=0, resampling_algorithm=None,
                 design="independent", episode_support=None)
             if low in resamples and high in resamples:
-                record = _with_interval(record, draws(high, index) - draws(low, index), policy,
+                record = _with_interval(record, system_draws[high] - system_draws[low], policy,
                                         "direct_replica_cluster_percentile")
-            yield ordered_contrast(record, reference=contrast[0], target=contrast[1])
+            return record
+
+        yield from direct_contrasts(contrasts, canonical)
 
 
 # ------------------------------------------------- state-conditioned means and correlations (#368)
@@ -532,7 +541,8 @@ def _matched_columns(features, manifests, sources, window, read_budget):
         del columns, grids
 
 
-def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contrast=None, budget_bytes=64 << 20):
+def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20,
+                 incompatible=None):
     """Yield state-conditioned mean and occupancy, or paired correlation, records from matched saved evidence.
 
     ``parents`` are the request's exact dependencies in order and
@@ -541,7 +551,10 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     grid; samples pair only at the same ordinal and physical time. Each
     replica's statistic uses its jointly valid samples, systems average
     replica estimates equally, and draws resample matched rows in moving
-    temporal blocks and recompute the statistic within each replica.
+    temporal blocks and recompute the statistic within each replica. A SASA
+    feature's group has one site chemistry within each system; a contrast of
+    systems with different chemistry is passed to ``incompatible(pair,
+    reason)`` or, with no reporter, refused.
     """
     _exact(request, parents, PAIRED_ESTIMATORS)
     validate_policy(policy)
@@ -567,24 +580,31 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     if any(set(m) != set(manifests[0]) or admitted[p.key][1] != systems
            for (p, _, _), m in zip(features, manifests)):
         raise ValueError("Paired parents must cover the same replicas of the same configured systems")
-    check_contrast(contrast, systems)
+    contrasts = check_contrasts(contrasts, systems)
     _correspondence(manifests)
     for (parent, group, _), admitted_ in zip(features, manifests):
         # Within a system every replica publishes one canonical inventory; a whole system may lack the group.
         if not any(group in identities for identities in group_inventory(admitted_).values()):
             raise ValueError("A configured paired group is not a canonical group of its saved parent")
         if parent.key.estimator_id == "sasa":
-            chemistry = {sites for m in admitted_.values() if any(stream.group == group for stream in m.streams)
-                         for sites, count in surface_group_chemistry(m.binding, group) if count}
-            if len(chemistry) > 1:
-                raise ValueError("Surface groups need exact compatible residue or site chemistry")
+            chemistry = {system: set() for system in systems}
+            for replica, m in admitted_.items():
+                if any(stream.group == group for stream in m.streams):
+                    chemistry[replica[0]].update(sites for sites, count in surface_group_chemistry(m.binding, group)
+                                                 if count)
+            if any(len(sites) > 1 for sites in chemistry.values()):
+                raise ValueError("Surface groups need exact compatible residue or site chemistry within a system")
+            contrasts = compatible_contrasts(contrasts, {system: frozenset(sites) for system, sites in
+                                                         chemistry.items()},
+                                             "Surface groups need exact compatible residue or site chemistry",
+                                             incompatible)
     frames = sum(m.frames.stop - m.frames.start for m in manifests[0].values())
     rows = len(manifests[0]) + len(systems) + 1
     largest = max(sum(1 for r in manifests[0] if r[0] == system) for system in systems)
     # The rest retains each replica's matched rows (and occupancy) for the temporal
     # draws, two projected columns and their scratch, draw distributions and records.
     if (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
-            + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2
+            + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2 + contrast_record_bytes(contrasts)
             + KEY_BYTES * largest * largest
             + metadata > available):
         raise ValueError("Paired inference exceeds its byte budget; raise budget_bytes, lower the draw count "
@@ -596,11 +616,11 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     if conditional:
         group = (_feature(second, features[1][1]), state_spec["label"])
         yield from _conditional(request, second, group, state_spec, features, manifests, sources, window,
-                                read_budget, policy, identity, contrast)
+                                read_budget, policy, identity, contrasts)
     else:
         group = (f"{_feature(first, features[0][1])}~{_feature(second, features[1][1])}",)
         yield from _correlation(request, criterion["method"], group, features, manifests, sources, window,
-                                read_budget, policy, identity, contrast)
+                                read_budget, policy, identity, contrasts)
 
 
 def _receipts(manifests, replica):
@@ -657,7 +677,7 @@ def _system_support(records, supports):
 
 
 def _conditional(request, outcome, group, state_spec, features, manifests, sources, window, read_budget, policy,
-                 identity, contrast):
+                 identity, contrasts):
     """Conditional mean as the ratio of in-state outcome sums, and state occupancy, per replica.
 
     A sample with a valid label contributes (outcome, 1) in the state and
@@ -710,15 +730,15 @@ def _conditional(request, outcome, group, state_spec, features, manifests, sourc
             yield replace(record, conditional_support=support)
 
     yield from attach(infer_scalar(
-        request.key, group, units, window, iter(means), policy, identity, contrast, nonlinear=ratio_of_sums,
+        request.key, group, units, window, iter(means), policy, identity, contrasts, nonlinear=ratio_of_sums,
         diagnostics=diagnostics, observations=lambda rows: rows[:, 1].sum(),
         undefined=lambda replica, rows: _UNAVAILABLE[supports[replica].status]))
     yield from attach(infer_scalar(request.key, group, "Fraction", window, iter(occupancies), policy, identity,
-                                   contrast, coordinate=("state_occupancy",)))
+                                   contrasts, coordinate=("state_occupancy",)))
 
 
 def _correlation(request, method, group, features, manifests, sources, window, read_budget, policy, identity,
-                 contrast):
+                 contrasts):
     """Within-replica Pearson or Spearman coefficient of matched jointly valid samples."""
     terms = tuple(_observable_roles(parent) for parent, _, _ in features)
 
@@ -751,6 +771,6 @@ def _correlation(request, method, group, features, manifests, sources, window, r
         return x, y, x * y
 
     endpoints = tuple((parent.key, groups) for parent, groups, _ in features)
-    for record in infer_scalar(request.key, group, "Dimensionless", window, series(), policy, identity, contrast,
+    for record in infer_scalar(request.key, group, "Dimensionless", window, series(), policy, identity, contrasts,
                                nonlinear=coefficient, diagnostics=diagnostics):
         yield replace(record, pair_features=endpoints)

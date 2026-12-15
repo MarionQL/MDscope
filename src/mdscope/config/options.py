@@ -142,6 +142,9 @@ REMOVED_KEYS = {
              "overrides under publication.figures: {<family.estimator.run>: {composition, …}}"
        for name in ("scalar_publication", "structural_publication", "saved_publication")},
 }
+REMOVED_STATISTICS_KEYS = {
+    "contrast": "name every direct contrast under statistics.contrasts: {<name>: [reference, target]}",
+}
 REMOVED_REPLICA_KEYS = {
     "fit_reference": "set fit_references: {<fit name>: <path>} for each named fit this replica overrides",
 }
@@ -158,8 +161,8 @@ STATISTICS = {
     "block_frames": _count("Block length in frames; null chooses it from the autocorrelation", nullable=True),
     "min_effective": _count("Minimum effective samples for an interval", 20),
     "min_blocks": _count("Minimum blocks for an interval", 10),
-    "contrast": Option("Two systems [reference, target] (target minus reference), or null for no contrast", "list",
-                       nullable=True, items=Option("A configured system name", "text")),
+    "contrasts": Option("Named direct contrasts: name → [reference, target], two configured systems (target minus "
+                        "reference); null or omitted for none", "mapping", nullable=True),
     "budget_bytes": _count("Inference scratch bound per measurement (resources only)", 64 * MiB, minimum=4096),
 }
 _STYLE = {name: Option(f"Figure {name.replace('_', ' ')} from {lo:g} to {hi:g}",
@@ -194,6 +197,9 @@ PUBLICATION = {
     "publication": {
         "systems": Option("Ordered system names to publish; defaults to every configured system", "list",
                           items=Option("A configured system name", "text")),
+        "contrasts": Option("Named contrasts of the statistics generation to draw; each needs both its systems "
+                            "published; omitted draws every saved contrast between published systems", "list",
+                            nullable=True, items=Option("A statistics.contrasts name", "text")),
         "formats": Option("Output formats", "list", ["pdf", "svg"], OUTPUT_FORMATS),
         "style": Option("Common figure aesthetics: " + ", ".join(_STYLE), "mapping", fields=_STYLE),
         "budget_bytes": _count("Publication read and page bound (resources only); null uses 128 MiB", nullable=True,
@@ -632,6 +638,9 @@ def check_document(raw):
     for name, option in SCALARS.items():
         if name in raw:
             check_value(option, raw[name], name)
+    for key, reason in REMOVED_STATISTICS_KEYS.items():
+        if isinstance(raw.get("statistics"), dict) and key in raw["statistics"]:
+            raise ValueError(f"statistics.{key} was replaced: {reason}")
     for name, options in SECTIONS.items():
         if name in raw:
             check_mapping(options, raw[name], name)
@@ -749,6 +758,11 @@ def json_schema():
     publication["properties"]["figures"].update(
         propertyNames={"pattern": MEASUREMENT_PATTERN},
         additionalProperties={"anyOf": [figure, {"type": "array", "minItems": 1, "items": figure}]})
+    sections = {name: mapping(options) for name, options in SECTIONS.items()}
+    sections["statistics"]["properties"]["contrasts"].update(
+        propertyNames={"pattern": NAME_PATTERN},
+        additionalProperties={"type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": True,
+                              "items": {"type": "string", "pattern": r"\S"}})
     replica = mapping(REPLICA)
     replica["properties"]["fit_references"].update(
         propertyNames={"pattern": NAME_PATTERN}, additionalProperties={"type": "string", "pattern": r"\S"})
@@ -757,7 +771,7 @@ def json_schema():
         "type": "object", "additionalProperties": False,
         "properties": {
             **{name: leaf(option) for name, option in SCALARS.items()},
-            **{name: mapping(options) for name, options in SECTIONS.items()},
+            **sections,
             "frames": {**mapping(FRAMES), "if": {"properties": {"unit": {"enum": ["ps", "ns"]}}, "required": ["unit"]},
                        "else": {"description": "Frame indices are integers",
                                 "properties": {key: {"type": ["integer", "null"]} for key in ("start", "stop", "stride")}}},

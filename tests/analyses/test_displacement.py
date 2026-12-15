@@ -178,13 +178,13 @@ def test_descriptive_diffusion_equal_replicas_and_saved_round_trip(tmp_path):
         p, _ = run((req,), root, replica=rk, opener=lambda: trajectory(speed, n=size))
         sources.update(saved(root, req, p))
     contrast = ("one", "two")
-    rows = list(infer_displacement(req, sources, contrast=contrast))
+    rows = list(infer_displacement(req, sources, contrasts=(contrast,)))
     group = ("alpha", "lower")
     estimates = {r.system: r for r in points(rows, group, "system")}
     assert estimates["one"].value == pytest.approx((12.5 + 50.) / 2)
     assert estimates["two"].value == pytest.approx(112.5)
     forward, = points(rows, group, "contrast")
-    reverse, = points(infer_displacement(req, sources, contrast=contrast[::-1]), group, "contrast")
+    reverse, = points(infer_displacement(req, sources, contrasts=(contrast[::-1],)), group, "contrast")
     assert reverse.value == -forward.value
     assert all(r.confidence_interval is None and not r.bootstrap_draws for r in rows)
     assert all(r.diffusion_fit.status == "fit" for r in points(rows, group))
@@ -518,3 +518,43 @@ def test_long_single_origin_histories_merge_elapsed_axes(tmp_path):
         last_time, last_replica = time, row.replica
         seen += 1
     assert seen == 2048
+
+
+
+@pytest.mark.parametrize("estimator", ["multi_origin_msd", "diffusion_coefficient"])
+def test_contrast_records_are_charged_to_the_displacement_budget(tmp_path, monkeypatch, estimator):
+    """Held contrast records come out of the displacement working allowance, and are refused when it cannot hold them."""
+    from mdscope.statistics import common, displacement
+
+    req = request(estimator)
+    sources = {}
+    for system, speed in (("one", 1), ("two", 3)):
+        root = tmp_path / system
+        p, _ = run((req,), root, replica=(system, "r1"), opener=lambda speed=speed: trajectory(speed))
+        sources.update(saved(root, req, p))
+    budget = 16 << 20
+    support = displacement._support
+    allowances = []
+
+    def spy(manifest, root, window, group, read_budget, scratch):
+        allowances.append(scratch)
+        return support(manifest, root, window, group, read_budget, scratch)
+
+    monkeypatch.setattr(displacement, "_support", spy)
+
+    def scratch(contrasts):
+        allowances.clear()
+        rows = list(infer_displacement(req, sources, contrasts=contrasts, budget_bytes=budget))
+        assert len(set(allowances)) == 1
+        return allowances[0], rows
+
+    pair = ("one", "two")
+    (none, plain), (one, forward), (both, _) = scratch(()), scratch((pair,)), scratch((pair, pair[::-1]))
+    # One record is built at a time; a pair requested in both orders holds its record for the reversal.
+    assert none - one == common.RECORD_BYTES and one - both == common.RECORD_BYTES
+    assert [r for r in forward if r.record_kind != "contrast"] == plain
+    # A contrast record the working allowance cannot hold is refused before any lag is computed.
+    monkeypatch.setattr(common, "RECORD_BYTES", none)
+    with pytest.raises(ValueError, match="exceeds byte budget"):
+        list(infer_displacement(req, sources, contrasts=(pair,), budget_bytes=budget))
+    assert list(infer_displacement(req, sources, budget_bytes=budget)) == plain

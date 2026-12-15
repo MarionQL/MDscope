@@ -17,7 +17,7 @@ import yaml
 from ..core.census import REPLICA_SPECIFIC
 from ..core.sampling import canonical_request
 from ..errors import ConfigError, InputPathError
-from .options import PUBLICATION, check_document, unknown
+from .options import NAME_PATTERN, PUBLICATION, check_document, unknown
 from .runs import _validate_path_component, measurement_requests, pin_dssp_versions
 
 
@@ -119,9 +119,7 @@ def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = Fal
     window = statistics.get("window_ps")
     if window is not None and (len(window) != 2 or not window[0] < window[1]):
         raise ValueError("statistics.window_ps is an increasing [start, stop] in ps")
-    contrast = statistics.get("contrast")
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or set(contrast) - set(systems)):
-        raise ValueError("statistics.contrast names two different configured systems")
+    named_contrasts(statistics, systems)
     for name in PUBLICATION:
         chosen = raw.get(name, {}).get("systems") or ()
         if len(set(chosen)) != len(chosen):
@@ -132,4 +130,29 @@ def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = Fal
     return measurement_requests(raw)
 
 
-__all__ = ["load_config", "resolve_config"]
+def named_contrasts(statistics, systems):
+    """``{name: (reference, target)}`` of ``statistics.contrasts``, in authored order.
+
+    Each name is delimiter-safe and names one ordered pair of two different
+    configured systems (target minus reference). Several names may label one
+    ordered pair, which is inferred and drawn once; its reversal is a
+    distinct contrast. Names label the generation's contrasts; they never
+    enter a record or a draw.
+    """
+    contrasts = (statistics or {}).get("contrasts") or {}
+    if not isinstance(contrasts, dict):
+        raise ValueError("statistics.contrasts must be a mapping of name → [reference, target]")
+    resolved = {}
+    for name, pair in contrasts.items():
+        where = f"statistics.contrasts.{name}"
+        if not isinstance(name, str) or not re.fullmatch(NAME_PATTERN, name):
+            raise ValueError(f"statistics.contrasts name {name!r} must use only letters, digits, _ and -")
+        if (not isinstance(pair, (list, tuple)) or len(pair) != 2 or not all(isinstance(s, str) for s in pair)
+                or pair[0] == pair[1] or set(pair) - set(systems)):
+            raise ValueError(f"{where} must name two different configured systems [reference, target]; "
+                             f"systems defines {', '.join(map(str, systems))}")
+        resolved[name] = tuple(pair)
+    return resolved
+
+
+__all__ = ["load_config", "named_contrasts", "resolve_config"]

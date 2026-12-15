@@ -129,10 +129,9 @@ analyses:
         # @option Contact distance in Å. Required.
         cutoff_A: 10.0
 statistics:
-  # @option Two systems [reference, target] (target minus reference), or null for no contrast.
-  contrast:
-    - popc_chol
-    - popc
+  # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
+  contrasts:
+    popc_minus_popc_chol: [popc_chol, popc]
 publication:
   # @option Scalar forests: one combined page per named composition, or one figure per scalar. Default: "combined". Choices: combined, separate.
   mode: combined

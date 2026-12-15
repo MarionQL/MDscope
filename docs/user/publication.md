@@ -31,7 +31,15 @@ The baseline figure follows the saved result shape:
 | Discrete groups such as lipid type and leaflet | `category_estimates` |
 | Other ordered axes | the axis's default profile |
 
-Temporal histories, such as single-origin MSD, and 3D maps are drawn only on request: a 3D map needs `slices`. `systems` defaults to every configured system, with labels and colors from `systems.<name>`. With one system, figures show estimates without contrasts.
+Temporal histories, such as single-origin MSD, and 3D maps are drawn only on request: a 3D map needs `slices`. `systems` defaults to every configured system, with labels and colors from `systems.<name>`. Any subset of the systems of a complete statistics generation can be published without inferring again: figures show the selected systems' estimates, in the listed order, and only contrasts whose two systems are both selected. With one system, figures show estimates without contrasts. `contrasts` lists names from `statistics.contrasts` to draw, for example:
+
+```yaml
+publication:
+  systems: [with_gm3, without_gm3]
+  contrasts: [gm3_removal]
+```
+
+Omitting `contrasts` draws every saved contrast between the published systems. An unknown name, or a name whose systems are not both published, is refused. Names that label the same ordered pair draw it once. The exact numerical export always keeps every saved record, and the publication receipt lists the drawn contrasts by name. Systems may publish different residues, as oligomers of different sizes do: a figure plans only the residues and groups its published systems hold, so a compatible subset publishes normally. Residues are never matched by sequence position. If the published systems hold different residues at one position, such as GLY 2 in some and ALA 2 in others, the profile names both and is not drawn. Its baseline figure is marked unsupported, while a profile you explicitly selected stops the publication. Publish the systems that share the residue instead.
 
 ## Override one measurement
 

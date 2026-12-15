@@ -68,7 +68,7 @@ def fixture(tmp_path, n=60):
 
 def test_replica_system_and_contrast_folds_match_pooled_references(tmp_path):
     data, sources = fixture(tmp_path)
-    records = list(infer_composition(REQUEST, sources, POLICY, contrast=SYSTEMS))
+    records = list(infer_composition(REQUEST, sources, POLICY, contrasts=(SYSTEMS,)))
     for column, kind in enumerate(TYPES):
         rows = [r for r in records if r.group == (kind, "contact")]
         replicas = {r.replica: r for r in rows if r.record_kind == "replica"}
@@ -92,9 +92,9 @@ def test_replica_system_and_contrast_folds_match_pooled_references(tmp_path):
 
 def test_moving_block_draws_resample_paired_frames_and_reverse_exactly(tmp_path):
     data, sources = fixture(tmp_path)
-    forward = list(infer_composition(REQUEST, sources, POLICY, contrast=SYSTEMS))
+    forward = list(infer_composition(REQUEST, sources, POLICY, contrasts=(SYSTEMS,)))
     reverse = list(infer_composition(REQUEST, dict(reversed(tuple(sources.items()))), POLICY,
-                                     contrast=SYSTEMS[::-1]))
+                                     contrasts=(SYSTEMS[::-1],)))
     for f, r in zip((x for x in forward if x.record_kind == "contrast"),
                     (x for x in reverse if x.record_kind == "contrast")):
         lo, hi = f.confidence_interval

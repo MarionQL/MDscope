@@ -71,7 +71,7 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
                                            census_definition((("LIP", 5),)))
 
     statistics_root = tmp_path / "statistics"
-    records = list(dispatch.infer_measurement(request, saved, contrast=systems))
+    records = list(dispatch.infer_measurement(request, saved, contrasts=(systems,)))
     lower = [record for record in records if record.group == ("lower",) and record.record_kind == "contrast"]
     assert [record.value for record in lower] == [10]
     write_statistics(statistics_root, records)

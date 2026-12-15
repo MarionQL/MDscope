@@ -221,7 +221,7 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     assert {r["measurement"]["run_id"] for r in rows if r["record_kind"] == "system"
             and r["value"] is not None} >= required
 
-    cfg["statistics"]["contrast"].reverse()
+    cfg["statistics"]["contrasts"] = {name: pair[::-1] for name, pair in cfg["statistics"]["contrasts"].items()}
     reversed_config = root / "reversed.yaml"
     reversed_config.write_text(yaml.safe_dump(cfg, sort_keys=False))
     reverse_stats = root / "reversed"

@@ -254,7 +254,7 @@ def catalog_config():
         "leaflet_cohort": example["leaflet_cohort"],
         "populations": example["populations"],
         "analyses": analyses,
-        "statistics": {"contrast": ["s0", "s2"], "draws": 200, "block_frames": 2, "min_effective": 4,
+        "statistics": {"contrasts": {"s2_minus_s0": ["s0", "s2"]}, "draws": 200, "block_frames": 2, "min_effective": 4,
                        "min_blocks": 3},
         "publication": {"formats": ["svg"]},
     }

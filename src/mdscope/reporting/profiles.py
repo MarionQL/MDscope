@@ -12,7 +12,7 @@ import numpy as np
 from ..contracts.outputs import ObservationState
 from ..contracts.reporting import COMPOSITIONS, FigurePlan, NEUTRAL_INTERVAL_COLOR
 from .layout import DEFAULT_STYLE, admit_page, structural_page
-from .prepare import contiguous_segments, sequence_overlays
+from .prepare import competing_residues, contiguous_segments, sequence_overlays
 from .render import interval_color, save_figure
 
 
@@ -36,8 +36,12 @@ def plan_structural_figures(inventory, systems):
         units = {inventory[key]["units"] for key in keys}
         windows = {(item["start_ps"], item["stop_ps"])
                    for item in (inventory[key]["window"] for key in keys)}
-        axes = {(key[1][0], key[2]) for key in keys}
-        if len(axes) != len(keys) or len(units) != 1 or len(windows) != 1:
+        axes = {}
+        for key in keys:
+            other = axes.setdefault((key[1][0], key[2]), key[1])
+            if other != key[1]:
+                raise ValueError(competing_residues(other, key[1], key[2][0] if key[2] else None))
+        if len(units) != 1 or len(windows) != 1:
             raise ValueError("Structural figure requires exact unique axes and compatible units and windows")
         keys.sort(key=lambda key: (key[1][0], key[2]))
         identifier = family + "_" + sha256(repr(measurement).encode()).hexdigest()[:16]

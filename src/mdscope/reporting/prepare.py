@@ -169,6 +169,13 @@ def prepare_figure(plan, records):
     return tuple(rows)
 
 
+def competing_residues(first, second, position):
+    """Refuse two saved residues on one sequence position: residues are never matched by position."""
+    return (f"Sequence position {position} holds different saved residues ({'/'.join(map(str, first))} and "
+            f"{'/'.join(map(str, second))}) in the published systems; residues are never matched by position, "
+            "so publish systems that share the residue")
+
+
 def sequence_facet(measurement, group):
     """Retain each canonical chain and any saved state or partner facet."""
     if estimator_definition(measurement.estimator_id).group_axes[0] == "chain" and len(group) > 1:
@@ -288,8 +295,11 @@ def _saved_plans(request, keys, inventory, systems):
     if "residue" in definition.group_axes:
         if any(type(k[2][0]) is not int or k[2][0] < 1 for k in ordered):
             raise ValueError("Sequence profiles need explicit positive residue positions")
-        if len({(sequence_facet(key[0], key[1]), key[2]) for key in ordered}) != len(ordered):
-            raise ValueError("A sequence position has competing saved identities")
+        held = {}
+        for key in ordered:
+            other = held.setdefault((sequence_facet(key[0], key[1]), key[2]), key[1])
+            if other != key[1]:
+                raise ValueError(competing_residues(other, key[1], key[2][0]))
         yield make("sequence", ordered, axes=("Sequence position",))
     elif rank == 1:
         axis, = definition.intrinsic_axes

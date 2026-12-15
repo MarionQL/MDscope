@@ -1,5 +1,8 @@
 """Six systems × three replicas (#406 acceptance 3): string identities group system means and direct contrasts.
 
+One generation may also hold several named contrasts: each reads only its
+two systems, so adding contrasts never changes another record.
+
 Each system is the synthetic lattice bilayer of ``tests/study_fixture.py``
 with its own half-thickness, so the physical oracle is known: the mean
 leaflet separation of system ``k`` is ``2·(HALF + k·STEP)`` up to the
@@ -56,7 +59,7 @@ def write_design(root):
         "selections": {"heads": "name P"},
         "analyses": {"membrane": {"defaults": {"anchors": "@heads"}, "thickness": {"bilayer": {}},
                                   "area_per_lipid": {"leaflets": {}}}},
-        "statistics": {"contrast": ["s0", "s5"], "block_frames": 2, "min_effective": 4, "min_blocks": 3,
+        "statistics": {"contrasts": {"s5_minus_s0": ["s0", "s5"]}, "block_frames": 2, "min_effective": 4, "min_blocks": 3,
                        "draws": 400},
         "publication": {"formats": ["svg"]},
     }
@@ -106,7 +109,7 @@ def test_system_means_and_direct_contrasts_group_by_string_system_identity(desig
 def test_contrast_reversal_negates_exactly(design):
     root, config = design
     cfg = yaml.safe_load(config.read_text())
-    cfg["statistics"]["contrast"] = ["s5", "s0"]
+    cfg["statistics"]["contrasts"] = {"s0_minus_s5": ["s5", "s0"]}
     reversed_config = root / "reversed.yaml"
     reversed_config.write_text(yaml.safe_dump(cfg, sort_keys=False))
     assert cli.main(["statistics", str(reversed_config), "--output", str(root / "reversed-statistics")]) == 0
@@ -153,3 +156,135 @@ def test_six_system_baseline_publication_keeps_every_system_and_the_exact_export
         "membrane.area_per_lipid.leaflets": ("generated", "scalar_forest")}
     svg = "".join((output / artifact).read_text() for figure in manifest["figures"] for artifact in figure["artifacts"])
     assert all(system in svg for system in SYSTEMS)
+
+
+# Several named contrasts in one generation: a shared reference, a disjoint pair, an exact reversal, a
+# pair whose reference sorts after its target, and a second name for one ordered pair.
+NAMED = {"s5_minus_s0": ["s0", "s5"], "s1_minus_s0": ["s0", "s1"], "s3_minus_s2": ["s2", "s3"],
+         "s0_minus_s5": ["s5", "s0"], "s1_minus_s4": ["s4", "s1"], "widest": ["s0", "s5"]}
+PAIRS = list(dict.fromkeys(map(tuple, NAMED.values())))
+
+
+@pytest.fixture(scope="module")
+def named(design):
+    root, config = design
+    cfg = yaml.safe_load(config.read_text())
+    cfg["statistics"]["contrasts"] = NAMED
+    path = root / "named.yaml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    assert cli.main(["statistics", str(path), "--output", str(root / "named-statistics")]) == 0
+    return root, path
+
+
+def test_named_contrasts_each_read_only_their_two_systems(named):
+    root, _ = named
+    rows = records(root / "named-statistics")
+    single = records(root / "statistics")
+    ids = lambda row: (row["measurement"]["estimator_id"], tuple(row["group"]), tuple(row["metric_coordinate"]))  # noqa: E731
+    # Replica and system records are those of the one-contrast generation, row for row.
+    assert [row for row in rows if row["record_kind"] != "contrast"] == [
+        row for row in single if row["record_kind"] != "contrast"]
+    means = {(ids(row), row["system"]): row["value"] for row in rows if row["record_kind"] == "system"}
+    contrasts = {(ids(row), row["reference_system"], row["system"]): row
+                 for row in rows if row["record_kind"] == "contrast"}
+    identities = {ids(row) for row in rows}
+    # Every identity has exactly one record per named ordered pair, in authored order after its systems;
+    # a pair with two names is inferred once.
+    assert set(contrasts) == {(key, *pair) for key in identities for pair in PAIRS}
+    assert len(contrasts) == sum(row["record_kind"] == "contrast" for row in rows)
+    for key in identities:
+        assert [(row["reference_system"], row["system"]) for row in rows
+                if ids(row) == key and row["record_kind"] == "contrast"] == PAIRS
+    for (key, reference, target), row in contrasts.items():
+        assert row["value"] == pytest.approx(means[key, target] - means[key, reference], abs=1e-9)
+        assert sorted(map(tuple, row["contributing_replicas"])) == sorted(
+            (system, replica) for system in (reference, target) for replica in REPLICAS)
+        if key[0] == "thickness":
+            # Physical oracle: the thickness difference of the two lattices.
+            k = SYSTEMS.index(target) - SYSTEMS.index(reference)
+            assert row["value"] == pytest.approx(2 * k * STEP, abs=.2)
+            assert row["uncertainty_status"] == "supported"
+    # The shared contrast is the one-contrast generation's record exactly, its interval included.
+    original = {ids(row): row for row in single if row["record_kind"] == "contrast"}
+    for key, row in original.items():
+        assert contrasts[key, "s0", "s5"] == row
+        reverse = contrasts[key, "s5", "s0"]
+        assert reverse["value"] == -row["value"]
+        if row["confidence_interval"] is not None:
+            assert reverse["confidence_interval"] == [-row["confidence_interval"][1], -row["confidence_interval"][0]]
+    manifest = json.loads((root / "named-statistics/manifest.json").read_text())
+    assert manifest["contrasts"] == {name: {"reference": a, "target": b} for name, (a, b) in NAMED.items()}
+
+
+def test_named_contrasts_publish_one_ordered_row_per_pair(named):
+    root, config = named
+    output = root / "named-publication"
+    assert cli.main(["publish", str(config), "--statistics", str(root / "named-statistics"),
+                     "--output", str(output)]) == 0
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert (output / "records.jsonl").read_bytes() == (root / "named-statistics/records.jsonl").read_bytes()
+    assert {item["status"] for item in manifest["decisions"]} == {"generated"}
+    svg = "".join((output / artifact).read_text() for figure in manifest["figures"] for artifact in figure["artifacts"])
+    # Each forest row names its ordered pair by the systems' display labels, target first.
+    for reference, target in PAIRS:
+        assert f"{target} − {reference}" in svg
+    assert manifest["contrasts"] == {name: {"reference": a, "target": b} for name, (a, b) in NAMED.items()}
+
+
+def _publish(root, config, name, **publication):
+    cfg = yaml.safe_load(config.read_text())
+    cfg["publication"].update(publication)
+    path = root / f"{name}.yaml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    output = root / name
+    status = cli.main(["publish", str(path), "--statistics", str(root / "named-statistics"), "--output", str(output)])
+    return status, output
+
+
+def _drawn(output):
+    """Each drawn figure's systems, and the ordered pairs of its contrast rows, from the receipt and SVG text."""
+    manifest = json.loads((output / "manifest.json").read_text())
+    svg = "".join((output / artifact).read_text() for figure in manifest["figures"] for artifact in figure["artifacts"])
+    return manifest, svg
+
+
+@pytest.mark.parametrize("systems,chosen,pairs", [
+    (["s5", "s0", "s1"], None, [("s0", "s5"), ("s0", "s1"), ("s5", "s0")]),
+    (["s0", "s1", "s5"], ["s1_minus_s0"], [("s0", "s1")]),
+    (["s0", "s5"], ["widest", "s5_minus_s0"], [("s0", "s5")]),
+    (["s2"], None, []),
+])
+def test_publication_draws_selected_systems_and_their_named_contrasts(named, capsys, systems, chosen, pairs):
+    root, config = named
+    tag = "-".join(systems) + ("-" + "-".join(chosen) if chosen else "")
+    extra = {"systems": systems, **({"contrasts": chosen} if chosen else {})}
+    status, output = _publish(root, config, f"subset-{tag}", **extra)
+    assert status == 0, capsys.readouterr().err
+    manifest, svg = _drawn(output)
+    # The complete generation is exported unchanged.
+    assert (output / "records.jsonl").read_bytes() == (root / "named-statistics/records.jsonl").read_bytes()
+    assert {item["status"] for item in manifest["decisions"]} == {"generated"}
+    assert [item["system"] for item in manifest["systems"]] == systems
+    assert {tuple(pair.values()) for pair in manifest["contrasts"].values()} == set(pairs)
+    for figure in manifest["figures"]:
+        assert figure["plan"]["system_order"] == systems
+    drawn = {(reference, target) for reference in SYSTEMS for target in SYSTEMS
+             if f"{target} − {reference}" in svg}
+    assert drawn == set(pairs)
+    if not pairs:
+        assert "Direct contrast" not in svg
+
+
+@pytest.mark.parametrize("extra,message", [
+    ({"contrasts": ["nonexistent"]}, "publication.contrasts names 'nonexistent', which the statistics generation"),
+    ({"systems": ["s0", "s1"], "contrasts": ["s3_minus_s2"]},
+     "publication.contrasts selects s3_minus_s2 .s3 minus s2., but publication.systems omits s2, s3"),
+    ({"contrasts": ["widest", "widest"]}, "publication.contrasts repeats a name"),
+])
+def test_publication_refuses_unknown_or_incompatible_contrast_names(named, capsys, extra, message):
+    root, config = named
+    capsys.readouterr()
+    status, output = _publish(root, config, "refused-" + "-".join(extra.get("contrasts")), **extra)
+    assert status == 2 and not output.exists()
+    assert pytest.importorskip("re").search(message, capsys.readouterr().err)
+

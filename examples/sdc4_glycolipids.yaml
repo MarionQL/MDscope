@@ -193,10 +193,9 @@ analyses:
         # @option Common restriction horizon in ps. Required.
         horizon_ps: 1000
 statistics:
-  # @option Two systems [reference, target] (target minus reference), or null for no contrast.
-  contrast:
-    - with_gm3
-    - without_gm3
+  # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
+  contrasts:
+    gm3_removal: [with_gm3, without_gm3]
 publication:
   # @option One short display line naming the study.
   study_label: Syndecan-4 with and without GM3

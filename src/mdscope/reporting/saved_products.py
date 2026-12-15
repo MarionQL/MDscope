@@ -1,5 +1,6 @@
 """Receipt-bound reads for the canonical saved scalar products."""
 
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -10,13 +11,16 @@ from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION, Sta
 from ..errors import ResourceRefusal
 
 
-def read_statistics_inventory(root, *, budget_bytes):
+def read_statistics_inventory(root, *, budget_bytes, named_contrasts=False):
     """Admit scalar range receipts before opening a numerical record file.
 
     Only the current statistics version is read: its records key replicas by
     ``(system, replica)`` and record the ``RESAMPLING_ALGORITHM`` of their
     draws. Earlier generations stay verifiable archives and are refused here,
-    never relabelled, redrawn or rewritten.
+    never relabelled, redrawn or rewritten. With ``named_contrasts`` the
+    receipt's ``{name: (reference, target)}`` is returned too, from the same
+    admitted bytes. A range's ``systems``, when recorded, names the systems
+    whose records it holds.
     """
     root = Path(root)
     with (root / "manifest.json").open("rb") as stream:
@@ -43,16 +47,83 @@ def read_statistics_inventory(root, *, budget_bytes):
             raise ValueError("Invalid scalar range inventory")
         if "pair_features" in item:
             item["pair_features"] = _pair_features(item["pair_features"])
+        if "systems" in item and (not isinstance(item["systems"], list) or not item["systems"]
+                                  or len(set(item["systems"])) != len(item["systems"])
+                                  or not all(isinstance(system, str) and system for system in item["systems"])):
+            raise ValueError("Invalid scalar range systems")
         inventory[key] = item
         offset += item["bytes"]
         rows += item["rows"]
     if not inventory or (offset, rows) != (receipt["bytes"], receipt["rows"]):
         raise ValueError("Incomplete scalar range inventory")
+    if named_contrasts:
+        return digest, receipt["sha256"], inventory, _named_contrasts(receipt.get("contrasts", {}))
     return digest, receipt["sha256"], inventory
 
 
-def iter_statistical_records(root, inventory, plan, *, budget_bytes):
-    """Read and validate only the exact ranges requested by one scalar plan."""
+@dataclass(frozen=True)
+class RecordSelection:
+    """The saved records one publication draws: its systems and its ordered contrasts.
+
+    A replica or system record is drawn when its system is published, and a
+    contrast record when both its systems are published and, when contrasts
+    are selected by name (``contrasts`` is not None), its ordered
+    ``(reference, target)`` pair is selected. Selection only omits records
+    from figures; the saved generation and its exact export are unchanged.
+    """
+
+    systems: frozenset
+    contrasts: frozenset | None = None
+
+    def admits(self, record):
+        if record.record_kind == "contrast":
+            pair = (record.reference_system, record.system)
+            return set(pair) <= self.systems and (self.contrasts is None or pair in self.contrasts)
+        return record.system in self.systems
+
+
+def _named_contrasts(named):
+    if not isinstance(named, dict) or any(
+            not isinstance(name, str) or not isinstance(pair, dict) or set(pair) != {"reference", "target"}
+            or not all(isinstance(pair[side], str) and pair[side] for side in pair)
+            or pair["reference"] == pair["target"] for name, pair in named.items()):
+        raise ValueError("Invalid named contrasts in the statistics receipt")
+    return {name: (pair["reference"], pair["target"]) for name, pair in named.items()}
+
+
+def record_selection(systems, named, chosen=None):
+    """Resolve the published systems and contrast names against the generation's named contrasts.
+
+    ``chosen`` lists contrast names; omitted (None), every saved contrast whose
+    two systems are published is drawn. A named contrast needs both systems
+    published. Names of one ordered pair draw it once. Returns the selection
+    and the drawn ``{name: (reference, target)}``.
+    """
+    systems = frozenset(systems)
+    if chosen is None:
+        drawn = {name: pair for name, pair in named.items() if set(pair) <= systems}
+        return RecordSelection(systems), drawn
+    if len(set(chosen)) != len(chosen):
+        raise ValueError("publication.contrasts repeats a name")
+    unknown = [name for name in chosen if name not in named]
+    if unknown:
+        raise ValueError(f"publication.contrasts names {', '.join(map(repr, unknown))}, which the statistics "
+                         f"generation does not hold; it names {', '.join(named) or 'no contrasts'}")
+    drawn = {name: named[name] for name in chosen}
+    for name, (reference, target) in drawn.items():
+        missing = [system for system in (reference, target) if system not in systems]
+        if missing:
+            raise ValueError(f"publication.contrasts selects {name} ({target} minus {reference}), but "
+                             f"publication.systems omits {', '.join(missing)}")
+    return RecordSelection(systems, frozenset(drawn.values())), drawn
+
+
+def iter_statistical_records(root, inventory, plan, *, budget_bytes, selection=None):
+    """Read and validate only the exact ranges requested by one scalar plan.
+
+    Every row of a range is read and verified; with a ``selection`` only its
+    admitted rows are yielded. The read bound is the whole range's.
+    """
     size = sum(inventory[key]["bytes"] for key in plan.record_keys)
     if size > budget_bytes // 8:
         raise ResourceRefusal("Scalar plan exceeds the numerical record budget")
@@ -66,13 +137,45 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes):
             lines = payload.splitlines()
             if len(lines) != item["rows"]:
                 raise ValueError("Saved statistical row count differs from receipt")
+            held = {}
             for line in lines:
                 record = _decode_record(json.loads(line))
                 if ((record.measurement, record.group, record.metric_coordinate) != key
                         or record.pair_features != item.get("pair_features")
                         or record.units != item["units"] or record.window != PhysicalWindow(**item["window"])):
                     raise ValueError("Saved scalar record identity differs from its range receipt")
-                yield record
+                held.update(dict.fromkeys(system for system in (record.reference_system, record.system) if system))
+                if selection is None or selection.admits(record):
+                    yield record
+            _check_range_systems(item, held)
+
+
+def verify_range_systems(root, inventory, keys, *, budget_bytes):
+    """Verify the ranges that publication leaves unplanned by their recorded ``systems``.
+
+    Each row is read and verified one at a time, so a range is not held
+    whole; recorded systems that differ from the range's records are
+    refused, so wrong metadata cannot silently leave a figure out.
+    """
+    with (Path(root) / "records.jsonl").open("rb") as stream:
+        for key in keys:
+            item, digest, held = inventory[key], hashlib.sha256(), {}
+            stream.seek(item["offset"])
+            for _ in range(item["rows"]):
+                line = stream.readline(budget_bytes + 1)
+                if len(line) > budget_bytes:
+                    raise ResourceRefusal("A saved statistical row exceeds the metadata budget")
+                digest.update(line)
+                row = json.loads(line)
+                held.update(dict.fromkeys(row[name] for name in ("reference_system", "system") if row.get(name)))
+            if stream.tell() != item["offset"] + item["bytes"] or digest.hexdigest() != item["sha256"]:
+                raise ValueError("Saved statistical record digest differs from receipt")
+            _check_range_systems(item, held)
+
+
+def _check_range_systems(item, held):
+    if "systems" in item and list(held) != item["systems"]:
+        raise ValueError(f"A statistical range records systems {item['systems']}, but its records hold {list(held)}")
 
 
 def _pair_features(value):

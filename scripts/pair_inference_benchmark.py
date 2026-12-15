@@ -98,7 +98,7 @@ def main():
         written = time.perf_counter() - start
         before = _rss_mib()
         start = time.perf_counter()
-        records = list(infer_pairwise(REQUEST, sources, policy, contrast=SYSTEMS,
+        records = list(infer_pairwise(REQUEST, sources, policy, contrasts=(SYSTEMS,),
                                       budget_bytes=args.budget_mib << 20, tile_groups=args.tile))
         elapsed = time.perf_counter() - start
         after = _rss_mib()
