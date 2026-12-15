@@ -251,9 +251,18 @@ def resolve(path, cfg, requests, output, *, receipt=None):
         print(target)
 
 
+AUTOMATIC_GRID = ("automatic: boundaries resolved at execute over every replica's sampled cells; scientific_id is "
+                  "a placeholder, and the measured identity, that of the resolved edges, is recorded in each "
+                  "replica's inputs.json (grids.runs)")
+
+
 def plan(cfg, requests):
-    """Exact named-run readback: one row per canonical request."""
-    from .config.runs import measurement_path
+    """Exact named-run readback: one row per canonical request.
+
+    A run with automatic grid boundaries is listed with the identity of its
+    configured grid and marked: its measured identity is fixed at execution.
+    """
+    from .config.runs import automatic_grid, measurement_path
     from .statistics.dispatch import inference_availability
 
     paths = {request.key: measurement_path(request) for request in requests}
@@ -261,6 +270,7 @@ def plan(cfg, requests):
     for request in requests:
         adapter, reason = inference_availability(request.key.estimator_id)
         rows.append({"measurement": paths[request.key],
+                     **({"grid": AUTOMATIC_GRID} if automatic_grid(request) else {}),
                      "estimator_id": request.key.estimator_id, "run_id": request.key.run_id,
                      "scientific_id": request.key.scientific_id, "coordinates": request.coordinate_role,
                      "grouping": list(request.grouping),
@@ -282,6 +292,7 @@ def statistics(cfg, base, requests, destination, *, log=print):
     """
     from .config.options import setting
     from .contracts.statistics import InferencePolicy
+    from .pipeline.grids import resolution_bytes, saved_resolution
     from .pipeline.runner import burial_requests, frame_requests, saved_sources
     from .statistics.common import validate_policy
     from .statistics.dispatch import infer_configured, inference_availability
@@ -290,12 +301,22 @@ def statistics(cfg, base, requests, destination, *, log=print):
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(f"{destination} exists; a statistics generation is never replaced")
+    # Automatic grids are those every replica's receipt recorded at execution, recomputed from its supports.
+    requests, grids = saved_resolution(cfg, base, requests)
     window = setting(cfg, "statistics", "window_ps")
     policy = InferencePolicy(**{key: setting(cfg, "statistics", key) for key in
                                 ("seed", "draws", "block_frames", "min_effective", "min_blocks")},
                              window_ps=tuple(window) if window else None)
     validate_policy(policy)
     budget = setting(cfg, "statistics", "budget_bytes")
+    if grids is not None:
+        # The resolution is held until it is written into the statistics manifest: it is charged to every inference.
+        held = resolution_bytes(grids)
+        if held >= budget:
+            raise ValueError(f"The automatic grid resolution held for inference is charged {held} bytes, which leaves "
+                             f"nothing of statistics.budget_bytes ({budget}); raise statistics.budget_bytes or give "
+                             "the distribution runs explicit grids")
+        budget -= held
     by_key = {request.key: request for request in requests}
     supported, unavailable = [], []
     for request in requests:
@@ -333,7 +354,8 @@ def statistics(cfg, base, requests, destination, *, log=print):
                 budget_bytes=remaining, fit_definition=definition)
             del sources
 
-    return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments)
+    return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments,
+                            grids=grids)
 
 
 def alignment_provenance(cfg, requests):
@@ -360,7 +382,7 @@ def alignment_provenance(cfg, requests):
     return alignments
 
 
-def publication(cfg, requests):
+def publication(cfg, requests, *, provisional=()):
     """Resolve the publication section and refuse figures no statistics generation can hold.
 
     An override must name a configured run whose estimator has saved
@@ -370,7 +392,7 @@ def publication(cfg, requests):
     from .config.reporting import publication_config
     from .statistics.dispatch import inference_availability
 
-    resolved, budget = publication_config(cfg, requests)
+    resolved, budget = publication_config(cfg, requests, provisional=provisional)
     for figure in resolved["publication"]["figures"]:
         adapter, reason = inference_availability(figure["measurement"]["estimator_id"])
         if adapter is None and figure.get("enabled", True):
@@ -379,18 +401,28 @@ def publication(cfg, requests):
 
 
 def publish(cfg, requests, statistics_root, destination):
-    """Publish one generation from saved statistics only."""
+    """Publish one generation from saved statistics only.
+
+    Automatic grids are the ones the generation records, recomputed from its
+    saved supports; no trajectory or input receipt is read. Figures are then
+    validated against those measured (resolved) requests, so a pinned
+    ``scientific_id`` names the exact measured grid.
+    """
+    from .pipeline.grids import published_resolution
     from .reporting.production import publish_project
 
     statistics_root, destination = Path(statistics_root), Path(destination)
     if destination.exists():
         raise FileExistsError(f"{destination} exists; a publication generation is never replaced")
-    resolved, budget = publication(cfg, requests)
     if not (statistics_root / "manifest.json").is_file():
         raise FileNotFoundError(f"{statistics_root} is not a statistics generation (no manifest.json); "
                                 "run mdscope statistics first")
+    budget = (cfg.get("publication") or {}).get("budget_bytes")
+    # Figures bind the measured identities of automatic grids, never their configured placeholders.
+    measured = published_resolution(cfg, statistics_root, requests, budget_bytes=budget or 128 << 20)
+    resolved, budget = publication(cfg, measured, provisional=requests)
     return publish_project(resolved, statistics_root, destination, budget_bytes=budget,
-                           measurement_context=requests)
+                           measurement_context=measured)
 
 
 def _parser():
@@ -478,7 +510,8 @@ def main(argv=None):
                 width = max((len(row["measurement"]) for row in rows), default=0)
                 for row in rows:
                     depends = f" ← {', '.join(row['depends_on'])}" if row["depends_on"] else ""
-                    print(f"{row['measurement']:<{width}}  {row['scientific_id'][:12]}  "
+                    print(f"{row['measurement']:<{width}}  "
+                          f"{'auto grid   ' if 'grid' in row else row['scientific_id'][:12]}  "
                           f"{row['coordinates']:<20} {'×'.join(row['grouping'])}{depends}  [{row['inference']}]")
             return 0
         if args.command == "execute":

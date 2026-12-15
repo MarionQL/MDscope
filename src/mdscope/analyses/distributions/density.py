@@ -4,6 +4,7 @@ import numpy as np
 
 from ...contracts.measurements import cartesian_bin_measure
 from ...contracts.outputs import ObservationState
+from ...core.grids import covered_bins, in_plane_rotation
 from ...core.periodic import PeriodicCell
 from ..membrane import HALF_PERIOD_TOLERANCE, LEAFLETS, periodic_face, resolve_leaflets
 from . import ProfileBuffer
@@ -55,8 +56,12 @@ def _membrane_markers(table, markers):
         raise ValueError("Membrane density requires comparable markers of one atom per topology residue")
 
 
-def _domain_center(positions, lengths):
-    """Historical periodic center, with explicit refusal of a noncompact endpoint."""
+def _compact_cluster(positions, lengths):
+    """Circular-mean fractional center and minimum-image fractional offsets of a compact periodic cluster.
+
+    ``None`` when the mean phasor vanishes or the offsets span half a period
+    or more along any axis: there the cluster has no unique image.
+    """
     fractions = (positions.astype(float) / lengths) % 1.
     phasor = np.exp(2j * np.pi * fractions).mean(axis=0)
     if np.any(np.abs(phasor) < 1e-6):
@@ -65,7 +70,27 @@ def _domain_center(positions, lengths):
     wrapped = (fractions - center + .5) % 1. - .5
     if np.any(np.ptp(wrapped, axis=0) >= .5 - HALF_PERIOD_TOLERANCE):
         return None
-    return (center % 1.) * lengths
+    return center, wrapped
+
+
+def _domain_center(positions, lengths):
+    """Historical periodic center, with explicit refusal of a noncompact endpoint."""
+    cluster = _compact_cluster(positions, lengths)
+    return None if cluster is None else (cluster[0] % 1.) * lengths
+
+
+def selection_center(positions, lengths):
+    """The ``SELECTION_CENTER`` origin: the geometric centroid of a compact selection's coherent image.
+
+    The selection is placed as one image about its circular mean, so a
+    selection crossing a periodic boundary has the centroid of its unwrapped
+    sites; ``None`` marks a selection without a unique image (``_compact_cluster``).
+    """
+    cluster = _compact_cluster(positions, lengths)
+    if cluster is None:
+        return None
+    center, wrapped = cluster
+    return ((center + wrapped.mean(axis=0)) % 1.) * lengths
 
 
 def _domain_frame(frame, domains, lengths):
@@ -97,7 +122,8 @@ class CartesianDensity(ProfileBuffer):
         self.domains = tuple(selection.atom_indices for selection in bound.selections[1:]) if (
             self.options["reference"] == "domain_pair"
         ) else ()
-        domain_bytes = 256 * sum(map(len, self.domains))
+        self.center = bound.selections[1].atom_indices if self.options["reference"] == "selection" else None
+        domain_bytes = 256 * (sum(map(len, self.domains)) + (0 if self.center is None else len(self.center)))
         self.leaflets = "leaflet" in request.grouping
         self.by_type = "molecular_type" in request.grouping
         self.markers = (table.anchor_indices if self.by_type else bound.selections[1].atom_indices
@@ -128,9 +154,7 @@ class CartesianDensity(ProfileBuffer):
             groups = (("population",),)
         self.rotation = None
         if "direction_xy" in self.options:
-            direction = np.array(self.options["direction_xy"])
-            x, y = direction / np.linalg.norm(direction)
-            self.rotation = np.array([[x, -y], [y, x]])
+            self.rotation = in_plane_rotation(self.options["direction_xy"])
         self.measure = cartesian_bin_measure(self.edges)
         if not np.isfinite(self.measure).all() or np.any(self.measure <= 0):
             raise ValueError("Density bin areas or volumes must be positive and representable")
@@ -161,6 +185,18 @@ class CartesianDensity(ProfileBuffer):
             if np.isclose(abs(width), period / 2):
                 return None
             height = partition.origin + lower + width / 2
+        if self.center is not None:
+            if self.rank == 1:
+                lengths = np.array([face.spacing])
+                heights = frame.positions[self.center].astype(float) @ face.normal
+                center = selection_center(heights[:, None], lengths)
+            else:
+                lengths = orthorhombic_lengths(frame.box)
+                center = None if lengths is None else selection_center(frame.positions[self.center][:, :self.rank],
+                                                                       lengths[:self.rank])
+            if center is None:
+                return None  # no box, or no unique image of the center: the frame is unavailable
+            height = center[0] if self.rank == 1 else None
         if self.rank == 1:
             lengths = np.array([face.spacing])
             origin = face.spacing / 2 if height is None else height
@@ -180,26 +216,15 @@ class CartesianDensity(ProfileBuffer):
             origin, rotation = domain_frame
         if height is not None:
             origin[self.axis] = height
+        if self.center is not None:
+            origin[:self.rank] = center
         projected = ((xyz - origin + lengths / 2) % lengths - lengths / 2)[:, :self.rank]
         if rotation is not None:
             projected = projected @ rotation
         return projected, lengths[:self.rank], self.measure, partition, rotation, None
 
     def _covered(self, lengths, rotation):
-        if rotation is not None:
-            x, y = (edge[:-1] + np.diff(edge) / 2 for edge in self.edges)
-            dx, dy = (np.diff(edge) / 2 for edge in self.edges)
-            matrix = rotation.T
-            bounds = []
-            for (a, b), period in zip(matrix.T, lengths, strict=True):
-                bounds.append(np.abs(a * x[:, None] + b * y) + abs(a) * dx[:, None] + abs(b) * dy <= period / 2)
-            return bounds[0] & bounds[1]
-        covered = np.ones(tuple(map(len, self.axes)), dtype=bool)
-        for i, (edge, length) in enumerate(zip(self.edges, lengths, strict=True)):
-            shape = [1] * self.rank
-            shape[i] = -1
-            covered &= ((edge[:-1] >= -length / 2) & (edge[1:] <= length / 2)).reshape(shape)
-        return covered
+        return covered_bins(self.edges, lengths, rotation)
 
     def update(self, frame):
         row = self.reserve_row()

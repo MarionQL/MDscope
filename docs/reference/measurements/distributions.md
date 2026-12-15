@@ -27,10 +27,8 @@ analyses:
     density_1d:
       density_1d:
         population: resname SOL and name O
-        edges_A:
-        - - -20
-          - 0
-          - 20
+        reference: membrane
+        membrane: name P
 ```
 
 ## density_2d
@@ -58,13 +56,8 @@ analyses:
     density_2d:
       density_2d:
         population: resname SOL and name O
-        edges_A:
-        - - -20
-          - 0
-          - 20
-        - - -20
-          - 0
-          - 20
+        bins:
+          width: 1
 ```
 
 ## density_3d
@@ -92,16 +85,11 @@ analyses:
     density_3d:
       density_3d:
         population: resname SOL and name O
-        edges_A:
-        - - -20
-          - 0
-          - 20
-        - - -20
-          - 0
-          - 20
-        - - -20
-          - 0
-          - 20
+        reference: selection
+        center: chainID A
+        bins:
+          extent: 20
+          width: 2
 ```
 
 ## rdf
@@ -127,14 +115,11 @@ analyses:
 analyses:
   distributions:
     rdf:
-      rdf:
+      rdf_to_20A:
         target: chainID A and name CA
         partner: resname SOL and name O
-        edges_A:
-        - - 0
-          - 2
-          - 4
-          - 6
-          - 8
         reference: bulk
+        bins:
+          stop: 20
+          width: 0.2
 ```

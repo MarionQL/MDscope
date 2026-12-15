@@ -11,15 +11,16 @@ from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
 
 
-def write_statistics(destination, records, *, unavailable=(), alignments=None):
+def write_statistics(destination, records, *, unavailable=(), alignments=None, grids=None):
     """Commit one JSON-lines record set and its receipt in a single rename.
 
     ``unavailable`` lists ``(MeasurementKey, reason)`` of configured runs
     that have no saved inference; the receipt names them so an omission is
     never silent. ``alignments`` maps a fitted measurement's key to the
     alignment it was measured in (fit name, selection, authored reference
-    and bound fit reference identity per replica), recorded with each of its ranges as provenance. Neither
-    changes a record.
+    and bound fit reference identity per replica), recorded with each of its ranges as provenance. ``grids``
+    is the automatic grid resolution the evidence was measured on (``pipeline.grids.resolution``), from which
+    publication recomputes the measured requests. None changes a record.
     """
     alignments = alignments or {}
     destination = Path(destination)
@@ -74,5 +75,6 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None):
                             if "pair_features" in entry else {})}
                         for entry, digest in ranges.values()],
             **({"unavailable": [{"measurement": asdict(key), "reason": reason} for key, reason in unavailable]}
-               if unavailable else {})})
+               if unavailable else {}),
+            **({"grids": grids} if grids is not None else {})})
         stage.rename(destination)

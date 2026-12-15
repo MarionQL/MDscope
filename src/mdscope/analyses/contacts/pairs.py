@@ -39,12 +39,17 @@ class UndefinedGeometry(ValueError):
     """A frame's coordinates leave a contact criterion undefined; the frame stays a missing observation."""
 
 
+def guard_band(cutoff, scale):
+    """The candidate band beyond ``cutoff`` at a coordinate and cell ``scale`` in Å."""
+    return cutoff * 1e-6 + 1e-3 + 1e-5 * scale
+
+
 def _guard(cell, positions, cutoff, atoms):
     # Grid candidates are computed in float32. The band exceeds that rounding
     # at the searched atoms' coordinate and cell scale; it widens candidates,
     # never hits. Only the searched atoms are read, never the whole frame.
     scale = max(*(float(np.abs(positions[a]).max(initial=0.)) for a in atoms), float(np.abs(cell.box).max()))
-    return cutoff * 1e-6 + 1e-3 + 1e-5 * scale
+    return guard_band(cutoff, scale)
 
 
 # Bytes held per grid candidate: FastNS pair indices and distance, the exact

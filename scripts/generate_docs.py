@@ -144,7 +144,8 @@ def annotate_yaml(source, config):
                       else "")
             if option.choices:
                 suffix += " Choices: " + ", ".join(map(str, option.choices)) + "."
-            comments[line] = f"{' ' * key.start_mark.column}# @option {option.help.rstrip('.')}." + suffix
+            # A one-line flow mapping keeps the comment of its outer key.
+            comments.setdefault(line, f"{' ' * key.start_mark.column}# @option {option.help.rstrip('.')}." + suffix)
             if option.fields:
                 describe_fields(child, option.fields)
 

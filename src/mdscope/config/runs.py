@@ -19,11 +19,13 @@ from numpy.typing import NDArray
 
 from ..contracts.measurements import (
     CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, GROUPED_PERSISTENCE, SINGLE_ROLE_OBSERVABLES, STATE_ROLES,
-    CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, family_estimators, residence_refusal,
+    FACE_SPACING, SELECTION_CENTER, CoordinateRole, GapPolicy, MeasurementKey, estimator_definition, family_estimators,
+    residence_refusal,
 )
+from ..core.grids import POLICY as GRID_POLICY, aligned, covered_bins, in_plane_rotation
 from ..core.periodic import RECONSTRUCTION
 from .normalize import analysis_runs, fit_library, parse_path, regular_axis, regular_edges
-from .options import ANALYSES, REGULAR_AXIS, SHARED_ESTIMATORS, check_mapping, declared
+from .options import ANALYSES, RDF_AUTOMATIC_STOP_A, SHARED_ESTIMATORS, declared
 
 
 def _validate_path_component(value: str, field: str) -> str:
@@ -315,6 +317,8 @@ def _membrane_requests(runs):
                 raise ValueError(f"{name}: grouping must be residue or selection")
             grouping = ("residue", "surface") if target_grouping == "residue" else ("surface",)
             options["reconstruction"] = RECONSTRUCTION
+        if estimator in ("thickness", "signed_surface_distance"):
+            options["face_spacing"] = FACE_SPACING  # heights and periods are multiples of the face spacing
         yield _measurement_request(estimator, item.name, selections, options, grouping, resources=resources)
 
 
@@ -547,49 +551,203 @@ def _displacement_requests(runs):
                                    options, groups, resources={"budget_bytes": budget})
 
 
-def _distribution_requests(runs):
-    """Bind ordered physical grids and explicitly named reference/selection roles."""
+_RANKS = {"density_1d": 1, "density_2d": 2, "density_3d": 3, "rdf": 1}
+# One evidence row of a distribution holds its bins × values in at most this many bytes, whatever the budget.
+EVIDENCE_ROW_BYTES = 1 << 20
+
+
+def automatic_grid(request):
+    """Whether ``request`` still holds automatic distribution boundaries (``measurement_requests`` without
+    ``grids``): it identifies the configured run only and cannot be measured until the study resolves it."""
+    return any(name == "grid" for name, _ in request.criterion_values)
+
+
+def _grid_axes(estimator, name, run, rank):
+    """Each grid axis: ``("edges", edges, where)``, ``("regular", spec, where)`` or ``("automatic", width, where)``.
+
+    Explicit boundaries are ``edges_A``, an axis's ``start`` and ``stop``, or
+    its (or the shared) ``extent``; any other axis is automatic. A width is the
+    axis's own, else the shared ``bins.width``, else the declared default.
+    RDF bins have one radial axis whose omitted ``stop`` is automatic.
+    """
+    edges, bins = run.get("edges_A"), run.get("bins")
+    if edges is not None:
+        if bins is not None:
+            raise ValueError(f"{name}: set bins (regular or automatic boundaries) or edges_A (explicit edges), "
+                             "not both")
+        if (not isinstance(edges, (tuple, list)) or len(edges) != rank
+                or any(not isinstance(axis, (tuple, list)) or len(axis) < 2 for axis in edges)):
+            raise ValueError(f"{name}: edges_A needs {rank} ordered arrays of at least two edges")
+        return [("edges", list(axis), f"{name}.edges_A") for axis in edges]
+    fields = ANALYSES["distributions"].estimators[estimator]["bins"].fields
+    bins = {} if bins is None else bins
+    width = bins.get("width", fields["width"].default)
+    if estimator == "rdf":
+        start = bins.get("start", fields["start"].default)
+        if "stop" not in bins:
+            return [("automatic", (start, width), f"{name}.bins")]
+        return [("regular", {"start": start, "stop": bins["stop"], "width": width}, f"{name}.bins")]
+    names = (run.get("axis", declared("distributions", estimator, "axis")),) if rank == 1 else "xyz"[:rank]
+    extra = sorted(set(bins) - {"width", "extent", *names})
+    if extra:
+        raise ValueError(f"{name}: bins sets {', '.join(extra)}, but the grid's axes are {', '.join(names)}")
+    axes = []
+    for axis in names:
+        spec, where = bins.get(axis) or {}, f"{name}.bins.{axis}"
+        bounded = {"start", "stop"} & set(spec)
+        if bounded and bounded != {"start", "stop"}:
+            raise ValueError(f"{where} needs both start and stop (or extent, or neither for automatic boundaries)")
+        if bounded and "extent" in spec:
+            raise ValueError(f"{where}: set start and stop or extent, not both")
+        own = spec.get("width", width)
+        extent = None if bounded else spec.get("extent", bins.get("extent"))
+        if bounded:
+            axes.append(("regular", {"start": spec["start"], "stop": spec["stop"], "width": own}, where))
+        elif extent is not None:
+            axes.append(("regular", {"start": -extent, "stop": extent, "width": own}, where))
+        else:
+            axes.append(("automatic", own, where))
+    return axes
+
+
+def _decimal(value):
+    from decimal import Decimal
+
+    return Decimal(repr(float(value)))
+
+
+def _rotation(options):
+    """The density kernel's in-plane rotation of a grid: ``"any"`` (set each frame), a fixed matrix, or ``None``."""
+    return ("any" if options.get("reference") == "domain_pair" else
+            in_plane_rotation(options["direction_xy"]) if "direction_xy" in options else None)
+
+
+def _check_grid(name, estimator, options, axes):
+    """Refuse grids no periodic support can resolve, before any trajectory is read.
+
+    A grid rotated in the plane is square unless its direction is a cell
+    axis, so it is automatic on both axes or on neither; an automatic RDF
+    needs one shell between its start and ``RDF_AUTOMATIC_STOP_A``.
+    """
+    automatic = [kind == "automatic" for kind, _, _ in axes]
+    if not any(automatic):
+        return
+    if estimator == "rdf":
+        start, width = (_decimal(value) for value in axes[0][1])
+        if start + width > _decimal(RDF_AUTOMATIC_STOP_A):
+            raise ValueError(f"{name}: no {width} Å shell from {start} Å fits below the {RDF_AUTOMATIC_STOP_A:g} Å "
+                             "automatic cutoff; set bins.stop, a smaller bins.start or width")
+        return
+    rotation = _rotation(options)
+    if rotation is not None and not aligned(rotation) and not all(automatic):
+        raise ValueError(f"{name}: a rotated 2D grid has automatic boundaries on both axes or on neither")
+
+
+def _boundary(value, width, where, start=0):
+    """A resolved boundary, refused unless its float reads back as the same decimal: otherwise the grid would
+    not be a whole number of its widths when read again (a width, or an RDF start, written with ~17 significant
+    digits). An RDF stop is ``start + k·width``, so its start is named whenever it is not zero."""
+    if _decimal(float(value)) != value:
+        boundary = (f"{start} Å + {(value - start).normalize():f} Å = {value} Å" if start else f"{value} Å")
+        written = "bins.start and bins.width" if start else "bins.width"
+        raise ValueError(f"{where}: the automatic boundary {boundary} is not exactly representable, so the grid "
+                         f"would not be a whole number of {width} Å widths from {start or 0} Å; write {written} "
+                         "with fewer digits")
+    return value
+
+
+def _automatic_axes(name, estimator, rank, options, axes, grids):
+    """Replace automatic axes by regular axes rounded inward to the study's periodic support.
+
+    Returns the axes and each automatic axis's limit receipt. A Cartesian axis
+    is ``±n·width`` about the origin with the largest ``n`` inside its
+    supported half-extent; an RDF stop is the largest ``start + k·width``
+    below the supported radius (over the orthorhombic cells for an aqueous
+    reference) and at most ``RDF_AUTOMATIC_STOP_A``.
+    """
+    from decimal import ROUND_FLOOR, Context
+
+    exact = Context(prec=60)
+    limits = []
+    if estimator == "rdf":
+        start, width = (_decimal(value) for value in axes[0][1])
+        slab = (("xyz".index(options["axis"]), options["half_width_A"]) if options["reference"] == "aqueous"
+                else None)
+        limit = grids.radius(slab)
+        cap = exact.divide(exact.subtract(_decimal(RDF_AUTOMATIC_STOP_A), start), width)
+        below = exact.divide(exact.subtract(_decimal(limit.value), start), width)
+        steps = min(cap.to_integral_value(ROUND_FLOOR), below.to_integral_value(ROUND_FLOOR))
+        if steps == below:
+            steps -= 1  # the search admits radii strictly below its limit
+        if steps < 1:
+            raise ValueError(f"{name}: no {width} Å shell from {start} Å fits below the {limit.value:.4g} Å radius "
+                             f"every periodic cell admits ({limit.replica}); set a smaller bins.start or width")
+        stop = _boundary(exact.add(start, exact.multiply(steps, width)), width, axes[0][2], start)
+        limits.append(limit.receipt("r"))
+        return [("regular", {"start": float(start), "stop": float(stop), "width": float(width)},
+                 axes[0][2])], limits
+    rotation = _rotation(options)
+    source = ("xyz".index(options["axis"]),) if rank == 1 else tuple(range(rank))
+    supported = grids.cartesian(source, rank, rotation)
+    resolved = []
+    for (kind, value, where), limit, axis in zip(axes, supported, ("xyz"[i] for i in source), strict=True):
+        if kind != "automatic":
+            resolved.append((kind, value, where))
+            continue
+        width = _decimal(value)
+        steps = exact.divide(_decimal(limit.value), width).to_integral_value(ROUND_FLOOR)
+        if rotation is not None and not isinstance(rotation, str) and not aligned(rotation):
+            # The outermost bins, at the edges the kernel will hold, inside both smallest cell lengths.
+            lengths = grids.lengths(source)
+            while steps >= 1 and not covered_bins(
+                    [np.array([float(-steps * width), float(-steps * width + width),
+                               float(steps * width - width), float(steps * width)])] * 2,
+                    lengths, rotation).all():
+                steps -= 1
+        if steps < 1:
+            raise ValueError(f"{where}: the supported ±{limit.value:.4g} Å ({limit.constraint} of {limit.replica}) "
+                             f"holds no {width} Å bin; set a finer width or explicit boundaries")
+        half = _boundary(exact.multiply(steps, width), width, where)
+        resolved.append(("regular", {"start": float(-half), "stop": float(half), "width": float(width)}, where))
+        limits.append(limit.receipt(axis))
+    return resolved, limits
+
+
+def _grid_spec(axes):
+    """The canonical authored grid of a run with automatic boundaries: each automatic axis's width (and RDF
+    start and cap), each explicit axis's regular boundaries or edges."""
+    spec = []
+    for kind, value, where in axes:
+        if kind == "automatic":
+            start, width = value if isinstance(value, tuple) else (None, value)
+            spec.append({"automatic": {"width": float(width), **({} if start is None else {
+                "start": float(start), "limit_A": RDF_AUTOMATIC_STOP_A})}})
+        elif kind == "regular":
+            start, width, count = regular_axis(value, where)
+            spec.append({"regular": {"start": float(start), "stop": float(start + count * width),
+                                     "width": float(width)}})
+        else:
+            spec.append({"edges_A": [float(x) for x in value]})
+    return {"policy": GRID_POLICY, "axes": spec}
+
+
+def _distribution_requests(runs, grids=None, records=None):
+    """Bind ordered physical grids and explicitly named reference/selection roles.
+
+    A run whose axes are all explicit carries its edges. A run with automatic
+    boundaries carries its authored grid (``automatic_grid``) unless ``grids``,
+    the study's periodic support (``core.grids.GridSupport``), resolves them:
+    then it carries exactly the edges an explicit run of the same grid would,
+    so both have one scientific identity, and ``records`` receives the run's
+    resolution receipt by path.
+    """
     from math import prod
 
     for item in runs:
         estimator, name, run = item.estimator, item.path, item.options
-        ranks = {"density_1d": 1, "density_2d": 2, "density_3d": 3, "rdf": 1}
         rdf = estimator == "rdf"
-        rank = ranks[estimator]
+        rank = _RANKS[estimator]
         budget = run.get("budget_bytes", declared("distributions", estimator, "budget_bytes"))
-        edges, bins = run.get("edges_A"), run.get("bins")
-        if (edges is None) == (bins is None):
-            raise ValueError(f"{name}: set exactly one of bins (regular) or edges_A (explicit edges)")
-        if bins is not None:
-            # Regular axes named as the grid's: r (RDF, unnamed), the density axis (1D), or x, y[, z].
-            names = (None,) if rdf else (run.get("axis", declared("distributions", estimator, "axis")),) if (
-                rank == 1) else ("x", "y", "z")[:rank]
-            if not rdf and (not isinstance(bins, dict) or list(bins) != list(names)):
-                raise ValueError(f"{name}: bins maps the grid axes {', '.join(names)}, in order, to "
-                                 "{start, stop, width} in Å")
-            regular = []
-            for axis in names:
-                where = f"{name}.bins" + ("" if axis is None else f".{axis}")
-                spec = bins if axis is None else bins[axis]
-                check_mapping(REGULAR_AXIS, spec, where)
-                regular.append((spec, where, regular_axis(spec, where)[2]))
-            cells = prod(count for _, _, count in regular)
-        else:
-            if (not isinstance(edges, (tuple, list)) or len(edges) != rank
-                    or any(not isinstance(axis, (tuple, list)) or len(axis) < 2 for axis in edges)):
-                raise ValueError(f"{name}: edges_A needs {rank} ordered arrays of at least two edges")
-            cells = prod(len(axis) - 1 for axis in edges)
-        roles = 6 if rdf else 3 if rank == 1 else 2
-        if (cells * (10 if rank == 3 else 8) > budget // 4
-                or cells * 10 * roles > 1 << 20):
-            raise ValueError(f"{name}: distribution grid exceeds the budget for one evidence row. "
-                             "Use fewer bins or raise budget_bytes")
-        if bins is not None:
-            edges = [regular_edges(spec, where) for spec, where, _ in regular]
-        if (any(type(x) not in (int, float) or not -1e12 < x < 1e12 for axis in edges for x in axis)
-                or any(left >= right for axis in edges for left, right in zip(axis, axis[1:]))):
-            raise ValueError(f"{name}: edges_A must be finite, strictly increasing Å coordinates")
-        options = {"edges_A": [[float(x) for x in axis] for axis in edges]}
 
         def selection(role, required=True):
             expression = run.get(role)
@@ -597,9 +755,8 @@ def _distribution_requests(runs):
                 raise ValueError(f"{name}: requires a {role} selection")
             return SelectionInput(role, expression, "source", required)
 
+        options = {}
         if rdf:
-            if edges[0][0] < 0:
-                raise ValueError(f"{name}: radial edges start at a nonnegative radius")
             mode = run.get("reference")
             if mode not in ("bulk", "aqueous"):
                 raise ValueError(f"{name}: RDF reference must be bulk or aqueous")
@@ -622,7 +779,7 @@ def _distribution_requests(runs):
             mode, axis, weighting, group, leaflets = (
                 run.get(key, declared("distributions", estimator, key))
                 for key in ("reference", "axis", "weighting", "grouping", "leaflets"))
-            if (mode not in ("box_center", "membrane", "domain_pair") or axis not in ("x", "y", "z")
+            if (mode not in ("box_center", "membrane", "domain_pair", "selection") or axis not in ("x", "y", "z")
                     or weighting not in ("number", "mass") or group not in ("selection", "molecular_type")
                     or type(leaflets) is not bool
                     or leaflets and (group != "molecular_type" or rank == 3)):
@@ -630,12 +787,19 @@ def _distribution_requests(runs):
             if rank != 1 and axis != "z":
                 raise ValueError(f"{name}: 2D and 3D density grids use ordered x, y and optional z")
             options.update(reference=mode, axis=axis, weighting=weighting)
+            if rank == 1 or mode == "membrane":
+                options["face_spacing"] = FACE_SPACING  # its period, coverage or midplane is the face spacing
             selections = (selection("population", False),)
             grouping = (group, "leaflet") if leaflets else (group,)
             allowed = {"population", "axis", "weighting", "grouping", "leaflets"}
             if mode == "membrane" and group == "selection":
                 selections += (selection("membrane"),)
                 allowed.add("membrane")
+            if mode == "selection":
+                # Translation only: the grid's origin follows the center's compact periodic centroid.
+                selections += (selection("center"),)
+                options["center_policy"] = SELECTION_CENTER
+                allowed.add("center")
             if mode == "domain_pair":
                 domains = run.get("domain_pair")
                 if (rank != 2 or not isinstance(domains, (list, tuple)) or len(domains) != 2
@@ -656,7 +820,46 @@ def _distribution_requests(runs):
         unused = set(run) - allowed - {"edges_A", "bins", "reference", "budget_bytes"}
         if unused:
             raise ValueError(f"{name}: {estimator} with reference {mode!r} does not use {sorted(unused)}")
-        yield _measurement_request(estimator, item.name, selections, options, grouping, resources={"budget_bytes": budget})
+        axes = _grid_axes(estimator, name, run, rank)
+        _check_grid(name, estimator, options, axes)
+        automatic = any(kind == "automatic" for kind, _, _ in axes)
+        limits = None
+        if automatic and grids is not None:
+            spec = _grid_spec(axes)
+            axes, limits = _automatic_axes(name, estimator, rank, options, axes, grids)
+        if automatic and grids is None:
+            options["grid"] = _grid_spec(axes)
+        else:
+            counts = [regular_axis(value, where)[2] if kind == "regular" else len(value) - 1
+                      for kind, value, where in axes]
+            cells = prod(counts)
+            roles = 6 if rdf else 3 if rank == 1 else 2
+            fewer = ("Its automatic boundaries are never narrowed: set a coarser bins.width, a smaller bins.extent "
+                     "or explicit boundaries" if limits is not None else "Use fewer bins")
+            shape = " × ".join(map(str, counts))
+            if cells * 10 * roles > EVIDENCE_ROW_BYTES:
+                raise ValueError(f"{name}: distribution grid exceeds the fixed {EVIDENCE_ROW_BYTES >> 20} MiB limit "
+                                 f"of one evidence row ({shape} bins × {roles} values); budget_bytes does not "
+                                 f"change it. {fewer}")
+            if cells * (10 if rank == 3 else 8) > budget // 4:
+                raise ValueError(f"{name}: distribution grid needs more profile scratch ({shape} bins) than a "
+                                 f"quarter of budget_bytes ({budget}). {fewer}, or raise budget_bytes")
+            edges = [regular_edges(value, where) if kind == "regular" else value for kind, value, where in axes]
+            if (any(type(x) not in (int, float) or not -1e12 < x < 1e12 for axis in edges for x in axis)
+                    or any(left >= right for axis in edges for left, right in zip(axis, axis[1:]))):
+                raise ValueError(f"{name}: edges_A must be finite, strictly increasing Å coordinates")
+            if rdf and edges[0][0] < 0:
+                raise ValueError(f"{name}: radial edges start at a nonnegative radius")
+            options["edges_A"] = [[float(x) for x in axis] for axis in edges]
+            if limits is not None and records is not None:
+                records[item.path] = {"authored": spec, "edges_A": options["edges_A"],
+                                      "widths_A": [float(np.diff(axis)[0]) for axis in options["edges_A"]],
+                                      "limits": limits}
+        request = _measurement_request(estimator, item.name, selections, options, grouping,
+                                       resources={"budget_bytes": budget})
+        if limits is not None and records is not None:
+            records[item.path]["scientific_id"] = request.key.scientific_id
+        yield request
 
 
 def _structure_requests(runs, index, fits):
@@ -753,12 +956,17 @@ _EXPANDERS = {
 }
 
 
-def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
+def measurement_requests(cfg: dict, *, grids=None, records=None) -> tuple[MeasurementRequest, ...]:
     """Expand every enabled run of ``cfg["analyses"]`` into exact canonical requests.
 
     Runs come from the one normalization path (``config.normalize``);
     families expand in catalog order and ``derived`` last, so a derived run
     can name any configured parent by its path.
+
+    ``grids`` is the study's periodic support (``core.grids.GridSupport``),
+    which resolves automatic distribution boundaries to exact edges; without
+    it such runs keep their authored grid (``automatic_grid``). ``records``
+    receives each resolved run's grid receipt by path.
     """
     from .validation import validate_measurement_requests
 
@@ -773,6 +981,8 @@ def measurement_requests(cfg: dict) -> tuple[MeasurementRequest, ...]:
             produced = _structure_requests(enabled[family], index, fits)
         elif family == "derived":
             produced = _derived_requests(enabled[family], index)
+        elif family == "distributions":
+            produced = _distribution_requests(enabled[family], grids, records)
         else:
             produced = _EXPANDERS[family](enabled[family])
         for request in produced:

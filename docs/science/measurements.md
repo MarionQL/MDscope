@@ -97,21 +97,25 @@ Fit the lateral MSD over the specified physical lag window. For two lateral dime
 
 ## Spatial distributions
 
+Every coordinate is wrapped about the grid origin into the half-open periodic interval of its cell, so a bin is measured in a frame only if it lies within half a cell length of the origin; elsewhere that frame reports an invalid denominator rather than a zero. Grids without explicit boundaries are resolved once for the study to the widest whole number of widths that every sampled cell of every replica supports (policy `periodic-support/2`, recorded in each replica's `inputs.json`), so systems and replicas are compared on one physical grid and no automatic bin is ever unsupported. A selection-centered grid (`reference: selection`) follows the centroid of the center selection's coherent image (`compact-periodic-centroid/1`): centering removes the selection's translation, not its rotation.
+
+**Periodic face spacing (`axis-vector-along-normal/1`).** The spacing between a periodic face's lattice planes is the axis cell vector's component along the face's unit normal, so an aligned cell's spacing is exactly its length. The earlier rule (cell volume over face area) could fall one unit in the last place short: in a 60 × 60 × 100 Å cell it gave 99.99999999999999 Å, so explicit bins ending at ±50 Å had invalid denominators in every frame. Measurements whose observations use the spacing record this policy as `face_spacing` in their identity: 1D densities, membrane-referenced densities (`reference: membrane`, any rank), `thickness` and `signed_surface_distance`. Their scientific identities therefore differ from those measured under the earlier rule, which are refused and left in place rather than mixed with corrected observations (execution, interrupted streams and statistics alike); run `mdscope execute` into a new output, or move the earlier evidence aside, to measure them again. Measurements that use only a face's normal, cell or leaflet membership (`lipid_order`, `bilayer_normal`, `area_per_lipid`, fixed leaflet cohorts), Cartesian 2D/3D densities on other references and RDFs keep their identities. An automatic grid and the same grid written explicitly carry the same policy and the same identity.
+
 ### density_1d
 
-Accumulate number or mass into slabs and divide by the per-frame bin volume. The grid origin determines what alignment the profile preserves. State the weighting whenever interpreting density magnitudes.
+Accumulate number or mass into slabs and divide by the per-frame bin volume. The grid origin determines what alignment the profile preserves. State the weighting whenever interpreting density magnitudes. A membrane-centered profile is supported to half the face spacing along the normal.
 
 ### density_2d
 
-Accumulate number or mass projected into planar bins and divide by bin area. A domain-pair reference changes the coordinate frame and can reveal structure masked by a fixed laboratory frame.
+Accumulate number or mass projected into planar bins and divide by bin area. A domain-pair reference changes the coordinate frame and can reveal structure masked by a fixed laboratory frame. A rotated frame narrows the supported square to the half-width its corners leave inside the cell.
 
 ### density_3d
 
-Accumulate number or mass in volume bins on three axes. Publication renders compatible slices at specified physical coordinates. Bin resolution controls spatial detail and occupancy.
+Accumulate number or mass in volume bins on three axes. Publication renders compatible slices at specified physical coordinates. Bin resolution controls spatial detail and occupancy. Centered on a solute (`reference: selection`), the map is a hydration or solvation density in the laboratory orientation; a solute that rotates during the sample blurs it.
 
 ### rdf
 
-Divide radial pair counts by compatible shell-volume exposures and the configured reference number density. Bulk and aqueous reference densities answer different questions. Interpret peaks and the reference level with the selected normalization.
+Divide radial pair counts by compatible shell-volume exposures and the configured reference number density. Bulk and aqueous reference densities answer different questions. Interpret peaks and the reference level with the selected normalization. An automatic cutoff stops at 15 Å or below the radius the periodic pair search admits in every sampled cell (just under half the narrowest cell width), whichever is smaller; an aqueous RDF considers only the orthorhombic cells its slab is measured in. The normalization itself is unchanged. Pair searches over unwrapped coordinates far outside the primary cell need a wider guard band and can leave individual frames unsupported, as with any explicit cutoff.
 
 ## Contacts and coordination
 

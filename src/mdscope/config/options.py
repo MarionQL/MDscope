@@ -291,25 +291,52 @@ _DISPLACEMENT = {
 }
 # One regular axis {start, stop, width} in Å: stop - start is an exact whole
 # number of widths (``config.normalize.regular_edges``).
-REGULAR_AXIS = {"start": _required("First edge in Å", "number"), "stop": _required("Last edge in Å", "number"),
-            "width": _required("Bin width in Å", "number", minimum=0, exclusive=True)}
 _EDGES = Option("Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins", "list",
                 items=Option("Edges of one axis", "list"))
-_DENSITY = {
-    "edges_A": _EDGES,
-    "bins": Option("Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the "
-                   "density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A", "mapping",
-                   fields={axis: Option(f"Regular {axis} bins in Å {{start, stop, width}}", "mapping",
-                                        fields=REGULAR_AXIS) for axis in AXIS}),
-    "population": _required("Atoms whose density is measured"),
-    "reference": Option("Grid origin", "choice", "box_center", ("box_center", "membrane", "domain_pair")),
-    "membrane": Option("Membrane atoms for a membrane-centered grid", "selection"),
-    "axis": Option("Grid axis", "choice", "z", AXIS),
-    "weighting": Option("Number or mass density", "choice", "number", ("number", "mass")),
-    "grouping": Option("One selection or per molecular type", "choice", "selection", ("selection", "molecular_type")),
-    "leaflets": Option("Split molecular types by leaflet", "boolean", False),
-    "budget_bytes": _BUDGET,
-}
+_EXTENT = _positive("Symmetric boundaries from -extent to +extent in Å around the grid origin")
+# Automatic boundaries (``config.runs``, ``core.grids``): an axis without start and stop or extent is
+# resolved, once for every replica of every system, to the widest multiple of its width around the origin
+# that every sampled periodic cell supports. Its width is the axis's own, else the shared bins.width, else
+# the estimator's declared default below.
+CARTESIAN_AXIS = {"start": Option("First edge in Å, with stop (a custom regular axis)", "number"),
+                  "stop": Option("Last edge in Å, with start", "number"),
+                  "extent": _EXTENT, "width": _positive("This axis's bin width in Å (default: the shared width)")}
+# The radius an automatic RDF cutoff never exceeds; below it, the cutoff is the largest multiple of the
+# width that every sampled periodic cell admits (``core.grids``).
+RDF_AUTOMATIC_STOP_A = 15.0
+
+
+def _cartesian_bins(width):
+    return Option(f"Regular bins in Å: shared {{width, extent}} and per-axis {{start, stop | extent, width}} for "
+                  "the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without "
+                  f"start and stop or extent gets automatic boundaries; width {width:g} Å unless set; omitted "
+                  "(with no edges_A): every axis automatic; exclusive with edges_A", "mapping",
+                  fields={"width": _positive(f"Bin width in Å shared by the axes (default {width:g})", width),
+                          "extent": _EXTENT,
+                          **{axis: Option(f"The {axis} axis: start and stop, or extent; width", "mapping",
+                                          fields=CARTESIAN_AXIS) for axis in AXIS}})
+
+
+def _density(width):
+    return {
+        "edges_A": _EDGES,
+        "bins": _cartesian_bins(width),
+        "population": _required("Atoms whose density is measured"),
+        "reference": Option("Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) "
+                            "or the periodic geometric center of the center selection", "choice", "box_center",
+                            ("box_center", "membrane", "domain_pair", "selection")),
+        "membrane": Option("Membrane atoms for a membrane-centered grid", "selection"),
+        "center": Option("Atoms whose periodic geometric center is the grid origin in every frame (reference: "
+                         "selection); it translates the grid, never rotates it", "selection"),
+        "axis": Option("Grid axis", "choice", "z", AXIS),
+        "weighting": Option("Number or mass density", "choice", "number", ("number", "mass")),
+        "grouping": Option("One selection or per molecular type", "choice", "selection",
+                           ("selection", "molecular_type")),
+        "leaflets": Option("Split molecular types by leaflet", "boolean", False),
+        "budget_bytes": _BUDGET,
+    }
+
+
 _PLANAR = {"domain_pair": Option("Two ordered domain selections defining the 2D frame", "list",
                                  items=Option("Domain selection", "selection")),
            "direction_xy": Option("Fixed in-plane direction [x, y]", "list", items=Option("Component", "number"))}
@@ -402,10 +429,15 @@ ANALYSES = {
             "Fit interval [start, stop] in ps", "list", items=Option("Time in ps", "number"))},
     }),
     "distributions": Family("Cartesian densities and radial distributions", {
-        "density_1d": _DENSITY, "density_2d": {**_DENSITY, **_PLANAR}, "density_3d": _DENSITY,
+        "density_1d": _density(1.0), "density_2d": {**_density(2.0), **_PLANAR}, "density_3d": _density(2.0),
         "rdf": {"edges_A": _EDGES,
-                "bins": Option("Regular radial bins in Å {start, stop, width}; exclusive with edges_A", "mapping",
-                               fields=REGULAR_AXIS),
+                "bins": Option(f"Regular radial bins in Å {{start, stop, width}}; an omitted stop is automatic: "
+                               f"the largest multiple of width up to {RDF_AUTOMATIC_STOP_A:g} Å that every sampled "
+                               "periodic cell admits (aqueous: every sampled orthorhombic cell); omitted (with no edges_A): 0.1 Å bins from 0 with an "
+                               "automatic stop; exclusive with edges_A", "mapping",
+                               fields={"start": Option("First edge in Å (default 0)", "number", 0.0, minimum=0),
+                                       "stop": Option("Last edge in Å; omitted: automatic", "number"),
+                                       "width": _positive("Bin width in Å (default 0.1)", 0.1)}),
                 "reference": _required("Normalization reference", "choice", ("bulk", "aqueous")),
                 "target": _required("Reference atoms"), "partner": _required("Partner atoms"),
                 "partner_name": Option("Scientific partner label", "text", "partner"),

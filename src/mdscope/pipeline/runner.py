@@ -53,6 +53,12 @@ RECEIPT = "inputs.json"
 RECEIPT_VERSION = 2
 # A receipt holds digests, frame settings and at most two cohort marker lists.
 RECEIPT_BYTES_PER_FILE_BYTE = 24
+# The allowance under which one receipt is read (``read_receipt``) and so, the same, under which it is written
+# (``check_receipt``): a receipt execution writes is always one execution, replay and saved inference can read.
+RECEIPT_BYTES = 16 << 20
+# File bytes kept for a replica's own receipt metadata (attestations, census, bindings) beside the study's grid
+# record, so an automatic grid resolution too large for its receipts is refused before any replica is measured.
+RECEIPT_REPLICA_BYTES = 64 << 10
 
 
 def output_root(cfg, base):
@@ -182,20 +188,62 @@ def attest_input(path, previous=None):
     return {"identity": f"sha256:{digest}", "receipt": receipt}
 
 
+def receipt_charge(file_bytes):
+    """The admission charge of a receipt file of ``file_bytes``: its decoded objects and transient JSON."""
+    return 16_384 + RECEIPT_BYTES_PER_FILE_BYTE * file_bytes
+
+
+def written_bytes(value):
+    """The bytes ``atomic_json`` writes for ``value`` (indented, ASCII-escaped JSON)."""
+    return len(json.dumps(value, indent=2, default=str))
+
+
+def check_receipt(receipt, where):
+    """Refuse, before it is written, a receipt that ``read_receipt`` could not admit again."""
+    size = written_bytes(receipt)
+    if receipt_charge(size) > RECEIPT_BYTES:
+        raise ValueError(f"{where}: its input receipt would be {size} bytes, charged {receipt_charge(size)} when read "
+                         f"again, over the {RECEIPT_BYTES}-byte receipt allowance; nothing was measured for it. Give "
+                         "large distribution grids coarser widths or explicit boundaries, or split the study")
+
+
+def check_grid_record(record):
+    """Refuse a study's grid record that would not leave a replica's own metadata room in its receipt.
+
+    Every executed replica's receipt holds the record; ``RECEIPT_REPLICA_BYTES``
+    are kept for the rest, so a resolution too large for its receipts is
+    refused before any replica is measured (``check_receipt`` still checks
+    each whole receipt before its replica is).
+    """
+    size = written_bytes({"grids": record})
+    charge = receipt_charge(size + RECEIPT_REPLICA_BYTES)
+    if charge > RECEIPT_BYTES:
+        raise ValueError(f"The automatic grid resolution takes {size} bytes of every replica's input receipt; with "
+                         f"{RECEIPT_REPLICA_BYTES} bytes kept for the replica's own metadata a receipt is charged "
+                         f"{charge} bytes when read again, over the {RECEIPT_BYTES}-byte receipt allowance; nothing "
+                         "was measured. Give large distribution grids coarser widths or explicit boundaries, or "
+                         "split the study")
+
+
 def receipt_read_bytes(root):
     """Charge the decoded input receipt and its transient JSON from its on-disk extent."""
     path = Path(root) / RECEIPT
-    return 16_384 + RECEIPT_BYTES_PER_FILE_BYTE * path.stat().st_size if path.is_file() else 0
+    return receipt_charge(path.stat().st_size) if path.is_file() else 0
 
 
-def read_receipt(root, *, budget_bytes=16 << 20):
-    """A replica's input receipt, or ``None`` before its first execution; admitted from its file size."""
+def read_receipt(root, *, budget_bytes=None):
+    """A replica's input receipt, or ``None`` before its first execution; admitted from its file size.
+
+    ``budget_bytes`` defaults to the receipt allowance ``RECEIPT_BYTES``.
+    """
+    allowance = RECEIPT_BYTES if budget_bytes is None else budget_bytes
     path = Path(root) / RECEIPT
     charge = receipt_read_bytes(root)
     if not charge:
         return None
-    if charge > budget_bytes:
-        raise ValueError(f"{path} exceeds the metadata budget; raise budget_bytes")
+    if charge > allowance:
+        raise ValueError(f"{path} exceeds the metadata budget ({charge} bytes charged, {allowance} allowed)"
+                         + ("" if budget_bytes is None else "; raise budget_bytes"))
     receipt = json.loads(path.read_text())
     if not isinstance(receipt, dict) or receipt.get("version") != RECEIPT_VERSION:
         raise ValueError(f"{path} is not a version {RECEIPT_VERSION} input receipt")
@@ -369,12 +417,19 @@ def burial_requests(requests):
     return tuple(request for request in requests if request.key.estimator_id == "sasa_burial")
 
 
-def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
+def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, grids=None, preflight=None):
     """Attest, bind and plan one replica; returns ``(plan, topology, open_trajectory, open_msd, root, receipt)``.
 
     Nothing is written. Every existing measurement of the replica must be
-    valid for the attested inputs, or planning stops naming it.
+    valid for the attested inputs, or planning stops naming it. ``grids`` is
+    the study's automatic grid record (``pipeline.grids.study_grids``) and
+    ``preflight`` this replica's trajectory receipt and sampling from it: the
+    trajectory must still be the one the grids were resolved on.
     """
+    from ..config.runs import automatic_grid
+
+    if any(map(automatic_grid, requests)):
+        raise ValueError("Automatic distribution grids are resolved for the whole study before planning")
     topology = _universe(inputs.topology)
     measured = frame_requests(requests)
     label = "/".join(inputs.key)
@@ -384,10 +439,14 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
     root = replica_root(cfg, base, *inputs.key)
     previous = read_receipt(root) or {}
     sources = previous.get("sources", {})
+    preflight = preflight or {}
     attested = {"topology": attest_input(inputs.topology, sources.get("topology")),
-                "trajectory": attest_input(inputs.trajectory, sources.get("trajectory")),
+                "trajectory": attest_input(inputs.trajectory, preflight.get("trajectory") or sources.get("trajectory")),
                 "msd_trajectory": (attest_input(inputs.msd_trajectory, sources.get("msd_trajectory"))
                                    if inputs.msd_trajectory else None)}
+
+    if preflight and attested["trajectory"]["identity"] != preflight["trajectory"]["identity"]:
+        raise ValueError(f"{label}: the trajectory changed after the automatic grids were resolved; run again")
 
     def open_trajectory():
         return _universe(inputs.topology, inputs.trajectory)
@@ -399,7 +458,8 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
         basis = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
         cohort, cohort_receipt = leaflet_cohort(cfg, open_trajectory, anchors, basis, previous.get("leaflet_cohort"))
     frames, sample_times, sampling = resolve_sampling(
-        configured_sampling(cfg), attested["trajectory"]["identity"], open_trajectory, previous.get("sampling"), label)
+        configured_sampling(cfg), attested["trajectory"]["identity"], open_trajectory,
+        preflight.get("sampling") or previous.get("sampling"), label)
     # Each named fit used here, bound once on this topology with its reference file's receipt.
     names = request_fits(cfg) if fitted else {}
     library = fit_library(cfg) if fitted else {}
@@ -435,6 +495,7 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None):
         "fixed_bindings": {f"{request.key.estimator_id}/{request.key.run_id}":
                            plan.bindings[request.key].bound_scientific_id
                            for request in measured if _fixed(request)},
+        "grids": grids,
     }
     return plan, topology, open_trajectory, open_msd, root, receipt
 
@@ -469,25 +530,34 @@ def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
 
 
 def execute(cfg, base, requests, *, systems=None, log=print):
-    """Produce every missing frame measurement and burial of the selected systems' replicas."""
+    """Produce every missing frame measurement and burial of the selected systems' replicas.
+
+    Automatic distribution grids are resolved first over every configured
+    replica, selected or not (``pipeline.grids.study_grids``), and frozen in
+    each executed replica's receipt.
+    """
     from ..analyses.structure.burial import publish_burial
     from ..config.runs import bind_measurement_selections
     from ..contracts.outputs import EvidenceBinding
     from ..core.persistence import atomic_json
+    from .grids import study_grids
 
+    censuses = census_preflight(cfg, base, systems, log=log)
+    requests, grids, preflight = study_grids(cfg, base, requests, log=log)
     by_key = {request.key: request for request in requests}
     burials = burial_requests(requests)
     chunk, encoding = setting(cfg, "execution", "chunk_frames"), setting(cfg, "execution", "encoding")
     summary = []
-    censuses = census_preflight(cfg, base, systems, log=log)
     for inputs in replicas(cfg, base, systems):
         plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(
-            cfg, base, requests, inputs, censuses[inputs.key])
+            cfg, base, requests, inputs, censuses[inputs.key], grids=grids, preflight=preflight.get(inputs.key))
         root.mkdir(parents=True, exist_ok=True)
         if is_physical(receipt["sampling"]["request"]):
             log(f"{'/'.join(inputs.key)}: {describe_resolution(receipt['sampling'])}")
         log(f"{'/'.join(inputs.key)}: {len(plan.ready)} ready, {len(plan.pending)} to produce")
-        # The receipt is written only once any interrupted stream and its committed parts are verified.
+        # The receipt is written only once any interrupted stream and its committed parts are verified, and only
+        # if it can be read again: one too large is refused before this replica is measured.
+        check_receipt(receipt, "/".join(inputs.key))
         write_receipt = partial(atomic_json, root / RECEIPT, receipt)
         if plan.pending:
             produced = run_replica(plan, build_observers(plan), open_trajectory, root, chunk_frames=chunk,

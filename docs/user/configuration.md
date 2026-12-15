@@ -37,7 +37,7 @@ analyses:
 | `analyses` | `family.estimator.run` (for example `contacts.contact_occupancy.dimer`). Run names are part of each measurement's identity and its path. A family's `defaults` fill options its runs omit: run > family default > estimator default. |
 | `frames` | Source-frame indices (`unit: frame`, the default) or physical time (`unit: ps` or `ns`), with an exclusive `stop` and a `stride`. Physical times are resolved per replica on stored trajectory timestamps; see [physical-time sampling](#physical-time-sampling). |
 | `fits` | Named alignments `{selection, reference}`. Each RMSD and RMSF run names one with `fit: <name>`. Reference precedence: `replicas.<r>.fit_references.<name>` > `fits.<name>.reference` > topology coordinates. |
-| Bins | Density and RDF runs take regular `bins: {start, stop, width}` in Å (per axis for 2D and 3D grids), or explicit `edges_A`; never both. |
+| Bins | Omit them: density and RDF grids are resolved from the trajectories' cells at the estimator's default width. `bins` sets the width or explicit boundaries, `edges_A` explicit (also nonuniform) edges; never both. See [distribution grids](#distribution-grids). |
 | `publication` | Draws a baseline figure for every measurement. `publication.figures.<family.estimator.run>` overrides one. See [publication](publication.md). |
 
 ```mermaid
@@ -62,6 +62,54 @@ Stored times are not compared within a fixed tolerance. XTC files store single-p
 Reading the timestamps is the only trajectory access planning adds, and only for physical sampling. XTC times are read from the frame headers at MDAnalysis' frame offsets, without decoding coordinates. Other formats need one extra pass that decodes every frame once, which `execute` discloses. Reading and resolving the times peaks at about 57 bytes per stored frame. Before anything is read, a trajectory is admitted at 96 bytes per frame within a 512 MiB timestamp bound (about 5.6 million stored frames); a longer one is refused, with frame-index sampling suggested instead. The bound covers what MDscope itself allocates to read and resolve timestamps once the trajectory reader is open, not what the reader library allocates to open the file (for example its frame offsets). The resolution is kept, so a replay of unchanged inputs reads nothing. `plan` and `validate --bind` never open a trajectory.
 
 Frame-index sampling stays available for input that is refused. `execute` prints each replica's resolution; the exact grid is recorded in `inputs.json`, with the stored times of the window's edges: the frame before the first included frame, the first and last included frames, and the first excluded frame. Every stored time is compared at its own precision (single precision: half a float32 spacing at that time) during resolution, while streaming, in published evidence and when an interrupted run is recovered. Before a saved resolution is reused, nothing it records is trusted on its own: the frame step must follow from the requested stride and the recorded interval, the storage must be one the trajectory format allows (XTC: single precision), the attested trajectory time receipt must be well formed, its first and last times must lie on the grid, and the recorded edges must reproduce the selection the request makes, so a window cannot be widened or narrowed while keeping its old frames. Every saved sample's source frame and stored time, and every committed part of an interrupted run, must then match the resolution, or the inputs are refused without writes. Without rereading the trajectory, MDscope cannot establish the stored times of frames it did not sample, nor which of several agreeing decimal grids they would select; it trusts the time receipt and edges as recorded, and a deliberate rewrite of every receipt and digest is outside what it detects. Remove `inputs.json` to resolve again from the trajectory.
+
+## Distribution grids
+
+Density and RDF grids need no boundaries. From the least to the most specified:
+
+| Configuration | Grid |
+|---|---|
+| no `bins`, no `edges_A` | automatic boundaries at the default width: `density_1d` 1 Å, `density_2d` and `density_3d` 2 Å, `rdf` 0.1 Å from 0 Å |
+| `bins: {width: 1}` | automatic boundaries at that width |
+| `bins: {extent: 20, width: 1}` | −20 to +20 Å on every axis about the grid origin |
+| `bins: {x: {start: -10, stop: 30, width: 0.5}}` | one axis's own boundaries and width; other axes follow the shared settings |
+| `edges_A: [[-20, -5, 0, 5, 20]]` | explicit edges, also nonuniform (advanced) |
+
+Axes are named: the density axis in 1D, `x` and `y` in 2D, `x`, `y` and `z` in 3D. An axis's own `width` or `extent` overrides the shared one; an axis with `start` and `stop` (both, and without `extent`) is explicit. An RDF's `bins` are `{start, stop, width}` with `start` 0 by default; an omitted `stop` is automatic. Combining `bins` with `edges_A`, giving `start` without `stop`, or `start`/`stop` with `extent` is refused. A grid rotated in the plane (`direction_xy`, `domain_pair`) is automatic on both axes or on neither.
+
+```yaml
+analyses:
+  distributions:
+    density_1d:
+      profile: {population: name P, reference: membrane, membrane: name P}        # automatic, 1 Å
+    density_2d:
+      lateral: {population: resname CHOL, bins: {width: 1}}                       # automatic, 1 Å
+    density_3d:
+      hydration: {population: resname SOL and name OW, reference: selection,
+                  center: "@protein", bins: {extent: 20, width: 2}}              # −20…20 Å about the protein
+    rdf:
+      water: {target: "@protein", partner: resname SOL and name OW, reference: bulk}   # 0 Å to the automatic cutoff
+      water_20A: {target: "@protein", partner: resname SOL and name OW, reference: bulk,
+                  bins: {stop: 20, width: 0.2}}
+```
+
+**Automatic boundaries.** `mdscope execute` resolves every automatic axis once for the whole study, before it measures anything, from the sampled frames of every configured system and replica (also those `--system` does not select): never per replica, and never from the topology's box or the first frame alone. Each axis is ±n × width about the grid origin, with the largest n whose bins lie inside the smallest cell that any sampled frame offers:
+
+- 1D: half the periodic face spacing along the density axis (unsheared triclinic faces included);
+- 2D and 3D: half the orthorhombic cell length of each axis (only orthorhombic frames are measured);
+- a grid turned by `direction_xy` onto a cell axis (`[0, 1]`, `[-1, 0]`, …): each axis keeps the half-length of the cell axis it runs along; along any other fixed direction the grid is square and its corners stay inside both cell axes; one turned by `domain_pair` every frame is square too, half the narrower cell length / √2. A square grid is a conservative bound, valid at every orientation;
+- RDF, `reference: bulk`: the largest `start + k × width` below both 15 Å and the radius the periodic pair search admits in every sampled cell (just under half the narrowest cell width);
+- RDF, `reference: aqueous`: the same over the orthorhombic cells alone, since an aqueous slab is measured in no other, so a smaller sheared frame does not narrow it. This is conservative: orthorhombic cells too thin for the slab, which measure no frame, still count. Every replica needs an orthorhombic cell thicker than the slab (`2 × half_width_A` along `axis`).
+
+These are cell-level limits: a frame's cell alone decides them. Whether a measured frame is then observed can still depend on its coordinates (the RDF search's guard band, the membrane's periodic center), which only measurement reads.
+
+Boundaries are rounded inward, so the width is kept exactly and no automatic bin extends beyond any sampled cell. Coverage is decided by the same test that measurement applies to each frame, on the same cell lengths and face spacings: half of a 60 Å cell holds exactly 30 bins of 1 Å (the face-spacing policy in the measurement reference; 1D and membrane-referenced densities measured under the earlier rule have other identities and are measured again). Resolved boundaries are exact decimals of the width (29 bins of 1.36 Å reach ±39.44 Å); a width written with so many digits that a boundary cannot be stored exactly is refused, never rounded. A resolved grid is the same measurement, with the same identity, as the same edges written explicitly. Changing the width, the frames or a trajectory can change the grid; existing evidence for the previous grid is then refused and left in place, as for any changed setting. Grids that no cell could support (an automatic RDF whose first shell ends beyond 15 Å, a square rotated grid with one explicit axis) are refused before any trajectory is read. Two limits bound a grid's size, both checked before anything is allocated: one evidence row holds at most 1 MiB, whatever `budget_bytes` says (choose a coarser `bins.width`, a smaller `bins.extent` or explicit boundaries), and the profile scratch must fit a quarter of the run's `budget_bytes` (raise it, or use fewer bins). MDscope never coarsens a grid on its own.
+
+Explicit boundaries are measured as written. A bin outside a frame's cell is reported as unsupported in that frame (an invalid denominator), never resized.
+
+**Pinning a figure.** `mdscope plan` lists an automatic run as `auto grid`: its configured identity is a placeholder, never a measurement's. After execution each input receipt records the resolved run's `scientific_id` under `grids.runs`; `publication.figures.<path>.scientific_id` may pin that identity (or be omitted). Publication checks it against the grid the statistics generation was measured on and refuses a placeholder or a stale identity.
+
+**Selection-centered density.** `reference: selection` with `center: <selection>` places the grid origin, in every frame, at the geometric center of that selection's coherent periodic image, so a protein that crosses a box face is centered correctly. A selection spread over half a period or more has no unique image; its frame is reported as missing. The grid follows the selection's translation only: it never rotates, so a turning protein smears its surroundings in the map. The `center` selection and the measured `population` are independent; `center` is used only with `reference: selection`.
 
 ## Examples at three levels
 

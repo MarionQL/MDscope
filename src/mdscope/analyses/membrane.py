@@ -211,8 +211,9 @@ def periodic_face(box, axis):
     if np.linalg.norm(np.cross(vector, normal)) > NORMAL_SHEAR_TOLERANCE * np.linalg.norm(vector):
         return None
     along = first / np.linalg.norm(first)
+    # The spacing is the axis vector's component along the unit normal: exactly an aligned cell's length.
     return PeriodicFace(cell, normal, np.stack([along, np.cross(normal, along)]),
-                        float(np.linalg.det(cell.box)) / area, cell.inverse[:, axis])
+                        float(vector @ normal), cell.inverse[:, axis])
 
 
 @dataclass(frozen=True, eq=False)

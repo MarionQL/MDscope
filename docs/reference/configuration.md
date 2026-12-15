@@ -372,10 +372,11 @@ nm⁻³ or mass/nm³; saved inference: `distributions`; compositions: `ordered_p
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `edges_A` | Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins | — | — |
-| `bins` | Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A | — | — |
+| `bins` | Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 1 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A | — | — |
 | `population` | Atoms whose density is measured | required | — |
-| `reference` | Grid origin | `"box_center"` | `box_center`, `membrane`, `domain_pair` |
+| `reference` | Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection | `"box_center"` | `box_center`, `membrane`, `domain_pair`, `selection` |
 | `membrane` | Membrane atoms for a membrane-centered grid | — | — |
+| `center` | Atoms whose periodic geometric center is the grid origin in every frame (reference: selection); it translates the grid, never rotates it | — | — |
 | `axis` | Grid axis | `"z"` | `x`, `y`, `z` |
 | `weighting` | Number or mass density | `"number"` | `number`, `mass` |
 | `grouping` | One selection or per molecular type | `"selection"` | `selection`, `molecular_type` |
@@ -389,10 +390,11 @@ nm⁻² or mass/nm²; saved inference: `distributions`; compositions: `spatial_m
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `edges_A` | Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins | — | — |
-| `bins` | Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A | — | — |
+| `bins` | Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A | — | — |
 | `population` | Atoms whose density is measured | required | — |
-| `reference` | Grid origin | `"box_center"` | `box_center`, `membrane`, `domain_pair` |
+| `reference` | Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection | `"box_center"` | `box_center`, `membrane`, `domain_pair`, `selection` |
 | `membrane` | Membrane atoms for a membrane-centered grid | — | — |
+| `center` | Atoms whose periodic geometric center is the grid origin in every frame (reference: selection); it translates the grid, never rotates it | — | — |
 | `axis` | Grid axis | `"z"` | `x`, `y`, `z` |
 | `weighting` | Number or mass density | `"number"` | `number`, `mass` |
 | `grouping` | One selection or per molecular type | `"selection"` | `selection`, `molecular_type` |
@@ -408,10 +410,11 @@ nm⁻³ or mass/nm³; saved inference: `distributions`; compositions: `spatial_m
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `edges_A` | Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins | — | — |
-| `bins` | Regular bins per grid axis in Å, {<axis>: {start, stop, width}} with the grid's axes: the density axis (1D), x and y (2D) or x, y and z (3D); exclusive with edges_A | — | — |
+| `bins` | Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A | — | — |
 | `population` | Atoms whose density is measured | required | — |
-| `reference` | Grid origin | `"box_center"` | `box_center`, `membrane`, `domain_pair` |
+| `reference` | Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection | `"box_center"` | `box_center`, `membrane`, `domain_pair`, `selection` |
 | `membrane` | Membrane atoms for a membrane-centered grid | — | — |
+| `center` | Atoms whose periodic geometric center is the grid origin in every frame (reference: selection); it translates the grid, never rotates it | — | — |
 | `axis` | Grid axis | `"z"` | `x`, `y`, `z` |
 | `weighting` | Number or mass density | `"number"` | `number`, `mass` |
 | `grouping` | One selection or per molecular type | `"selection"` | `selection`, `molecular_type` |
@@ -425,7 +428,7 @@ Dimensionless; saved inference: `distributions`; compositions: `ordered_profile`
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `edges_A` | Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins | — | — |
-| `bins` | Regular radial bins in Å {start, stop, width}; exclusive with edges_A | — | — |
+| `bins` | Regular radial bins in Å {start, stop, width}; an omitted stop is automatic: the largest multiple of width up to 15 Å that every sampled periodic cell admits (aqueous: every sampled orthorhombic cell); omitted (with no edges_A): 0.1 Å bins from 0 with an automatic stop; exclusive with edges_A | — | — |
 | `reference` | Normalization reference | required | `bulk`, `aqueous` |
 | `target` | Reference atoms | required | — |
 | `partner` | Partner atoms | required | — |

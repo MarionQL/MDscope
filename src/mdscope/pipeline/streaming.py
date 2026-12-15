@@ -63,6 +63,18 @@ _READ_BUDGET = 32 << 20
 # Version 2 keys replicas by (system, replica) (#406); other versions are refused before any write.
 CHECKPOINT_VERSION = 2
 
+
+def frame_box(ts):
+    """The ``[3, 3]`` Å cell vectors of one MDAnalysis timestep, or ``None`` when it has no positive box.
+
+    The one reading of a frame's cell: measurement (``run_replica``) and the
+    automatic-grid preflight (``pipeline.grids``) see the same box.
+    """
+    if ts.dimensions is None or not np.all(ts.dimensions[:3] > 0):
+        return None
+    return ts.triclinic_dimensions.astype(np.float64)
+
+
 def _label(key: MeasurementKey) -> str:
     return f"{key.estimator_id}/{key.run_id}"
 
@@ -217,9 +229,8 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None)
             positions = ts.positions.view()
             positions.flags.writeable = False
             valid[row] = np.isfinite(positions).all()
-            box = None
-            if ts.dimensions is not None and np.all(ts.dimensions[:3] > 0):
-                box = ts.triclinic_dimensions.astype(np.float64)
+            box = frame_box(ts)
+            if box is not None:
                 box.flags.writeable = False
             view = FrameView(int(ordinals[row]), int(sources[row]), time, positions, box, "source", bool(valid[row]))
             for observer in phases["source"]:
