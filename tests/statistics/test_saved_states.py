@@ -221,7 +221,8 @@ def test_framewise_indicator_working_set_budget(tmp_path_factory, monkeypatch, f
     retained = sum(manifest_retained_bytes(source.root) for source in sources.values())
     decoder = max(manifest_decode_bytes(source.root, request.key) for source in sources.values())
     working = (512 * frames * replicas + 128 * policy.draws * (len(SYSTEMS) + 2)
-               + 512 * replicas**2 + 64 * frames * replicas * indicators)
+               + 512 * replicas**2 + 64 * frames * replicas * indicators
+               + 256 * (indicators * (len(SYSTEMS) + 2) + replicas + len(SYSTEMS)))
     required = max(2 * (retained + working) - 1, retained + working + decoder)
 
     def no_indicators(*args, **kwargs):
@@ -391,3 +392,73 @@ def test_residue_distance_groups_are_compared_only_between_systems_that_publish_
     mixed = {("H1", "0"): sources[("H1", "0")], ("H1", "1"): other[("H1", "1")]}
     with pytest.raises(ValueError, match="group or unit inventory"):
         list(infer_configured(request, {request.key: mixed}, POLICY))
+
+
+@pytest.mark.parametrize("residues", [2, 16])
+def test_framewise_group_metadata_is_resolved_per_group_and_charged(tmp_path, monkeypatch, residues):
+    """Each group's replicas and contrasts exist only while it is inferred; the charge scales with the groups."""
+    import weakref
+
+    from mdscope.core.evidence_io import manifest_decode_bytes, manifest_retained_bytes
+    from mdscope.statistics import framewise
+    from mdscope.statistics.common import contrast_record_bytes
+
+    request, = measurement_requests({"analyses": {"geometry": {"minimum_distance_proximity": {"contacts": {
+        "sites": ["resid 1-99", "resid 100"]}}}}})
+    shared = tuple((f"A:LEU:{i}", "lipid") for i in range(1, residues + 1))
+    design = {"H1": (shared + (("A:GLY:200", "lipid"),), (3., 5.)),
+              "H2": (shared + (("A:GLY:200", "lipid"),), (6., 8.)),
+              "O1": (shared + (("A:ALA:200", "lipid"),), (4., 4.)),
+              "O2": (shared + (("A:ALA:200", "lipid"),), (9., 9.))}
+    sources = _framewise_study(tmp_path, request, "complete_minimum", "Å", design)
+    contrasts = (("H1", "H2"), ("O2", "O1"), ("H2", "O2"))
+
+    # Boundary: enough draws that the charged working set, not the evidence stripe lease, binds the budget.
+    # The group inventories of every system and one group's replicas, systems and contrasts are charged.
+    many = InferencePolicy(draws=4000, block_frames=2, min_effective=2, min_blocks=2)
+    retained = sum(manifest_retained_bytes(source.root) for source in sources.values())
+    decoder = max(manifest_decode_bytes(source.root, request.key) for source in sources.values())
+    replicas, systems, streams = len(sources), len(design), residues + 1
+    working = (512 * 16 * replicas + 128 * many.draws * (systems + 2) + 512 * replicas ** 2
+               + contrast_record_bytes(contrasts)
+               + 256 * (streams * (systems + 2) + replicas + systems + len(contrasts)))
+    required = max(2 * (retained + working) - 1, retained + working + decoder)
+
+    class Admitted(Exception):
+        pass
+
+    def admitted(*args, **kwargs):
+        raise Admitted
+
+    for budget, outcome in ((required - 1, ValueError), (required, Admitted)):
+        with monkeypatch.context() as boundary:
+            boundary.setattr(framewise, "_column", admitted)
+            with pytest.raises(outcome) as raised:
+                list(framewise.infer_framewise(request, sources, many, budget_bytes=budget, contrasts=contrasts,
+                                               incompatible=lambda *_: None))
+            if outcome is ValueError:
+                assert "framewise inference exceeds the byte budget" in str(raised.value)
+
+    class Pairs(list):
+        """The compatible contrasts of one group, observable by weak reference."""
+
+    resolved, compatible = [], framewise.compatible_contrasts
+
+    def tracked(*args):
+        pairs = Pairs(compatible(*args))
+        resolved.append(weakref.ref(pairs))
+        return pairs
+
+    monkeypatch.setattr(framewise, "compatible_contrasts", tracked)
+    reported, rows = [], []
+    order = sorted({group for groups, _ in design.values() for group in groups})
+    for row in framewise.infer_framewise(request, sources, POLICY, budget_bytes=1 << 26, contrasts=contrasts,
+                                         incompatible=lambda pair, reason: reported.append(pair)):
+        # Resolved when its group is inferred, and every earlier group's metadata is released.
+        assert len(resolved) == order.index(row.group) + 1
+        assert [ref() is not None for ref in resolved] == [False] * (len(resolved) - 1) + [True]
+        rows.append(row)
+    assert reported == [("H2", "O2")] * 2
+    assert len([r for r in rows if r.record_kind == "contrast"]) == 3 * residues + 2
+    monkeypatch.setattr(framewise, "compatible_contrasts", compatible)
+    _separately(request, sources, rows, contrasts[:2])

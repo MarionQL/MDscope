@@ -321,3 +321,12 @@ def test_mixed_inventories_publish_compatible_subsets_from_saved_statistics(tmp_
     (stats / "manifest.json").write_text(json.dumps(receipt))
     decision, = publish("unrecorded", ("D1", "D2"))["decisions"]
     assert decision["status"] == "unsupported" and "different saved residues" in decision["reason"]
+
+    # Recorded range systems must be the systems of the range's records, read or left unplanned.
+    for tag, systems in (("misread", ["D1"]), ("misplanned", ["T1", "T2"])):
+        receipt["scalars"] = [{**r, "systems": systems if r["group"][1] == "A:GLY:2" else ["T1", "T2"]}
+                              for r in receipt["scalars"]]
+        (stats / "manifest.json").write_text(json.dumps(receipt))
+        with pytest.raises(ValueError, match=r"records systems .* but its records hold \['D1', 'D2'\]"):
+            publish(tag, ("D1", "D2"))
+        assert not (tmp_path / f"publication-{tag}").exists()

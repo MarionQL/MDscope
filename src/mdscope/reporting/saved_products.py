@@ -137,14 +137,45 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes, selection=N
             lines = payload.splitlines()
             if len(lines) != item["rows"]:
                 raise ValueError("Saved statistical row count differs from receipt")
+            held = {}
             for line in lines:
                 record = _decode_record(json.loads(line))
                 if ((record.measurement, record.group, record.metric_coordinate) != key
                         or record.pair_features != item.get("pair_features")
                         or record.units != item["units"] or record.window != PhysicalWindow(**item["window"])):
                     raise ValueError("Saved scalar record identity differs from its range receipt")
+                held.update(dict.fromkeys(system for system in (record.reference_system, record.system) if system))
                 if selection is None or selection.admits(record):
                     yield record
+            _check_range_systems(item, held)
+
+
+def verify_range_systems(root, inventory, keys, *, budget_bytes):
+    """Verify the ranges that publication leaves unplanned by their recorded ``systems``.
+
+    Each row is read and verified one at a time, so a range is not held
+    whole; recorded systems that differ from the range's records are
+    refused, so wrong metadata cannot silently leave a figure out.
+    """
+    with (Path(root) / "records.jsonl").open("rb") as stream:
+        for key in keys:
+            item, digest, held = inventory[key], hashlib.sha256(), {}
+            stream.seek(item["offset"])
+            for _ in range(item["rows"]):
+                line = stream.readline(budget_bytes + 1)
+                if len(line) > budget_bytes:
+                    raise ResourceRefusal("A saved statistical row exceeds the metadata budget")
+                digest.update(line)
+                row = json.loads(line)
+                held.update(dict.fromkeys(row[name] for name in ("reference_system", "system") if row.get(name)))
+            if stream.tell() != item["offset"] + item["bytes"] or digest.hexdigest() != item["sha256"]:
+                raise ValueError("Saved statistical record digest differs from receipt")
+            _check_range_systems(item, held)
+
+
+def _check_range_systems(item, held):
+    if "systems" in item and list(held) != item["systems"]:
+        raise ValueError(f"A statistical range records systems {item['systems']}, but its records hold {list(held)}")
 
 
 def _pair_features(value):

@@ -20,7 +20,8 @@ from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_
                       profile_read_budget, saved_rows, summarize_display)
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
-from .saved_products import iter_statistical_records, read_statistics_inventory, record_selection
+from .saved_products import (iter_statistical_records, read_statistics_inventory, record_selection,
+                             verify_range_systems)
 from .selection import dispositions, select_figures
 from .spatial import render_atlas, render_spatial
 
@@ -72,6 +73,9 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     # oligomer's) is not drawn. A range without recorded systems is planned, as before they were recorded.
     planned_ranges = {key: item for key, item in inventory.items()
                       if "systems" not in item or not records_drawn.systems.isdisjoint(item["systems"])}
+    # Those ranges are read row by row to confirm the systems that left them out.
+    verify_range_systems(statistics_root, inventory, [key for key in inventory if key not in planned_ranges],
+                         budget_bytes=read_budget // 8)
     selection = select_figures(spec, planned_ranges, systems,
                                context=context if measurement_context is not None else None, paths=paths)
     requests = selection.saved
