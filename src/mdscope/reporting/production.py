@@ -20,7 +20,7 @@ from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_
                       profile_read_budget, saved_rows, summarize_display)
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
-from .saved_products import iter_statistical_records, read_statistics_inventory
+from .saved_products import iter_statistical_records, read_statistics_inventory, record_selection, saved_contrasts
 from .selection import dispositions, select_figures
 from .spatial import render_atlas, render_spatial
 
@@ -65,6 +65,10 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     structural_annotations = sequence_annotations(spec)
     manifest_digest, statistics_digest, inventory = read_statistics_inventory(
         statistics_root, budget_bytes=read_budget - metadata)
+    # Figures draw only the published systems and the contrasts between them; the export keeps every record.
+    records_drawn, contrasts = record_selection(
+        systems, saved_contrasts(statistics_root, manifest_digest, budget_bytes=read_budget - metadata),
+        spec.get("contrasts"))
     paths = {key: measurement_path(request) for key, request in context.items()}
     selection = select_figures(spec, inventory, systems, context=context if measurement_context is not None else None,
                                paths=paths)
@@ -131,7 +135,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                     def load(keys, available=read_budget, active=plan):
                         def read(exact_keys, budget):
                             return iter_statistical_records(statistics_root, inventory,
-                                                            replace(active, record_keys=exact_keys), budget_bytes=budget)
+                                                            replace(active, record_keys=exact_keys), budget_bytes=budget,
+                                                            selection=records_drawn)
                         return saved_rows(active, keys, inventory, read, budget_bytes=available)
 
                     paths = ()
@@ -185,7 +190,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                     if not paths:
                         entry["unavailable_reason"] = "No matching saved display records"
                 else:
-                    records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget)
+                    records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget,
+                                                       selection=records_drawn)
                     rows = prepare_figure(plan, records)
                     if plan.composition == "structural_profile":
                         paths = render_structural(plan, rows, systems, structural_annotations, formats=formats,
@@ -225,6 +231,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                          "replicas": {replica: name for (system, replica), name in
                                       getattr(systems, "replicas", {}).items() if system == key}}
                         for key, (label, color) in systems.items()],
+            "contrasts": {name: {"reference": reference, "target": target}
+                          for name, (reference, target) in contrasts.items()},
             "artifacts": {path.name: file_digest(path) for path in generated},
         })
         stage.rename(destination)

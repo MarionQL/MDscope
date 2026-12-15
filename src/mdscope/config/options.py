@@ -197,6 +197,9 @@ PUBLICATION = {
     "publication": {
         "systems": Option("Ordered system names to publish; defaults to every configured system", "list",
                           items=Option("A configured system name", "text")),
+        "contrasts": Option("Named contrasts of the statistics generation to draw; each needs both its systems "
+                            "published; omitted draws every saved contrast between published systems", "list",
+                            nullable=True, items=Option("A statistics.contrasts name", "text")),
         "formats": Option("Output formats", "list", ["pdf", "svg"], OUTPUT_FORMATS),
         "style": Option("Common figure aesthetics: " + ", ".join(_STYLE), "mapping", fields=_STYLE),
         "budget_bytes": _count("Publication read and page bound (resources only); null uses 128 MiB", nullable=True,

@@ -186,3 +186,44 @@ def test_removed_publication_sections_name_their_replacement():
         cfg[name] = cfg.pop("publication")
         with pytest.raises(ValueError, match=rf"{name} was removed \(#406\): use one publication section"):
             resolve_config(cfg)
+
+
+def with_contrasts(rows):
+    """Each identity's system records followed by its direct B − A contrast, contiguous per identity."""
+    by_identity = {}
+    for row in rows:
+        by_identity.setdefault((row.measurement, row.group, row.metric_coordinate), []).append(row)
+    out = []
+    for members in by_identity.values():
+        out += members
+        values = {row.system: row.value for row in members if row.record_kind == "system"}
+        if set(values) == {A, B}:
+            out.append(replace(members[0], record_kind="contrast", system=B, reference_system=A,
+                               value=values[B] - values[A]))
+    return out
+
+
+def test_a_system_subset_of_a_complete_generation_draws_like_a_generation_of_that_subset(tmp_path):
+    complete = tmp_path / "complete-stats"
+    write_statistics(complete, with_contrasts(rows()))
+    single = tmp_path / "single-stats"
+    write_statistics(single, rows((A,)))
+    spec = {"formats": ["svg"], "figures": [figure(VOLUME, "profile", slices=[{"axis": "z", "at": 2.}])]}
+
+    def receipt(stats, name, systems):
+        output = tmp_path / name
+        publish_project({"publication": {"systems": systems, **spec}}, stats, output)
+        assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+        return manifest(output)
+
+    subset, alone = receipt(complete, "subset", SYSTEMS[:1]), receipt(single, "alone", SYSTEMS[:1])
+    # Every composition draws the selected system alone: the same plans and decisions, and no contrast.
+    assert subset["decisions"] == alone["decisions"]
+    assert [figure["plan"] for figure in subset["figures"]] == [figure["plan"] for figure in alone["figures"]]
+    assert [bool(figure["artifacts"]) for figure in subset["figures"]] == [
+        bool(figure["artifacts"]) for figure in alone["figures"]]
+    assert subset["contrasts"] == {} and alone["contrasts"] == {}
+    # Both systems, in the published order, draw the contrast between them.
+    both = receipt(complete, "both", SYSTEMS[::-1])
+    assert [item["system"] for item in both["systems"]] == [B, A]
+    assert {item["status"] for item in both["decisions"]} == {item["status"] for item in alone["decisions"]}

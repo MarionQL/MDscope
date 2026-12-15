@@ -80,7 +80,7 @@ def saved_presentation_charge(spec, budget_bytes):
             for item in value:
                 visit(item, depth + 1)
 
-    for field in ("systems", "formats", "mode", "figures", "annotations", "compositions", "study_label", "style"):
+    for field in ("systems", "contrasts", "formats", "mode", "figures", "annotations", "compositions", "study_label", "style"):
         visit(spec.get(field))
     return charge
 
@@ -288,6 +288,9 @@ def publication_config(cfg, requests, *, provisional=()):
     systems = [{"system": system, "label": presentation[system][0], "color": presentation[system][1]}
                for system in chosen_systems]
     spec["replica_labels"] = [[*replica, label] for replica, label in presentation.replicas.items()]
+    chosen_contrasts = spec.get("contrasts")
+    if chosen_contrasts is not None and len(set(chosen_contrasts)) != len(chosen_contrasts):
+        raise ValueError("publication.contrasts repeats a name")
     keys = {measurement_path(request): request.key for request in requests}
     unresolved = {measurement_path(request) for request in requests if automatic_grid(request)}
     placeholders = {measurement_path(request): request.key.scientific_id for request in (*requests, *provisional)

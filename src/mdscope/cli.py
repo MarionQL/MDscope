@@ -332,6 +332,7 @@ def statistics(cfg, base, requests, destination, *, log=print):
     saved_sources(cfg, base, requests, (), budget_bytes=budget)  # every replica's receipt and sample
     stored = {request.key for request in frame_requests(requests) + burial_requests(requests)}
     contrasts = named_contrasts(cfg.get("statistics"), cfg["systems"])
+    pairs = tuple(dict.fromkeys(contrasts.values()))
     alignments = alignment_provenance(cfg, requests)
 
     def records():
@@ -348,10 +349,10 @@ def statistics(cfg, base, requests, destination, *, log=print):
             definition = (f"{alignment['selection']} @ {', '.join(sorted(set(alignment['references'].values())))}"
                           if alignment else None)
             # A single-origin MSD is a per-replica time history: no system contrast applies to it.
-            # Names label the generation; inference reads only the ordered system pairs.
+            # Names label the generation; inference reads each ordered system pair once.
             yield from infer_configured(
                 request, sources, policy, parents=tuple(by_key[key] for key in request.dependencies),
-                contrasts=() if request.key.estimator_id == "single_origin_msd" else tuple(contrasts.values()),
+                contrasts=() if request.key.estimator_id == "single_origin_msd" else pairs,
                 budget_bytes=remaining, fit_definition=definition)
             del sources
 

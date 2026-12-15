@@ -9,6 +9,7 @@
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `systems` | Ordered system names to publish; defaults to every configured system | — | — |
+| `contrasts` | Named contrasts of the statistics generation to draw; each needs both its systems published; omitted draws every saved contrast between published systems | — | — |
 | `formats` | Output formats | `["pdf", "svg"]` | `pdf`, `svg`, `png` |
 | `style` | Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale | — | — |
 | `budget_bytes` | Publication read and page bound (resources only); null uses 128 MiB | — | — |

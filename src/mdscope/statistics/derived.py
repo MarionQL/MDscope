@@ -95,8 +95,9 @@ def _episode_charge(manifests, metadata, systems, policy, grid_points, survival,
             # the knot union, grid snapping and evaluation scratch.
             + 8 * coordinates * (4 * replicas + 8)
             + (0 if survival else (2 * STEP_BYTES + 32 * replicas) * total)  # RMST steps and mean-curve scratch
-            # Cluster index tables, and one coordinate's resampled values, means and contrast draws.
-            + 8 * policy.draws * (replicas + 2 * largest + 6)
+            # Cluster index tables, and one coordinate's resampled values, every system's means
+            # (shared by all contrasts) and one contrast's draws.
+            + 8 * policy.draws * (replicas + 2 * largest + 6 + len(systems))
             + RECORD_BYTES * (replicas + len(systems) + contrasts) + metadata)
 
 
@@ -396,7 +397,7 @@ def _episode_records(request, group, durations, units, window, manifests, system
                              sample_windows_ps=(spans[replica],), episode_support=support)
             records[replica] = record
             yield record
-        system_records = {}
+        system_records, system_draws = {}, {}
         for system, members in by_system.items():
             contributing = included[system]
             points = [values[r][index] for r in contributing]
@@ -424,7 +425,9 @@ def _episode_records(request, group, durations, units, window, manifests, system
                              small_replica_warning=len(contributing) < 5,
                              sample_windows_ps=tuple(spans[r] for r in members), episode_support=support)
             if system in resamples:
-                record = _with_interval(record, draws(system, index), policy, "replica_cluster_percentile")
+                # One coordinate's system draws, shared by its interval and every contrast that reads the system.
+                system_draws[system] = draws(system, index)
+                record = _with_interval(record, system_draws[system], policy, "replica_cluster_percentile")
             system_records[system] = record
             yield record
 
@@ -446,7 +449,7 @@ def _episode_records(request, group, durations, units, window, manifests, system
                 uncertainty_status="unsupported", bootstrap_draws=0, resampling_algorithm=None,
                 design="independent", episode_support=None)
             if low in resamples and high in resamples:
-                record = _with_interval(record, draws(high, index) - draws(low, index), policy,
+                record = _with_interval(record, system_draws[high] - system_draws[low], policy,
                                         "direct_replica_cluster_percentile")
             return record
 

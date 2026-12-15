@@ -134,14 +134,15 @@ def named_contrasts(statistics, systems):
     """``{name: (reference, target)}`` of ``statistics.contrasts``, in authored order.
 
     Each name is delimiter-safe and names one ordered pair of two different
-    configured systems (target minus reference). An ordered pair has one
-    name; its reversal is a distinct contrast. Names label the generation's
-    contrasts; they never enter a record or a draw.
+    configured systems (target minus reference). Several names may label one
+    ordered pair, which is inferred and drawn once; its reversal is a
+    distinct contrast. Names label the generation's contrasts; they never
+    enter a record or a draw.
     """
     contrasts = (statistics or {}).get("contrasts") or {}
     if not isinstance(contrasts, dict):
         raise ValueError("statistics.contrasts must be a mapping of name → [reference, target]")
-    resolved, named = {}, {}
+    resolved = {}
     for name, pair in contrasts.items():
         where = f"statistics.contrasts.{name}"
         if not isinstance(name, str) or not re.fullmatch(NAME_PATTERN, name):
@@ -150,12 +151,7 @@ def named_contrasts(statistics, systems):
                 or pair[0] == pair[1] or set(pair) - set(systems)):
             raise ValueError(f"{where} must name two different configured systems [reference, target]; "
                              f"systems defines {', '.join(map(str, systems))}")
-        pair = tuple(pair)
-        if pair in named:
-            raise ValueError(f"{where} repeats the contrast statistics.contrasts.{named[pair]} "
-                             f"({pair[1]} minus {pair[0]})")
-        named[pair] = name
-        resolved[name] = pair
+        resolved[name] = tuple(pair)
     return resolved
 
 

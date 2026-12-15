@@ -5346,6 +5346,18 @@
             "pattern": "\\S"
           }
         },
+        "contrasts": {
+          "description": "Named contrasts of the statistics generation to draw; each needs both its systems published; omitted draws every saved contrast between published systems",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "description": "A statistics.contrasts name",
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
         "formats": {
           "description": "Output formats",
           "type": "array",
