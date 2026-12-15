@@ -422,8 +422,6 @@ analyses:
         inclusive: true
         # @option Contact chemistry. Default: "geometric". Choices: geometric, salt_bridge.
         chemistry: geometric
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     atom_pair_contact_count:
       atom_pair_contact_count:
         # @option Reference or target atoms. Required.
@@ -440,8 +438,6 @@ analyses:
         inclusive: true
         # @option Contact chemistry. Default: "geometric". Choices: geometric, salt_bridge.
         chemistry: geometric
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     contact_neighbors_per_entity:
       contact_neighbors_per_entity:
         # @option Reference or target atoms. Required.
@@ -458,8 +454,6 @@ analyses:
         inclusive: true
         # @option Contact chemistry. Default: "geometric". Choices: geometric, salt_bridge.
         chemistry: geometric
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     contact_pair_enrichment:
       contact_pair_enrichment:
         # @option Reference or target atoms. Required.
@@ -476,8 +470,6 @@ analyses:
         inclusive: true
         # @option Contact chemistry. Default: "geometric". Choices: geometric, salt_bridge.
         chemistry: geometric
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     contact_occupancy:
       contact_occupancy:
         # @option Reference or target atoms. Required.
@@ -490,8 +482,6 @@ analyses:
         inclusive: true
         # @option Contact chemistry. Default: "geometric". Choices: geometric, salt_bridge.
         chemistry: geometric
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     connected_partner_fraction:
       connected_partner_fraction:
         # @option Reference or target atoms. Required.
@@ -506,8 +496,6 @@ analyses:
         chemistry: geometric
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     residue_occlusion:
       residue_occlusion:
         # @option Reference or target atoms. Required.
@@ -522,8 +510,6 @@ analyses:
         chemistry: geometric
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     coordination_count:
       coordination_count:
         # @option Reference or target atoms. Required.
@@ -538,8 +524,6 @@ analyses:
         chemistry: geometric
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     normalized_coordination_count:
       normalized_coordination_count:
         # @option Reference or target atoms. Required.
@@ -554,8 +538,6 @@ analyses:
         chemistry: geometric
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     coordination_occupancy:
       coordination_occupancy:
         # @option Reference or target atoms. Required.
@@ -570,8 +552,6 @@ analyses:
         chemistry: geometric
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     shared_entity_bridge_occupancy:
       shared_entity_bridge_occupancy:
         # @option Reference or target atoms. Required.
@@ -586,8 +566,6 @@ analyses:
         chemistry: geometric
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     composition_enrichment:
       composition_enrichment:
         # @option Reference or target atoms. Required.
@@ -602,8 +580,6 @@ analyses:
         chemistry: geometric
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
   hydrogen_bonds:
     hydrogen_bond_occupancy:
       hydrogen_bond_occupancy:
@@ -621,8 +597,6 @@ analyses:
         angle_deg: 150.0
         # @option Count values equal to a threshold. Default: true.
         inclusive: true
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     hydrogen_bond_count:
       hydrogen_bond_count:
         # @option Donor-side reference atoms. Required.
@@ -639,8 +613,6 @@ analyses:
         angle_deg: 150.0
         # @option Count values equal to a threshold. Default: true.
         inclusive: true
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     unique_hbonded_partner_count:
       unique_hbonded_partner_count:
         # @option Donor-side reference atoms. Required.
@@ -663,8 +635,6 @@ analyses:
         inclusive: true
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     hbonds_per_reference_entity:
       hbonds_per_reference_entity:
         # @option Donor-side reference atoms. Required.
@@ -685,8 +655,6 @@ analyses:
         angle_deg: 150.0
         # @option Count values equal to a threshold. Default: true.
         inclusive: true
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     hbonded_neighbors_per_entity:
       hbonded_neighbors_per_entity:
         # @option Donor-side reference atoms. Required.
@@ -707,8 +675,6 @@ analyses:
         angle_deg: 150.0
         # @option Count values equal to a threshold. Default: true.
         inclusive: true
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     connected_partner_fraction:
       connected_partner_fraction_hbond:
         # @option Donor-side reference atoms. Required.
@@ -731,8 +697,6 @@ analyses:
         inclusive: true
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     shared_entity_bridge_occupancy:
       shared_entity_bridge_occupancy_hbond:
         # @option Donor-side reference atoms. Required.
@@ -751,8 +715,6 @@ analyses:
         inclusive: true
         # @option Exclude residue pairs closer than this sequence separation (pair counts default to 0).
         exclude_neighbors: null
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
   derived:
     restricted_mean_episode_duration:
       restricted_mean_episode_duration:

@@ -6,14 +6,14 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import ACCEPTOR, GROUP_BYTES, ROW_BYTES, _axis
+from .pairs import _NARROW, ACCEPTOR, GROUP_BYTES, ROW_BYTES, _axis
 
 # Bytes per expanded join: three int64 identities, both row indices and the
 # sorting and deduplication copies.
 JOIN_BYTES = 64
 
 
-def bridge_presence(touching, *, max_joins, arms=False):
+def bridge_presence(touching, *, max_joins, arms=False, allowance=None):
     """Distinct unordered (target, target, bridge entity) joins of one frame.
 
     ``touching`` holds int64 ``(target entity, bridge entity)`` rows, each a
@@ -33,8 +33,10 @@ def bridge_presence(touching, *, max_joins, arms=False):
     start = np.searchsorted(rows[:, 1], rows[:, 1], side="left")
     size = np.searchsorted(rows[:, 1], rows[:, 1], side="right") - start
     if int(size.sum()) > max_joins:
-        raise ValueError(f"Shared-entity bridge expansion needs {int(size.sum())} joins; the frame budget allows "
-                         f"{max_joins}")
+        if allowance is None:
+            raise ValueError(f"Shared-entity bridge expansion needs {int(size.sum())} joins; at most {max_joins} fit")
+        allowance.refuse(f"Shared-entity bridge expansion of one frame ({int(size.sum())} joins)",
+                         int(size.sum()) * JOIN_BYTES, _NARROW)
     first = np.repeat(np.arange(len(rows)), size)
     second = np.arange(size.sum()) - np.repeat(np.cumsum(size) - size, size) + np.repeat(start, size)
     keep = rows[first, 0] < rows[second, 0]
@@ -59,7 +61,7 @@ class BridgeReduction:
 
     context = ("roles", "hydrogens")
 
-    def __init__(self, table, target, partner, options, *, budget_bytes, roles=None, hydrogens=None):
+    def __init__(self, table, target, partner, options, *, allowance, roles=None, hydrogens=None):
         if np.intersect1d(target, partner).size:
             raise ValueError("Bridge targets and bridge partners must be disjoint")
         if options["chemistry"] not in {"geometric", "hydrogen_bond"}:
@@ -81,20 +83,18 @@ class BridgeReduction:
         size = len(names) * (len(names) - 1) // 2 * len(types)
         if not size:
             raise ValueError("Bridges need at least two target residues and one bridge type")
-        # Target pairs grow quadratically: size the grid before building it.
-        free = budget_bytes - size * GROUP_BYTES
-        if free < 0:
-            raise ValueError(f"{size} eligible bridge groups exceed the reduction's share of the frame budget")
+        # Target pairs grow quadratically: reserve the grid before building it.
+        allowance.reserve(f"{size} eligible bridge groups", size * GROUP_BYTES, _NARROW)
         self.groups = tuple((a, b, t) for a in names for b in names if a < b for t in types)
         self.index = {group: i for i, group in enumerate(self.groups)}
         self.eligible = np.array([counts[a] and counts[b] and partners[t] for a, b, t in self.groups], dtype=bool)
         self.span = int(table.atom_index.size) + 1
         if self.span ** (2 + self.arms) >= 1 << 62:
             raise ValueError("Bridge identity codes exceed 64-bit integers")
-        # After the groups, accumulated contacts and the frame's join expansion
-        # are live together and split the rest of the reduction's share.
-        self.max_rows = max(1, free // 2 // ROW_BYTES)
-        self.max_joins = max(1, free // 2 // JOIN_BYTES)
+        # A frame's accumulated contacts and its join expansion are live together within one batch.
+        self.allowance = allowance
+        self.max_rows = max(1, allowance.batch // 2 // ROW_BYTES)
+        self.max_joins = max(1, allowance.batch // 2 // JOIN_BYTES)
 
     def tally(self):
         """Empty frame accumulator of distinct (target entity, partner entity) codes."""
@@ -112,13 +112,14 @@ class BridgeReduction:
             code = code[donates] * self.span + arm[donates]
         tally[0] = np.unique(np.concatenate([tally[0], code]))
         if len(tally[0]) > self.max_rows:
-            raise ValueError("Observed bridge contacts exceed the reduction's share of the frame budget")
+            self.allowance.refuse(f"One frame's {len(tally[0])} observed bridge contacts", len(tally[0]) * ROW_BYTES,
+                                  _NARROW)
 
     def counts(self, tally):
         """Sorted group columns with a shared bridge partner in this frame."""
         code, arm = (np.divmod(tally[0], self.span) if self.arms else (tally[0], None))
         rows = np.column_stack([*np.divmod(code, self.span), *([] if arm is None else [arm])])
-        joined = bridge_presence(rows, max_joins=self.max_joins, arms=self.arms)
+        joined = bridge_presence(rows, max_joins=self.max_joins, arms=self.arms, allowance=self.allowance)
         present = set()
         for a, b, entity in joined.tolist():
             pair = sorted((self.label[a], self.label[b]))

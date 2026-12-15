@@ -29,6 +29,7 @@ from ..contracts.outputs import EvidenceBinding, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import DEFAULT_MAX_PART_BYTES, load_evidence_manifest
 from ..core.molecules import residue_keys
 from ..core.periodic import RECONSTRUCTION
+from ..core.resources import Allowance
 from ..core.sampling import agrees, sampled_frames_check
 from .persisted_inputs import validate_saved_evidence
 
@@ -352,11 +353,15 @@ def _leaflet_cohort(table, cohort):
     return cohort["axis"], mask
 
 
-def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
+def build_observers(plan: ReplicaPlan, allowance: Allowance | None = None) -> tuple[Observer, ...]:
     """Construct the observers for the plan's pending measurements only.
 
     Select by exact estimator key. Producers receive their topology-local
-    binding and write no files.
+    binding and write no files. Contact and hydrogen-bond searches size their
+    work from ``allowance``, the process memory allowance shared by every
+    observer (detected now when omitted). Until the other families size
+    theirs from it too (#411), each other run's own ``budget_bytes`` is
+    reserved from it, so the allowance stays one bound for all of them.
     """
     from ..analyses.contacts.bridges import BridgeReduction
     from ..analyses.contacts.coordination import CoordinationReduction
@@ -373,12 +378,19 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
     from ..analyses.structure.rmsf import AlignedRMSF
     from ..analyses.structure.sasa import SASA
 
+    if allowance is None:
+        allowance = Allowance.detect()
     observers = []
     contacts, hbonds, membrane = {}, {}, []
     missing = []
     for key in sorted(plan.pending, key=lambda key: (key.estimator_id, key.run_id)):
         family = estimator_definition(key.estimator_id).family
         args = (plan.requests[key], plan.bindings[key], plan.bound[key])
+        if key.estimator_id not in CONTACT_ESTIMATORS | HBOND_ESTIMATORS and "budget_bytes" in dict(
+                plan.requests[key].resources):
+            allowance.reserve(f"{key.estimator_id}/{key.run_id} (its own budget_bytes)",
+                              json.loads(dict(plan.requests[key].resources)["budget_bytes"]),
+                              "Run with more memory or lower that run's budget_bytes.")
         if key.estimator_id == "area_per_lipid":
             observers.append(WholeLeafletAPL(*args, plan.table.anchor_indices))
         elif key.estimator_id in MEMBRANE_ESTIMATORS:
@@ -416,6 +428,6 @@ def build_observers(plan: ReplicaPlan) -> tuple[Observer, ...]:
         raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))
     if membrane:
         observers.append(MembraneGeometry(membrane, plan.table, plan.leaflet_cohort))
-    observers.extend(ContactSearch(entries, plan.table) for entries in contacts.values())
-    observers.extend(HydrogenBondSearch(entries, plan.table) for entries in hbonds.values())
+    observers.extend(ContactSearch(entries, plan.table, allowance) for entries in contacts.values())
+    observers.extend(HydrogenBondSearch(entries, plan.table, allowance) for entries in hbonds.values())
     return tuple(observers)

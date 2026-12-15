@@ -540,6 +540,7 @@ def execute(cfg, base, requests, *, systems=None, log=print):
     from ..config.runs import bind_measurement_selections
     from ..contracts.outputs import EvidenceBinding
     from ..core.persistence import atomic_json
+    from ..core.resources import Allowance
     from .grids import study_grids
 
     censuses = census_preflight(cfg, base, systems, log=log)
@@ -560,8 +561,12 @@ def execute(cfg, base, requests, *, systems=None, log=print):
         check_receipt(receipt, "/".join(inputs.key))
         write_receipt = partial(atomic_json, root / RECEIPT, receipt)
         if plan.pending:
-            produced = run_replica(plan, build_observers(plan), open_trajectory, root, chunk_frames=chunk,
-                                   encoding=encoding, open_msd_trajectory=open_msd, admitted=write_receipt)
+            # Resolved here, where the replica is measured, with its topology already resident.
+            allowance = Allowance.detect(cfg.get("memory"))
+            log(f"{'/'.join(inputs.key)}: memory allowance {allowance.describe()}")
+            produced = run_replica(plan, build_observers(plan, allowance), open_trajectory, root, chunk_frames=chunk,
+                                   encoding=encoding, open_msd_trajectory=open_msd, admitted=write_receipt,
+                                   allowance=allowance)
         else:
             write_receipt()
             produced = {}

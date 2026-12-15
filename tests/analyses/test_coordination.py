@@ -7,6 +7,7 @@ import pytest
 
 from mdscope.analyses.contacts import pairs
 from mdscope.analyses.contacts.bridges import bridge_presence
+from mdscope.core.resources import Allowance, MemoryLimitError
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
 from mdscope.core.evidence_io import iter_evidence
@@ -284,7 +285,7 @@ def test_matched_local_reference_composition(tmp_path):
         measurement_requests({"analyses": nested("contacts", {"bad": {**spec, "estimator": "coordination_count"}})})
 
 
-def _crowd(tmp_path, budget):
+def _crowd(tmp_path):
     """30 target residues around one water: 435 residue-pair groups, 900 joins in the bridged frame."""
     topo = mda.Universe.empty(31, n_residues=31, atom_resindex=np.arange(31), trajectory=True)
     topo.add_TopologyAttr("bonds", [])
@@ -294,7 +295,7 @@ def _crowd(tmp_path, budget):
     topo.add_TopologyAttr("chainIDs", ["A"] * 30 + ["W"])
     requests = measurement_requests({"analyses": {"contacts": {"shared_entity_bridge_occupancy": {"bridge": {
         "left": "chainID A", "right": "name OW", "cutoff_A": 3.,
-        "axis_kinds": ["residue", "molecular_type"], "budget_bytes": budget}}}}})
+        "axis_kinds": ["residue", "molecular_type"]}}}}})
     plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="bridges",
                         species_anchors={"SOL": np.array([30])})
     directions = np.random.default_rng(3).normal(size=(30, 3))
@@ -306,19 +307,21 @@ def _crowd(tmp_path, budget):
     return plan, reader
 
 
-def test_bridge_groups_and_joins_are_sized_within_the_reduction_share(tmp_path):
-    # 31 atoms fit the site share at every budget here; 435 groups outgrow the reduction half of 128 kB.
-    plan, _ = _crowd(tmp_path / "groups", 1 << 17)
-    with pytest.raises(ValueError, match="435 eligible bridge groups exceed the reduction's share"):
-        build_observers(plan)
-    # At 400 kB the groups fit, but the rest of the share admits fewer than the frame's 900 joins,
+def test_bridge_groups_and_joins_are_sized_within_the_allowance(tmp_path):
+    # 435 groups (111 kB) are reserved before they are built: a 128 kB allowance keeps a quarter
+    # for one batch, so they cannot fit.
+    plan, _ = _crowd(tmp_path / "groups")
+    with pytest.raises(MemoryLimitError, match="435 eligible bridge groups"):
+        build_observers(plan, Allowance(1 << 17))
+    # At 400 kB the groups fit, but half a batch holds fewer than the frame's 900 joins (57.6 kB),
     # so the expansion is refused before it is allocated.
-    plan, reader = _crowd(tmp_path / "joins", 400_000)
-    with pytest.raises(ValueError, match="needs 900 joins"):
-        streaming.run_replica(plan, build_observers(plan), reader, tmp_path / "joins", chunk_frames=1, encoding="npy")
-    plan, reader = _crowd(tmp_path / "fits", 1 << 20)
-    manifest, = streaming.run_replica(plan, build_observers(plan), reader, tmp_path / "fits", chunk_frames=1,
-                                      encoding="npy").values()
+    plan, reader = _crowd(tmp_path / "joins")
+    with pytest.raises(MemoryLimitError, match="900 joins"):
+        streaming.run_replica(plan, build_observers(plan, Allowance(400_000)), reader, tmp_path / "joins",
+                              chunk_frames=1, encoding="npy")
+    plan, reader = _crowd(tmp_path / "fits")
+    manifest, = streaming.run_replica(plan, build_observers(plan, Allowance(1 << 20)), reader, tmp_path / "fits",
+                                      chunk_frames=1, encoding="npy").values()
     assert len(manifest.streams) == 435
 
 
@@ -420,9 +423,9 @@ def test_population_means_divide_per_target_evidence_by_eligible_targets(tmp_pat
 
 def test_unit_partner_reach_is_charged_before_it_is_allocated(tmp_path):
     # 4000 single-atom residues × 4000 waters: the eligibility pass keeps a 16 MB residue × water
-    # reach until every class row is seen. It used to be allocated uncharged (a 19.6 MB construction
-    # peak against a 12.5 MB reduction share at a 25 MB budget); it is now refused before allocation
-    # with guidance, and at the default budget the construction peak stays within the share.
+    # reach until every class row is seen. It is one batch of the allowance: refused before
+    # allocation when a batch (a quarter of 40 MB) cannot hold it, and within reserved structures
+    # and one batch when it can.
     import tracemalloc
 
     n = 4000
@@ -433,26 +436,27 @@ def test_unit_partner_reach_is_charged_before_it_is_allocated(tmp_path):
     topo.add_TopologyAttr("resids", [*range(1, n + 1), *range(1, n + 1)])
     topo.add_TopologyAttr("chainIDs", ["A"] * n + ["W"] * n)
 
-    def build(budget):
+    def build(allowance):
         runs = {"c": {"estimator": "coordination_count", "left": "chainID A", "right": "name OW", "cutoff_A": 3.,
-                      "axis_kinds": ["residue", "molecular_type"], "budget_bytes": budget}}
+                      "axis_kinds": ["residue", "molecular_type"]}}
         plan = plan_replica(measurement_requests({"analyses": nested("contacts", runs)}), topo,
-                            tmp_path / str(budget), replica=REPLICA, trajectory_id="reach",
+                            tmp_path / str(allowance.total), replica=REPLICA, trajectory_id="reach",
                             species_anchors={"SOL": np.arange(n, 2 * n)})
         tracemalloc.start()
         try:
-            observer, = build_observers(plan)
+            observer, = build_observers(plan, allowance)
             return observer, tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
 
-    with pytest.raises(ValueError, match="4000 target units × 4000 partner entities.*raise budget_bytes"):
-        build(25_000_000)
-    observer, peak = build(1 << 26)
-    assert peak <= observer.shares["reduction"]
+    with pytest.raises(MemoryLimitError, match="4000 target units × 4000 partner entities.*Run with more memory"):
+        build(Allowance(40_000_000))
+    allowance = Allowance(1 << 28)
+    _, peak = build(allowance)
+    assert peak <= allowance.reserved + allowance.batch
 
 
-def _absent_category_peak(tmp_path, budget, n=2000, absent=999):
+def _absent_category_peak(tmp_path, allowance, n=2000, absent=999):
     """Traced peak of building and updating one frame of a population coordination search.
 
     ``n`` one-atom SOL molecules form the population target; the partner axis
@@ -471,12 +475,11 @@ def _absent_category_peak(tmp_path, budget, n=2000, absent=999):
     topo.add_TopologyAttr("chainIDs", ["W"] * n + ["I"])
     declared = ["NA", *(f"X{i:04d}" for i in range(absent))]
     runs = {name: {"estimator": estimator, "left": "resname SOL", "right": "resname NA", "cutoff_A": 3.,
-                   "axis_kinds": ["molecular_type", "molecular_type"], "axis_groups": [[], declared],
-                   "budget_bytes": budget}
+                   "axis_kinds": ["molecular_type", "molecular_type"], "axis_groups": [[], declared]}
             for name, estimator in (("occupancy", "coordination_occupancy"),
                                     ("fraction", "connected_partner_fraction"))}
     plan = plan_replica(measurement_requests({"analyses": nested("contacts", runs)}), topo,
-                        tmp_path / str(budget), replica=REPLICA, trajectory_id="absent",
+                        tmp_path / str(allowance.total), replica=REPLICA, trajectory_id="absent",
                         species_anchors={"SOL": np.arange(n), "NA": np.array([n])})
     # Waters on a 2.5 Å lattice in a 40 Å cell; the ion sits in one lattice cube, 2.17 Å from its
     # eight corner waters and over 4 Å from every other water.
@@ -485,19 +488,20 @@ def _absent_category_peak(tmp_path, budget, n=2000, absent=999):
     positions.flags.writeable = False
     tracemalloc.start()
     try:
-        observer, = build_observers(plan)
+        observer, = build_observers(plan, allowance)
         observer.update(FrameView(0, 0, 0., positions, np.eye(3) * 40, "source", True))
         return observer, tracemalloc.get_traced_memory()[1], positions
     finally:
         tracemalloc.stop()
 
 
-def test_population_counts_with_absent_categories_fit_the_share_or_are_refused(tmp_path):
-    # 2000 target units × 1000 declared partner types, only one present. Per-frame counts used to
-    # build unit × partner mappings, fractions, masks and float casts uncharged (each 16 MB) beside
-    # the retained denominators; eligibility sized class rows without the declared categories.
-    observer, peak, positions = _absent_category_peak(tmp_path, 1 << 27)
-    assert peak <= observer.shares["reduction"]
+def test_population_counts_with_absent_categories_fit_the_allowance_or_are_refused(tmp_path):
+    # 2000 target units × 1000 declared partner types, only one present. The two runs' per-unit
+    # denominators (16 MB each) are reserved for the stream; per-frame counts are chunked by unit
+    # within one batch, and eligibility sizes class rows without the declared categories.
+    allowance = Allowance(1 << 27)
+    observer, peak, positions = _absent_category_peak(tmp_path, allowance)
+    assert peak <= allowance.reserved + allowance.batch
     (_, reduction, _, rows), = observer.reductions
     # Chunked counts still give every unit its own result (the units span many count chunks).
     assert reduction.count_units < 2000
@@ -509,7 +513,7 @@ def test_population_counts_with_absent_categories_fit_the_share_or_are_refused(t
     assert occupied.sum() == near and reduction.target_population[na] == 2000
     # Declared absent types are absent populations, never eligible zeros.
     assert reduction.target_population.sum() == 2000 and reduction.eligible.sum() == 1
-    # A share that cannot hold the run's per-unit denominators and one count chunk is refused
-    # before either is allocated, with guidance.
-    with pytest.raises(ValueError, match="raise budget_bytes"):
-        _absent_category_peak(tmp_path, 1 << 24)
+    # An allowance that cannot hold the runs' per-unit denominators is refused before they are
+    # allocated, with guidance.
+    with pytest.raises(MemoryLimitError, match="per-target denominators.*Run with more memory"):
+        _absent_category_peak(tmp_path, Allowance(1 << 24))

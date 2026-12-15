@@ -14,6 +14,7 @@ from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
 from mdscope.core.evidence_io import iter_evidence
 from mdscope.core.periodic import PeriodicCell
+from mdscope.core.resources import Allowance
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from analysis_runs import nested
@@ -591,7 +592,7 @@ def test_selection_wide_and_participation_counts_share_the_triplet_detector(tmp_
     assert values["protein", "triplet_count", (SER, "union")] == ([0, 1], [OBSERVED] * 2)
 
 
-def _construction_peak(tmp_path, n, runs, budget):
+def _construction_peak(tmp_path, n, runs, allowance):
     """Python-traced peak of building one H-bond search over ``n`` one-water residues of a chain."""
     import tracemalloc
 
@@ -603,13 +604,13 @@ def _construction_peak(tmp_path, n, runs, budget):
     topo.add_TopologyAttr("resnames", ["SOL"] * n)
     topo.add_TopologyAttr("chainIDs", ["W"] * 2 * n)
     for spec in runs.values():
-        spec.update(hydrogens="name HW", acceptors="name OW", budget_bytes=budget)
+        spec.update(hydrogens="name HW", acceptors="name OW")
     plan = plan_replica(measurement_requests({"analyses": nested("hydrogen_bonds", runs)}), topo, tmp_path,
                         replica=REPLICA, trajectory_id="construction")
     tracemalloc.start()
     try:
         base = tracemalloc.get_traced_memory()[0]
-        observer, = build_observers(plan)
+        observer, = build_observers(plan, allowance)
         peak = tracemalloc.get_traced_memory()[1] - base
     finally:
         tracemalloc.stop()
@@ -619,24 +620,26 @@ def _construction_peak(tmp_path, n, runs, budget):
 def test_participation_profiles_never_build_directional_reference_arrays(tmp_path):
     # 2000 residue labels: a participation profile has 2000 groups, but the directional
     # reference used to be built for every pair reduction as label × label × class arrays
-    # (128 MB each), far above the 16 MB reduction share.
+    # (128 MB each), far above a 32 MB allowance.
     runs = {"profile": {"estimator": "hydrogen_bond_count", "left": "all", "right": "all",
                         "axis_kinds": ["residue", "union"]}}
-    observer, peak = _construction_peak(tmp_path, 2000, runs, 1 << 25)
+    allowance = Allowance(1 << 25)
+    observer, peak = _construction_peak(tmp_path, 2000, runs, allowance)
     (_, reduction, _, _), = observer.reductions
     assert reduction.participation and "reference" not in vars(reduction)
-    assert peak <= observer.shares["reduction"]
+    assert peak <= allowance.reserved + allowance.batch
 
 
 def test_sequence_exclusion_pairs_are_sized_before_they_are_built(tmp_path):
     # 10000 residues excluding 200 sequence neighbors each: about two million excluded pairs,
-    # once collected as Python tuples (about 0.3 GB), now counted in chunks within the 64 MB
-    # reduction share.
+    # once collected as Python tuples (about 0.3 GB), now counted in chunks within one batch of a
+    # 128 MB allowance.
     n, k = 10000, 200
     runs = {"total": {"estimator": "hydrogen_bond_count", "left": "all", "right": "all",
                       "axis_kinds": ["union", "union"], "exclude_neighbors": k}}
-    observer, peak = _construction_peak(tmp_path, n, runs, 1 << 27)
+    allowance = Allowance(1 << 27)
+    observer, peak = _construction_peak(tmp_path, n, runs, allowance)
     (_, reduction, _, _), = observer.reductions
     # Independent count: every unordered pair of distinct waters, less those within k in sequence.
     assert reduction.possible.tolist() == [n * (n - 1) // 2 - sum(n - d for d in range(1, k + 1))]
-    assert peak <= observer.shares["reduction"]
+    assert peak <= allowance.reserved + allowance.batch

@@ -12,7 +12,7 @@ values are offered and what an omitted key means.
 
 Presentation keys (publication ``style``, ``formats``, ordering and
 annotations) never enter a measurement or inference request. Execution keys
-(``frames`` aside, which selects the scientific sample) and every
+(``frames`` aside, which selects the scientific sample), ``memory`` and every
 ``budget_bytes`` bound resources only.
 """
 from __future__ import annotations
@@ -35,8 +35,9 @@ class Option:
     ``kind`` is ``text``, ``selection`` or ``path`` (a nonblank string),
     ``measurement`` (a measurement path ``family.estimator.run``),
     ``choice`` (one of ``choices``), ``integer``, ``number`` (finite),
-    ``boolean``, ``list`` (each item one of ``choices`` when given, or an
-    ``items`` option) or ``mapping`` (``fields`` when its keys are fixed).
+    ``boolean``, ``size`` (a byte count or a size such as ``32GiB``),
+    ``list`` (each item one of ``choices`` when given, or an ``items``
+    option) or ``mapping`` (``fields`` when its keys are fixed).
     ``nullable`` accepts an explicit null, meaning the documented default
     behaviour. ``minimum``/``maximum`` bound numbers, inclusively unless
     ``exclusive``. Loading (``check_value``) and ``json_schema`` read the same
@@ -86,7 +87,12 @@ REMOVED_SYSTEM_KEYS = {
     "role": "set an optional quoted color \"#RRGGBB\", or omit it for the stable default palette",
 }
 # Top-level scalar settings.
-SCALARS = {"output": Option("Results directory, relative to the YAML file", "path", DEFAULT_OUTPUT)}
+SCALARS = {
+    "output": Option("Results directory, relative to the YAML file", "path", DEFAULT_OUTPUT),
+    "memory": Option("Memory MDscope may use, e.g. 32GiB (resources only); omitted, the smallest limit detected "
+                     "when the work runs (cgroup, Slurm job, process limits, available memory); a value above a "
+                     "detected cgroup, Slurm or process limit is reduced to it", "size", nullable=True),
+}
 # Top-level sections other than ``systems``, ``analyses`` and publication.
 SYSTEM = {
     "topology": Option("Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to "
@@ -235,6 +241,9 @@ class Family:
 
 _ENABLED = Option("Set false to keep the entry without computing it", "boolean", True)
 _BUDGET = _count("Per-run scratch bound in bytes (resources only)", 64 * MiB, minimum=4096)
+# Accepted so that existing configurations still load; the search sizes its work from memory (#411).
+_UNUSED_BUDGET = _count("Unused: contact and hydrogen-bond searches size their work from the top-level memory "
+                        "allowance; delete this key", minimum=4096)
 _SITES = _required("Ordered site selections", "list", items=Option("Site selection", "selection"))
 _ENDPOINTS = Option("Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for "
                     "torsions", "list", choices=("atom", "cog", "com"))
@@ -273,7 +282,7 @@ _CONTACT = {
     "axis_kinds": _AXIS_KINDS,
     "axis_groups": _AXIS_GROUPS,
     "exclude_neighbors": _EXCLUDE,
-    "budget_bytes": _BUDGET,
+    "budget_bytes": _UNUSED_BUDGET,
 }
 _HBOND = {
     "left": _required("Donor-side reference atoms"),
@@ -287,7 +296,7 @@ _HBOND = {
     "axis_kinds": _AXIS_KINDS,
     "axis_groups": _AXIS_GROUPS,
     "exclude_neighbors": _EXCLUDE,
-    "budget_bytes": _BUDGET,
+    "budget_bytes": _UNUSED_BUDGET,
 }
 _DISPLACEMENT = {
     "anchors": _required("One anchor atom per molecule"),
@@ -538,7 +547,7 @@ def describe(option):
         text = "a list of " + ", ".join(map(str, option.choices))
     else:
         text = {"integer": "an integer", "number": "a finite number", "boolean": "true or false",
-                "list": "a list", "mapping": "a mapping",
+                "list": "a list", "mapping": "a mapping", "size": "a byte count or a size such as 32GiB",
                 "measurement": "a measurement path family.estimator.run"}.get(option.kind, "a nonblank string")
     if option.minimum is not None or option.maximum is not None:
         low = "" if option.minimum is None else f"{'>' if option.exclusive else '≥'} {option.minimum:g}"
@@ -565,6 +574,13 @@ def check_value(option, value, where):
         valid = type(value) in (int, float) and isfinite(value)
     elif option.kind == "boolean":
         valid = type(value) is bool
+    elif option.kind == "size":
+        from ..core.resources import parse_size
+
+        try:
+            valid = bool(parse_size(value))
+        except ValueError:
+            valid = False
     elif option.kind == "list":
         valid = isinstance(value, (list, tuple)) and (not option.choices or all(
             isinstance(item, str) and item in option.choices for item in value))
@@ -702,6 +718,10 @@ def json_schema():
         schema = {"description": option.help}
         if option.kind == "choice":
             schema["enum"] = list(option.choices) + ([None] if option.nullable else [])
+        elif option.kind == "size":
+            schema["type"] = ["integer", "string", "null"] if option.nullable else ["integer", "string"]
+            schema["pattern"] = r"^\s*\d+(\.\d+)?\s*[KMGTkmgt]?i?[Bb]?\s*$"
+            schema["minimum"] = 1
         else:
             kind = kinds.get(option.kind, "string")
             schema["type"] = [kind, "null"] if option.nullable else kind

@@ -10,4 +10,5 @@
 | Estimate lacks an interval | Inspect block, effective observation and replica support in the exact records. |
 | Figure missing | Read the publication manifest diagnostics and check the run identity and composition. |
 | Residence inference unavailable | Check persistent residue-pair identity, observed span, censoring and support. |
+| Needs more than this process can hold within its memory allowance | The message names the indivisible work and the detected limit (also printed by `execute`). Run with more memory (for example a larger Slurm `--mem`), or measure fewer wide group axes at once. |
 | DSSP fails | Run `mkdssp --version`; check the resolved pin, component dictionary data and complete backbone atoms. For an omitted version, run `mdscope resolve` first. |
