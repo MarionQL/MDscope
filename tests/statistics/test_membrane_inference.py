@@ -75,7 +75,7 @@ def order_fixture(tmp_path, n=40):
 
 def test_order_pools_molecules_not_frame_means_and_keeps_paired_draws(tmp_path):
     data, sources = order_fixture(tmp_path)
-    records = list(infer_membrane(REQUESTS["order"], sources, POLICY, contrast=SYSTEMS))
+    records = list(infer_membrane(REQUESTS["order"], sources, POLICY, contrasts=(SYSTEMS,)))
     for column, group in enumerate((("DPPC", "lower"), ("DPPC", "upper"))):
         replicas = {}
         for (system, number), (total, molecules) in data.items():
@@ -101,7 +101,7 @@ def test_order_pools_molecules_not_frame_means_and_keeps_paired_draws(tmp_path):
         assert contrast.value == pytest.approx(np.mean(replicas[SYSTEMS[1]]) - np.mean(replicas[SYSTEMS[0]]))
     # Draws are coordinate-keyed: another source order reproduces every record exactly.
     reverse = list(infer_membrane(REQUESTS["order"], dict(reversed(tuple(sources.items()))), POLICY,
-                                  contrast=SYSTEMS))
+                                  contrasts=(SYSTEMS,)))
     assert sorted(map(repr, reverse)) == sorted(map(repr, records))
 
 
@@ -126,7 +126,7 @@ def test_scalar_membrane_estimates_average_observed_frames(tmp_path):
                 "upper_anchor_count": ("anchors", np.full((30, 1), 36))}, missing=(0, 7))
             sources[replica] = source
             expected[replica] = np.delete(separation[:, 0], [0, 7]).mean()
-    records = list(infer_membrane(REQUESTS["thick"], sources, POLICY, contrast=SYSTEMS))
+    records = list(infer_membrane(REQUESTS["thick"], sources, POLICY, contrasts=(SYSTEMS,)))
     for replica, value in expected.items():
         record, = [r for r in records if r.replica == replica]
         assert record.value == pytest.approx(value) and record.units == "Å" and record.group == ("bilayer",)
@@ -162,7 +162,7 @@ def test_leaflet_normal_deviation_averages_observed_frames_per_leaflet(tmp_path)
             sources[replica] = source
             for column, leaflet in enumerate(leaflets):
                 expected[replica, leaflet] = np.delete(deviation[:, column], 5).mean()
-    records = list(infer_membrane(REQUESTS["normal"], sources, POLICY, contrast=SYSTEMS))
+    records = list(infer_membrane(REQUESTS["normal"], sources, POLICY, contrasts=(SYSTEMS,)))
     for (replica, leaflet), value in expected.items():
         record, = [r for r in records if r.replica == replica and r.group == leaflet]
         assert record.value == pytest.approx(value) and record.units == "°"
@@ -179,7 +179,7 @@ def test_membrane_inference_refuses_other_estimators_and_unnamed_contrasts(tmp_p
         list(infer_membrane(replace(REQUESTS["order"], key=replace(REQUESTS["order"].key,
                                                                     estimator_id="area_per_lipid")), sources))
     with pytest.raises(ValueError, match="two explicitly configured independent systems"):
-        list(infer_membrane(REQUESTS["order"], sources, POLICY, contrast=(SYSTEMS[0], "other")))
+        list(infer_membrane(REQUESTS["order"], sources, POLICY, contrasts=((SYSTEMS[0], "other"),)))
     # Admission holds every replica to its exact request: another run's evidence is refused.
     with pytest.raises(ValueError, match="Saved inference requires an exact|Incompatible saved"):
         list(infer_membrane(REQUESTS["thick"], sources, POLICY))

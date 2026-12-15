@@ -10,7 +10,7 @@ from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, check_contrast, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, common_window, validate_policy
 from .scalar import infer_scalar
 
 
@@ -64,7 +64,7 @@ def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
     return times[:used], values[:used], state[:used]
 
 
-def infer_distributions(request, sources, policy=InferencePolicy(), *, contrast=None, budget_bytes=64 << 20):
+def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20):
     """Yield time-matched, pointwise records with physical bin centers in Å.
 
     Cartesian density averages the frame weight/measure ratios. RDF pools
@@ -88,7 +88,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrast=
     read_budget = remaining // 2
     options = {key: json.loads(value) for key, value in request.criterion_values}
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
-    check_contrast(contrast, systems)
+    contrasts = check_contrasts(contrasts, systems)
     for manifest in manifests.values():
         validate_profile_streams(request, manifest.streams, budget_bytes=metadata)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
@@ -129,7 +129,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrast=
                         reduced = pairs if rdf else pairs[:, 0] / pairs[:, 1]
                         yield replica, times, reduced, state[:, column], m.grid_sha256, m.scientific_id
 
-                yield from infer_scalar(request.key, group, units, window, series(), policy, identity, contrast,
+                yield from infer_scalar(request.key, group, units, window, series(), policy, identity, contrasts,
                                         coordinate=coordinate, nonlinear=rdf_from_counts if rdf else None,
                                         diagnostics=_radial_influence if rdf else None)
             del data, series

@@ -22,7 +22,18 @@ Positive temporal autocorrelation reduces independent information. Statistical i
 
 ![Zero inclusion, zero exclusion and unavailable intervals](../assets/diagrams/contrasts.svg)
 
-`statistics.contrast: [reference, target]` names two of the configured systems; a study may hold any number. Every system's mean and draws are keyed by its own name, so the contrast reads only its two systems, and the other systems change neither its value nor its interval. Each study has one contrast; there are no multiple or factorial contrasts. A single-origin MSD is a per-replica time history, so it has replica records only and the contrast does not apply to it. Use the direct difference on each draw and report it in the original units. Angular contrasts use the shortest signed angular difference, and poorly defined circular centers or arcs can lack support. The reference is zero for differences and one for absolute enrichment. A pointwise interval excluding the reference does not establish multiplicity-adjusted significance. | Inference setting | Meaning |
+`statistics.contrasts` names any number of direct contrasts, each `<name>: [reference, target]` over two of the configured systems:
+
+```yaml
+statistics:
+  contrasts:
+    gm3_effect: [without_gm3, with_gm3]      # with_gm3 minus without_gm3
+    cholesterol_effect: [popc, popc_chol]    # popc_chol minus popc
+```
+
+Every system's mean and draws are keyed by its own name, so each contrast reads only its two systems: neither the other systems nor the other contrasts change its value or its interval, and contrasts sharing a system share that system's draws. Each identity's contrast records follow its system records in the authored order. An ordered pair has one name. A pair in both orders is computed once and the reversal is its exact projection. The name labels the contrast in the statistics receipt; it never enters a record, a draw or an identity, and the record is identified by its ordered systems. Each interval is pointwise and per contrast: several contrasts are not a factorial or multiplicity-adjusted analysis. A single-origin MSD is a per-replica time history, so it has replica records only and no contrast applies to it. Use the direct difference on each draw and report it in the original units. Angular contrasts use the shortest signed angular difference, and poorly defined circular centers or arcs can lack support. The reference is zero for differences and one for absolute enrichment. A pointwise interval excluding the reference does not establish multiplicity-adjusted significance.
+
+| Inference setting | Meaning |
 |---|---|
 | 95% pointwise CI | For linear percentile intervals, use the 2.5th and 97.5th percentiles of the bootstrap draws for each estimate or direct contrast. |
 | At least two independent replicas | Minimum for applicable system-level intervals. Each expected replica must also support the estimator. Some estimators have additional eligibility and conditional support rules. |

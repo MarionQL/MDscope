@@ -40,7 +40,7 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
     built = _build(root / "sources")
     correlation, survival, rmst = (REQUESTS[run] for run in ("correlation", "survival", "rmst"))
     coord, contact = (REQUESTS[run] for run in ("coordination", "pairs"))
-    paired = _paired(correlation, built, contrast=(Y, X))
+    paired = _paired(correlation, built, contrasts=((Y, X),))
     assert all(len(r.group) == 1 and r.pair_features[0][1] == ("A:GLY:1", "SOL")
                and r.pair_features[1][1] == ("A:GLY:3", "SOL") for r in paired)
     stored = next(r for r in paired if r.record_kind == "contrast")
@@ -53,7 +53,7 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
     labels = {(X, "1"): "HGECHGEC", (Y, "1"): "EEEEEEEE"}
     areas = {(X, "1"): np.arange(8.), (Y, "1"): np.arange(8.) + 5}
     conditional, parents, sources = _dssp_sasa(root / "dssp-source", labels, areas)
-    conditioned = list(infer_paired(conditional, parents, sources, POLICY, contrast=(X, Y)))
+    conditioned = list(infer_paired(conditional, parents, sources, POLICY, contrasts=((X, Y),)))
     fractions = dssp_fractions(np.array([[DSSP_STATES.index(c)] for c in labels[(X, "1")]]),
                                np.ones((8, 1), bool), {"helix": "HG"})
     assert next(r.value for r in conditioned if r.record_kind == "system" and r.system == X
@@ -67,15 +67,15 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
     assert lookup["contrast", Y, ()].value is None
     assert lookup["contrast", Y, ("state_occupancy",)].value == -.5
 
-    episodes = _episodes(survival, built, contrast=(X, Y))
+    episodes = _episodes(survival, built, contrasts=((X, Y),))
     assert any(r.episode_support and r.episode_support.at_risk is not None for r in episodes)
-    pair_rows = list(infer_pairwise(contact, _sources(built, "pairs"), POLICY, contrast=(X, Y)))
+    pair_rows = list(infer_pairwise(contact, _sources(built, "pairs"), POLICY, contrasts=((X, Y),)))
     contact_pair = ("A:GLY:1", "W:SOL:1")
     assert next(r.value for r in pair_rows if r.group == contact_pair and r.system == X
                 and r.record_kind == "system") > .2
     output = _publish(root, (X, Y), [
-        *paired, *episodes, *_episodes(rmst, built, contrast=(X, Y)),
-        *infer_pairwise(coord, _sources(built, "coordination"), POLICY, contrast=(X, Y)),
+        *paired, *episodes, *_episodes(rmst, built, contrasts=((X, Y),)),
+        *infer_pairwise(coord, _sources(built, "coordination"), POLICY, contrasts=((X, Y),)),
         *pair_rows, *conditioned,
     ], [
         figure(correlation.key, "pairwise"), figure(survival.key, "profile"), figure(rmst.key, "pairwise"),
@@ -139,8 +139,8 @@ def test_actual_distribution_and_displacement_publication(tmp_path_factory):
                              opener=lambda: motion.trajectory(speed=index + 1))
         movements.update(motion.saved(motion_root, msd, plan))
         histories.update(motion.saved(motion_root, history, plan))
-    density_rows = list(distribution.infer_distributions(density, densities, contrast=(X, Y)))
-    motion_rows = list(motion.infer_displacement(msd, movements, contrast=(X, Y)))
+    density_rows = list(distribution.infer_distributions(density, densities, contrasts=((X, Y),)))
+    motion_rows = list(motion.infer_displacement(msd, movements, contrasts=((X, Y),)))
     history_rows = list(motion.infer_displacement(history, histories))
     observed = next(r for r in motion_rows if r.group == ("alpha", "lower") and r.metric_coordinate == (3.,)
                     and r.system == Y and r.record_kind == "contrast")
@@ -157,7 +157,7 @@ def test_actual_enrichment_publication_has_interpretable_reference(tmp_path_fact
 
     root = tmp_path_factory.getbasetemp() / "publication-review-enrichment"
     _, sources = fixture(root / "sources")
-    rows = tuple(infer_composition(REQUEST, sources, POLICY, contrast=SYSTEMS))
+    rows = tuple(infer_composition(REQUEST, sources, POLICY, contrasts=(SYSTEMS,)))
     output = _publish(root, SYSTEMS, rows, [figure(REQUEST.key, "categorical")], context=(REQUEST,),
                       labels=("Synthetic condition A", "Synthetic condition B"))
     entry, = manifest(output)["figures"]
@@ -199,7 +199,7 @@ def test_ordered_connectivity_from_saved_local_long_and_cross_chain_contacts(tmp
             chunk_frames=5, encoding="npy")
         sources[replica] = ReplicaSource(evidence_root(raw, request.key), planned.bindings[request.key],
                                          census_definition((("protein", 1),)))
-    rows = tuple(infer_pairwise(request, sources, POLICY, contrast=(X, Y)))
+    rows = tuple(infer_pairwise(request, sources, POLICY, contrasts=((X, Y),)))
     groups = (("A:ALA:1", "A:SER:2"), ("A:ALA:1", "A:LEU:8"), ("A:ALA:1", "B:TYR:4"))
     contrasts = {row.group: row.value for row in rows if row.record_kind == "contrast"}
     assert [contrasts[group] for group in groups] == pytest.approx([.3, -.3, .1])

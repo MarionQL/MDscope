@@ -54,7 +54,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `block_frames` | Block length in frames; null chooses it from the autocorrelation | — | — |
 | `min_effective` | Minimum effective samples for an interval | `20` | — |
 | `min_blocks` | Minimum blocks for an interval | `10` | — |
-| `contrast` | Two systems [reference, target] (target minus reference), or null for no contrast | — | — |
+| `contrasts` | Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none | — | — |
 | `budget_bytes` | Inference scratch bound per measurement (resources only) | `67108864` | — |
 
 ### `systems.<name>`

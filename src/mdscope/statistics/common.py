@@ -16,16 +16,23 @@ from ..contracts.outputs import PhysicalWindow
 from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes, verify_evidence
 
 
-def check_contrast(contrast, systems):
-    """Refuse a direct contrast unless it names two distinct systems whose evidence is being inferred.
+def check_contrasts(contrasts, systems):
+    """Refuse direct contrasts unless each names two distinct systems whose evidence is being inferred.
 
-    Any number of systems may be inferred together: each system's mean and
-    draws are keyed by its own name, and the one contrast reads only its two
-    systems, so the other systems do not change it.
+    ``contrasts`` is a tuple of ordered ``(reference, target)`` pairs, empty
+    for none. Any number of systems and contrasts may be inferred together:
+    each system's mean and draws are keyed by its own name, and each contrast
+    reads only its two systems, so neither the other systems nor the other
+    contrasts change it. An ordered pair may appear once; its reversal is a
+    distinct ordered contrast projected from the same canonical record.
     """
-    if contrast is not None and (len(contrast) != 2 or len(set(contrast)) != 2 or not set(contrast) <= set(systems)):
-        raise ValueError("Choose two explicitly configured independent systems for the contrast; the saved evidence "
-                         f"holds {', '.join(sorted(map(str, systems)))}")
+    contrasts = tuple(contrasts)
+    if any(len(pair) != 2 or len(set(pair)) != 2 or not set(pair) <= set(systems) for pair in contrasts):
+        raise ValueError("Choose two explicitly configured independent systems for each contrast; the saved "
+                         f"evidence holds {', '.join(sorted(map(str, systems)))}")
+    if len(set(map(tuple, contrasts))) != len(contrasts):
+        raise ValueError("An ordered contrast is requested more than once")
+    return tuple(map(tuple, contrasts))
 
 
 def validate_policy(policy):

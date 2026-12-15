@@ -22,7 +22,7 @@ import numpy as np
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import admit_replicas, check_contrast, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, common_window, validate_policy
 from .scalar import infer_scalar
 
 ROLES = ("local_count", "local_total", "available_count", "available_total")
@@ -81,20 +81,20 @@ def _replica_series(manifest, root, replica, key, window, group, budget):
     return replica, times[:stop], counts[:stop], state[:stop], manifest.grid_sha256, manifest.scientific_id
 
 
-def infer_composition(request, sources, policy=InferencePolicy(), *, contrast=None, budget_bytes=64 << 20):
+def infer_composition(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20):
     """Yield every type's replica, equal-replica system and optional direct contrast fold records.
 
     ``sources`` maps each replica to its ``contracts.statistics.ReplicaSource``
     and passes the shared admission. Types are the union over every replica's
     published ``(type, region)`` groups; a replica without a type has an
-    absent population there. ``contrast`` names two configured systems.
+    absent population there. ``contrasts`` holds ordered pairs of configured systems.
     """
     if request.key.estimator_id != "composition_enrichment":
         raise ValueError("Composition inference requires an exact composition-enrichment request")
     validate_policy(policy)
     read_budget = budget_bytes // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
-    check_contrast(contrast, systems)
+    contrasts = check_contrasts(contrasts, systems)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # Paired counts, times and states of every replica for one type, plus the draw distributions.
     if frames * (8 * len(ROLES) + 9) * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1) > read_budget:
@@ -106,5 +106,5 @@ def infer_composition(request, sources, policy=InferencePolicy(), *, contrast=No
     for group in groups:
         series = (_replica_series(manifest, sources[replica].root, replica, request.key, window, group,
                                   read_budget) for replica, manifest in manifests.items())
-        yield from infer_scalar(request.key, group, "Fold", window, series, policy, identity, contrast,
+        yield from infer_scalar(request.key, group, "Fold", window, series, policy, identity, contrasts,
                                 nonlinear=composition_fold, diagnostics=fold_influence)

@@ -112,7 +112,7 @@ def test_saved_multi_replica_nonlinear_direct_contrast_oracle(tmp_path):
                for replica, (amplitude, offset) in design.items()}
     policy = InferencePolicy(draws=200, block_frames=2)
     systems = ("P", "Q")
-    rows = list(infer_rmsf(request, sources, GROUP, policy, fit_definition="matched fit", contrast=systems))
+    rows = list(infer_rmsf(request, sources, GROUP, policy, fit_definition="matched fit", contrasts=(systems,)))
     replicas = {row.replica: row for row in rows if row.record_kind == "replica"}
     for replica, (amplitude, _) in design.items():
         assert replicas[replica].value == pytest.approx(amplitude)
@@ -130,7 +130,7 @@ def test_saved_multi_replica_nonlinear_direct_contrast_oracle(tmp_path):
     low, high = contrast.confidence_interval
     assert 0 - 1e-12 <= low <= 1.5 <= high <= 3 + 1e-12 and low < high
     reverse = list(infer_rmsf(request, sources, GROUP, policy, fit_definition="matched fit",
-                              contrast=systems[::-1]))[-1]
+                              contrasts=(systems[::-1],)))[-1]
     assert reverse.value == pytest.approx(-1.5) and reverse.confidence_interval == pytest.approx((-high, -low))
 
 

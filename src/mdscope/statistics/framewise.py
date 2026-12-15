@@ -9,7 +9,7 @@ from ..contracts.measurements import DSSP_STATES, estimator_definition
 from ..contracts.outputs import ObservationState, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import (admit_manifest_metadata, admit_replicas, check_contrast, common_window, temporal_support,
+from .common import (admit_manifest_metadata, admit_replicas, check_contrasts, common_window, temporal_support,
                      validate_policy)
 from .scalar import infer_scalar
 
@@ -32,7 +32,7 @@ def _column(replica, manifest, root, window, role, group, budget_bytes):
     return times[:used], values[:used], state[:used]
 
 
-def _infer_occupancies(request, manifests, matrices, groups, coordinate, cohort, window, policy, identity, contrast):
+def _infer_occupancies(request, manifests, matrices, groups, coordinate, cohort, window, policy, identity, contrasts):
     """Project joint indicator frames onto pointwise occupancies with the same bootstrap indices."""
     support = {}
     for replica, (times, _, indicators) in matrices.items():
@@ -43,7 +43,7 @@ def _infer_occupancies(request, manifests, matrices, groups, coordinate, cohort,
     for index, group in enumerate(groups):
         series = ((replica, times, indicators[:, index], state, manifests[replica].grid_sha256,
                    manifests[replica].scientific_id) for replica, (times, state, indicators) in matrices.items())
-        yield from infer_scalar(request.key, group, "Fraction", window, series, policy, identity, contrast,
+        yield from infer_scalar(request.key, group, "Fraction", window, series, policy, identity, contrasts,
                                 coordinate=coordinate, joint_support=support, draw_group=cohort)
 
 
@@ -71,7 +71,7 @@ def _conformational_categories(request, sources, manifests, window, inventory, r
     return matrices, groups
 
 
-def _dssp_occupancies(request, sources, manifests, window, inventory, categories, read_budget, policy, identity, contrast):
+def _dssp_occupancies(request, sources, manifests, window, inventory, categories, read_budget, policy, identity, contrasts):
     """Read full residue assignments and reduce named states on their shared assigned-frame denominator."""
     positions = {}
     for group, unit in inventory.items():
@@ -93,10 +93,10 @@ def _dssp_occupancies(request, sources, manifests, window, inventory, categories
             matrices[replica] = times, state, indicators
         state_groups = tuple((*group, name) for name in categories)
         yield from _infer_occupancies(request, manifests, matrices, state_groups, (position,), group,
-                                      window, policy, identity, contrast)
+                                      window, policy, identity, contrasts)
 
 
-def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
+def infer_framewise(request, sources, policy, *, budget_bytes, contrasts=()):
     """Yield scalar inference from one framewise role on exact comparable groups."""
     validate_policy(policy)
     definition = estimator_definition(request.key.estimator_id)
@@ -118,7 +118,7 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
         scratch += 64 * frames * len(first.streams)
     if scratch > available - retained:
         raise ValueError(f"{definition.id} framewise inference exceeds the byte budget")
-    check_contrast(contrast, systems)
+    contrasts = check_contrasts(contrasts, systems)
     if definition.id == "rmsd":
         references = {m.binding.fit_correspondence for m in manifests.values()}
         if (len(references) != 1 or not next(iter(references)).startswith(RMSD_CORRESPONDENCE_PREFIX)
@@ -135,17 +135,17 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrast=None):
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     if dssp_states is not None:
         yield from _dssp_occupancies(request, sources, manifests, window, groups, dssp_states,
-                                     read_budget, policy, identity, contrast)
+                                     read_budget, policy, identity, contrasts)
         return
     if role == "eligible_state":
         matrices, state_groups = _conformational_categories(request, sources, manifests, window, groups, read_budget)
         yield from _infer_occupancies(request, manifests, matrices, state_groups, (), (request.key.run_id,),
-                                      window, policy, identity, contrast)
+                                      window, policy, identity, contrasts)
         return
     for group, units in sorted(groups.items()):
         series = ((replica, *_column(replica, manifest, sources[replica].root, window, role, group, read_budget),
                    manifest.grid_sha256, manifest.scientific_id) for replica, manifest in manifests.items())
         sequence = definition.id == "minimum_distance_proximity" and group[0] != "unavailable"
-        yield from infer_scalar(request.key, group, units, window, series, policy, identity, contrast,
+        yield from infer_scalar(request.key, group, units, window, series, policy, identity, contrasts,
                                 coordinate=(residue_number(group[0]),) if sequence else (),
                                 circular=role == "circular_angle")

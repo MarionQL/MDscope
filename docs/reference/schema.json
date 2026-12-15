@@ -172,16 +172,24 @@
           "minimum": 1,
           "default": 10
         },
-        "contrast": {
-          "description": "Two systems [reference, target] (target minus reference), or null for no contrast",
+        "contrasts": {
+          "description": "Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none",
           "type": [
-            "array",
+            "object",
             "null"
           ],
-          "items": {
-            "description": "A configured system name",
-            "type": "string",
-            "pattern": "\\S"
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
           }
         },
         "budget_bytes": {

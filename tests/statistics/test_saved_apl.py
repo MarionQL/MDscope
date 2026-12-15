@@ -46,7 +46,7 @@ def saved_replica(tmp_path, system, number, rows, selected=180):
 def test_physical_window_and_frame_first_scalar(tmp_path):
     saved = dict(saved_replica(tmp_path, system, number, rows) for system, number, rows in
                  zip((SYSTEMS[0], SYSTEMS[0], SYSTEMS[1]), (1, 2, 1), ROWS))
-    upper = [r for r in infer_measurement(REQUEST, saved, contrast=SYSTEMS) if r.group == ("upper",)]
+    upper = [r for r in infer_measurement(REQUEST, saved, contrasts=(SYSTEMS,)) if r.group == ("upper",)]
     assert [r.value for r in upper] == [60, 90, 100, 75, 100, 25]
     assert [r.eligible_count for r in upper[:3]] == [4, 2, 5]
     assert [r.sample_windows_ps for r in upper[:3]] == [((1, 4),), ((.5, 4.5),), ((.5, 4.5),)]
@@ -56,7 +56,7 @@ def test_physical_window_and_frame_first_scalar(tmp_path):
     other = tuple((name, n, "f" * 64) for name, n, _ in saved[key].system.census)
     saved[key] = replace(saved[key], system=replace(saved[key].system, census=other))
     with pytest.raises(ValueError, match="Incompatible scientific replica definitions"):
-        list(infer_measurement(REQUEST, saved, contrast=SYSTEMS))
+        list(infer_measurement(REQUEST, saved, contrasts=(SYSTEMS,)))
 
 
 def test_hierarchical_bootstrap_is_deterministic_and_reverses_direct_interval(tmp_path):
@@ -65,9 +65,9 @@ def test_hierarchical_bootstrap_is_deterministic_and_reverses_direct_interval(tm
         for i in range(48)
     ]) for side, system in enumerate(SYSTEMS) for j in (1, 2))
     policy = InferencePolicy(seed=42, block_frames=2)
-    forward = list(infer_measurement(REQUEST, saved, policy, contrast=SYSTEMS))
+    forward = list(infer_measurement(REQUEST, saved, policy, contrasts=(SYSTEMS,)))
     reverse = list(infer_measurement(REQUEST, dict(reversed(tuple(saved.items()))), policy,
-                                     contrast=SYSTEMS[::-1]))
+                                     contrasts=(SYSTEMS[::-1],)))
     deltas = [row for row in forward if row.record_kind == "contrast"]
     flipped = [row for row in reverse if row.record_kind == "contrast"]
     for direct, inverse in zip(deltas, flipped):

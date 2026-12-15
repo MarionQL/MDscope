@@ -490,7 +490,9 @@ statistics:
 # statistics:
 #   window_ps: [100, 1000]  # Shared physical interval (ps); null uses shared coverage.
 #   block_frames: null     # Automatic from autocorrelation; explicit values count frames.
-#   contrast: [control, treated]  # Treated minus control; configure both systems first.
+#   contrasts:            # Named direct contrasts; configure every named system first.
+#     treatment: [control, treated]      # treated minus control
+#     dose: [treated, treated_high]      # any number, each [reference, target]
 # Publication draws every measurement's baseline figure; presentation changes only require publish.
 # publication:
 #   formats: [png, svg]

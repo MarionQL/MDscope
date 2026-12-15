@@ -85,10 +85,10 @@ def test_structural_publication_workflow(tmp_path, monkeypatch):
                                      census_definition((("protein", 1),)))
                     for r, (root, plan, binding, derived) in tables.items()}
                 if request == rmsf:
-                    yield from infer_rmsf(request, sources, group, contrast=systems,
+                    yield from infer_rmsf(request, sources, group, contrasts=(systems,),
                                           fit_definition="three-site shared fit")
                 else:
-                    yield from infer_surface(request, sources, group, contrast=systems)
+                    yield from infer_surface(request, sources, group, contrasts=(systems,))
 
     numerical = tmp_path / "statistics"
     rows = tuple(records())
@@ -163,7 +163,7 @@ def test_absent_lipid_type_category_publication(tmp_path, monkeypatch):
             for replica, sterol in replicas.items()}
     rows = []
     for category in ("lipid", "sterol"):
-        rows.extend(infer_surface(request, base, (category,), contrast=systems))
+        rows.extend(infer_surface(request, base, (category,), contrasts=(systems,)))
     status = {(row.group[0], row.record_kind, row.system): row.observation_status for row in rows}
     absent = ObservationState.ABSENT_POPULATION
     assert status["sterol", "system", systems[1]] == absent
@@ -191,7 +191,7 @@ def test_surface_inference_requires_exact_site_chemistry(tmp_path):
     right = _lipid_system(tmp_path / "b", request, ("b", "r"), sterol=False, names=("C1", "C3"))
     sources = {("a", "r"): left, ("b", "r"): right}
     with pytest.raises(ValueError, match="exact compatible residue or site chemistry"):
-        list(infer_surface(request, sources, ("lipid",), contrast=("a", "b")))
+        list(infer_surface(request, sources, ("lipid",), contrasts=(("a", "b"),)))
     # Replicas of one system must bind the same surface population.
     twin = _lipid_system(tmp_path / "c", request, ("a", "s"), sterol=False, names=("C1", "C3"))
     with pytest.raises(ValueError, match="Bound molecular populations differ between replicas"):

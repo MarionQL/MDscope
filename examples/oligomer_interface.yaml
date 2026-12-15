@@ -166,10 +166,9 @@ analyses:
         # @option Regular evaluation step dividing horizon_ps.
         duration_step_ps: 100
 statistics:
-  # @option Two systems [reference, target] (target minus reference), or null for no contrast.
-  contrast:
-    - dimer
-    - mutant
+  # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
+  contrasts:
+    mutant_minus_dimer: [dimer, mutant]
 publication:
   # Baseline figures: RMSD forests, a pair atlas for interface contacts, structural profiles for
   # burial and RMSF, and the survival function's profile. No overrides are needed.

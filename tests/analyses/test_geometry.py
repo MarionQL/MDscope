@@ -71,7 +71,7 @@ def test_circular_scalar_canonical_draws_and_reversal():
               for replica, constant in enumerate([angle - .25, angle + .25])]
     policy = InferencePolicy(draws=64, block_frames=2)
     rows = list(infer_scalar(request.key, ("turn",), "°", PhysicalWindow(0, 47), series,
-                             policy, "seam-oracle", systems, circular=True))
+                             policy, "seam-oracle", (systems,), circular=True))
     contrast = rows[-1]
     assert contrast.value == pytest.approx(2)
     assert contrast.circular_period == 360
@@ -88,12 +88,12 @@ def _series(systems, replica_values, times=np.arange(48, dtype=float)):
             for system, replicas in zip(systems, replica_values) for replica, values in enumerate(replicas)]
 
 
-def _circular_rows(series, systems, contrast=None):
+def _circular_rows(series, systems, contrasts=()):
     request, = measurement_requests({"analyses": {"geometry": {"dihedral_angle": {"turn": {
         "sites": [f"index {i}" for i in range(4)],
     }}}}})
     return list(infer_scalar(request.key, ("turn",), "°", PhysicalWindow(0, 47), series,
-                             InferencePolicy(draws=64, block_frames=2), "circular-oracle", contrast, circular=True))
+                             InferencePolicy(draws=64, block_frames=2), "circular-oracle", contrasts, circular=True))
 
 
 def test_circular_wrapped_arc_ambiguous_resultant_and_exact_reversal():
@@ -118,7 +118,7 @@ def test_circular_wrapped_arc_ambiguous_resultant_and_exact_reversal():
     assert row.uncertainty_status == "unsupported"
     # A half-period contrast is its own reversal; bounds negate and swap exactly.
     half = [[lambda t, v=v: np.full_like(t, v) for v in (base - .25, base + .25)] for base in (-90., 90.)]
-    contrast = _circular_rows(_series(systems, half), systems, contrast=systems)[-1]
+    contrast = _circular_rows(_series(systems, half), systems, contrasts=(systems,))[-1]
     assert contrast.value == -180 and contrast.circular_period == 360
     reverse = ordered_contrast(contrast, reference=systems[1], target=systems[0])
     low, high = contrast.confidence_interval

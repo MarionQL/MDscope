@@ -167,10 +167,9 @@ analyses:
             - A:GLY:24
             - peptide
 statistics:
-  # @option Two systems [reference, target] (target minus reference), or null for no contrast.
-  contrast:
-    - apo_like
-    - variant
+  # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
+  contrasts:
+    variant_minus_apo: [apo_like, variant]
 publication:
   # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
   formats:

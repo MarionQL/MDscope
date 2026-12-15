@@ -43,7 +43,7 @@ def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
             sources[replica] = saved_states(tmp_path, request, "eligible_state", "indicator", replica, groups,
                                            values, True)
     by_key = {request.key: sources}
-    rows = list(infer_configured(request, by_key, POLICY, contrast=SYSTEMS))
+    rows = list(infer_configured(request, by_key, POLICY, contrasts=(SYSTEMS,)))
     contrasts = {row.group[-1]: row for row in rows if row.record_kind == "contrast"}
     assert contrasts["negative"].value == pytest.approx(3 / 8)
     assert contrasts["positive"].value == pytest.approx(-3 / 8)
@@ -51,7 +51,7 @@ def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
     assert contrasts["never"].observation_status == ObservationState.OBSERVED
     low, high = contrasts["negative"].confidence_interval
     assert contrasts["positive"].confidence_interval == pytest.approx((-high, -low))
-    reversed_ = list(infer_configured(request, by_key, POLICY, contrast=SYSTEMS[::-1]))
+    reversed_ = list(infer_configured(request, by_key, POLICY, contrasts=(SYSTEMS[::-1],)))
     for row in (r for r in reversed_ if r.record_kind == "contrast"):
         previous = contrasts[row.group[-1]]
         assert row.value == -previous.value
@@ -112,8 +112,8 @@ def test_dssp_saved_codes_profiles_and_supported_sequence_differences(tmp_path_f
             sources[replica] = saved_states(tmp_path, request, "residue_state", "DSSP code", replica, groups,
                                            values, observed)
 
-    rows = list(infer_configured(request, {request.key: sources}, POLICY, contrast=SYSTEMS))
-    reversed_ = list(infer_configured(request, {request.key: sources}, POLICY, contrast=SYSTEMS[::-1]))
+    rows = list(infer_configured(request, {request.key: sources}, POLICY, contrasts=(SYSTEMS,)))
+    reversed_ = list(infer_configured(request, {request.key: sources}, POLICY, contrasts=(SYSTEMS[::-1],)))
     contrasts = {row.group: row for row in rows if row.record_kind == "contrast"}
     for group, row in contrasts.items():
         inverse, = (other for other in reversed_ if other.record_kind == "contrast" and other.group == group)

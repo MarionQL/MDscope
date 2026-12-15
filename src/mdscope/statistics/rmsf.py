@@ -10,11 +10,11 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrast, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, common_window, validate_policy
 from .scalar import infer_scalar
 
 
-def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definition, contrast=None,
+def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definition, contrasts=(),
                budget_bytes=64 << 20):
     """Infer one canonical chain/residue profile position with bounded site scratch.
 
@@ -55,7 +55,7 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
                 or (site_axis is not None and site_axis != sites)):
             raise ValueError("Incompatible selected site population for the canonical RMSF residue")
         site_axis = sites
-    check_contrast(contrast, definitions)
+    contrasts = check_contrasts(contrasts, definitions)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     if frames * (64 + 256 * len(site_axis)) + 32 * policy.draws * (len(definitions) + 1) > read_budget:
         raise ValueError("RMSF aligned residue evidence exceeds the scalar scratch budget")
@@ -93,6 +93,6 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
         power = np.sum((coords - center) ** 2, axis=2)
         return (*coords.reshape(len(coords), 3 * len(site_axis)).T, *power.T)
 
-    yield from infer_scalar(request.key, group, "Å", window, series(), policy, identity, contrast,
+    yield from infer_scalar(request.key, group, "Å", window, series(), policy, identity, contrasts,
                            nonlinear=estimate, diagnostics=diagnostics,
                            coordinate=(residue_number(group[1]),))

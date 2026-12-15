@@ -5,7 +5,7 @@ flowchart LR
     Y[Study YAML] --> S[systems → replicas → source files]
     Y --> B[populations, selections, frames, fits]
     Y --> A[analyses → family → estimator → named run]
-    Y --> I[statistics → window, support, contrast]
+    Y --> I[statistics → window, support, named contrasts]
     Y --> P[publication → baseline figures and overrides]
     Y --> E[execution → chunks and budgets]
 ```

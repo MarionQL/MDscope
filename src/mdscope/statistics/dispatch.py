@@ -8,7 +8,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.membrane import leaflet_apl
-from .common import admit_replicas, check_contrast, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, common_window, validate_policy
 from .scalar import infer_scalar
 
 
@@ -47,7 +47,7 @@ def _replica_series(replica, manifest, root, window, group, budget_bytes):
     return replica, times[:used], ratios[:used], states[:used], manifest.grid_sha256, manifest.scientific_id
 
 
-def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=64 << 20, contrast=None):
+def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=64 << 20, contrasts=()):
     """Yield exact replica, equal-system and optional direct contrast records.
 
     ``saved`` maps each replica to its ``ReplicaSource``: evidence root, local
@@ -58,7 +58,7 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     if request.key.estimator_id in {"diffusion_coefficient", "single_origin_msd", "multi_origin_msd"}:
         from .displacement import infer_displacement
 
-        yield from infer_displacement(request, saved, policy, budget_bytes=budget_bytes, contrast=contrast)
+        yield from infer_displacement(request, saved, policy, budget_bytes=budget_bytes, contrasts=contrasts)
         return
     if request.key.estimator_id != "area_per_lipid" or not saved:
         raise ValueError("Saved inference requires an exact APL request and evidence")
@@ -71,7 +71,7 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     n_frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     if 192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1) > read_budget:
         raise ValueError("Scalar inference exceeds byte budget")
-    check_contrast(contrast, definitions)
+    contrasts = check_contrasts(contrasts, definitions)
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),
                 [(r, m.scientific_id, asdict(definitions[r[0]]), m.binding.eligible_population)
@@ -79,7 +79,7 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     for group in (("lower",), ("upper",)):
         series = (_replica_series(replica, manifest, saved[replica].root, window, group, read_budget)
                   for replica, manifest in manifests.items())
-        yield from infer_scalar(request.key, group, "Å²/lipid", window, series, policy, identity, contrast)
+        yield from infer_scalar(request.key, group, "Å²/lipid", window, series, policy, identity, contrasts)
 
 
 # One availability table serves CLI inference, planning and publication.
@@ -110,7 +110,7 @@ def inference_availability(estimator):
     return None, "no saved inference adapter exists"
 
 
-def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), contrast=None,
+def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), contrasts=(),
                      budget_bytes=64 << 20, fit_definition=None):
     """Route one configured request to its saved inference adapter.
 
@@ -132,7 +132,7 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
     from .rmsf import infer_rmsf
     from .surface import infer_surface
 
-    options = {"contrast": contrast, "budget_bytes": budget_bytes}
+    options = {"contrasts": contrasts, "budget_bytes": budget_bytes}
     if adapter == "episodes":
         parent, = parents
         yield from infer_episodes(request, parent, sources[parent.key], policy, **options)

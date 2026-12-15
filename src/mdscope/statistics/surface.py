@@ -8,11 +8,11 @@ from ..analyses.structure.burial import burial_difference
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrast, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, common_window, validate_policy
 from .scalar import infer_scalar
 
 
-def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast=None, budget_bytes=64 << 20):
+def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrasts=(), budget_bytes=64 << 20):
     """Yield canonical-group records from immutable SASA or matched burial roles.
 
     ``sources`` map replicas to ``ReplicaSource`` and pass the shared
@@ -36,7 +36,7 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
         chemistry.update(sites for sites, count in surface_group_chemistry(manifest.binding, group) if count)
         if len(chemistry) > 1:
             raise ValueError("Surface groups need exact compatible residue or site chemistry")
-    check_contrast(contrast, definitions)
+    contrasts = check_contrasts(contrasts, definitions)
     if (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
             + 32 * policy.draws * (len(definitions) + 1) > read_budget):
         raise ValueError("Structural inference exceeds its record and scratch budget")
@@ -60,7 +60,7 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
             yield (replica, *(np.concatenate(items) if items else np.array([]) for items in (times, values, states)),
                    manifest.grid_sha256, manifest.scientific_id)
 
-    yield from infer_scalar(request.key, group, "nm²", window, series(), policy, identity, contrast,
+    yield from infer_scalar(request.key, group, "nm²", window, series(), policy, identity, contrasts,
                            coordinate=coordinate)
 
 

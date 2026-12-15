@@ -178,13 +178,13 @@ def test_descriptive_diffusion_equal_replicas_and_saved_round_trip(tmp_path):
         p, _ = run((req,), root, replica=rk, opener=lambda: trajectory(speed, n=size))
         sources.update(saved(root, req, p))
     contrast = ("one", "two")
-    rows = list(infer_displacement(req, sources, contrast=contrast))
+    rows = list(infer_displacement(req, sources, contrasts=(contrast,)))
     group = ("alpha", "lower")
     estimates = {r.system: r for r in points(rows, group, "system")}
     assert estimates["one"].value == pytest.approx((12.5 + 50.) / 2)
     assert estimates["two"].value == pytest.approx(112.5)
     forward, = points(rows, group, "contrast")
-    reverse, = points(infer_displacement(req, sources, contrast=contrast[::-1]), group, "contrast")
+    reverse, = points(infer_displacement(req, sources, contrasts=(contrast[::-1],)), group, "contrast")
     assert reverse.value == -forward.value
     assert all(r.confidence_interval is None and not r.bootstrap_draws for r in rows)
     assert all(r.diffusion_fit.status == "fit" for r in points(rows, group))

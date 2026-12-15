@@ -27,7 +27,22 @@ def ordered_contrast(canonical, *, reference, target):
                    confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]))
 
 
-def infer_scalar(measurement, group, units, window, series, policy, identity, contrast=None, *, circular=False,
+def direct_contrasts(contrasts, canonical):
+    """Yield every requested ordered contrast from one canonical record per unordered system pair.
+
+    ``canonical(low, high)`` builds the direct ``high - low`` record of two
+    systems in sorted order. A pair requested in both orders is computed once
+    and its reversal is the exact projection of the same record.
+    """
+    built = {}
+    for reference, target in contrasts:
+        pair = tuple(sorted((reference, target)))
+        if pair not in built:
+            built[pair] = canonical(*pair)
+        yield ordered_contrast(built[pair], reference=reference, target=target)
+
+
+def infer_scalar(measurement, group, units, window, series, policy, identity, contrasts=(), *, circular=False,
                  nonlinear=None, diagnostics=None, coordinate=(), screen=None, undefined=None, observations=None,
                  joint_support=None, draw_group=None):
     """Infer records from ordered replica tuples of times, values, states and receipts.
@@ -129,8 +144,8 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
             record = _with_interval(record, draws, policy, "hierarchical_moving_block")
         systems[system] = record
         yield record
-    if contrast is not None:
-        low, high = sorted(contrast)
+
+    def canonical(low, high):
         left, right = systems[low], systems[high]
         record = _aggregate((left, right), "contrast")
         value = right.value - left.value if left.value is not None and right.value is not None else None
@@ -145,7 +160,9 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
         if low in distributions and high in distributions:
             record = _with_interval(record, distributions[high] - distributions[low], policy,
                                     "direct_hierarchical_moving_block")
-        yield ordered_contrast(record, reference=contrast[0], target=contrast[1])
+        return record
+
+    yield from direct_contrasts(contrasts, canonical)
 
 
 def _aggregate(records, kind):

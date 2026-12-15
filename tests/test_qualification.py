@@ -19,7 +19,7 @@ def test_arc_configs_preserve_science_and_resolve_overrides(tmp_path):
     cfg = yaml.safe_load(source.read_text())
     cfg["frames"] = {"start": 3, "stop": 39, "stride": 2}
     cfg["statistics"] = {"draws": 10000, "min_effective": 20, "min_blocks": 10,
-                         "window_ps": [40, 180], "contrast": ["plain", "enriched"]}
+                         "window_ps": [40, 180], "contrasts": {"enrichment": ["plain", "enriched"]}}
     cfg["fits"]["peptide"]["reference"] = "./reference.pdb"
     cfg["systems"]["plain"]["replicas"]["r2"].update(
         topology="plain.pdb", fit_references={"peptide": "reference.pdb"}, msd_trajectory="plain_r2.xtc")

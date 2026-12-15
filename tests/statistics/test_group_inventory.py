@@ -51,7 +51,7 @@ def _replica(root, replica, *, sterol, declared=("lipid", "sterol"), lipid="lipi
 
 
 def _records(sources):
-    return list(infer_configured(REQUEST, {REQUEST.key: sources}, POLICY, contrast=SYSTEMS))
+    return list(infer_configured(REQUEST, {REQUEST.key: sources}, POLICY, contrasts=(SYSTEMS,)))
 
 
 def test_valid_absence_and_measured_zero_remain_in_the_inventory(tmp_path):

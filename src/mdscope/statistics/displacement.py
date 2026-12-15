@@ -14,8 +14,8 @@ from ..analyses.displacement import (
 from ..contracts.outputs import ObservationState, PhysicalWindow, displacement_groups
 from ..contracts.statistics import InferencePolicy, StatisticalRecord
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, check_contrast, common_window, validate_policy
-from .scalar import _aggregate, ordered_contrast
+from .common import admit_replicas, check_contrasts, common_window, validate_policy
+from .scalar import _aggregate, direct_contrasts
 
 OBSERVED = ObservationState.OBSERVED
 ABSENT = ObservationState.ABSENT_POPULATION
@@ -123,7 +123,7 @@ def _record(request, manifest, group, coordinate, window, units, value, state, c
     )
 
 
-def _descriptive(records, contrast):
+def _descriptive(records, contrasts):
     by_system = defaultdict(list)
     for record in records:
         by_system[record.system].append(record)
@@ -133,26 +133,27 @@ def _descriptive(records, contrast):
         summary = replace(_aggregate(members, "system"), diffusion_fit=None, small_replica_warning=len(members) < 5)
         systems[system] = summary
         yield summary
-    if contrast is not None:
-        low, high = sorted(contrast)
+
+    def canonical(low, high):
         left, right = systems[low], systems[high]
         value = right.value - left.value if left.value is not None and right.value is not None else None
         state = OBSERVED if value is not None else ABSENT if ABSENT in (
             left.observation_status, right.observation_status) else MISSING
-        direct = replace(_aggregate((left, right), "contrast"), system=high, reference_system=low,
-                         value=value, observation_status=state, replica_sd=None, design="independent",
-                         small_replica_warning=left.small_replica_warning or right.small_replica_warning)
-        yield ordered_contrast(direct, reference=contrast[0], target=contrast[1])
+        return replace(_aggregate((left, right), "contrast"), system=high, reference_system=low,
+                       value=value, observation_status=state, replica_sd=None, design="independent",
+                       small_replica_warning=left.small_replica_warning or right.small_replica_warning)
+
+    yield from direct_contrasts(contrasts, canonical)
 
 
-def infer_displacement(request, sources, policy=InferencePolicy(), *, contrast=None, budget_bytes=None):
+def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None):
     """Reduce canonical saved source evidence without any temporal resampling."""
     estimator = request.key.estimator_id
     single, diffusion = estimator == "single_origin_msd", estimator == "diffusion_coefficient"
     if not (single or diffusion or estimator == "multi_origin_msd"):
         raise ValueError("Expected a canonical displacement request")
     validate_policy(policy)
-    if single and (contrast is not None or policy.window_ps is not None):
+    if single and (contrasts or policy.window_ps is not None):
         raise ValueError("Single-origin MSD is a per-replica diagnostic from the original initial sample")
     if budget_bytes is None:
         budget_bytes = json.loads(dict(request.resources)["budget_bytes"])
@@ -166,7 +167,7 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrast=N
     remaining = budget_bytes - metadata
     read_budget = remaining // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
-    check_contrast(contrast, systems)
+    contrasts = check_contrasts(contrasts, systems)
     # All replicas' lag values and counts (plus elapsed times for histories)
     # coexist for a group. Leave a separate half for the projected reader.
     scratch = remaining - read_budget - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())
@@ -183,7 +184,7 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrast=N
             yield from _histories(request, manifests, curves, group)
             continue
         if diffusion:
-            yield from _diffusion_records(request, manifests, curves, group, window, contrast, interval)
+            yield from _diffusion_records(request, manifests, curves, group, window, contrasts, interval)
         else:
             dt = _common_cadence(dt for _, _, dt, _ in curves.values() if dt is not None)
             size = max((len(values) for values, _, _, _ in curves.values()), default=0)
@@ -194,7 +195,7 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrast=N
                     records.append(_record(request, manifests[r], group, (float(i * dt) if i else 0.,),
                                            window, "Å²", float(values[i]) if count else None,
                                            OBSERVED if count else unavailable, count))
-                yield from _descriptive(records, contrast)
+                yield from _descriptive(records, contrasts)
 
 
 def _cadence(times, replica):
@@ -265,7 +266,7 @@ def _histories(request, manifests, curves, group):
                       float(values[i]) if count else None, OBSERVED if count else unavailable, count)
 
 
-def _diffusion_records(request, manifests, curves, group, window, contrast, interval):
+def _diffusion_records(request, manifests, curves, group, window, contrasts, interval):
     supported = {r: int(np.count_nonzero(counts)) for r, (_, counts, _, _) in curves.items()}
     admissible = {r: dt for r, (_, _, dt, _) in curves.items() if _can_fit(supported[r], dt, interval)}
     common = min((supported[r] for r in admissible), default=0)
@@ -281,4 +282,4 @@ def _diffusion_records(request, manifests, curves, group, window, contrast, inte
         state = OBSERVED if fit.coefficient is not None else INVALID if size else unavailable
         records.append(_record(request, manifests[r], group, (), window, "nm²/ns", fit.coefficient, state,
                                fit.points, fit=fit, sampled=bool(len(values))))
-    yield from _descriptive(records, contrast)
+    yield from _descriptive(records, contrasts)

@@ -11,7 +11,7 @@ from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
 
 
-def write_statistics(destination, records, *, unavailable=(), alignments=None, grids=None):
+def write_statistics(destination, records, *, unavailable=(), alignments=None, grids=None, contrasts=None):
     """Commit one JSON-lines record set and its receipt in a single rename.
 
     ``unavailable`` lists ``(MeasurementKey, reason)`` of configured runs
@@ -20,7 +20,10 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
     alignment it was measured in (fit name, selection, authored reference
     and bound fit reference identity per replica), recorded with each of its ranges as provenance. ``grids``
     is the automatic grid resolution the evidence was measured on (``pipeline.grids.resolution``), from which
-    publication recomputes the measured requests. None changes a record.
+    publication recomputes the measured requests. ``contrasts`` maps each
+    configured contrast name to its ordered ``(reference, target)`` systems;
+    the receipt names them, and every contrast record of that pair is the
+    named contrast. None changes a record.
     """
     alignments = alignments or {}
     destination = Path(destination)
@@ -76,5 +79,7 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                         for entry, digest in ranges.values()],
             **({"unavailable": [{"measurement": asdict(key), "reason": reason} for key, reason in unavailable]}
                if unavailable else {}),
-            **({"grids": grids} if grids is not None else {})})
+            **({"grids": grids} if grids is not None else {}),
+            **({"contrasts": {name: {"reference": reference, "target": target}
+                              for name, (reference, target) in contrasts.items()}} if contrasts else {})})
         stage.rename(destination)
