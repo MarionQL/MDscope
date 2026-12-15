@@ -20,7 +20,7 @@ from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_
                       profile_read_budget, saved_rows, summarize_display)
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
-from .saved_products import iter_statistical_records, read_statistics_inventory, record_selection, saved_contrasts
+from .saved_products import iter_statistical_records, read_statistics_inventory, record_selection
 from .selection import dispositions, select_figures
 from .spatial import render_atlas, render_spatial
 
@@ -63,12 +63,10 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     style = figure_style(spec.get("style"))
     annotations = saved_sequence_annotations(spec)
     structural_annotations = sequence_annotations(spec)
-    manifest_digest, statistics_digest, inventory = read_statistics_inventory(
-        statistics_root, budget_bytes=read_budget - metadata)
+    manifest_digest, statistics_digest, inventory, named = read_statistics_inventory(
+        statistics_root, budget_bytes=read_budget - metadata, named_contrasts=True)
     # Figures draw only the published systems and the contrasts between them; the export keeps every record.
-    records_drawn, contrasts = record_selection(
-        systems, saved_contrasts(statistics_root, manifest_digest, budget_bytes=read_budget - metadata),
-        spec.get("contrasts"))
+    records_drawn, contrasts = record_selection(systems, named, spec.get("contrasts"))
     paths = {key: measurement_path(request) for key, request in context.items()}
     selection = select_figures(spec, inventory, systems, context=context if measurement_context is not None else None,
                                paths=paths)

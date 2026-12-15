@@ -10,7 +10,7 @@ from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, check_contrasts, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, common_window, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
@@ -92,7 +92,8 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
     for manifest in manifests.values():
         validate_profile_streams(request, manifest.streams, budget_bytes=metadata)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    engine = 192 * frames + 64 * policy.draws * (len(systems) + 2) + 512 * len(manifests) ** 2 + 8192
+    engine = (192 * frames + 64 * policy.draws * (len(systems) + 2) + 512 * len(manifests) ** 2 + 8192
+              + contrast_record_bytes(contrasts))
     tile = (remaining - read_budget - engine) // (32 * frames)
     if tile < 1:
         raise ValueError("Distribution inference budget cannot hold one bin's temporal series and draws. "

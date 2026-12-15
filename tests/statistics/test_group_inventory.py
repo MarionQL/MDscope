@@ -61,7 +61,8 @@ def test_valid_absence_and_measured_zero_remain_in_the_inventory(tmp_path):
         sources[mixed] = _replica(tmp_path / "-".join(mixed), mixed, sterol=True, buried=True)
         sources[free] = _replica(tmp_path / "-".join(free), free, sterol=False)
     groups, _ = group_inventory(REQUEST, sources, budget_bytes=1 << 24)
-    assert groups == (("lipid",), ("sterol",))
+    assert {group: set(systems) for group, systems in groups.items()} == {
+        ("lipid",): set(SYSTEMS), ("sterol",): set(SYSTEMS)}
     rows = _records(sources)
     status = {(row.group, row.record_kind, row.system): row for row in rows}
     absent = status[("sterol",), "system", SYSTEMS[1]]
@@ -73,21 +74,38 @@ def test_valid_absence_and_measured_zero_remain_in_the_inventory(tmp_path):
     assert {row.group for row in rows} == {("lipid",), ("sterol",)}
 
 
-def test_missing_groups_are_refused_not_intersected(tmp_path):
+def test_a_group_another_system_does_not_publish_keeps_its_estimates_and_reports_the_contrast(tmp_path):
     left, right = (SYSTEMS[0], "1"), (SYSTEMS[1], "1")
     sources = {left: _replica(tmp_path / "a", left, sterol=True),
                # This replica declares no sterol population at all: it is not an absence.
                right: _replica(tmp_path / "b", right, sterol=False, declared=("lipid",))}
-    with pytest.raises(ValueError, match=r"does not publish canonical groups sterol of sasa/.*bind the same"):
+    reported = []
+    rows = list(infer_configured(REQUEST, {REQUEST.key: sources}, POLICY, contrasts=(SYSTEMS,),
+                                 incompatible=lambda pair, reason: reported.append((pair, reason))))
+    # The sterol has an estimate only where it is published, never a fabricated absence elsewhere.
+    assert {(row.group, row.record_kind, row.system) for row in rows if row.record_kind != "replica"} == {
+        (("lipid",), "system", SYSTEMS[0]), (("lipid",), "system", SYSTEMS[1]), (("lipid",), "contrast", SYSTEMS[1]),
+        (("sterol",), "system", SYSTEMS[0])}
+    assert reported == [(SYSTEMS, "A compared system does not publish the canonical group")]
+    # Estimates are those of the same study inferred without contrasts.
+    assert [row for row in rows if row.record_kind != "contrast"] == list(
+        infer_configured(REQUEST, {REQUEST.key: sources}, POLICY))
+    with pytest.raises(ValueError, match="does not publish the canonical group"):
         _records(sources)
 
 
-def test_incompatible_group_inventories_are_refused(tmp_path):
-    left, right = (SYSTEMS[0], "1"), (SYSTEMS[1], "1")
-    sources = {left: _replica(tmp_path / "a", left, sterol=False),
-               right: _replica(tmp_path / "b", right, sterol=False, lipid="popc")}
-    with pytest.raises(ValueError, match="does not publish canonical groups"):
+def test_differing_inventories_within_a_system_are_refused(tmp_path):
+    first, second = (SYSTEMS[0], "1"), (SYSTEMS[0], "2")
+    sources = {first: _replica(tmp_path / "a", first, sterol=False),
+               second: _replica(tmp_path / "b", second, sterol=False, lipid="popc")}
+    with pytest.raises(ValueError, match=r"does not publish canonical groups .* every replica of mixed"):
         group_inventory(REQUEST, sources, budget_bytes=1 << 24)
+    # Across systems the same inventories are each system's own.
+    other = (SYSTEMS[1], "1")
+    groups, _ = group_inventory(REQUEST, {first: sources[first], other: _replica(tmp_path / "c", other, sterol=False,
+                                                                                lipid="popc")},
+                                budget_bytes=1 << 24)
+    assert groups == {("lipid",): (SYSTEMS[0],), ("popc",): (SYSTEMS[1],), ("sterol",): SYSTEMS[::-1]}
 
 
 def test_group_inventory_is_admitted_before_loading(tmp_path, monkeypatch):
@@ -112,7 +130,8 @@ def test_group_inventory_is_admitted_before_loading(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match=f"before manifests are read: needs {minimum} bytes"):
         group_inventory(REQUEST, sources, budget_bytes=minimum - 1)
     assert not reads
-    assert group_inventory(REQUEST, sources, budget_bytes=minimum) == ((("lipid",), ("sterol",)), reload)
+    assert group_inventory(REQUEST, sources, budget_bytes=minimum) == (
+        {("lipid",): SYSTEMS[::-1], ("sterol",): SYSTEMS[::-1]}, reload)
     assert reads == [sources[replica].root for replica in sorted(sources)]
 
     def infer(request, own, group, *, budget_bytes, **kwargs):

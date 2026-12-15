@@ -643,10 +643,17 @@ def test_paired_evidence_must_share_one_topology_grid_and_replica_set(tmp_path):
     assert rows["contrast", Y, ()].observation_status == ABSENT
     with pytest.raises(ValueError, match="differ between replicas"):
         list(infer_paired(conditional, (dssp, sasa), sources([(Y, "2")], there), POLICY))
-    # Bound SASA site chemistry must agree across every replica that publishes the group.
+    # Bound SASA site chemistry is one within a system; a contrast needs its two systems to share it.
+    other_chemistry = sources([(Y, "1"), (Y, "2")], chemistry="N,CA,C,O")
     with pytest.raises(ValueError, match="compatible residue or site chemistry"):
-        list(infer_paired(conditional, (dssp, sasa), sources([(Y, "1"), (Y, "2")], chemistry="N,CA,C,O"),
-                          POLICY))
+        list(infer_paired(conditional, (dssp, sasa), other_chemistry, POLICY, contrasts=((X, Y),)))
+    reported = []
+    rows = list(infer_paired(conditional, (dssp, sasa), other_chemistry, POLICY, contrasts=((X, Y),),
+                             incompatible=lambda pair, reason: reported.append(pair)))
+    assert reported == [(X, Y)] and not any(r.record_kind == "contrast" for r in rows)
+    assert rows == list(infer_paired(conditional, (dssp, sasa), other_chemistry, POLICY))
+    with pytest.raises(ValueError):
+        list(infer_paired(conditional, (dssp, sasa), sources([(Y, "1")], chemistry="N,CA,C,O"), POLICY))
     partial = sources()
     partial[sasa.key].pop((Y, "2"))
     with pytest.raises(ValueError, match="same replicas"):

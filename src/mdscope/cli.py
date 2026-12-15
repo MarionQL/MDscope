@@ -333,7 +333,15 @@ def statistics(cfg, base, requests, destination, *, log=print):
     stored = {request.key for request in frame_requests(requests) + burial_requests(requests)}
     contrasts = named_contrasts(cfg.get("statistics"), cfg["systems"])
     pairs = tuple(dict.fromkeys(contrasts.values()))
+    # Contrasts a structural group cannot support: counted per measurement, pair and reason, never silently dropped.
+    incompatible = {}
     alignments = alignment_provenance(cfg, requests)
+
+    def reporter(key):
+        def report(pair, reason):
+            entry = (key, *pair, reason)
+            incompatible[entry] = incompatible.get(entry, 0) + 1
+        return report
 
     def records():
         for request in supported:
@@ -353,11 +361,12 @@ def statistics(cfg, base, requests, destination, *, log=print):
             yield from infer_configured(
                 request, sources, policy, parents=tuple(by_key[key] for key in request.dependencies),
                 contrasts=() if request.key.estimator_id == "single_origin_msd" else pairs,
-                budget_bytes=remaining, fit_definition=definition)
+                budget_bytes=remaining, fit_definition=definition,
+                incompatible=reporter(request.key))
             del sources
 
     return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments,
-                            grids=grids, contrasts=contrasts)
+                            grids=grids, contrasts=contrasts, incompatible=incompatible)
 
 
 def alignment_provenance(cfg, requests):

@@ -8,18 +8,22 @@ from ..analyses.structure.burial import burial_difference
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrasts, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, compatible_contrasts, common_window, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
-def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrasts=(), budget_bytes=64 << 20):
+def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrasts=(), budget_bytes=64 << 20,
+                  incompatible=None):
     """Yield canonical-group records from immutable SASA or matched burial roles.
 
     ``sources`` map replicas to ``ReplicaSource`` and pass the shared
     admission, which holds the replicas of one system to equal bound surface
     populations. ``group`` is a canonical (chain, ``chain:RESNAME:resid``)
     residue or a (species,) lipid type; residues are placed at their resid.
-    Every replica must publish the group with one compatible site chemistry.
+    Every replica must publish the group, and the replicas of one system
+    with one site chemistry. A contrast needs its two systems to share that
+    chemistry; another is passed to ``incompatible(pair, reason)`` or, with
+    no reporter, refused (``common.compatible_contrasts``).
     """
     burial = request.key.estimator_id == "sasa_burial"
     if request.key.estimator_id not in {"sasa", "sasa_burial"} or len(group) not in (1, 2):
@@ -28,17 +32,21 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
     roles = ("isolated_sasa", "environment_sasa") if burial else ("residue_or_lipid_area",)
     read_budget = budget_bytes // 2
     manifests, definitions = admit_replicas(request, sources, budget_bytes=read_budget)
-    chemistry = set()
+    chemistry = {}
     for replica, manifest in manifests.items():
         if not all(any(stream.group == group and stream.role == role for stream in manifest.streams)
                    for role in roles):
             raise ValueError(f"Replica {replica} publishes no surface evidence for canonical group {group}")
-        chemistry.update(sites for sites, count in surface_group_chemistry(manifest.binding, group) if count)
-        if len(chemistry) > 1:
-            raise ValueError("Surface groups need exact compatible residue or site chemistry")
-    contrasts = check_contrasts(contrasts, definitions)
+        chemistry.setdefault(replica[0], set()).update(
+            sites for sites, count in surface_group_chemistry(manifest.binding, group) if count)
+        if len(chemistry[replica[0]]) > 1:
+            raise ValueError(f"Surface groups need exact compatible residue or site chemistry within {replica[0]}")
+    # A system whose replicas bind none of the group (an absent population) compares with any chemistry.
+    contrasts = compatible_contrasts(
+        check_contrasts(contrasts, definitions), {system: frozenset(sites) for system, sites in chemistry.items()},
+        "Surface groups need exact compatible residue or site chemistry", incompatible)
     if (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
-            + 32 * policy.draws * (len(definitions) + 1) > read_budget):
+            + 32 * policy.draws * (len(definitions) + 1) + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("Structural inference exceeds its record and scratch budget")
     window = common_window(manifests, policy)
     coordinate = (residue_number(group[1]),) if len(group) == 2 else ()

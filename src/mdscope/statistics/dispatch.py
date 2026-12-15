@@ -8,7 +8,8 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.membrane import leaflet_apl
-from .common import admit_replicas, check_contrasts, common_window, validate_policy
+from .common import (admit_replicas, check_contrasts, common_window, compatible_contrasts,
+                     contrast_record_bytes, validate_policy)
 from .scalar import infer_scalar
 
 
@@ -69,7 +70,8 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     read_budget = budget_bytes // 2
     manifests, definitions = _admit(request, saved, read_budget)
     n_frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    if 192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1) > read_budget:
+    if (192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1)
+            + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("Scalar inference exceeds byte budget")
     contrasts = check_contrasts(contrasts, definitions)
     window = common_window(manifests, policy)
@@ -111,14 +113,17 @@ def inference_availability(estimator):
 
 
 def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), contrasts=(),
-                     budget_bytes=64 << 20, fit_definition=None):
+                     budget_bytes=64 << 20, fit_definition=None, incompatible=None):
     """Route one configured request to its saved inference adapter.
 
     ``sources`` maps each measurement key (the request's own, or for a derived
     run its parents') to ``{replica: ReplicaSource}``. Residue-resolved
-    surface and RMSF records are inferred for the complete canonical group
-    inventory, which every replica must publish (see ``group_inventory``).
-    No trajectory is opened.
+    surface and RMSF records are inferred for the canonical group inventory:
+    every replica of a system publishes the same groups, and each group is
+    inferred over the systems that publish it (see ``group_inventory``).
+    Structural and state-conditioned surface contrasts are checked for each
+    system pair; ``incompatible(pair, reason)`` receives each unsupported
+    one, which is otherwise refused. No trajectory is opened.
     """
     adapter, reason = inference_availability(request.key.estimator_id)
     if adapter is None:
@@ -139,17 +144,23 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
         return
     if adapter == "paired":
         yield from infer_paired(request, parents, {parent.key: sources[parent.key] for parent in parents},
-                                policy, **options)
+                                policy, incompatible=incompatible, **options)
         return
     own = sources[request.key]
     if adapter in ("surface", "rmsf"):
         groups, remaining = group_inventory(request, own, budget_bytes=budget_bytes)
         options["budget_bytes"] = remaining
-        for group in groups:
+        for group, systems in groups.items():
+            # A system that does not publish the group has no estimate of it, and no contrast reads it.
+            published = dict.fromkeys(systems, "published")
+            pairs = compatible_contrasts(contrasts, published, "A compared system does not publish the canonical "
+                                         "group", incompatible)
+            subset = {replica: source for replica, source in own.items() if replica[0] in published}
+            options.update(contrasts=pairs, incompatible=incompatible)
             if adapter == "surface":
-                yield from infer_surface(request, own, group, policy=policy, **options)
+                yield from infer_surface(request, subset, group, policy=policy, **options)
             else:
-                yield from infer_rmsf(request, own, group, policy, fit_definition=fit_definition, **options)
+                yield from infer_rmsf(request, subset, group, policy, fit_definition=fit_definition, **options)
         return
     infer = {"scalar": infer_measurement, "displacement": infer_measurement, "membrane": infer_membrane,
              "composition": infer_composition, "distributions": infer_distributions,
@@ -158,16 +169,19 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
 
 
 def group_inventory(request, sources, *, budget_bytes):
-    """The complete canonical group inventory every replica must publish.
+    """The canonical group inventory of each system, which every replica of the system must publish.
 
-    Groups are never intersected away. Replicas of one configured request
-    must publish the same residues or molecular populations; a declared
-    species absent from a replica is still published, as a group whose
-    observations are ``ABSENT_POPULATION``, so a valid absence stays in the
-    inventory and a measured zero stays a measurement. A replica missing
-    any group is refused, naming the groups, before inference reads it.
-    Admit the retained group projections and one transient manifest decode
-    before opening any manifest. Return groups with the remaining allowance.
+    Groups are never intersected away. The replicas of one system must
+    publish the same residues or molecular populations; a declared species
+    absent from a replica is still published, as a group whose observations
+    are ``ABSENT_POPULATION``, so a valid absence stays in the inventory and
+    a measured zero stays a measurement. A replica missing any group of its
+    system is refused, naming the groups, before inference reads it.
+    Systems may publish different groups (oligomers of different size): a
+    group is inferred over the systems that publish it. Admit the retained
+    group projections and one transient manifest decode before opening any
+    manifest. Return ``{group: systems}`` in canonical order, with the
+    remaining allowance.
     """
     from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
 
@@ -184,13 +198,18 @@ def group_inventory(request, sources, *, budget_bytes):
         inventories[replica] = tuple(dict.fromkeys(stream.group for stream in manifest.streams))
         del manifest
     union = tuple(dict.fromkeys(group for groups in inventories.values() for group in groups))
+    systems = {}
+    for replica, groups in inventories.items():
+        for group in groups:
+            systems.setdefault(group, {})[replica[0]] = True
     for replica, groups in inventories.items():
         present = set(groups)
-        missing = [group for group in union if group not in present]
+        missing = [group for group in union if group not in present and replica[0] in systems[group]]
         if missing:
             shown = ", ".join("/".join(map(str, group)) for group in missing[:5])
             more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
             raise ValueError(f"{replica} does not publish canonical groups {shown}{more} of "
                              f"{request.key.estimator_id}/{request.key.run_id}; configure target selections "
-                             "and populations that bind the same residues or species in every replica")
-    return union, remaining
+                             "and populations that bind the same residues or species in every replica of "
+                             f"{replica[0]}")
+    return {group: tuple(systems[group]) for group in union}, remaining

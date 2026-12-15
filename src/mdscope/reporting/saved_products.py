@@ -11,13 +11,15 @@ from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION, Sta
 from ..errors import ResourceRefusal
 
 
-def read_statistics_inventory(root, *, budget_bytes):
+def read_statistics_inventory(root, *, budget_bytes, named_contrasts=False):
     """Admit scalar range receipts before opening a numerical record file.
 
     Only the current statistics version is read: its records key replicas by
     ``(system, replica)`` and record the ``RESAMPLING_ALGORITHM`` of their
     draws. Earlier generations stay verifiable archives and are refused here,
-    never relabelled, redrawn or rewritten.
+    never relabelled, redrawn or rewritten. With ``named_contrasts`` the
+    receipt's ``{name: (reference, target)}`` is returned too, from the same
+    admitted bytes.
     """
     root = Path(root)
     with (root / "manifest.json").open("rb") as stream:
@@ -49,6 +51,8 @@ def read_statistics_inventory(root, *, budget_bytes):
         rows += item["rows"]
     if not inventory or (offset, rows) != (receipt["bytes"], receipt["rows"]):
         raise ValueError("Incomplete scalar range inventory")
+    if named_contrasts:
+        return digest, receipt["sha256"], inventory, _named_contrasts(receipt.get("contrasts", {}))
     return digest, receipt["sha256"], inventory
 
 
@@ -73,13 +77,7 @@ class RecordSelection:
         return record.system in self.systems
 
 
-def saved_contrasts(root, manifest_digest, *, budget_bytes):
-    """``{name: (reference, target)}`` the statistics receipt names, from the receipt ``manifest_digest`` admitted."""
-    with (Path(root) / "manifest.json").open("rb") as stream:
-        raw = stream.read(budget_bytes // 8 + 1)
-    if hashlib.sha256(raw).hexdigest() != manifest_digest:
-        raise ValueError("Saved statistics changed during publication")
-    named = json.loads(raw).get("contrasts", {})
+def _named_contrasts(named):
     if not isinstance(named, dict) or any(
             not isinstance(name, str) or not isinstance(pair, dict) or set(pair) != {"reference", "target"}
             or not all(isinstance(pair[side], str) and pair[side] for side in pair)

@@ -9,7 +9,7 @@ from ..contracts.measurements import DSSP_STATES, estimator_definition
 from ..contracts.outputs import ObservationState, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import (admit_manifest_metadata, admit_replicas, check_contrasts, common_window, temporal_support,
+from .common import (admit_manifest_metadata, admit_replicas, check_contrasts, common_window, contrast_record_bytes, temporal_support,
                      validate_policy)
 from .scalar import infer_scalar
 
@@ -107,7 +107,8 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrasts=()):
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # Retain one group, FFT and moving-block scratch, per-replica/group
     # records, system draws and occurrence-by-replica counter keys.
-    scratch = 512 * frames + 128 * policy.draws * (len(systems) + 2) + 512 * n_replicas ** 2
+    scratch = (512 * frames + 128 * policy.draws * (len(systems) + 2) + 512 * n_replicas ** 2
+               + contrast_record_bytes(contrasts))
     first = next(iter(manifests.values()))
     dssp_states = None
     if role == "residue_state":

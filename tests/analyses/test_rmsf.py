@@ -163,3 +163,73 @@ def test_rmsf_admission_refuses_site_and_fit_mismatches(tmp_path):
         with pytest.raises(ValueError, match="fit correspondence"):
             list(infer_rmsf(request, {("P", "1"): base, replica: other}, GROUP,
                             InferencePolicy(draws=16, block_frames=2), fit_definition="matched fit"))
+
+
+def test_mixed_inventories_infer_each_compatible_contrast_and_report_the_rest(tmp_path):
+    """Two compatible system pairs and a cross pair in one admitted study.
+
+    D1/D2 publish GLY 2 and T1/T2 publish ALA 2 (residues only one kind of
+    assembly has). D1→T1 reads no residue both systems publish. Each
+    compatible contrast is the record a separate inference of that contrast
+    alone gives, and a pair neither of whose systems publishes a residue is
+    not a comparison of it.
+    """
+    from mdscope.statistics.dispatch import infer_configured
+
+    request, = measurement_requests(fitted({"selection": "index 3"}))
+    design = {"D1": ("GLY", 1., 2.), "D2": ("GLY", 2., 4.), "T1": ("ALA", 1., 3.), "T2": ("ALA", 3., 5.)}
+    sources = {(system, number): _rmsf_replica(tmp_path / f"{system}-{number}", request, (system, number),
+                                               amplitude, resname=resname)
+               for system, (resname, *amplitudes) in design.items()
+               for number, amplitude in zip("12", amplitudes)}
+    policy = InferencePolicy(draws=64, block_frames=2)
+    contrasts = (("D1", "D2"), ("T1", "T2"), ("D1", "T1"))
+
+    def infer(pairs):
+        reported = []
+        rows = list(infer_configured(request, {request.key: sources}, policy, contrasts=pairs,
+                                     fit_definition="matched fit",
+                                     incompatible=lambda pair, reason: reported.append((pair, reason))))
+        return rows, reported
+
+    rows, reported = infer(contrasts)
+    # Every system keeps its estimate of the residue it publishes, and nothing else.
+    estimates = {(row.group, row.system): row.value for row in rows if row.record_kind == "system"}
+    assert estimates == pytest.approx({(("A", "A:GLY:2"), "D1"): 1.5, (("A", "A:GLY:2"), "D2"): 3.,
+                                       (("A", "A:ALA:2"), "T1"): 2., (("A", "A:ALA:2"), "T2"): 4.})
+    # The cross pair is reported once per published residue, never inferred or fabricated.
+    assert reported == [(("D1", "T1"), "A compared system does not publish the canonical group")] * 2
+    direct = [row for row in rows if row.record_kind == "contrast"]
+    assert [(row.group, row.reference_system, row.system) for row in direct] == [
+        (("A", "A:GLY:2"), "D1", "D2"), (("A", "A:ALA:2"), "T1", "T2")]
+    for row in direct:
+        alone, _ = infer(((row.reference_system, row.system),))
+        assert [r for r in alone if r.record_kind == "contrast" and r.group == row.group] == [row]
+    assert [r for r in rows if r.record_kind != "contrast"] == [
+        r for r in infer(())[0] if r.record_kind != "contrast"]
+    # Without a reporter the unsupported comparison is refused, as before.
+    with pytest.raises(ValueError, match="does not publish the canonical group"):
+        list(infer_configured(request, {request.key: sources}, policy, contrasts=contrasts,
+                              fit_definition="matched fit"))
+
+
+def test_incompatible_fit_correspondence_is_reported_per_contrast(tmp_path):
+    request, = measurement_requests(fitted({"selection": "index 3"}))
+    other = np.array([[0, 0, 0], [2, 0, 0], [0, 1, 0.]])
+    design = {"P": (None, 1., 2.), "Q": (None, 2., 3.), "R": (other, 1., 4.), "S": (other, 2., 2.)}
+    sources = {(system, number): _rmsf_replica(tmp_path / f"{system}-{number}", request, (system, number),
+                                               amplitude, fit_positions=positions)
+               for system, (positions, *amplitudes) in design.items()
+               for number, amplitude in zip("12", amplitudes)}
+    policy = InferencePolicy(draws=32, block_frames=2)
+    reported = []
+    rows = list(infer_rmsf(request, sources, GROUP, policy, fit_definition="matched fit",
+                           contrasts=(("P", "Q"), ("R", "S"), ("Q", "R")),
+                           incompatible=lambda pair, reason: reported.append((pair, reason))))
+    assert reported == [(("Q", "R"), "Incompatible scientific RMSF fit correspondence or site population")]
+    assert [(r.reference_system, r.system) for r in rows if r.record_kind == "contrast"] == [("P", "Q"), ("R", "S")]
+    assert {r.system: r.value for r in rows if r.record_kind == "system"} == pytest.approx(
+        {"P": 1.5, "Q": 2.5, "R": 2.5, "S": 2.})
+    for pair in (("P", "Q"), ("R", "S")):
+        alone = list(infer_rmsf(request, sources, GROUP, policy, fit_definition="matched fit", contrasts=(pair,)))
+        assert alone == [r for r in rows if r.record_kind != "contrast" or (r.reference_system, r.system) == pair]

@@ -29,7 +29,9 @@ from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
 from ..core.evidence_io import iter_evidence
-from .common import (admit_manifest_metadata, admit_replicas, check_contrasts, common_window, draw_key, draw_rng,
+from .common import (admit_manifest_metadata, admit_replicas, check_contrasts, common_window, compatible_contrasts,
+                     contrast_record_bytes,
+                     draw_key, draw_rng,
                      interval, ratio_linearization, ratio_of_sums, validate_policy)
 from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
                        presence_occupancy, screen_occupancies)
@@ -78,13 +80,13 @@ def _manifest_knot_bound(manifest, horizon):
     return _knot_bound(samples, horizon, spacing)
 
 
-def _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots, *, contrasts=1):
+def _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots, *, contrast_bytes=0):
     """Bytes beyond the decoder lease, from dimensions alone: no grid or array is built first.
 
     One identity is live at a time: its replica curves, their evaluation at
     every coordinate and its records. ``knots`` bounds each replica's
-    retained horizon-restricted knots; ``contrasts`` counts the canonical
-    contrast records (at least one) held while ordered contrasts are projected.
+    retained horizon-restricted knots; ``contrast_bytes`` is the contrast
+    records held at once (``common.contrast_record_bytes``).
     """
     replicas, total = len(manifests), sum(knots.values())
     largest = max(sum(1 for r in manifests if r[0] == system) for system in systems)
@@ -98,7 +100,7 @@ def _episode_charge(manifests, metadata, systems, policy, grid_points, survival,
             # Cluster index tables, and one coordinate's resampled values, every system's means
             # (shared by all contrasts) and one contrast's draws.
             + 8 * policy.draws * (replicas + 2 * largest + 6 + len(systems))
-            + RECORD_BYTES * (replicas + len(systems) + contrasts) + metadata)
+            + RECORD_BYTES * (replicas + len(systems)) + contrast_bytes + metadata)
 
 
 def _criterion(request):
@@ -302,7 +304,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
 
     def admit():
         if _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots,
-                           contrasts=max(1, len(contrasts))) > available:
+                           contrast_bytes=contrast_record_bytes(contrasts)) > available:
             raise ValueError("Episode inference exceeds its byte budget; raise budget_bytes, lower the draw "
                              "count, shorten horizon_ps or coarsen duration_step_ps")
 
@@ -539,7 +541,8 @@ def _matched_columns(features, manifests, sources, window, read_budget):
         del columns, grids
 
 
-def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20):
+def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20,
+                 incompatible=None):
     """Yield state-conditioned mean and occupancy, or paired correlation, records from matched saved evidence.
 
     ``parents`` are the request's exact dependencies in order and
@@ -548,7 +551,10 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     grid; samples pair only at the same ordinal and physical time. Each
     replica's statistic uses its jointly valid samples, systems average
     replica estimates equally, and draws resample matched rows in moving
-    temporal blocks and recompute the statistic within each replica.
+    temporal blocks and recompute the statistic within each replica. A SASA
+    feature's group has one site chemistry within each system; a contrast of
+    systems with different chemistry is passed to ``incompatible(pair,
+    reason)`` or, with no reporter, refused.
     """
     _exact(request, parents, PAIRED_ESTIMATORS)
     validate_policy(policy)
@@ -581,17 +587,24 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
         if not any(group in identities for identities in group_inventory(admitted_).values()):
             raise ValueError("A configured paired group is not a canonical group of its saved parent")
         if parent.key.estimator_id == "sasa":
-            chemistry = {sites for m in admitted_.values() if any(stream.group == group for stream in m.streams)
-                         for sites, count in surface_group_chemistry(m.binding, group) if count}
-            if len(chemistry) > 1:
-                raise ValueError("Surface groups need exact compatible residue or site chemistry")
+            chemistry = {system: set() for system in systems}
+            for replica, m in admitted_.items():
+                if any(stream.group == group for stream in m.streams):
+                    chemistry[replica[0]].update(sites for sites, count in surface_group_chemistry(m.binding, group)
+                                                 if count)
+            if any(len(sites) > 1 for sites in chemistry.values()):
+                raise ValueError("Surface groups need exact compatible residue or site chemistry within a system")
+            contrasts = compatible_contrasts(contrasts, {system: frozenset(sites) for system, sites in
+                                                         chemistry.items()},
+                                             "Surface groups need exact compatible residue or site chemistry",
+                                             incompatible)
     frames = sum(m.frames.stop - m.frames.start for m in manifests[0].values())
-    rows = len(manifests[0]) + len(systems) + max(1, len(contrasts))
+    rows = len(manifests[0]) + len(systems) + 1
     largest = max(sum(1 for r in manifests[0] if r[0] == system) for system in systems)
     # The rest retains each replica's matched rows (and occupancy) for the temporal
     # draws, two projected columns and their scratch, draw distributions and records.
     if (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
-            + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2
+            + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2 + contrast_record_bytes(contrasts)
             + KEY_BYTES * largest * largest
             + metadata > available):
         raise ValueError("Paired inference exceeds its byte budget; raise budget_bytes, lower the draw count "

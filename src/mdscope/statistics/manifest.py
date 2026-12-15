@@ -11,7 +11,8 @@ from ..core.persistence import atomic_json
 from ..core.provenance import file_digest
 
 
-def write_statistics(destination, records, *, unavailable=(), alignments=None, grids=None, contrasts=None):
+def write_statistics(destination, records, *, unavailable=(), alignments=None, grids=None, contrasts=None,
+                     incompatible=None):
     """Commit one JSON-lines record set and its receipt in a single rename.
 
     ``unavailable`` lists ``(MeasurementKey, reason)`` of configured runs
@@ -23,7 +24,9 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
     publication recomputes the measured requests. ``contrasts`` maps each
     configured contrast name to its ordered ``(reference, target)`` systems;
     the receipt names them, and every contrast record of that pair is the
-    named contrast. None changes a record.
+    named contrast. ``incompatible`` maps ``(MeasurementKey, reference,
+    target, reason)`` to the number of groups whose contrast was not
+    supported; the receipt lists them. None changes a record.
     """
     alignments = alignments or {}
     destination = Path(destination)
@@ -81,5 +84,9 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                if unavailable else {}),
             **({"grids": grids} if grids is not None else {}),
             **({"contrasts": {name: {"reference": reference, "target": target}
-                              for name, (reference, target) in contrasts.items()}} if contrasts else {})})
+                              for name, (reference, target) in contrasts.items()}} if contrasts else {}),
+            **({"incompatible_contrasts": [
+                {"measurement": asdict(key), "reference": reference, "target": target, "reason": reason,
+                 "groups": groups} for (key, reference, target, reason), groups in incompatible.items()]}
+               if incompatible else {})})
         stage.rename(destination)

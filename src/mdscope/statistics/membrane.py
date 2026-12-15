@@ -20,7 +20,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrasts, common_window, validate_policy
+from .common import admit_replicas, check_contrasts, common_window, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 # The framewise value role and the record units of each scalar estimator.
@@ -86,7 +86,8 @@ def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     contrasts = check_contrasts(contrasts, systems)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # One group's times, states, role columns and frame values in every replica, plus the draw distributions.
-    if frames * 64 * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1) > read_budget:
+    if (frames * 64 * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
+            + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("Membrane inference series and draws exceed the inference budget")
     window = common_window(manifests, policy)
     identity = (asdict(request.key), asdict(window), asdict(policy),

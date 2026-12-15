@@ -35,6 +35,53 @@ def check_contrasts(contrasts, systems):
     return tuple(map(tuple, contrasts))
 
 
+# Bytes per replica, system or contrast record (fields, receipts and windows),
+# and per draw coordinate key of a system's occurrence × replica streams.
+RECORD_BYTES, KEY_BYTES = 4096, 256
+
+
+def contrast_record_bytes(contrasts):
+    """Bytes of the contrast records held at once: the one being built and every one awaiting its reversal.
+
+    ``scalar.direct_contrasts`` keeps a canonical record only while the
+    reverse order of its pair is still to be yielded, so at most the pairs
+    requested in both orders are held besides the current one.
+    """
+    pairs = {tuple(pair) for pair in contrasts}
+    reversed_ = sum((target, reference) in pairs for reference, target in pairs) // 2
+    return RECORD_BYTES * (bool(pairs) + reversed_)
+
+
+def compatible_contrasts(contrasts, signatures, reason, incompatible=None):
+    """Keep the contrasts whose two systems share one between-system signature.
+
+    ``signatures`` maps each system that has the group to what a direct
+    comparison needs equal (site chemistry, fit correspondence and site
+    population); a system missing from it does not publish the group, and
+    a contrast of two such systems does not compare the group at all, so it
+    is neither inferred nor reported. An empty signature is an absent
+    population, comparable with any system.
+    Another contrast is passed to ``incompatible(pair, reason)``, or refused
+    when no reporter is given. System estimates are unaffected either way.
+    """
+    kept = []
+    for reference, target in contrasts:
+        if reference not in signatures and target not in signatures:
+            continue
+        if reference not in signatures or target not in signatures:
+            compatible = False
+        else:
+            left, right = signatures[reference], signatures[target]
+            compatible = not left or not right or left == right
+        if compatible:
+            kept.append((reference, target))
+        elif incompatible is None:
+            raise ValueError(reason)
+        else:
+            incompatible((reference, target), reason)
+    return tuple(kept)
+
+
 def validate_policy(policy):
     """Refuse resampling settings that cannot define a reproducible draw."""
     if (any(type(n) is not int or n < 1 for n in (policy.draws, policy.min_effective, policy.min_blocks))
