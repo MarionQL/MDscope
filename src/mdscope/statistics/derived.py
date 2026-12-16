@@ -146,7 +146,7 @@ def _column(manifest, root, window, group, roles, budget):
         # Release this read lease before the next stripe is decoded.
         del batch
     if not stop:
-        raise ValueError(f"Replica {manifest.replica} has no sampled frame in the inference window "
+        raise EmptyWindow(f"Replica {manifest.replica} has no sampled frame in the inference window "
                          f"[{window.start_ps}, {window.stop_ps}] ps")
     grid = FrameGrid(manifest.replica, ordinals[:stop], sources[:stop], times[:stop], valid[:stop],
                      manifest.source_id, manifest.coordinate_role, manifest.box_provenance, manifest.fit_reference_id)
@@ -309,26 +309,38 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     grid_points = int(horizon / step) + 2 if step else 0
     knots = {r: _manifest_knot_bound(m, horizon) for r, m in manifests.items()}
 
+    windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
+    members = {system: tuple(r for r in manifests if r[0] == system) for system in systems}
+    pairs = tuple(dict.fromkeys(tuple(sorted(pair)) for pair in contrasts))
+
+    def pair_bytes():
+        # Every contrast unit of one identity is live for its coordinate sweep: their curves on the
+        # pair window, evaluations and redrawn cluster tables are charged before any decode.
+        total = 0
+        for low, high in pairs:
+            window = pair_window(windows[low], windows[high])
+            total += _pair_charge([r for system in (low, high) for r in members[system]], window, windows, knots,
+                                  [members[s] for s in (low, high) if window != windows[s]], policy, grid_points,
+                                  survival)
+        return total
+
     def admit():
         if _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots,
-                           contrast_bytes=contrast_record_bytes(contrasts)) > available:
+                           contrast_bytes=contrast_record_bytes(contrasts)) + pair_bytes() > available:
             raise ValueError("Episode inference exceeds its byte budget; raise budget_bytes, lower the draw "
                              "count, shorten horizon_ps or coarsen duration_step_ps")
 
     admit()
-    windows = system_windows(manifests, policy)
-    contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     screened = pair_shaped(parent)
     units = estimator_definition(request.key.estimator_id).units
-    members = {system: tuple(r for r in manifests if r[0] == system) for system in systems}
-    pairs = tuple(dict.fromkeys(tuple(sorted(pair)) for pair in contrasts))
 
     def identity_records(group):
         """One identity's records. Its curves, evaluations and draws are this call's own and are
         released when it is exhausted, before the next identity is decoded."""
-        built, cadences, occupancy = {}, {}, {}
+        built, cadences, occupancy, tables = {}, {}, {}, {}
 
         def build(replica, window):
             """One replica's horizon-restricted curve, support, count and span on ``window``."""
@@ -365,7 +377,8 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
         def unit(system, window, durations):
             return _EpisodeUnit(system, members[system], window, durations, {r: build(r, window) for r in
                                                                               members[system]},
-                                survival, horizon, policy, identity, group, draws_allowed, cadences.get(system))
+                                survival, horizon, policy, identity, group, draws_allowed, cadences.get(system),
+                                tables)
 
         for replica in manifests:
             build(replica, windows[replica[0]])
@@ -377,20 +390,30 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
         own = {system: unit(system, windows[system],
                             durations_of(built[r, windows[system]][0] for r in members[system]))
                for system in systems}
-        compared = {}
+        compared, refused = {}, {}
         for low, high in pairs:
             if low in cadences and high in cadences and not np.isclose(cadences[low], cadences[high],
                                                                        rtol=REGULAR_RTOL, atol=0):
-                if incompatible is None:
-                    raise ValueError(f"{EPISODE_CADENCE}: {low} and {high}")
-                incompatible((low, high), EPISODE_CADENCE)
+                refused[low, high] = EPISODE_CADENCE
                 continue
-            window = pair_window(windows[low], windows[high])
-            for system in (low, high):
-                for replica in members[system]:
-                    build(replica, window)
+            window = pair_window(windows[low], windows[high])  # its unit is charged by admit()
+            try:
+                for system in (low, high):
+                    for replica in members[system]:
+                        build(replica, window)
+            except EmptyWindow:
+                # Overlapping windows on offset sample grids can leave a replica no sample in common.
+                refused[low, high] = EPISODE_EMPTY
+                continue
             durations = durations_of(built[r, window][0] for system in (low, high) for r in members[system])
             compared[low, high] = tuple(unit(system, window, durations) for system in (low, high))
+        # Each unsupported comparison is reported as requested: in its order, once per requested order.
+        for pair in contrasts:
+            reason = refused.get(tuple(sorted(pair)))
+            if reason is not None:
+                if incompatible is None:
+                    raise ValueError(f"{reason}: {pair[0]} and {pair[1]}")
+                incompatible(pair, reason)
         kept = [pair for pair in contrasts if tuple(sorted(pair)) in compared]
         coordinates = np.unique(np.concatenate([item.durations for item in
                                                 (*own.values(), *(u for both in compared.values() for u in both))]))
@@ -423,6 +446,24 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
 
 
 EPISODE_CADENCE = "Episode contrasts need both systems sampled at one regular interval"
+EPISODE_EMPTY = "A replica has no sample in the window the two contrasted systems share"
+
+
+class EmptyWindow(ValueError):
+    """A replica has no sampled frame in the requested inference window."""
+
+
+def _pair_charge(replicas, window, windows, knots, redrawn, policy, grid_points, survival):
+    """Bytes a contrast unit adds while its identity is live, from dimensions alone.
+
+    Curves on a system's own window are reused; each system whose curves and
+    cluster tables are redrawn on the shorter pair window adds them.
+    """
+    total = sum(knots[r] for r in replicas)
+    coordinates = 2 + grid_points + total if survival else 1
+    return (KNOT_BYTES * sum(knots[r] for r in replicas if windows[r[0]] != window)
+            + 8 * coordinates * (4 * len(replicas) + 8)
+            + 8 * policy.draws * sum(len(members) for members in redrawn) + 2 * RECORD_BYTES)
 
 
 class _EpisodeUnit:
@@ -434,7 +475,7 @@ class _EpisodeUnit:
     """
 
     def __init__(self, system, members, window, durations, built, survival, horizon, policy, identity, group,
-                 draws_allowed, interval):
+                 draws_allowed, interval, tables):
         self.system, self.members, self.window, self.durations = system, members, window, durations
         self.group, self.interval = group, interval
         self.index = {float(duration): i for i, duration in enumerate(durations)}
@@ -454,10 +495,16 @@ class _EpisodeUnit:
         self.resamples = None
         if draws_allowed and self.complete:
             # Replica-cluster resamples per ordinal (never episodes); every coordinate reuses them.
-            key = draw_key(policy.seed, system_identity(identity, system), asdict(window), group, system,
-                           "replica_clusters")
-            self.resamples = np.stack([draw_rng(key, ordinal).integers(len(self.included), size=len(self.included))
-                                       for ordinal in range(policy.draws)])
+            # One table per system, window and supporting membership: a contrast on a system's own
+            # window reuses that system's table, and contrasts sharing a pair window share theirs.
+            cached = (system, window, tuple(self.included))
+            if cached not in tables:
+                key = draw_key(policy.seed, system_identity(identity, system), asdict(window), group, system,
+                               "replica_clusters")
+                tables[cached] = np.stack([draw_rng(key, ordinal).integers(len(self.included),
+                                                                           size=len(self.included))
+                                           for ordinal in range(policy.draws)])
+            self.resamples = tables[cached]
         self.policy = policy
 
     def _replica_support(self, replica, index):
@@ -697,6 +744,8 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     # Each system's window is the coverage both parents of all its replicas share.
     windows = system_windows({(*r, i): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},
                              policy)
+    # A pair without shared coverage is reported before any record; each system keeps its own estimates.
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), asdict(policy),
                 [(r, *(m[r].scientific_id for m in manifests), asdict(systems[r[0]])) for r in manifests[0]])
     if conditional:

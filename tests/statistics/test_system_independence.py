@@ -218,3 +218,94 @@ def replace_group(record, group):
     from dataclasses import replace
 
     return replace(record, group=group)
+
+
+def test_a_disjoint_state_conditioned_pair_is_reported_and_both_systems_kept(tmp_path):
+    from tests.statistics.test_derived import POLICY, _dssp_sasa
+
+    from mdscope.statistics.common import NO_SHARED_COVERAGE
+    from mdscope.statistics.derived import infer_paired
+
+    labels = {("X", "1"): "HEHE", ("X", "2"): "HHEE", ("Y", "1"): "HEHE", ("Y", "2"): "EHHE"}
+    areas = {replica: np.arange(4, dtype=float) + 1 for replica in labels}
+    # X covers 0-3 ps and Y 10-13 ps: no shared coverage.
+    frames = {replica: np.arange(4) + (10 if replica[0] == "Y" else 0) for replica in labels}
+    request, parents, sources = _dssp_sasa(tmp_path, labels, areas, frames=frames)
+    reported = []
+    records = list(infer_paired(request, parents, sources, POLICY, contrasts=(("Y", "X"),),
+                                incompatible=lambda pair, reason: reported.append((pair, reason))))
+    standalone = list(infer_paired(request, parents, sources, POLICY))
+    assert reported == [(("Y", "X"), NO_SHARED_COVERAGE)] and records == standalone
+    assert {r.system for r in records if r.record_kind == "system"} == {"X", "Y"}
+    with pytest.raises(ValueError, match=NO_SHARED_COVERAGE):
+        list(infer_paired(request, parents, sources, POLICY, contrasts=(("X", "Y"),)))
+
+
+def _offset_episodes(tmp_path, contrasts, incompatible):
+    from tests.statistics.test_derived import CONTACTS, POLICY, _contact_sources, _episode_requests
+
+    from mdscope.statistics.derived import infer_episodes
+
+    # One cadence (10 ps) on offset grids: X's window is 5-200 ps and Y's 196-396 ps. They overlap on
+    # 196-200 ps, where X/2 (samples at 195 and 205 ps) has none. Z shares X/1's grid.
+    starts = {("X", "1"): 0, ("X", "2"): 5, ("Y", "1"): 196, ("Y", "2"): 196, ("Z", "1"): 0, ("Z", "2"): 0}
+    rng = np.random.default_rng(8)
+    presence = {replica: (rng.random((21, 2)) < .6).astype(int) for replica in starts}
+    times = {replica: start + 10. * np.arange(21) for replica, start in starts.items()}
+    sources = _contact_sources(tmp_path, presence, times=times)
+    run = _episode_requests(rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 30})["rmst"]
+    return list(infer_episodes(run, CONTACTS, sources, POLICY, contrasts=contrasts, incompatible=incompatible))
+
+
+def test_an_episode_pair_window_without_samples_is_reported_and_the_rest_completes(tmp_path):
+    from mdscope.statistics.derived import EPISODE_EMPTY
+
+    reported = []
+    records = _offset_episodes(tmp_path / "all", (("X", "Y"), ("X", "Z")),
+                               lambda pair, reason: reported.append((pair, reason)))
+    assert reported and set(reported) == {(("X", "Y"), EPISODE_EMPTY)}
+    assert {(r.reference_system, r.system) for r in records if r.record_kind == "contrast"} == {("X", "Z")}
+    standalone = _offset_episodes(tmp_path / "alone", (), None)
+    assert [r for r in records if r.record_kind != "contrast"] == standalone
+    assert {r.system for r in standalone if r.record_kind == "system"} == {"X", "Y", "Z"}
+
+
+@pytest.mark.parametrize("requested", [(("Z", "X"),), (("X", "Z"), ("Z", "X"))])
+def test_incompatible_cadences_are_reported_in_the_requested_order(tmp_path, requested):
+    from mdscope.statistics.derived import EPISODE_CADENCE
+    from mdscope.statistics.displacement import LAG_CADENCE
+
+    frames = {("X", "1"): 40, ("X", "2"): 40, ("Z", "1"): 40, ("Z", "2"): 40}
+    reported = []
+    _episodes(tmp_path / "episodes", frames, {"Z": 2.}, requested, lambda pair, reason: reported.append((pair, reason)))
+    groups = len(reported) // len(requested)
+    assert groups and reported == [(pair, EPISODE_CADENCE) for _ in range(groups) for pair in requested]
+    order = tuple(tuple("one" if system == "X" else "three" for system in pair) for pair in requested)
+    reported.clear()
+    _displacement(tmp_path / "msd", {("one", "r1"): (1, 8, 1.), ("three", "r1"): (1, 12, 2.)}, "multi_origin_msd",
+                  order, lambda pair, reason: reported.append((pair, reason)))
+    groups = len(reported) // len(order)
+    assert groups and reported == [(pair, LAG_CADENCE) for _ in range(groups) for pair in order]
+
+
+def test_episode_cluster_tables_are_shared_and_pair_units_are_charged(tmp_path, monkeypatch):
+    from mdscope.statistics import derived
+
+    frames = {(system, rid): 80 if system != "Y" else 50 for system in ("X", "Y", "W") for rid in ("1", "2")}
+    keys, charged = [], []
+    draw_key, charge = derived.draw_key, derived._pair_charge
+    monkeypatch.setattr(derived, "draw_key", lambda *a: keys.append(a[-1]) or draw_key(*a))
+    monkeypatch.setattr(derived, "_pair_charge", lambda *a: charged.append(a[1]) or charge(*a))
+    records = _episodes(tmp_path / "shared", frames, contrasts=(("X", "W"), ("W", "X"), ("X", "Y"), ("W", "Y")))
+    groups = len({r.group for r in records["rmst"]})
+    tables = keys.count("replica_clusters")
+    # Per identity and run: three own tables, then X and W redrawn once on Y's window (shared by
+    # X−Y and W−Y); X−W reuses the own tables of both systems.
+    assert tables == 2 * groups * (3 + 2)
+    # Every contrast unit is charged at admission, on its pair window.
+    assert set(charged) == {PhysicalWindow(0, 79), PhysicalWindow(0, 49)}
+    # Contrast units that cannot fit are refused before any column is decoded.
+    monkeypatch.setattr(derived, "_pair_charge", lambda *a: 1 << 40)
+    monkeypatch.setattr(derived, "_column", lambda *a: pytest.fail("decoded before admission"))
+    with pytest.raises(ValueError, match="exceeds its byte budget"):
+        _episodes(tmp_path / "refused", frames, contrasts=(("X", "Y"),))

@@ -224,16 +224,20 @@ def _lag_records(request, members, curve, group, windows, contrasts, incompatibl
         return curves, dt, lags
 
     own = {system: unit((system,), lambda _, system=system: windows[system]) for system in members}
-    compared = {}
+    compared, refused = {}, set()
     for low, high in dict.fromkeys(tuple(sorted(pair)) for pair in contrasts):
         left, right = own[low][1], own[high][1]
         if left is not None and right is not None and not np.isclose(left, right, rtol=1e-8, atol=1e-8):
-            if incompatible is None:
-                raise ValueError(f"{LAG_CADENCE}: {low} and {high}")
-            incompatible((low, high), LAG_CADENCE)
+            refused.add((low, high))
             continue
         window = pair_window(windows[low], windows[high])
         compared[low, high] = unit((low, high), lambda _, window=window: window, left if left is not None else right)
+    # Each unsupported comparison is reported as requested: in its order, once per requested order.
+    for pair in contrasts:
+        if tuple(sorted(pair)) in refused:
+            if incompatible is None:
+                raise ValueError(f"{LAG_CADENCE}: {pair[0]} and {pair[1]}")
+            incompatible(pair, LAG_CADENCE)
     kept = [pair for pair in contrasts if tuple(sorted(pair)) in compared]
 
     def records(system, curves, lags, coordinate, window):

@@ -485,8 +485,11 @@ def test_dssp_state_conditioned_sasa_distinguishes_absent_state_invalid_and_zero
     assert means["replica", (X, "1"), ()].group == ("sasa/default[A,A:ALA:2]", "helix")
 
 
-def _dssp_sasa(tmp_path, labels, areas, label_state=None, area_state=None):
-    """Saved DSSP labels and SASA outcomes at A:ALA:2 for each replica, written from code strings."""
+def _dssp_sasa(tmp_path, labels, areas, label_state=None, area_state=None, frames=None):
+    """Saved DSSP labels and SASA outcomes at A:ALA:2 for each replica, written from code strings.
+
+    ``frames`` optionally maps a replica to its frame ordinals (and times in ps); 0, 1, … by default.
+    """
     requests = _dssp_requests()
     dssp, sasa = requests["dssp"], requests["sasa"]
     sources = {dssp.key: {}, sasa.key: {}}
@@ -496,10 +499,11 @@ def _dssp_sasa(tmp_path, labels, areas, label_state=None, area_state=None):
         astate = np.full((n, 1), OBSERVED, np.uint8) if area_state is None else area_state[replica][:, None]
         sources[dssp.key][replica] = _synthetic(tmp_path, dssp, replica, "residue_state", "DSSP code",
                                                 (("A", "A:ALA:2"),), np.array([[DSSP_STATES.index(c)] for c in codes],
-                                                                              np.uint8), lstate)
+                                                                              np.uint8), lstate,
+                                                frames=(frames or {}).get(replica))
         sources[sasa.key][replica] = _synthetic(tmp_path, sasa, replica, "residue_or_lipid_area", "nm²",
                                                 (("A", "A:ALA:2"),), np.asarray(areas[replica], float)[:, None],
-                                                astate)
+                                                astate, frames=(frames or {}).get(replica))
     return requests["state_conditioned_mean"], (dssp, sasa), sources
 
 
@@ -1176,7 +1180,8 @@ def test_many_canonical_durations_and_replica_curves_are_admitted_before_any_dec
         charged.clear()
         peak, count = _streamed_peak(run, budget, tmp_path)
         assert peak <= budget, (name, peak, budget)
-        # One admission per run (warm-up and measured), on the manifest bound of 83 knots per replica.
+        # One admission per run (warm-up and measured), on the manifest bound of 83 knots per replica;
+        # it already holds every identity's X−Y contrast unit.
         assert len(charged) == 2 and charged[0] == {replica: 83 for replica in replicas}, charged
         coordinates = count // (2 * (len(replicas) + 3))
         assert 40 < coordinates <= 2 + 81 if name == "survival" else coordinates == 1, (name, count)
