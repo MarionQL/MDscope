@@ -3,11 +3,12 @@
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION
-from ..core.persistence import atomic_json
+from ..core.persistence import atomic_json, sync_directory
 from ..core.provenance import file_digest
 
 
@@ -76,6 +77,8 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                 entry["bytes"] += len(payload)
                 entry["rows"] += 1
                 count += 1
+            stream.flush()
+            os.fsync(stream.fileno())
         if not count:
             raise ValueError("No statistical records to publish")
         atomic_json(stage / "manifest.json", {"version": STATISTICS_VERSION, "complete": True, "rows": count,
@@ -95,3 +98,4 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                  "groups": groups} for (key, reference, target, reason), groups in incompatible.items()]}
                if incompatible else {})})
         stage.rename(destination)
+        sync_directory(destination.parent)

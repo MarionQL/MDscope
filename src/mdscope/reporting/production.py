@@ -11,7 +11,7 @@ from ..config.reporting import publication_plan, saved_presentation_charge, save
 from ..config.runs import measurement_path
 from ..contracts.reporting import SavedFigurePlan, figure_style
 from ..contracts.sequence_annotations import sequence_annotations
-from ..core.persistence import atomic_json
+from ..core.persistence import atomic_json, sync_directory
 from ..core.provenance import file_digest
 from .interpretation import admitted_context, interpret
 from .layout import ATLAS_PANELS, CATEGORIES_PER_PAGE, LINE_ROWS, MAP_PANELS
@@ -242,4 +242,5 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
             "artifacts": {path.name: file_digest(path) for path in generated},
         })
         stage.rename(destination)
+        sync_directory(destination.parent)
     return decisions

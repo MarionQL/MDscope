@@ -303,9 +303,16 @@ def test_unsupported_figure_requests_fail_before_publication(study, tmp_path, ca
     assert not (tmp_path / "out").exists()
 
 
-def test_statistics_reuses_saved_inference_deterministically(study, tmp_path, capsys):
+def test_statistics_reuses_saved_inference_deterministically(study, tmp_path, capsys, monkeypatch):
     config, _ = study
+    from mdscope.pipeline import runner
+
+    reads = []
+    real = runner.read_receipt
+    monkeypatch.setattr(runner, "read_receipt", lambda root, **kw: reads.append(root) or real(root, **kw))
     assert run("statistics", config, "--output", tmp_path / "again") == 0
+    # Each replica's input receipt is decoded once, however many measurements are inferred.
+    assert len(reads) == len(set(reads)) == 4
     output = capsys.readouterr().out
     assert "inferring endpoint_distance/span" in output
     assert (tmp_path / "again" / "records.jsonl").read_bytes() == (study[1] / "records.jsonl").read_bytes()
@@ -368,6 +375,26 @@ def test_console_script_and_pure_preparation_imports():
             "assert 'matplotlib' not in sys.modules, sorted(m for m in sys.modules if 'matplotlib' in m)")
     subprocess.run([sys.executable, "-c", code], check=True, env={"PYTHONPATH": str(Path(cli.__file__).parents[1]),
                                                                   "PATH": ""})
+
+
+def test_text_catalog_lists_every_estimator_with_its_families(capsys):
+    assert cli.main(["catalog"]) == 0
+    out = capsys.readouterr().out
+    for item in cli.catalog()["measurements"]:
+        line = next(line for line in out.splitlines() if f" {item['estimator']} " in f" {line} ")
+        assert line.split()[0].rstrip(",") == item["configured_in"][0]
+    assert "compositions:" in out
+
+
+def test_filesystem_refusals_are_reported_without_a_traceback(tmp_path, capsys, monkeypatch):
+    config = write_study(tmp_path / "study")
+
+    def refused(*args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(tmp_path / "study" / "results"))
+
+    monkeypatch.setattr("mdscope.pipeline.runner.execute", refused)
+    assert cli.main(["execute", str(config)]) == 2
+    assert "mdscope execute: [Errno 13] Permission denied" in capsys.readouterr().err
 
 
 def test_topology_free_planning_loads_no_trajectory_library(tmp_path):

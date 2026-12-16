@@ -115,6 +115,9 @@ def run_replica(
             flock(fd, LOCK_EX | LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError(f"Another writer is active for {repout}") from exc
+        except OSError as exc:
+            raise ValueError(f"The filesystem of {repout} cannot lock the replica for its single writer ({exc}); "
+                             "execute this replica from one job at a time on a filesystem with flock support") from exc
         return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory,
                            admitted)
     finally:
@@ -418,9 +421,15 @@ def _restore(repout, header, plan):
         if root.exists() and any(root.iterdir()):
             raise ValueError(f"Missing checkpoint for nonempty stream {root}; preserved for recovery")
         return None, set()
-    checkpoint = json.loads(path.read_text())
+    try:
+        checkpoint = json.loads(path.read_text())
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        checkpoint = exc
     if not isinstance(checkpoint, dict):
-        raise ValueError(f"Invalid checkpoint in {root}")
+        # An empty or truncated file is what an interrupted write on a host that lost power can leave.
+        reason = checkpoint if isinstance(checkpoint, Exception) else "not a JSON object"
+        raise ValueError(f"Damaged checkpoint {path} ({reason}); its interrupted stream cannot resume. Move {root} "
+                         "aside to produce the replica's pending measurements anew")
     if checkpoint.get("version") != header["version"]:
         raise ValueError(f"The interrupted stream in {root} is a checkpoint version {checkpoint.get('version')!r} "
                          f"generation; this version resumes version {header['version']} streams only. Move it "
