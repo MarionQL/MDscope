@@ -610,6 +610,20 @@ def _check_available_input(path, receipt, where):
         raise ValueError(f"{where} has changed filesystem metadata; run mdscope execute to attest the available input")
 
 
+def _file_status(path):
+    """A file's identity and content-change receipt, or ``None`` when it does not exist."""
+    try:
+        status = Path(path).stat()
+    except FileNotFoundError:
+        return None
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
+
+
+def receipt_charge_of(projection):
+    """The retained charge of a cached receipt projection: its decoded objects, from its JSON size."""
+    return receipt_charge(written_bytes(projection))
+
+
 def _saved_projection(receipt):
     """The parts of an input receipt that saved-only admission reads, kept between its calls.
 
@@ -630,8 +644,10 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
     Changed declarations require execution to attest their content against
     the existing evidence. No original input is opened for saved inference.
     ``receipts``, a dict shared by the calls of one command, holds each
-    replica's decoded input receipt after its first read, so inferring many
-    measurements reads every receipt once; each call still charges it.
+    replica's admission projection of its input receipt after its first read,
+    so inferring many measurements reads every receipt once. The retained
+    projections are charged to every call's budget, and a receipt whose file
+    was removed or rewritten since it was cached is read (or refused) again.
     """
     from ..contracts.statistics import ReplicaSource, SystemDefinition
     from ..core.census import check_census, system_census
@@ -644,20 +660,31 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
     sampled = configured_sampling(cfg)
     populations = population_anchors(cfg)
     fit_names = request_fits(cfg)
-    sources, remaining, saved_censuses = {}, budget_bytes, {}
+    sources, saved_censuses = {}, {}
+    remaining = budget_bytes - sum(entry[2] for entry in (receipts or {}).values())
+    if remaining < 0:
+        raise ValueError("The retained input receipts exceed the statistics metadata budget; raise "
+                         "statistics.budget_bytes")
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)
         root = replica_root(cfg, base, *inputs.key)
         receipt_charge = receipt_read_bytes(root)
-        if receipts is not None and root in receipts:
+        status = _file_status(root / RECEIPT)
+        cached = receipts.get(root) if receipts is not None else None
+        if cached is not None and status is not None and cached[0] == status:
             if receipt_charge > remaining:
                 raise ValueError(f"{root / RECEIPT} exceeds the metadata budget ({receipt_charge} bytes charged, "
                                  f"{remaining} allowed); raise budget_bytes")
-            receipt = receipts[root]
+            receipt = cached[1]
         else:
             receipt = read_receipt(root, budget_bytes=remaining)
-            if receipts is not None and receipt is not None:
-                receipts[root] = receipt = _saved_projection(receipt)
+            if receipts is not None:
+                receipts.pop(root, None)  # its charge stays deducted for this call: a conservative bound
+                if receipt is not None:
+                    receipt = _saved_projection(receipt)
+                    retained = receipt_charge_of(receipt)
+                    receipts[root] = (status, receipt, retained)
+                    remaining -= retained
         if receipt is None:
             raise ValueError(f"{label} has no input receipt ({root / RECEIPT}); run mdscope execute first")
         if receipt.get("replica") != list(inputs.key):
@@ -764,7 +791,8 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                                                                           manifest.fit_reference_id)
             remaining -= charge
             del manifest
-        # Release the receipt, including references into it, before decoding the next.
+        # Release this call's references into the receipt before decoding the next (a cached
+        # projection stays charged to the budget above).
         del receipt, declarations, attested
     check_system_censuses(saved_censuses, replica_specific_populations(cfg))
     return sources, remaining

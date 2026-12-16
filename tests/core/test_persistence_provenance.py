@@ -8,7 +8,7 @@ from mdscope import config
 from mdscope.core import persistence, provenance
 
 
-@pytest.mark.parametrize("name", ["ensure_dir", "atomic_json", "durable_bytes", "sync_directory"])
+@pytest.mark.parametrize("name", ["ensure_dir", "atomic_json", "durable_bytes", "sync_directory", "sync_file"])
 def test_persistence_helpers_are_owned_by_core(name):
     assert not hasattr(config, name)
     assert callable(getattr(persistence, name))
@@ -58,6 +58,18 @@ def test_written_files_and_their_directory_are_flushed_before_they_count(tmp_pat
     assert (tmp_path / "part").read_bytes() == b"payload" and stat.S_ISREG(synced[2])
     with pytest.raises(FileExistsError):
         persistence.durable_bytes(tmp_path / "part", b"other")
+
+
+def test_created_directories_are_flushed_into_their_parents(tmp_path, monkeypatch):
+    synced = []
+    real = persistence.sync_directory
+    monkeypatch.setattr(persistence, "sync_directory", lambda path: synced.append(path) or real(path))
+    target = tmp_path / "evidence" / "estimator" / "run"
+    assert persistence.ensure_dir(target) == target and target.is_dir()
+    # Outermost first, so each new name is durable before anything below it.
+    assert synced == [tmp_path, tmp_path / "evidence", tmp_path / "evidence" / "estimator"]
+    synced.clear()
+    assert persistence.ensure_dir(target) == target and synced == []
 
 
 def test_config_hash_matches_previous_deterministic_contract():

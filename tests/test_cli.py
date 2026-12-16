@@ -321,6 +321,54 @@ def test_statistics_reuses_saved_inference_deterministically(study, tmp_path, ca
     assert run("statistics", config, "--output", tmp_path / "again") == 2
 
 
+def test_published_artifacts_reach_stable_storage_before_their_manifest(study, tmp_path, monkeypatch):
+    from mdscope.reporting import production
+
+    events = []
+    sync, write = production.sync_file, production.atomic_json
+    monkeypatch.setattr(production, "sync_file", lambda path: events.append(("sync", path.name)) or sync(path))
+    monkeypatch.setattr(production, "atomic_json",
+                        lambda path, value: events.append(("manifest", path.name)) or write(path, value))
+    output = tmp_path / "durable"
+    assert run("publish", section(study, tmp_path, "minimal", {"formats": ["svg"]}), "--statistics", study[1],
+               "--output", output) == 0
+    artifacts = json.loads((output / "manifest.json").read_text())["artifacts"]
+    manifest = events.index(("manifest", "manifest.json"))
+    assert artifacts and {name for kind, name in events[:manifest] if kind == "sync"} == set(artifacts)
+
+
+def test_cached_receipts_are_charged_and_refused_once_removed(study):
+    from mdscope.pipeline import runner
+
+    cfg, base, requests = cli._load(study[0], "statistics")
+    receipts = {}
+    _, first = runner.saved_sources(cfg, base, requests, (), budget_bytes=64 << 20, receipts=receipts)
+    retained = sum(entry[2] for entry in receipts.values())
+    assert len(receipts) == 4 and retained > 0
+    # A later call is charged for every projection the command still holds.
+    _, second = runner.saved_sources(cfg, base, requests, (), budget_bytes=64 << 20, receipts=receipts)
+    assert second == first == (64 << 20) - retained
+    with pytest.raises(ValueError, match="retained input receipts exceed"):
+        runner.saved_sources(cfg, base, requests, (), budget_bytes=retained - 1, receipts=receipts)
+    # A receipt removed after it was cached is refused, not served from the cache.
+    root = next(iter(receipts))
+    (root / runner.RECEIPT).rename(root / "moved-aside.json")
+    try:
+        with pytest.raises(ValueError, match="has no input receipt"):
+            runner.saved_sources(cfg, base, requests, (), budget_bytes=64 << 20, receipts=receipts)
+    finally:
+        (root / "moved-aside.json").rename(root / runner.RECEIPT)
+    # The restored receipt (a new change time) is read again rather than served from the cache.
+    reads = []
+    real = runner.read_receipt
+    runner.read_receipt = lambda path, **kw: reads.append(path) or real(path, **kw)
+    try:
+        runner.saved_sources(cfg, base, requests, (), budget_bytes=64 << 20, receipts=receipts)
+    finally:
+        runner.read_receipt = real
+    assert reads == [root]
+
+
 def test_generated_reference_schema_and_catalog_advertise_only_supported_capabilities():
     from jsonschema import Draft202012Validator
 

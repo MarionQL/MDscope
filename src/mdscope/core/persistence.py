@@ -20,9 +20,21 @@ _UNSUPPORTED_DIRECTORY_SYNC = {errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, er
 
 
 def ensure_dir(path: str | Path) -> Path:
+    """Create ``path`` and its missing ancestors, each durably recorded in its parent.
+
+    A durable commit flushes only the directory holding the new name, so a
+    directory created on the way must itself be flushed into its parent, or a
+    crash can lose the whole subtree with the committed file in it.
+    """
     path = Path(path)
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    missing = []
+    while not path.exists() and path.parent != path:
+        missing.append(path)
+        path = path.parent
+    for directory in reversed(missing):
+        directory.mkdir(exist_ok=True)
+        sync_directory(directory.parent)
+    return missing[0] if missing else path
 
 
 def sync_directory(path: str | Path) -> None:
@@ -40,6 +52,12 @@ def sync_directory(path: str | Path) -> None:
             raise
     finally:
         os.close(fd)
+
+
+def sync_file(path: str | Path) -> None:
+    """Flush an already written file's contents to stable storage."""
+    with open(path, "rb") as handle:
+        os.fsync(handle.fileno())
 
 
 def durable_bytes(path: str | Path, data) -> None:

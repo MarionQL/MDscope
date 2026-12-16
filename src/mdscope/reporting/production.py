@@ -11,7 +11,7 @@ from ..config.reporting import publication_plan, saved_presentation_charge, save
 from ..config.runs import measurement_path
 from ..contracts.reporting import SavedFigurePlan, figure_style
 from ..contracts.sequence_annotations import sequence_annotations
-from ..core.persistence import atomic_json, sync_directory
+from ..core.persistence import atomic_json, sync_directory, sync_file
 from ..core.provenance import file_digest
 from .interpretation import admitted_context, interpret
 from .layout import ATLAS_PANELS, CATEGORIES_PER_PAGE, LINE_ROWS, MAP_PANELS
@@ -224,6 +224,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
         if (file_digest(statistics_root / "manifest.json") != manifest_digest
                 or file_digest(statistics_root / "records.jsonl") != statistics_digest):
             raise ValueError("Saved statistics changed during publication")
+        for path in generated:  # rendered artifacts reach stable storage before the manifest that names them
+            sync_file(path)
         atomic_json(stage / "manifest.json", {
             "version": 3, "complete": True, "statistics_manifest_sha256": manifest_digest,
             "statistics_records_sha256": statistics_digest,
