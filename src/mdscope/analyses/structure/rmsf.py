@@ -68,6 +68,8 @@ class AlignedRMSF:
             chemistry = str(table.residue_name[atoms[0]])
             self.groups[label] = (atoms, tuple(f"{chemistry}:{name}" for name in names))
         self.rows = {label: [] for label in self.groups}
+        # Each frame's fitted site coordinates per residue, retained and copied once at flush (#411).
+        self.frame_bytes = sum(128 + 48 * len(atoms) for atoms, _ in self.groups.values())
 
     def update(self, frame):
         """Copy fitted frame positions before the shared reader advances."""

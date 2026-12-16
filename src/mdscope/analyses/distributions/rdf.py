@@ -6,6 +6,7 @@ from MDAnalysis.lib.mdamath import triclinic_box, triclinic_vectors
 from ...contracts.measurements import radial_shell_volumes
 from ...contracts.outputs import ObservationState
 from ...core.periodic import PeriodicCell
+from ...core.resources import SCRATCH_CAP
 from ..contacts.pairs import CANDIDATE_BYTES, SITE_BYTES, _guard, contact_pairs, guard_band
 from . import ProfileBuffer
 from ...core.periodic import orthorhombic_lengths
@@ -88,7 +89,7 @@ def rdf_histogram(frame, target, partner, request, *, cell, edges, scratch_bytes
         raise ValueError("Incompatible RDF source phase")
     counts = np.zeros(len(edges) - 1, dtype=np.int64)
     for _, _, square in contact_pairs(cell, frame.positions, target, partner, cutoff=edges[-1],
-                                      scratch_bytes=scratch_bytes, remedy="Raise budget_bytes or narrow the selections"):
+                                      scratch_bytes=scratch_bytes, remedy="Run with more memory, or narrow the selections"):
         counts += np.histogram(np.sqrt(square), bins=edges)[0]
     return counts
 
@@ -96,8 +97,8 @@ def rdf_histogram(frame, target, partner, request, *, cell, edges, scratch_bytes
 class RadialDistribution(ProfileBuffer):
     """Source-phase radial histograms with explicit full-cell or aqueous normalization."""
 
-    def __init__(self, request, binding, bound, stripe_bytes):
-        super().__init__(request, binding)
+    def __init__(self, request, binding, bound, allowance, stripe_bytes):
+        super().__init__(request, binding, allowance)
         self.request = request
         self.target, self.partner = (selection.atom_indices for selection in bound.selections[:2])
         self.aqueous = self.options["reference"] == "aqueous"
@@ -108,7 +109,7 @@ class RadialDistribution(ProfileBuffer):
         self.fixed_charge = (SITE_BYTES * (len(self.target) + len(self.partner) + 27)
                              + 128 * len(self.membrane) + 192 * self.cells)
         self.require_space(self.fixed_charge + CANDIDATE_BYTES, "RDF setup and candidate search")
-        self.search_bytes = self.budget * 3 // 4 - 8192 - self.grid_bytes - self.fixed_charge
+        self.search_bytes = min(allowance.batch - 8192 - self.fixed_charge, SCRATCH_CAP)
         self.overlap = binding.radial_population[2]
         if self.aqueous and self.overlap:
             raise ValueError("Aqueous RDF requires disjoint target and partner sites for the matched reference")

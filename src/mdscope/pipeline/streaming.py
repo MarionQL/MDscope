@@ -16,8 +16,8 @@ parts are consolidated into one published generation per measurement and
 ``stream/`` is removed. Ready measurements are never scheduled, read or
 rewritten, and the trajectory is opened only when frames remain.
 
-Observers that report ``frame_bytes`` (the contact and hydrogen-bond
-searches) are flushed within a chunk whenever the rows that all of them
+Observers that report ``frame_bytes`` (every frame producer that retains
+rows) are flushed within a chunk whenever the rows that all of them
 retain together would outgrow the process allowance
 (``core.resources.flush_frames``). Each such flush is written to staging as
 raw group-major rows (``core.evidence_io.stage_rows``); at the end of the
@@ -57,7 +57,7 @@ from ..core.evidence_io import (
 from ..core.molecules import topology_identity
 from ..core.periodic import PeriodicCell, SelectionImage
 from ..core.persistence import atomic_json
-from ..core.resources import flush_frames
+from ..core.resources import Allowance, flush_frames
 from ..core.sampling import check_sampled_frames, sampled_frames_check
 from .observers import FRAME_PHASES, evidence_root
 
@@ -65,7 +65,6 @@ if TYPE_CHECKING:
     import MDAnalysis as mda
 
     from ..contracts.outputs import EvidenceBatch, EvidenceManifest
-    from ..core.resources import Allowance
     from .observers import Observer, ReplicaPlan
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -238,10 +237,17 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None,
     images = _fitted_images(plan, phases["fitted"]) if phases["fitted"] else None
     chunk = checkpoint["chunk_frames"]
     last_time = checkpoint["last_time_ps"]
+    for observer in observers:
+        # The evidence format bounds the frames of one stored stripe, whatever the memory.
+        if getattr(observer, "stripe_frames", chunk) < chunk:
+            raise ValueError(f"{_label(observer.keys[0])}: one stored evidence stripe holds at most "
+                             f"{observer.stripe_frames} of its frames; lower trajectory.chunk_frames to at most "
+                             f"{observer.stripe_frames}")
     sized = tuple(observer for observer in observers if hasattr(observer, "frame_bytes"))
     if allowance is None:
-        allowance = next((observer.allowance for observer in sized), None)
-    flush = chunk if allowance is None else flush_frames(allowance, sum(o.frame_bytes for o in sized), chunk)
+        # The observers' shared allowance (build_observers), or the process's own.
+        allowance = next((o.allowance for o in sized if hasattr(o, "allowance")), None) or Allowance.detect()
+    flush = flush_frames(allowance, sum(o.frame_bytes for o in sized), chunk)
     for part in range(checkpoint["next_part"], checkpoint["n_parts"]):
         ordinals = np.arange(part * chunk, min(len(indices), (part + 1) * chunk), dtype=np.int64)
         sources = indices.start + ordinals * indices.step

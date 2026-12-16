@@ -43,16 +43,12 @@ analyses:
         anchors: resname DPPC POPC and name P
         # @option Membrane normal. Default: "z". Choices: x, y, z.
         axis: z
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     bilayer_normal:
       bilayer_normal:
         # @option Membrane anchor atoms (one per lipid). Required.
         anchors: resname DPPC POPC and name P
         # @option Membrane normal. Default: "z". Choices: x, y, z.
         axis: z
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
         # @option Local plane radius in Å. Default: 15.0.
         radius_A: 15.0
         # @option Minimum anchors per local plane. Default: 5.
@@ -65,8 +61,6 @@ analyses:
         leaflets: dynamic
         # @option Membrane normal. Default: "z". Choices: x, y, z.
         axis: z
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     signed_surface_distance:
       signed_surface_distance:
         # @option Membrane anchor atoms (one per lipid). Required.
@@ -79,8 +73,6 @@ analyses:
         sign: axis
         # @option Membrane normal. Default: "z". Choices: x, y, z.
         axis: z
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
         # @option Per residue or the whole selection. Default: "residue". Choices: residue, selection.
         grouping: residue
   geometry:
@@ -192,8 +184,6 @@ analyses:
         sites:
         - chainID A
         - resname SOL and name O
-        # @option Nearest-distance scratch bound in bytes (resources only). Default: 1048576.
-        budget_bytes: 1048576
   structure:
     rmsd:
       rmsd:
@@ -287,7 +277,7 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
+        # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
         budget_bytes: 67108864
     multi_origin_msd:
       multi_origin_msd:
@@ -297,7 +287,7 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
+        # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
         budget_bytes: 67108864
     diffusion_coefficient:
       diffusion_coefficient:
@@ -311,7 +301,7 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
+        # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
         budget_bytes: 67108864
   distributions:
     density_1d:
@@ -330,8 +320,6 @@ analyses:
         grouping: selection
         # @option Split molecular types by leaflet. Default: false.
         leaflets: false
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     density_2d:
       density_2d:
         # @option Atoms whose density is measured. Required.
@@ -350,8 +338,6 @@ analyses:
         grouping: selection
         # @option Split molecular types by leaflet. Default: false.
         leaflets: false
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     density_3d:
       density_3d:
         # @option Atoms whose density is measured. Required.
@@ -374,8 +360,6 @@ analyses:
         grouping: selection
         # @option Split molecular types by leaflet. Default: false.
         leaflets: false
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
     rdf:
       rdf:
         # @option Reference atoms. Required.
@@ -386,8 +370,6 @@ analyses:
         reference: bulk
         # @option Scientific partner label. Default: "partner".
         partner_name: partner
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
       rdf_to_20A:
         # @option Reference atoms. Required.
         target: chainID A and name CA
@@ -403,8 +385,6 @@ analyses:
           width: 0.2
         # @option Scientific partner label. Default: "partner".
         partner_name: partner
-        # @option Per-run scratch bound in bytes (resources only). Default: 67108864.
-        budget_bytes: 67108864
   contacts:
     contact_count:
       contact_count:

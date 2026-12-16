@@ -18,6 +18,7 @@ import pytest
 
 from mdscope.analyses.contacts import pairs
 from mdscope.config.runs import measurement_requests
+from mdscope.contracts.measurements import estimator_definition
 from mdscope.core.evidence_io import iter_evidence
 from mdscope.core.resources import Allowance, MemoryLimitError, flush_frames
 from mdscope.pipeline import streaming
@@ -262,14 +263,84 @@ def test_one_frame_that_cannot_fit_is_refused_before_any_frame_is_measured(tmp_p
     assert not any(evidence_root(tmp_path, key).exists() for key in plan.pending)
 
 
-def test_other_families_reserve_their_own_budgets_from_the_same_allowance(tmp_path):
-    topo = mda.Universe.empty(4, n_residues=4, atom_resindex=np.arange(4), trajectory=True)
-    topo.add_TopologyAttr("names", ["P"] * 4)
-    requests = measurement_requests({"analyses": {"geometry": {"minimum_distance_proximity": {"d": {
-        "sites": ["index 0", "index 1"], "budget_bytes": 1 << 20}}}}})
-    plan = plan_replica(requests, topo, tmp_path, replica=REPLICA, trajectory_id="legacy")
-    allowance = Allowance(4 << 20)
-    build_observers(plan, allowance)
-    assert allowance.reserved == 1 << 20
-    with pytest.raises(MemoryLimitError, match="minimum_distance_proximity/d \\(its own budget_bytes\\)"):
-        build_observers(plan, Allowance(1 << 20))
+# Frame measurements of other families beside the contact searches: every one is sized from, and
+# flushed within, the same allowance.
+MIXED = {**nested("contacts", RUNS),
+         "geometry": {"minimum_distance_proximity": {"gap": {"sites": ["resid 1:2", "resid 5:8"]}},
+                      "endpoint_distance": {"span": {"sites": ["resid 1", "resid 8"]}}},
+         "distributions": {"density_1d": {"z": {"population": "all", "axis": "z",
+                                               "edges_A": [[-5., -2.5, 0., 2.5, 5.]]}},
+                           "rdf": {"g": {"target": "resid 1:4", "partner": "resid 5:8", "reference": "bulk",
+                                         "edges_A": [[0., 1., 2., 3., 4.]]}}}}
+
+
+def _run_mixed(root, allowance):
+    plan = plan_replica(measurement_requests({"analyses": MIXED}), TOPOLOGY, root, replica=REPLICA,
+                        trajectory_id="allowance-fixture")
+    return streaming.run_replica(plan, build_observers(plan, allowance), _reader, root, chunk_frames=CHUNK,
+                                 encoding="npy", allowance=allowance)
+
+
+def test_every_family_shares_one_allowance_and_flushes_to_identical_evidence(tmp_path, monkeypatch, stages):
+    plan = plan_replica(measurement_requests({"analyses": MIXED}), TOPOLOGY, PROBE, replica=REPLICA,
+                        trajectory_id="allowance-fixture")
+    probe = Allowance(1 << 30)
+    observers = build_observers(plan, probe)
+    families = {estimator_definition(key.estimator_id).family for o in observers for key in o.keys}
+    assert families == {"contacts", "geometry", "distributions"}
+    # Every frame producer reports its retained rows; their sum, not any one of them, sizes the flush.
+    assert all(hasattr(observer, "frame_bytes") for observer in observers)
+    frame_bytes = sum(observer.frame_bytes for observer in observers)
+    contacts = sum(o.frame_bytes for o in observers if isinstance(o, pairs.ContactSearch))
+    # The contact searches alone would retain a whole chunk; with every family the rows are flushed.
+    allowance = Allowance(95_000)
+    assert flush_frames(Allowance(allowance.total, reserved=probe.reserved), contacts, CHUNK) == CHUNK
+    assert flush_frames(Allowance(allowance.total, reserved=probe.reserved), frame_bytes, CHUNK) == 3
+    unflushed = _run_mixed(tmp_path / "reference", Allowance(1 << 30))
+    assert not stages
+    flushed = _run_mixed(tmp_path / "flushed", Allowance(allowance.total))
+    assert len(stages) == FRAMES // CHUNK  # one flush inside each full chunk
+    assert _ids(flushed) == _ids(unflushed)
+    assert _values(tmp_path / "flushed", flushed).keys() == _values(tmp_path / "reference", unflushed).keys()
+    # An interruption partway through staging a flush resumes, on another allowance, to the same evidence.
+    with monkeypatch.context() as patch:
+        _fail_staged_write(patch, 5)
+        with pytest.raises(RuntimeError, match="injected"):
+            _run_mixed(tmp_path / "resumed", Allowance(allowance.total))
+    assert _ids(_run_mixed(tmp_path / "resumed", Allowance(1 << 30))) == _ids(unflushed)
+
+
+def test_binding_membrane_profile_and_displacement_runs_costs_less_than_the_topology_already_held():
+    # The plan-time construction charges these bindings carried were removed as redundant (#411): their
+    # censuses and maps are a small multiple of the selected atoms, built once from the topology table,
+    # which the process already holds. Measured here against that table, warm, in one process.
+    import tracemalloc
+
+    n = 4000  # bonded lipids of two atoms
+    topo = mda.Universe.empty(2 * n, n_residues=n, atom_resindex=np.repeat(np.arange(n), 2), trajectory=True)
+    topo.add_TopologyAttr("names", ["P", "C"] * n)
+    topo.add_TopologyAttr("resids", np.arange(1, n + 1))
+    topo.add_TopologyAttr("resnames", ["POPC", "CHOL"] * (n // 2))
+    topo.add_TopologyAttr("bonds", [(2 * i, 2 * i + 1) for i in range(n)])
+    anchors = {"POPC": np.arange(0, 2 * n, 4), "CHOL": np.arange(2, 2 * n, 4)}
+    cohort = {"axis": "z", "lower": np.arange(0, 2 * n, 4), "upper": np.arange(2, 2 * n, 4)}
+    base = {"geometry": {"endpoint_distance": {"e": {"sites": ["resid 1", "resid 2"]}}}}
+    bound = {**base,
+             "distributions": {"density_1d": {"d": {"population": "name P", "grouping": "molecular_type",
+                                                   "edges_A": [[-5., 0., 5.]]}}},
+             "membrane": {"thickness": {"t": {"anchors": "name P"}}},
+             "displacement": {"multi_origin_msd": {"m": {"anchors": "name P", "grouping": "molecular_type"}}}}
+
+    def peak(analyses):
+        requests = measurement_requests({"analyses": analyses})
+        tracemalloc.start()
+        plan = plan_replica(requests, topo, PROBE, replica=REPLICA, trajectory_id="lipids", species_anchors=anchors,
+                            leaflet_cohort=cohort)
+        _, high = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        return high, sum(value.nbytes for value in vars(plan.table).values() if isinstance(value, np.ndarray))
+
+    peak(bound)  # warm selection and topology caches
+    without, table = peak(base)
+    with_bindings, _ = peak(bound)
+    assert with_bindings - without < table

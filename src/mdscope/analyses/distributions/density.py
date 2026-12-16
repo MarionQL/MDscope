@@ -112,8 +112,8 @@ def _domain_frame(frame, domains, lengths):
 class CartesianDensity(ProfileBuffer):
     """Measure one ordered grid per group using exact source-frame bin measures."""
 
-    def __init__(self, request, binding, bound, table, stripe_bytes):
-        super().__init__(request, binding)
+    def __init__(self, request, binding, bound, table, allowance, stripe_bytes):
+        super().__init__(request, binding, allowance)
         self.request = request
         self.atoms = bound.selections[0].atom_indices
         self.rank = len(self.edges)

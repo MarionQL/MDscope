@@ -30,6 +30,7 @@ from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
 from ...core.molecules import residue_keys
 from ...core.periodic import PeriodicCell
+from ...core.resources import SCRATCH_CAP, MemoryLimitError
 
 _NEGATIVE = {("ASP", "OD1"), ("ASP", "OD2"), ("GLU", "OE1"), ("GLU", "OE2")}
 _POSITIVE = {("LYS", "NZ"), ("ARG", "NH1"), ("ARG", "NH2")}
@@ -58,10 +59,6 @@ def _guard(cell, positions, cutoff, atoms):
 # buffers (about 90 B per pair, released when its search returns) are
 # within this estimate.
 CANDIDATE_BYTES = 160
-# Candidate scratch beyond this buys no speed (a 33,468-atom frame ran
-# faster in 40 MiB batches than in 1.6 GiB ones), so a large allowance is not
-# spent on it.
-CANDIDATE_SCRATCH_CAP = 64 << 20
 # Bytes per searched atom of the candidate census and grid; RDF still sizes its own search with it.
 SITE_BYTES = 384
 # Bytes per reduction group kept for the stream (labels, lookup, possible
@@ -134,7 +131,7 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, unorde
     # The census radius adds the float32 slack of the grid's own distance test.
     bounds = candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
     if bounds.max() > capacity:
-        raise ValueError(f"A contact site has {int(bounds.max())} grid candidates; one candidate batch holds "
+        raise MemoryLimitError(f"A contact site has {int(bounds.max())} grid candidates; one candidate batch holds "
                          f"{capacity}. {remedy}")
     grid = FastNS(radius, positions[right].astype(np.float32), dimensions.astype(np.float32), pbc=True)
     square = cutoff ** 2
@@ -522,7 +519,7 @@ class ContactSearch:
         sites = (len(self.left) + len(self.right)) * SITE_BYTES
         allowance.require_batch(f"The contact search over {len(self.left) + len(self.right)} atoms",
                                 sites + CANDIDATE_BYTES, "Run with more memory or narrow the selections.")
-        self.allowance, self.candidate_bytes = allowance, min(allowance.batch - sites, CANDIDATE_SCRATCH_CAP)
+        self.allowance, self.candidate_bytes = allowance, min(allowance.batch - sites, SCRATCH_CAP)
         self.reductions = []
         for (criterion, reduction), grouped in members.items():
             options = {key: json.loads(value) for key, value in criterion}

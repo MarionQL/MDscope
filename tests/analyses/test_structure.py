@@ -477,3 +477,38 @@ def test_saved_rmsd_compares_canonical_fit_and_measured_reference_sites(tmp_path
         with pytest.raises(ValueError, match="canonical fit and measurement correspondence"):
             list(infer_configured(request, {request.key: between}, contrasts=(("P", "Q"),)))
     assert before == {path: file_digest(path) for path in tmp_path.rglob("*") if path.is_file()}
+
+
+def test_fitted_and_source_rows_flushed_within_a_chunk_publish_identical_evidence(tmp_path, monkeypatch):
+    # The fitted RMSD and the source-frame gyration rows are flushed every frame within one chunk (#411).
+    from mdscope.core.resources import Allowance, flush_frames
+    from mdscope.pipeline import streaming
+
+    topology = mda.Universe.empty(5, n_residues=5, atom_resindex=np.arange(5), trajectory=True)
+    topology.add_TopologyAttr("names", ["F", "F", "F", "M", "M"])
+    topology.add_TopologyAttr("masses", [1.] * 5)
+    topology.add_TopologyAttr("bonds", [(0, 1), (0, 2), (0, 3), (3, 4)])
+    requests = measurement_requests(fitted({"domain": {"selection": "name M"}}, **{"radius_of_gyration": {
+        "whole": {"selection": "all", "weights": "equal"}}}))
+    fit = FitReference(np.arange(3), REFERENCE[:3], REFERENCE)
+    frames = [ROTATED, ROTATED + 1, ROTATED * 1.5, ROTATED - 2]
+    staged = []
+    stage = streaming._stage
+    monkeypatch.setattr(streaming, "_stage", lambda *args: staged.append(args[2]) or stage(*args))
+
+    def measure(root, allowance):
+        plan = plan_replica(requests, topology, root, replica=("s", "r"), trajectory_id="flushed", fits=fit)
+        return run_replica(plan, build_observers(plan, allowance), _wrapped_reader(topology, frames, 20), root,
+                           chunk_frames=4, encoding="npy", allowance=allowance)
+
+    whole = measure(tmp_path / "whole", Allowance(1 << 30))
+    assert not staged
+    frame_bytes = sum(observer.frame_bytes for observer in build_observers(
+        plan_replica(requests, topology, tmp_path / "probe", replica=("s", "r"), trajectory_id="flushed", fits=fit),
+        Allowance(1 << 30)))
+    one = Allowance(4 * frame_bytes // 3 + 8)
+    assert flush_frames(Allowance(one.total), frame_bytes, 4) == 1
+    flushed = measure(tmp_path / "flushed", one)
+    assert len(staged) == 3
+    assert ({key: (m.scientific_id, m.physical_id) for key, m in flushed.items()}
+            == {key: (m.scientific_id, m.physical_id) for key, m in whole.items()})

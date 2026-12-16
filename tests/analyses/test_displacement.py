@@ -13,6 +13,7 @@ from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
 from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core import evidence_io
+from mdscope.core.resources import Allowance, MemoryLimitError
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.statistics.displacement import infer_displacement
@@ -67,10 +68,12 @@ def plan(reqs, root, *, replica=REPLICA, source=None, frames=slice(None)):
                         leaflet_cohort=COHORT, msd_trajectory_id=source)
 
 
-def run(reqs, root, *, replica=REPLICA, opener=trajectory, alternate=None, chunk=2, encoding="npy"):
+def run(reqs, root, *, replica=REPLICA, opener=trajectory, alternate=None, chunk=2, encoding="npy",
+        allowance=None):
     planned = plan(reqs, root, replica=replica, source="alternate" if alternate else None)
-    manifests = streaming.run_replica(planned, build_observers(planned), opener, root,
-                                     chunk_frames=chunk, encoding=encoding, open_msd_trajectory=alternate)
+    manifests = streaming.run_replica(planned, build_observers(planned, allowance), opener, root,
+                                     chunk_frames=chunk, encoding=encoding, open_msd_trajectory=alternate,
+                                     allowance=allowance)
     return planned, manifests
 
 
@@ -256,9 +259,30 @@ def test_resource_refusal_before_manifest_or_coordinate_allocation(tmp_path, mon
     monkeypatch.setattr(evidence_io, "_load_manifest", prohibited)
     with pytest.raises(ValueError, match="metadata exceeds byte budget"):
         next(infer_displacement(req, saved(tmp_path, req, planned), budget_bytes=4096))
-    low = request("multi_origin_msd", budget_bytes=4096)
-    with pytest.raises(ValueError, match="cohort construction exceeds byte budget"):
-        plan((low,), tmp_path / "low")
+    # Recording the source rows sizes itself from the process allowance, not from budget_bytes.
+    with pytest.raises(MemoryLimitError, match="displacement cohorts .*needs .*Run with more memory"):
+        build_observers(plan((req,), tmp_path / "low"), Allowance(4096))
+
+
+@pytest.mark.parametrize("alternate", [False, True], ids=["primary", "alternate-source"])
+def test_source_rows_flushed_within_a_chunk_publish_identical_evidence(tmp_path, monkeypatch, alternate):
+    staged = []
+    stage = streaming._stage
+    monkeypatch.setattr(streaming, "_stage", lambda *args: staged.append(args[2]) or stage(*args))
+    req = request("multi_origin_msd")
+    opened = (lambda: trajectory(speed=2.)) if alternate else None
+    _, unflushed = run((req,), tmp_path / "whole", chunk=8, alternate=opened)
+    assert not staged
+    probe = Allowance(1 << 30)
+    frame_bytes, = (o.frame_bytes for o in build_observers(plan((req,), tmp_path / "probe"), probe))
+    # Retained rows for three frames: each 8-frame chunk is flushed twice before it is committed.
+    allowance = Allowance(-(-(3 * frame_bytes + probe.reserved) * 4 // 3) + 8)
+    planned, flushed = run((req,), tmp_path / "flushed", chunk=8, alternate=opened, allowance=allowance)
+    assert len(staged) == 2
+    assert ((flushed[req.key].scientific_id, flushed[req.key].physical_id)
+            == (unflushed[req.key].scientific_id, unflushed[req.key].physical_id))
+    curve = points(infer_displacement(req, saved(tmp_path / "flushed", req, planned)), ("alpha", "lower"))
+    assert curve[0].eligible_count == 8
 
 
 def test_irregular_samples_keep_elapsed_history_but_refuse_fft(tmp_path, monkeypatch):

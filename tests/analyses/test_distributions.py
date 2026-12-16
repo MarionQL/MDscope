@@ -16,6 +16,7 @@ from mdscope.contracts.outputs import ObservationState
 from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core import evidence_io
 from mdscope.core.evidence_io import iter_evidence, verify_evidence, write_evidence
+from mdscope.core.resources import Allowance, MemoryLimitError
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from mdscope.pipeline import streaming
 from mdscope.pipeline.persisted_inputs import validate_saved_evidence
@@ -62,13 +63,14 @@ def rdf(**options):
 
 
 def stream(reqs, root, *, xyz=None, boxes=None, planned=None, topology=fixture, species=None, chunk=2,
-           replica=REPLICA, encoding="npy"):
+           replica=REPLICA, encoding="npy", allowance=None):
     xyz = np.asarray([POSITIONS] if xyz is None else xyz)
     boxes = np.asarray([BOX] * len(xyz) if boxes is None else boxes)
     plan = planned or plan_replica(reqs, topology(), root, replica=replica, trajectory_id="synthetic",
                                   species_anchors=species)
     opened = lambda: topology().load_new(xyz, format=MemoryReader, dimensions=boxes, dt=5.)
-    return plan, run_replica(plan, build_observers(plan), opened, root, chunk_frames=chunk, encoding=encoding)
+    return plan, run_replica(plan, build_observers(plan, allowance), opened, root, chunk_frames=chunk,
+                             encoding=encoding, allowance=allowance)
 
 
 def read(root, manifest, role, group=None):
@@ -233,11 +235,13 @@ def test_oversized_grid_chunk_search_and_incompatible_inputs(tmp_path):
     with pytest.raises(ValueError, match="disjoint"):
         req, = requests(over=rdf(reference="aqueous", membrane="name P", half_width_A=3, target="name W*"))
         build_observers(plan_replica((req,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic"))
-    req, = requests(over=density("density_3d", [[-5, 5]] * 3, budget_bytes=80_000))
+    # 27³ bins fit one evidence row, but one stored stripe holds only two of their frames: a longer
+    # chunk is refused before any frame is read, whatever the memory.
+    req, = requests(over=density("density_3d", [list(range(28))] * 3, budget_bytes=80_000))
     plan = plan_replica((req,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
-    limit = build_observers(plan)[0].limit
-    with pytest.raises(ValueError, match="Lower chunk_frames"):
-        stream((req,), tmp_path, planned=plan, xyz=np.repeat(POSITIONS[None], limit + 1, axis=0), chunk=limit + 1)
+    assert build_observers(plan)[0].stripe_frames == 2
+    with pytest.raises(ValueError, match="lower trajectory.chunk_frames to at most 2"):
+        stream((req,), tmp_path, planned=plan, xyz=np.repeat(POSITIONS[None], 3, axis=0), chunk=3)
     assert not evidence_root(tmp_path, req.key).exists()
 
 
@@ -370,19 +374,17 @@ def test_bounded_pair_candidates_refuse_before_search_and_retry(tmp_path, monkey
 
     xyz = np.full((1, n + 1, 3), 10., dtype=np.float32)
     xyz[:, 1:, 0] = 11.
-    tight, = requests(r=rdf(edges_A=[[0, 2]], budget_bytes=1 << 20))
-    roomy, = requests(r=rdf(edges_A=[[0, 2]], budget_bytes=2 << 20))
-    assert tight.key == roomy.key
+    request, = requests(r=rdf(edges_A=[[0, 2]]))
     with monkeypatch.context() as patch:
         def forbidden(*args, **kwargs):
             pytest.fail("FastNS allocated before the candidate census refusal")
 
         patch.setattr(pairs, "FastNS", forbidden)
-        with pytest.raises(ValueError, match="grid candidates.*Raise budget_bytes"):
-            stream((tight,), tmp_path, xyz=xyz, topology=topology)
-    assert not evidence_root(tmp_path, tight.key).exists()
-    _, done = stream((roomy,), tmp_path, xyz=xyz, topology=topology)
-    counts, state = read(tmp_path, done[roomy.key], "radial_pair_count")
+        with pytest.raises(MemoryLimitError, match="grid candidates.*Run with more memory"):
+            stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(3 << 20))
+    assert not evidence_root(tmp_path, request.key).exists()
+    _, done = stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(6 << 20))
+    counts, state = read(tmp_path, done[request.key], "radial_pair_count")
     assert counts.item() == n and state.item() == OBSERVED
 
 
@@ -629,18 +631,16 @@ def test_large_grid_metadata_refused_before_observer_or_saved_decode(tmp_path, m
     from mdscope.statistics import common
 
     edges = [np.linspace(-10, 10, 513).tolist()]
-    low, = requests(d=density("density_1d", edges, budget_bytes=160_000))
-    high, = requests(d=density("density_1d", edges, budget_bytes=4 << 20))
-    assert low.key == high.key
-    planned = plan_replica((low,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
+    high, = requests(d=density("density_1d", edges))
+    planned = plan_replica((high,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
 
     def forbidden(*args, **kwargs):
         pytest.fail("Grid metadata was allocated before checking its budget")
 
     with monkeypatch.context() as patch:
         patch.setattr(distributions, "profile_axes", forbidden)
-        with pytest.raises(ValueError, match="grid setup needs"):
-            build_observers(planned)
+        with pytest.raises(MemoryLimitError, match="the profile grid .*needs"):
+            build_observers(planned, Allowance(160_000))
     _, done = stream((high,), tmp_path)
     root = evidence_root(tmp_path, high.key)
     sources = {REPLICA: ReplicaSource(root, done[high.key].binding, census_definition((("fixture", 1),)))}

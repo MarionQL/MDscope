@@ -8,6 +8,7 @@ from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import EvidenceBatch, ObservationState
 from ..core.molecules import residue_keys
 from ..core.periodic import PeriodicCell, SelectionImage
+from ..core.resources import SCRATCH_CAP
 
 
 _RECONSTRUCTED = {"endpoint_distance", "projected_endpoint_displacement", "relative_position",
@@ -58,9 +59,9 @@ def principal_axis(sites, weights=None):
     return axis if sign > 0 else -axis
 
 
-def nearest_distance(cell, target, partner, *, budget_bytes):
+def nearest_distance(cell, target, partner, *, scratch_bytes):
     """Complete minimum over all eligible site pairs with bounded scratch."""
-    tile = budget_bytes // 256
+    tile = scratch_bytes // 256
     if tile < 1:
         raise ValueError("Nearest distance requires at least 256 scratch bytes")
     if not len(target) or not len(partner):
@@ -97,7 +98,7 @@ class Geometry:
 
     coordinate_role = "source"
 
-    def __init__(self, request, binding, bound, table):
+    def __init__(self, request, binding, bound, table, allowance):
         self.keys = (request.key,)
         self.binding = binding
         self.estimator = request.key.estimator_id
@@ -128,7 +129,8 @@ class Geometry:
             self.partner = partner
             self.groups = tuple((keys[int(table.residue_index[atoms[0]])] if atoms.size else "unavailable", tag)
                                 for atoms in self.targets)
-            self.budget = json.loads(dict(request.resources)["budget_bytes"])
+            # One partner tile at a time, within one batch of the allowance.
+            self.scratch = min(allowance.batch, SCRATCH_CAP)
             if np.intersect1d(target, partner).size:
                 raise ValueError("Nearest-distance target and partner selections must be disjoint")
         elif self.estimator == "conformational_categories":
@@ -140,6 +142,8 @@ class Geometry:
             self.groups = tuple((tag, component) for component, _ in self.options["frame"])
         else:
             self.groups = ((tag,),)
+        # One retained row of Python floats per frame, with its share of the flushed arrays.
+        self.frame_bytes = 64 + 64 * len(self.groups)
         self.unit = ("dimensionless" if self.options.get("output") == "cosine" else
                      "°" if self.estimator == "orientation_relative_to_reference" or self.role == "circular_angle"
                      else "indicator" if self.role == "eligible_state" else "Å")
@@ -161,7 +165,7 @@ class Geometry:
         if estimator == "minimum_distance_proximity":
             partner = positions[self.partner]
             return [nearest_distance(cell, positions[atoms], partner,
-                                     budget_bytes=self.budget) for atoms in self.targets]
+                                     scratch_bytes=self.scratch) for atoms in self.targets]
         if any(not sites.size for sites in self.sites):
             return [None] * len(self.groups)
         if estimator in {"dihedral_angle", "conformational_categories"}:

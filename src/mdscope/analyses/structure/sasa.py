@@ -93,6 +93,8 @@ class SASA:
         # Declared lipid types without an eligible target molecule are absent populations.
         self.absent = np.array([not molecules for molecules in self.members], dtype=bool)
         self.rows = []
+        # One retained float per group per frame and its flushed copy (#411).
+        self.frame_bytes = 64 + 40 * len(self.groups)
 
     def update(self, frame):
         """Reduce supported surface areas for each exact biological group."""

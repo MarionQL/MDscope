@@ -138,8 +138,6 @@ class EvidenceBinding:
         profile = estimator_definition(request.key.estimator_id).family == "distributions"
         if profile:
             return _profile_binding(cls, request, table, receipt, census)
-        if request.key.estimator_id in _MEMBRANE_GEOMETRY and table.bonded_population_bound:
-            _check_membrane_binding_budget(request, table, receipt.selections[0].atom_indices)
         membrane = request.key.estimator_id in _MEMBRANE_GEOMETRY or request.coordinate_role == "validated_msd_source"
         markers = table.anchor_indices if membrane else set(table.anchor_indices.tolist())
         eligible = ()
@@ -190,13 +188,6 @@ def _profile_binding(cls, request, table, receipt, census):
     radial = request.key.estimator_id == "rdf"
     molecular = "molecular_type" in request.grouping
     partners = receipt.selections[1].atom_indices if radial else ()
-    budget = json.loads(dict(request.resources)["budget_bytes"])
-    species_bytes = sum(256 + 8 * len(name) for name in table.absent_species) if molecular else 0
-    marker_bytes = (224 + 2 * table.molecule_type.dtype.itemsize) * len(table.anchor_indices)
-    need = 4096 + species_bytes + marker_bytes + (64 if radial else 96) * (len(atoms) + len(partners))
-    if need > budget * 3 // 4:
-        raise ValueError(f"{request.key.run_id}: distribution binding exceeds construction budget. "
-                         "Raise budget_bytes or narrow the selections")
     populations, counts = (), ()
     if radial:
         counts = (len(atoms), len(partners), len(np.intersect1d(atoms, partners, assume_unique=True)))
@@ -222,24 +213,6 @@ def _profile_binding(cls, request, table, receipt, census):
                table.bonded_population_bound, request.grouping,
                census(table.anchor_indices) if table.bonded_population_bound else (),
                profile_population=populations, radial_population=counts)
-
-
-def _check_membrane_binding_budget(request, table, selected):
-    """Charge the new binding census and tail-mapping scratch before building them."""
-    species_width = table.molecule_type.dtype.itemsize
-    marker_bytes = (64 + 2 * species_width) * len(table.anchor_indices)
-    if request.key.estimator_id == "lipid_order":
-        selected_bytes = (288 + 2 * species_width + 4 * table.atom_name.dtype.itemsize) * len(selected)
-        absent_bytes = sum(256 + 4 * len(name) for name in table.absent_species)
-    else:
-        selected_bytes = 40 * len(selected)
-        absent_bytes = 0
-    budget = json.loads(dict(request.resources)["budget_bytes"])
-    needed = 2048 + marker_bytes + selected_bytes + absent_bytes
-    if needed > budget * 3 // 4:
-        raise ValueError(f"{request.key.estimator_id}/{request.key.run_id}: membrane binding construction needs "
-                         f"{needed} bytes; three quarters of budget_bytes ({budget}) is available. "
-                         "Raise budget_bytes or narrow the selection")
 
 
 def _surface_population(table, target, grouping):

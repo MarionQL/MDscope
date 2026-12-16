@@ -15,9 +15,6 @@ SOURCE_ROLE = "displacement_source"
 def bind_cohorts(request, table, atoms, upper):
     """Intersect one-per-lipid anchors with the caller's immutable initial leaflet assignment."""
     markers = table.anchor_indices
-    budget = json.loads(dict(request.resources)["budget_bytes"])
-    if 4096 + 256 * (len(markers) + len(atoms)) > budget:
-        raise ValueError("Displacement cohort construction exceeds byte budget. Narrow the anchors or raise budget_bytes")
     if not len(markers) or np.setdiff1d(atoms, markers, assume_unique=True).size:
         raise ValueError("Displacement anchors must be the bound one-per-lipid markers")
     if request.grouping == ("leaflet",):
@@ -50,28 +47,30 @@ class DisplacementSource:
 
     coordinate_role = "validated_msd_source"
 
-    def __init__(self, request, binding, max_part_bytes):
+    def __init__(self, request, binding, allowance, max_part_bytes):
         self.keys = (request.key,)
         self.binding = binding
         axis = "xyz".index(json.loads(dict(request.criterion_values)["axis"]))
         self.lateral = [i for i in range(3) if i != axis]
-        self.budget = json.loads(dict(request.resources)["budget_bytes"])
         cohorts = displacement_groups(binding)
         self.members = {group: np.asarray(atoms, dtype=np.int64) for group, atoms in cohorts.items()}
         self.axes = {group: displacement_axes(atoms) for group, atoms in cohorts.items()}
         self.cells = sum(max(1, len(atoms)) * 4 for atoms in self.members.values())
-        self.metadata = 4096 + 256 * (len(cohorts) + sum(map(len, self.members.values())))
-        self.largest = max(max(1, len(atoms)) * 40 for atoms in self.members.values())
-        self.max_part_bytes = max_part_bytes
+        allowance.reserve(f"{request.key.run_id}: displacement cohorts",
+                          4096 + 256 * (len(cohorts) + sum(map(len, self.members.values()))),
+                          "Run with more memory or narrow the anchors.")
+        # Retained wrapped coordinates and periods per frame, with their flush copies.
+        self.frame_bytes = 256 + 64 * self.cells
+        # The evidence format's limit on frames per stored stripe, independent of memory.
+        self.stripe_frames = max_part_bytes // max(max(1, len(atoms)) * 40 for atoms in self.members.values())
+        if self.stripe_frames < 1:
+            raise ValueError(f"{request.key.run_id}: one frame of displacement source rows exceeds the "
+                             f"{max_part_bytes}-byte evidence stripe. Narrow the anchors")
         self.rows = []
 
     def update(self, frame):
         if frame.coordinate_role != self.coordinate_role:
             raise ValueError("Displacement requires validated source coordinates")
-        length = len(self.rows) + 1
-        if (length * self.largest > self.max_part_bytes
-                or self.metadata + length * (256 + 64 * self.cells) > self.budget):
-            raise ValueError("Displacement chunk exceeds byte budget. Lower chunk_frames or narrow anchors")
         lengths = orthorhombic_lengths(frame.box) if frame.valid else None
         periods = lengths[self.lateral] if lengths is not None else None
         data = []

@@ -375,10 +375,9 @@
                   "default": "z"
                 },
                 "budget_bytes": {
-                  "description": "Per-run scratch bound in bytes (resources only)",
+                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                   "type": "integer",
-                  "minimum": 4096,
-                  "default": 67108864
+                  "minimum": 256
                 },
                 "radius_A": {
                   "description": "Local plane radius in Å",
@@ -500,10 +499,9 @@
                     "default": "z"
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 256
                   },
                   "anchors": {
                     "description": "Membrane anchor atoms (one per lipid)",
@@ -545,10 +543,9 @@
                     "default": "z"
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 256
                   },
                   "anchors": {
                     "description": "Membrane anchor atoms (one per lipid)",
@@ -602,10 +599,9 @@
                     "default": "z"
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 256
                   },
                   "carbons": {
                     "description": "Tail carbons with bonded hydrogens",
@@ -654,10 +650,9 @@
                     "default": "z"
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 256
                   },
                   "anchors": {
                     "description": "Membrane anchor atoms (one per lipid)",
@@ -822,10 +817,9 @@
                   "type": "array"
                 },
                 "budget_bytes": {
-                  "description": "Nearest-distance scratch bound in bytes (resources only)",
+                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                   "type": "integer",
-                  "minimum": 256,
-                  "default": 1048576
+                  "minimum": 256
                 }
               }
             },
@@ -1323,10 +1317,9 @@
                     }
                   },
                   "budget_bytes": {
-                    "description": "Nearest-distance scratch bound in bytes (resources only)",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 256,
-                    "default": 1048576
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -1858,7 +1851,7 @@
                   "default": "leaflet"
                 },
                 "budget_bytes": {
-                  "description": "Per-run scratch bound in bytes (resources only)",
+                  "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
                   "type": "integer",
                   "minimum": 4096,
                   "default": 67108864
@@ -1913,7 +1906,7 @@
                     "default": "leaflet"
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
                     "type": "integer",
                     "minimum": 4096,
                     "default": 67108864
@@ -1966,7 +1959,7 @@
                     "default": "leaflet"
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
                     "type": "integer",
                     "minimum": 4096,
                     "default": 67108864
@@ -2019,7 +2012,7 @@
                     "default": "leaflet"
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
                     "type": "integer",
                     "minimum": 4096,
                     "default": 67108864
@@ -2367,10 +2360,9 @@
                   "default": false
                 },
                 "budget_bytes": {
-                  "description": "Per-run scratch bound in bytes (resources only)",
+                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                   "type": "integer",
-                  "minimum": 4096,
-                  "default": 67108864
+                  "minimum": 256
                 },
                 "domain_pair": {
                   "description": "Two ordered domain selections defining the 2D frame",
@@ -2586,10 +2578,9 @@
                     "default": false
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -2779,10 +2770,9 @@
                     "default": false
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 256
                   },
                   "domain_pair": {
                     "description": "Two ordered domain selections defining the 2D frame",
@@ -2989,10 +2979,9 @@
                     "default": false
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3099,10 +3088,9 @@
                     "default": "z"
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3187,9 +3175,9 @@
                   "minimum": 0
                 },
                 "budget_bytes": {
-                  "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                   "type": "integer",
-                  "minimum": 4096
+                  "minimum": 256
                 },
                 "reference": {
                   "description": "Matched local reference region atoms",
@@ -3267,9 +3255,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3348,9 +3336,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3429,9 +3417,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3510,9 +3498,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3591,9 +3579,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3672,9 +3660,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3753,9 +3741,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3834,9 +3822,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3915,9 +3903,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3996,9 +3984,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4077,9 +4065,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4158,9 +4146,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "reference": {
                     "description": "Matched local reference region atoms",
@@ -4254,9 +4242,9 @@
                   "minimum": 0
                 },
                 "budget_bytes": {
-                  "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                   "type": "integer",
-                  "minimum": 4096
+                  "minimum": 256
                 }
               }
             },
@@ -4339,9 +4327,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4430,9 +4418,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4521,9 +4509,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4612,9 +4600,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4703,9 +4691,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4794,9 +4782,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4885,9 +4873,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
+                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096
+                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",

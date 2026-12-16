@@ -379,25 +379,25 @@ def test_an_oversized_automatic_grid_is_refused_before_any_edge_is_built():
     # 47.3 Å is 47.29999924 Å, so x holds 2 × 2364 bins.
     document = study(density_3d={"m": {"population": "name P", "bins": {"width": .01}}})
     with pytest.raises(ValueError, match=r"exceeds the fixed 1 MiB limit of one evidence row \(4728 × 5108 × 6390 "
-                                         r"bins × 2 values\); budget_bytes does not change it\. Its automatic "
+                                         r"bins × 2 values\); memory does not change it\. Its automatic "
                                          r"boundaries are never narrowed: set a coarser bins\.width") as refused:
         resolve(document, ONE)
-    assert "raise budget_bytes" not in str(refused.value)
+    assert "budget_bytes" not in str(refused.value)
 
 
-def test_the_row_limit_and_the_scratch_budget_are_told_apart():
-    # 300 × 300 bins of 2D density: 1.8 MB per row, over the fixed limit whatever budget_bytes allows.
+def test_the_row_limit_is_a_format_limit_and_budget_bytes_is_unused():
+    # 300 × 300 bins of 2D density: 1.8 MB per row, over the fixed limit whatever memory allows.
     edges = [[x / 10 for x in range(-1500, 1501, 10)]] * 2
     with pytest.raises(ValueError, match="fixed 1 MiB limit of one evidence row") as refused:
         measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges}}))
-    assert "budget_bytes does not change it" in str(refused.value) and "raise budget_bytes" not in str(refused.value)
-    # 50 × 50 bins fit a row, but need more scratch than a quarter of a 64 KiB budget.
+    assert "memory does not change it" in str(refused.value) and "budget_bytes" not in str(refused.value)
+    # 50 × 50 bins fit a row. A retired budget_bytes is accepted and changes neither the request nor its
+    # identity; the grid's scratch is sized from the process allowance when the run executes.
     edges = [[float(x) for x in range(-25, 26)]] * 2
-    with pytest.raises(ValueError, match=r"more profile scratch \(50 × 50 bins\) than a quarter of budget_bytes "
-                                         r"\(65536\)\. Use fewer bins, or raise budget_bytes"):
-        measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges,
-                                                     "budget_bytes": 65536}}))
+    retired, = measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges,
+                                                            "budget_bytes": 65536}}))
     request, = measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges}}))
+    assert retired == request and request.resources == ()
     assert [len(axis) for axis in json.loads(dict(request.criterion_values)["edges_A"])] == [51, 51]
 
 

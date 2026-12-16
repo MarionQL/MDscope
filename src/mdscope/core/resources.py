@@ -164,6 +164,12 @@ def _bytes(n):
             else f"{n / 1024:.1f} KiB")
 
 
+# Transient scratch beyond this buys no speed (a 33,468-atom contact frame
+# ran faster in 40 MiB candidate batches than in 1.6 GiB ones), so a large
+# allowance is not spent on it.
+SCRATCH_CAP = 64 << 20
+
+
 @dataclass
 class Allowance:
     """One process's memory allowance and the persistent structures reserved from it.

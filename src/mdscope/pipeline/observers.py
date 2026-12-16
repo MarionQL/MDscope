@@ -357,11 +357,11 @@ def build_observers(plan: ReplicaPlan, allowance: Allowance | None = None) -> tu
     """Construct the observers for the plan's pending measurements only.
 
     Select by exact estimator key. Producers receive their topology-local
-    binding and write no files. Contact and hydrogen-bond searches size their
-    work from ``allowance``, the process memory allowance shared by every
-    observer (detected now when omitted). Until the other families size
-    theirs from it too (#411), each other run's own ``budget_bytes`` is
-    reserved from it, so the allowance stays one bound for all of them.
+    binding and write no files. Producers size their batches and kept
+    tables from ``allowance``, the one process memory allowance shared by
+    every observer (detected now when omitted), and each reports the
+    ``frame_bytes`` it retains per frame so the stream flushes all of them
+    together within that allowance.
     """
     from ..analyses.contacts.bridges import BridgeReduction
     from ..analyses.contacts.coordination import CoordinationReduction
@@ -386,22 +386,18 @@ def build_observers(plan: ReplicaPlan, allowance: Allowance | None = None) -> tu
     for key in sorted(plan.pending, key=lambda key: (key.estimator_id, key.run_id)):
         family = estimator_definition(key.estimator_id).family
         args = (plan.requests[key], plan.bindings[key], plan.bound[key])
-        if key.estimator_id not in CONTACT_ESTIMATORS | HBOND_ESTIMATORS and "budget_bytes" in dict(
-                plan.requests[key].resources):
-            allowance.reserve(f"{key.estimator_id}/{key.run_id} (its own budget_bytes)",
-                              json.loads(dict(plan.requests[key].resources)["budget_bytes"]),
-                              "Run with more memory or lower that run's budget_bytes.")
         if key.estimator_id == "area_per_lipid":
             observers.append(WholeLeafletAPL(*args, plan.table.anchor_indices))
         elif key.estimator_id in MEMBRANE_ESTIMATORS:
             # Every #353 run shares one face and leaflet resolution per frame and axis.
             membrane.append(args)
         elif key.estimator_id == "rdf":
-            observers.append(RadialDistribution(*args, DEFAULT_MAX_PART_BYTES))
+            observers.append(RadialDistribution(*args, allowance, DEFAULT_MAX_PART_BYTES))
         elif family == "distributions":
-            observers.append(CartesianDensity(*args, plan.table, DEFAULT_MAX_PART_BYTES))
+            observers.append(CartesianDensity(*args, plan.table, allowance, DEFAULT_MAX_PART_BYTES))
         elif family == "displacement":
-            observers.append(DisplacementSource(plan.requests[key], plan.bindings[key], DEFAULT_MAX_PART_BYTES))
+            observers.append(DisplacementSource(plan.requests[key], plan.bindings[key], allowance,
+                                                DEFAULT_MAX_PART_BYTES))
         elif key.estimator_id == "sasa":
             observers.append(SASA(*args, plan.table))
         elif key.estimator_id == "rmsd":
@@ -421,13 +417,17 @@ def build_observers(plan: ReplicaPlan, allowance: Allowance | None = None) -> tu
             (hbonds if chemical else contacts).setdefault(
                 tuple(s.fingerprint for s in args[2].selections), []).append((*args, reduction))
         elif family == "geometry":
-            observers.append(Geometry(*args, plan.table))
+            observers.append(Geometry(*args, plan.table, allowance))
         else:
             missing.append(f"{key.estimator_id}/{key.run_id} ({family})")
     if missing:
         raise ValueError("No frame producer is implemented yet for: " + ", ".join(missing))
     if membrane:
-        observers.append(MembraneGeometry(membrane, plan.table, plan.leaflet_cohort))
+        observers.append(MembraneGeometry(membrane, plan.table, allowance, plan.leaflet_cohort))
     observers.extend(ContactSearch(entries, plan.table, allowance) for entries in contacts.values())
     observers.extend(HydrogenBondSearch(entries, plan.table, allowance) for entries in hbonds.values())
+    unsized = sorted({type(observer).__name__ for observer in observers if not hasattr(observer, "frame_bytes")})
+    if unsized:
+        # Every producer's retained rows count toward the one allowance (#411).
+        raise TypeError(f"Frame producers must report frame_bytes: {', '.join(unsized)}")
     return tuple(observers)
