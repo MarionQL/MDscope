@@ -14,8 +14,9 @@ from ..analyses.displacement import (
 from ..contracts.outputs import ObservationState, PhysicalWindow, displacement_groups
 from ..contracts.statistics import InferencePolicy, StatisticalRecord
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, check_contrasts, common_window, contrast_record_bytes, validate_policy
-from .scalar import _aggregate, direct_contrasts
+from .common import (admit_replicas, check_contrasts, common_window, contrast_record_bytes, covered_contrasts,
+                     system_windows, validate_policy)
+from .scalar import _aggregate, direct_contrasts, pair_window
 
 OBSERVED = ObservationState.OBSERVED
 ABSENT = ObservationState.ABSENT_POPULATION
@@ -123,31 +124,32 @@ def _record(request, manifest, group, coordinate, window, units, value, state, c
     )
 
 
-def _descriptive(records, contrasts):
-    by_system = defaultdict(list)
-    for record in records:
-        by_system[record.system].append(record)
-        yield record
-    systems = {}
-    for system, members in by_system.items():
-        summary = replace(_aggregate(members, "system"), diffusion_fit=None, small_replica_warning=len(members) < 5)
-        systems[system] = summary
-        yield summary
-
-    def canonical(low, high):
-        left, right = systems[low], systems[high]
-        value = right.value - left.value if left.value is not None and right.value is not None else None
-        state = OBSERVED if value is not None else ABSENT if ABSENT in (
-            left.observation_status, right.observation_status) else MISSING
-        return replace(_aggregate((left, right), "contrast"), system=high, reference_system=low,
-                       value=value, observation_status=state, replica_sd=None, design="independent",
-                       small_replica_warning=left.small_replica_warning or right.small_replica_warning)
-
-    yield from direct_contrasts(contrasts, canonical)
+def _summary(members):
+    """The descriptive equal-replica system record of one system's replica records."""
+    return replace(_aggregate(members, "system"), diffusion_fit=None, small_replica_warning=len(members) < 5)
 
 
-def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None):
-    """Reduce canonical saved source evidence without any temporal resampling."""
+def _contrast(left, right):
+    """The direct ``right - left`` contrast of two system summaries on the window they share."""
+    value = right.value - left.value if left.value is not None and right.value is not None else None
+    state = OBSERVED if value is not None else ABSENT if ABSENT in (
+        left.observation_status, right.observation_status) else MISSING
+    return replace(_aggregate((left, right), "contrast"), system=right.system, reference_system=left.system,
+                   value=value, observation_status=state, replica_sd=None, design="independent",
+                   small_replica_warning=left.small_replica_warning or right.small_replica_warning)
+
+
+def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None,
+                       incompatible=None):
+    """Reduce canonical saved source evidence without any temporal resampling.
+
+    Each system is reduced on its own window (``common.system_windows``; for
+    a diffusion fit, the window its fit-capable replicas share), at its own
+    cadence and lags, so no other system changes its records. A contrast
+    recomputes both systems on the window they share. A pair with no shared
+    coverage, or an MSD pair sampled at different lag intervals, is passed
+    to ``incompatible(pair, reason)``, or refused without a reporter.
+    """
     estimator = request.key.estimator_id
     single, diffusion = estimator == "single_origin_msd", estimator == "diffusion_coefficient"
     if not (single or diffusion or estimator == "multi_origin_msd"):
@@ -174,30 +176,99 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
     scratch = (remaining - read_budget - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())
                - contrast_record_bytes(contrasts))
     interval = json.loads(dict(request.criterion_values)["fit_window_ps"]) if diffusion else None
-    window = common_window(manifests, policy) if not (single or diffusion) else None
+    members = defaultdict(dict)
+    for replica, manifest in manifests.items():
+        members[replica[0]][replica] = manifest
+    windows = system_windows(manifests, policy) if not (single or diffusion) else None
+    if windows is not None:
+        contrasts = covered_contrasts(contrasts, windows, incompatible)
     cohorts = [displacement_groups(m.binding) for m in manifests.values()]
     groups = sorted(set().union(*(cohort.keys() for cohort in cohorts)))
     for group in groups:
-        if diffusion:
-            window = _diffusion_window(manifests, sources, policy, group, interval, read_budget, scratch)
-        curves = {r: _replica_curve(m, sources[r].root, m.window if single else window, group, read_budget, scratch,
-                                   single=single) for r, m in manifests.items()}
+        built = {}
+
+        def curve(replica, window):
+            # One replica's lag curve on one window: its system's own, or a contrast's shared window.
+            if (replica, window) not in built:
+                manifest = manifests[replica]
+                built[replica, window] = _replica_curve(manifest, sources[replica].root, window, group,
+                                                        read_budget, scratch, single=single)
+            return built[replica, window]
+
         if single:
-            yield from _histories(request, manifests, curves, group)
+            yield from _histories(request, manifests, {r: curve(r, m.window) for r, m in manifests.items()}, group)
             continue
         if diffusion:
-            yield from _diffusion_records(request, manifests, curves, group, window, contrasts, interval)
+            windows = {system: _diffusion_window(own, sources, policy, group, interval, read_budget, scratch)
+                       for system, own in members.items()}
+            kept = covered_contrasts(contrasts, windows, incompatible)
+            yield from _diffusion_records(request, members, curve, group, windows, kept, interval)
         else:
+            yield from _lag_records(request, members, curve, group, windows, contrasts, incompatible)
+
+
+def _lag_records(request, members, curve, group, windows, contrasts, incompatible):
+    """Multi-origin MSD records by physical lag: each system at its own lags, each contrast at its pair's.
+
+    A system's lags are its own cadence times its own longest curve, on its
+    own window. A contrast recomputes both systems on the window they share
+    and needs them sampled at one cadence; otherwise it is passed to
+    ``incompatible(pair, reason)``, or refused without a reporter.
+    """
+    def unit(systems, window_of, dt=None):
+        curves = {r: curve(r, window_of(system)) for system in systems for r in members[system]}
+        if dt is None:
             dt = _common_cadence(dt for _, _, dt, _ in curves.values() if dt is not None)
-            size = max((len(values) for values, _, _, _ in curves.values()), default=0)
-            for i in range(size if dt is not None else min(size, 1)):
-                records = []
-                for r, (values, counts, _, unavailable) in curves.items():
-                    count = int(counts[i]) if i < len(counts) else 0
-                    records.append(_record(request, manifests[r], group, (float(i * dt) if i else 0.,),
-                                           window, "Å²", float(values[i]) if count else None,
-                                           OBSERVED if count else unavailable, count))
-                yield from _descriptive(records, contrasts)
+        size = max((len(values) for values, _, _, _ in curves.values()), default=0)
+        lags = {(float(i * dt) if i else 0.): i for i in range(size if dt is not None else min(size, 1))}
+        return curves, dt, lags
+
+    own = {system: unit((system,), lambda _, system=system: windows[system]) for system in members}
+    compared, refused = {}, set()
+    for low, high in dict.fromkeys(tuple(sorted(pair)) for pair in contrasts):
+        left, right = own[low][1], own[high][1]
+        if left is not None and right is not None and not np.isclose(left, right, rtol=1e-8, atol=1e-8):
+            refused.add((low, high))
+            continue
+        window = pair_window(windows[low], windows[high])
+        compared[low, high] = unit((low, high), lambda _, window=window: window, left if left is not None else right)
+    # Each unsupported comparison is reported as requested: in its order, once per requested order.
+    for pair in contrasts:
+        if tuple(sorted(pair)) in refused:
+            if incompatible is None:
+                raise ValueError(f"{LAG_CADENCE}: {pair[0]} and {pair[1]}")
+            incompatible(pair, LAG_CADENCE)
+    kept = [pair for pair in contrasts if tuple(sorted(pair)) in compared]
+
+    def records(system, curves, lags, coordinate, window):
+        i = lags[coordinate]
+        for r, manifest in members[system].items():
+            values, counts, _, unavailable = curves[r]
+            count = int(counts[i]) if i < len(counts) else 0
+            yield _record(request, manifest, group, (coordinate,), window, "Å²", float(values[i]) if count else None,
+                          OBSERVED if count else unavailable, count)
+
+    coordinates = sorted({lag for _, _, lags in (*own.values(), *compared.values()) for lag in lags})
+    for coordinate in coordinates:
+        summaries = {}
+        for system, (curves, _, lags) in own.items():
+            if coordinate in lags:
+                replicas = list(records(system, curves, lags, coordinate, windows[system]))
+                yield from replicas
+                summaries[system] = _summary(replicas)
+        yield from summaries.values()
+
+        def canonical(low, high, coordinate=coordinate):
+            curves, _, lags = compared[low, high]
+            window = pair_window(windows[low], windows[high])
+            left, right = (_summary(list(records(system, curves, lags, coordinate, window))) for system in (low, high))
+            return _contrast(left, right)
+
+        yield from direct_contrasts([pair for pair in kept if coordinate in compared[tuple(sorted(pair))][2]],
+                                    canonical)
+
+
+LAG_CADENCE = "Displacement contrasts need both systems sampled at one lag interval"
 
 
 def _cadence(times, replica):
@@ -268,20 +339,40 @@ def _histories(request, manifests, curves, group):
                       float(values[i]) if count else None, OBSERVED if count else unavailable, count)
 
 
-def _diffusion_records(request, manifests, curves, group, window, contrasts, interval):
-    supported = {r: int(np.count_nonzero(counts)) for r, (_, counts, _, _) in curves.items()}
-    admissible = {r: dt for r, (_, _, dt, _) in curves.items() if _can_fit(supported[r], dt, interval)}
-    common = min((supported[r] for r in admissible), default=0)
-    common_dt = _common_cadence(admissible.values())
-    records = []
-    for r, (values, counts, dt, unavailable) in curves.items():
-        size = common if r in admissible else supported[r]
-        cadence = common_dt if r in admissible else dt
-        coords = np.arange(size, dtype=float)
-        if cadence is not None:
-            coords *= cadence
-        fit = fit_diffusion(coords, values[:size], counts[:size], fit_window_ps=interval)
-        state = OBSERVED if fit.coefficient is not None else INVALID if size else unavailable
-        records.append(_record(request, manifests[r], group, (), window, "nm²/ns", fit.coefficient, state,
-                               fit.points, fit=fit, sampled=bool(len(values))))
-    yield from _descriptive(records, contrasts)
+def _diffusion_records(request, members, curve, group, windows, contrasts, interval):
+    """Each system's diffusion fit on its own window; a contrast refits both systems on the window they share."""
+    def fitted(system, window):
+        curves = {r: curve(r, window) for r in members[system]}
+        supported = {r: int(np.count_nonzero(counts)) for r, (_, counts, _, _) in curves.items()}
+        admissible = {r: dt for r, (_, _, dt, _) in curves.items() if _can_fit(supported[r], dt, interval)}
+        # The system fits its fit-capable replicas on the lags and cadence they all share; another
+        # system never shortens or resamples it.
+        common = min((supported[r] for r in admissible), default=0)
+        common_dt = _common_cadence(admissible.values())
+        records = []
+        for r, (values, counts, dt, unavailable) in curves.items():
+            size = common if r in admissible else supported[r]
+            cadence = common_dt if r in admissible else dt
+            coords = np.arange(size, dtype=float)
+            if cadence is not None:
+                coords *= cadence
+            fit = fit_diffusion(coords, values[:size], counts[:size], fit_window_ps=interval)
+            state = OBSERVED if fit.coefficient is not None else INVALID if size else unavailable
+            records.append(_record(request, members[system][r], group, (), window, "nm²/ns", fit.coefficient, state,
+                                   fit.points, fit=fit, sampled=bool(len(values))))
+        return records
+
+    summaries = {}
+    for system in members:
+        records = fitted(system, windows[system])
+        yield from records
+        summaries[system] = _summary(records)
+    yield from summaries.values()
+
+    def canonical(low, high):
+        window = pair_window(windows[low], windows[high])
+        if window == windows[low] == windows[high]:
+            return _contrast(summaries[low], summaries[high])
+        return _contrast(*(_summary(fitted(system, window)) for system in (low, high)))
+
+    yield from direct_contrasts(contrasts, canonical)

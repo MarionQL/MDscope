@@ -2,7 +2,7 @@
 
 Episodes, survival and RMST (#355) and state-conditioned means and paired
 correlations (#368) share one projection of a parent group's framewise role
-column on the common physical window, validated against the parent's
+column on its system's physical window, validated against the parent's
 admitted manifest. No trajectory is opened and no derived evidence is
 persisted: the parents' framewise evidence already retains event identity,
 coverage and matched observations (pinned scientific requirements §6).
@@ -29,13 +29,14 @@ from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
 from ..core.evidence_io import iter_evidence
-from .common import (admit_manifest_metadata, admit_replicas, check_contrasts, common_window, compatible_contrasts,
+from .common import (covered_contrasts, admit_manifest_metadata, admit_replicas, check_contrasts, compatible_contrasts,
                      contrast_record_bytes,
                      draw_key, draw_rng,
-                     interval, ratio_linearization, ratio_of_sums, validate_policy)
+                     interval, ratio_linearization, ratio_of_sums, system_identity, system_windows,
+                     validate_policy)
 from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
                        presence_occupancy, screen_occupancies)
-from .scalar import direct_contrasts, infer_scalar
+from .scalar import direct_contrasts, infer_scalar, pair_window
 from .selection import SCREEN_THRESHOLD
 from .surface import surface_group_chemistry
 
@@ -145,7 +146,7 @@ def _column(manifest, root, window, group, roles, budget):
         # Release this read lease before the next stripe is decoded.
         del batch
     if not stop:
-        raise ValueError(f"Replica {manifest.replica} has no sampled frame in the inference window "
+        raise EmptyWindow(f"Replica {manifest.replica} has no sampled frame in the inference window "
                          f"[{window.start_ps}, {window.stop_ps}] ps")
     grid = FrameGrid(manifest.replica, ordinals[:stop], sources[:stop], times[:stop], valid[:stop],
                      manifest.source_id, manifest.coordinate_role, manifest.box_provenance, manifest.fit_reference_id)
@@ -264,21 +265,27 @@ def _mean_steps(curves, horizon):
 
 
 def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contrasts=(),
-                   threshold=SCREEN_THRESHOLD, budget_bytes=64 << 20):
+                   threshold=SCREEN_THRESHOLD, budget_bytes=64 << 20, incompatible=None):
     """Yield replica, equal-replica system and direct contrast RMST or survival records per event identity.
 
     ``parent`` is the exact configured event producer the request depends
     on and ``sources`` maps each replica to its ``ReplicaSource``. Episodes
-    are extracted per replica and identity on the common window; every
-    compared history must share one regular sampling interval. Replicas
+    are extracted per replica and identity on its system's own window
+    (``common.system_windows``); every history of a system shares one
+    regular sampling interval. A contrast re-extracts both systems' episodes
+    on the window they share and needs their intervals to agree; a pair
+    without shared coverage or with different intervals is passed to
+    ``incompatible(pair, reason)``, or refused without a reporter. Replicas
     whose Kaplan–Meier support reaches the configured horizon form one fixed
     membership for every duration; their curves (and RMSTs) are averaged
-    equally. Survival records sit at the exact steps of every curve (with an
+    equally. A system's survival records sit at the exact steps of its own
+    curves, a contrast's at the steps of both systems' curves (with an
     optional regular grid); RMST records keep their exact steps. A system
     interval needs every expected replica to support the horizon: it
     resamples those replica curves with replacement, and a contrast subtracts
     the two systems' draws on the same ordinal. A pair-shaped parent applies
-    the exact 20% occupancy screen to the draws only; every point is kept.
+    the exact 20% occupancy union screen, over every compared system, to the
+    draws only; every point is kept.
     """
     _exact(request, (parent,), EPISODE_ESTIMATORS)
     # The admitted parent's fingerprinted criterion must define one physical pair per group.
@@ -302,160 +309,284 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     grid_points = int(horizon / step) + 2 if step else 0
     knots = {r: _manifest_knot_bound(m, horizon) for r, m in manifests.items()}
 
+    windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
+    members = {system: tuple(r for r in manifests if r[0] == system) for system in systems}
+    pairs = tuple(dict.fromkeys(tuple(sorted(pair)) for pair in contrasts))
+
+    def pair_bytes():
+        # Every contrast unit of one identity is live for its coordinate sweep: their curves on the
+        # pair window, evaluations and redrawn cluster tables are charged before any decode.
+        total = 0
+        for low, high in pairs:
+            window = pair_window(windows[low], windows[high])
+            total += _pair_charge([r for system in (low, high) for r in members[system]], window, windows, knots,
+                                  [members[s] for s in (low, high) if window != windows[s]], policy, grid_points,
+                                  survival)
+        return total
+
     def admit():
         if _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots,
-                           contrast_bytes=contrast_record_bytes(contrasts)) > available:
+                           contrast_bytes=contrast_record_bytes(contrasts)) + pair_bytes() > available:
             raise ValueError("Episode inference exceeds its byte budget; raise budget_bytes, lower the draw "
                              "count, shorten horizon_ps or coarsen duration_step_ps")
 
     admit()
-    window = common_window(manifests, policy)
-    identity = (asdict(request.key), asdict(window), asdict(policy),
+    identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     screened = pair_shaped(parent)
     units = estimator_definition(request.key.estimator_id).units
-    cadence = None  # The canonical sampling interval every compared history shares.
 
     def identity_records(group):
         """One identity's records. Its curves, evaluations and draws are this call's own and are
         released when it is exhausted, before the next identity is decoded."""
-        nonlocal cadence
-        curves, supports, counts, occupancy, spans = {}, {}, {}, {}, {}
-        for replica, manifest in manifests.items():
-            column = _column(manifest, sources[replica].root, window, group, (role,), read_budget)
-            occupancy[replica] = presence_occupancy(
-                (None, ABSENT, None) if column is None else (None, column[1], column[2]), role)
-            spans[replica] = _window(column[0].time_ps) if column is not None else None
-            interval = None
-            if column is not None:
-                interval = cadence = _sampling_interval(replica, column[0].time_ps, cadence)
-                # Its validated cadence bounds this history's knots exactly; charge it before the curve is built.
-                bound = _knot_bound(len(column[0].time_ps), horizon, interval)
-                if bound > knots[replica]:
-                    knots[replica] = bound
-                    admit()
-            curve, supports[replica], counts[replica] = _replica_curve(manifest.binding, column, role, gap,
-                                                                       horizon, interval)
-            del column
-            if curve is not None:
-                curve = curve.restricted(horizon)
-                if len(curve.knots) > knots[replica]:
-                    raise RuntimeError(f"{replica} kept more knots than its admitted bound")
-            curves[replica] = curve
+        built, cadences, occupancy, tables = {}, {}, {}, {}
+
+        def build(replica, window):
+            """One replica's horizon-restricted curve, support, count and span on ``window``."""
+            if (replica, window) not in built:
+                column = _column(manifests[replica], sources[replica].root, window, group, (role,), read_budget)
+                if window == windows[replica[0]]:
+                    occupancy[replica] = presence_occupancy(
+                        (None, ABSENT, None) if column is None else (None, column[1], column[2]), role)
+                span = _window(column[0].time_ps) if column is not None else None
+                interval = None
+                if column is not None:
+                    # Every history of one system shares its sampling interval; other systems never
+                    # constrain it, and a contrast needs its two systems' intervals to agree.
+                    interval = cadences[replica[0]] = _sampling_interval(replica, column[0].time_ps,
+                                                                         cadences.get(replica[0]))
+                    # Its validated cadence bounds this history's knots exactly; charge it before the curve is built.
+                    bound = _knot_bound(len(column[0].time_ps), horizon, interval)
+                    if bound > knots[replica]:
+                        knots[replica] = bound
+                        admit()
+                curve, support, count = _replica_curve(manifests[replica].binding, column, role, gap, horizon,
+                                                       interval)
+                del column
+                if curve is not None:
+                    curve = curve.restricted(horizon)
+                    if len(curve.knots) > knots[replica]:
+                        raise RuntimeError(f"{replica} kept more knots than its admitted bound")
+                built[replica, window] = curve, support, count, span
+            return built[replica, window]
+
+        def durations_of(curves):
+            return _durations(curves, horizon, step) if survival else np.array([horizon])
+
+        def unit(system, window, durations):
+            return _EpisodeUnit(system, members[system], window, durations, {r: build(r, window) for r in
+                                                                              members[system]},
+                                survival, horizon, policy, identity, group, draws_allowed, cadences.get(system),
+                                tables)
+
+        for replica in manifests:
+            build(replica, windows[replica[0]])
+        # The pair-shaped union screen is the one documented cross-system rule: a pair is retained
+        # when any compared system reaches the occupancy threshold (docs/science/statistics.md).
         screen = screen_occupancies(manifests, occupancy, threshold) if screened else None
         screening = "not_applicable" if screen is None else screen.status
-        durations = _durations(curves.values(), horizon, step) if survival else np.array([horizon])
-        evaluated = {r: c.evaluate(durations) if c is not None else None for r, c in curves.items()}
-        del curves  # The evaluated curves keep the same steps.
-        yield from _episode_records(request, group, durations, units, window, manifests, systems, evaluated,
-                                    supports, counts, spans, screening, screen is None or screen.status == "qualified",
-                                    policy, identity, contrasts, survival, horizon, cadence)
+        draws_allowed = screen is None or screen.status == "qualified"
+        own = {system: unit(system, windows[system],
+                            durations_of(built[r, windows[system]][0] for r in members[system]))
+               for system in systems}
+        compared, refused = {}, {}
+        for low, high in pairs:
+            if low in cadences and high in cadences and not np.isclose(cadences[low], cadences[high],
+                                                                       rtol=REGULAR_RTOL, atol=0):
+                refused[low, high] = EPISODE_CADENCE
+                continue
+            window = pair_window(windows[low], windows[high])  # its unit is charged by admit()
+            try:
+                for system in (low, high):
+                    for replica in members[system]:
+                        build(replica, window)
+            except EmptyWindow:
+                # Overlapping windows on offset sample grids can leave a replica no sample in common.
+                refused[low, high] = EPISODE_EMPTY
+                continue
+            durations = durations_of(built[r, window][0] for system in (low, high) for r in members[system])
+            compared[low, high] = tuple(unit(system, window, durations) for system in (low, high))
+        # Each unsupported comparison is reported as requested: in its order, once per requested order.
+        for pair in contrasts:
+            reason = refused.get(tuple(sorted(pair)))
+            if reason is not None:
+                if incompatible is None:
+                    raise ValueError(f"{reason}: {pair[0]} and {pair[1]}")
+                incompatible(pair, reason)
+        kept = [pair for pair in contrasts if tuple(sorted(pair)) in compared]
+        coordinates = np.unique(np.concatenate([item.durations for item in
+                                                (*own.values(), *(u for both in compared.values() for u in both))]))
+        for duration in coordinates:
+            coordinate = (float(duration),) if survival else ()
+            present = {system: item.index.get(float(duration)) for system, item in own.items()}
+            for replica in manifests:
+                index = present[replica[0]]
+                if index is not None:
+                    yield own[replica[0]].replica_record(request, replica, index, coordinate, units, manifests,
+                                                         screening)
+            for system, item in own.items():
+                if present[system] is not None:
+                    yield item.system_record(request, present[system], coordinate, units, manifests, screening)[0]
+
+            def canonical(low, high, duration=float(duration), coordinate=coordinate):
+                left_unit, right_unit = compared[low, high]
+                index = left_unit.index[duration]
+                (left, left_draws), (right, right_draws) = (
+                    item.system_record(request, index, coordinate, units, manifests, screening)
+                    for item in (left_unit, right_unit))
+                return _episode_contrast(left, right, left_draws, right_draws, policy)
+
+            yield from direct_contrasts([pair for pair in kept if float(duration) in
+                                         compared[tuple(sorted(pair))][0].index], canonical)
 
     # Every replica of one system publishes the same identities; a system without one is an absent population.
     for group in sorted(set().union(*group_inventory(manifests).values())):
         yield from identity_records(group)
 
 
-def _episode_records(request, group, durations, units, window, manifests, systems, curves, supports, counts, spans,
-                     screening, draws_allowed, policy, identity, contrasts, survival, horizon, interval):
-    by_system = {system: [r for r in manifests if r[0] == system] for system in systems}
-    included = {system: [r for r in replicas if supports[r].status == "supported"]
-                for system, replicas in by_system.items()}
-    # A population interval needs every expected replica to support the horizon (pinned scientific requirements §5);
-    # a supporting subset stays a descriptive mean.
-    complete = {system: len(included[system]) == len(members) >= 2 for system, members in by_system.items()}
-    # Each replica's value per coordinate: its survival or, for RMST, the restricted mean.
-    values = {r: (curves[r].values if survival else np.array([restricted_mean(curves[r], horizon)
-                                                               if curves[r].supports(horizon) else np.nan]))
-              for r in manifests if curves[r] is not None}
-    # Replica-cluster resamples per system and ordinal (never episodes); each coordinate reuses them.
-    resamples = {}
-    for system, members in included.items():
-        if draws_allowed and complete[system]:
-            key = draw_key(policy.seed, identity, group, system, "replica_clusters")
-            resamples[system] = np.stack([draw_rng(key, ordinal).integers(len(members), size=len(members))
-                                          for ordinal in range(policy.draws)])
+EPISODE_CADENCE = "Episode contrasts need both systems sampled at one regular interval"
+EPISODE_EMPTY = "A replica has no sample in the window the two contrasted systems share"
 
-    def draws(system, index):
-        return np.array([values[r][index] for r in included[system]])[resamples[system]].mean(axis=1)
 
-    for index, duration in enumerate(durations):
-        coordinate = (float(duration),) if survival else ()
-        records = {}
-        for replica, manifest in manifests.items():
-            support, curve = supports[replica], curves[replica]
-            value = values[replica][index] if replica in values else np.nan
-            if survival and curve is not None:
-                support = replace(support, at_risk=int(curve.risk_at[index]),
-                                  events_through=int(curve.events_through[index]),
-                                  censored_through=int(curve.censored_through[index]))
-            elif curve is not None:
-                support = replace(support, steps=_steps(curve, horizon))
-            status = OBSERVED if np.isfinite(value) else _replica_status(support)
-            record = _record(request, group, coordinate, units, window, "replica", replica[0], replica,
-                             float(value) if np.isfinite(value) else None, status, (replica,),
-                             (replica,) if np.isfinite(value) else (), counts[replica] or 0,
-                             (manifest.grid_sha256,), (manifest.scientific_id,), screening, policy,
-                             sample_windows_ps=(spans[replica],), episode_support=support)
-            records[replica] = record
-            yield record
-        system_records, system_draws = {}, {}
-        for system, members in by_system.items():
-            contributing = included[system]
-            points = [values[r][index] for r in contributing]
-            value = float(np.mean(points)) if points else None
-            states = {records[r].observation_status for r in members}
-            status = OBSERVED if value is not None else states.pop() if len(states) == 1 else MISSING
-            totals = {name: sum(getattr(supports[r], name) for r in contributing)
-                      for name in ("episodes", "completed", "censored", "unobserved_onset")}
-            if survival and contributing:
-                totals.update({name: sum(int(getattr(curves[r], array)[index]) for r in contributing)
-                               for name, array in (("at_risk", "risk_at"), ("events_through", "events_through"),
-                                                   ("censored_through", "censored_through"))})
-            elif contributing:
-                totals["steps"] = _mean_steps([curves[r] for r in contributing], horizon)
-            member_status = {supports[r].status for r in members}
-            label = ("supported" if complete[system] else "incomplete_support" if contributing
-                     else member_status.pop() if len(member_status) == 1 else "horizon_unsupported")
-            support = EpisodeSupport(supports[members[0]].gap_ps, supports[members[0]].convention, horizon, label,
-                                     sampling_interval_ps=interval, **totals)
-            record = _record(request, group, coordinate, units, window, "system", system, None, value, status,
-                             tuple(members), tuple(contributing), sum(counts[r] or 0 for r in contributing),
-                             tuple(manifests[r].grid_sha256 for r in members),
-                             tuple(manifests[r].scientific_id for r in members), screening, policy,
-                             replica_sd=float(np.std(points, ddof=1)) if len(points) > 1 else None,
-                             small_replica_warning=len(contributing) < 5,
-                             sample_windows_ps=tuple(spans[r] for r in members), episode_support=support)
-            if system in resamples:
-                # One coordinate's system draws, shared by its interval and every contrast that reads the system.
-                system_draws[system] = draws(system, index)
-                record = _with_interval(record, system_draws[system], policy, "replica_cluster_percentile")
-            system_records[system] = record
-            yield record
+class EmptyWindow(ValueError):
+    """A replica has no sampled frame in the requested inference window."""
 
-        def canonical(low, high):
-            left, right = system_records[low], system_records[high]
-            value = right.value - left.value if left.value is not None and right.value is not None else None
-            record = replace(
-                right, record_kind="contrast", reference_system=low, value=value, replica_sd=None,
-                observation_status=OBSERVED if value is not None else ABSENT if ABSENT in (
-                    left.observation_status, right.observation_status) else MISSING,
-                expected_replicas=left.expected_replicas + right.expected_replicas,
-                contributing_replicas=left.contributing_replicas + right.contributing_replicas,
-                eligible_count=left.eligible_count + right.eligible_count,
-                coverage_receipts=left.coverage_receipts + right.coverage_receipts,
-                scientific_evidence_receipts=left.scientific_evidence_receipts + right.scientific_evidence_receipts,
-                sample_windows_ps=left.sample_windows_ps + right.sample_windows_ps,
-                small_replica_warning=left.small_replica_warning or right.small_replica_warning,
-                confidence_interval=None, confidence_level=None, interval_method=None,
-                uncertainty_status="unsupported", bootstrap_draws=0, resampling_algorithm=None,
-                design="independent", episode_support=None)
-            if low in resamples and high in resamples:
-                record = _with_interval(record, system_draws[high] - system_draws[low], policy,
-                                        "direct_replica_cluster_percentile")
-            return record
 
-        yield from direct_contrasts(contrasts, canonical)
+def _pair_charge(replicas, window, windows, knots, redrawn, policy, grid_points, survival):
+    """Bytes a contrast unit adds while its identity is live, from dimensions alone.
+
+    Curves on a system's own window are reused; each system whose curves and
+    cluster tables are redrawn on the shorter pair window adds them.
+    """
+    total = sum(knots[r] for r in replicas)
+    coordinates = 2 + grid_points + total if survival else 1
+    return (KNOT_BYTES * sum(knots[r] for r in replicas if windows[r[0]] != window)
+            + 8 * coordinates * (4 * len(replicas) + 8)
+            + 8 * policy.draws * sum(len(members) for members in redrawn) + 2 * RECORD_BYTES)
+
+
+class _EpisodeUnit:
+    """One system's replica curves on one window, evaluated at its durations, with its cluster draws.
+
+    A system's own unit uses its own window and the steps of its own curves;
+    a contrast evaluates both systems on the window they share, at the steps
+    of both, so no third system enters either.
+    """
+
+    def __init__(self, system, members, window, durations, built, survival, horizon, policy, identity, group,
+                 draws_allowed, interval, tables):
+        self.system, self.members, self.window, self.durations = system, members, window, durations
+        self.group, self.interval = group, interval
+        self.index = {float(duration): i for i, duration in enumerate(durations)}
+        self.survival, self.horizon = survival, horizon
+        self.supports = {r: built[r][1] for r in members}
+        self.counts = {r: built[r][2] for r in members}
+        self.spans = {r: built[r][3] for r in members}
+        self.curves = {r: built[r][0].evaluate(durations) if built[r][0] is not None else None for r in members}
+        curves = self.curves
+        self.values = {r: (curves[r].values if survival else np.array(
+            [restricted_mean(curves[r], horizon) if curves[r].supports(horizon) else np.nan]))
+            for r in members if curves[r] is not None}
+        self.included = [r for r in members if self.supports[r].status == "supported"]
+        # A population interval needs every expected replica to support the horizon (pinned scientific
+        # requirements §5); a supporting subset stays a descriptive mean.
+        self.complete = len(self.included) == len(members) >= 2
+        self.resamples = None
+        if draws_allowed and self.complete:
+            # Replica-cluster resamples per ordinal (never episodes); every coordinate reuses them.
+            # One table per system, window and supporting membership: a contrast on a system's own
+            # window reuses that system's table, and contrasts sharing a pair window share theirs.
+            cached = (system, window, tuple(self.included))
+            if cached not in tables:
+                key = draw_key(policy.seed, system_identity(identity, system), asdict(window), group, system,
+                               "replica_clusters")
+                tables[cached] = np.stack([draw_rng(key, ordinal).integers(len(self.included),
+                                                                           size=len(self.included))
+                                           for ordinal in range(policy.draws)])
+            self.resamples = tables[cached]
+        self.policy = policy
+
+    def _replica_support(self, replica, index):
+        support, curve = self.supports[replica], self.curves[replica]
+        if self.survival and curve is not None:
+            return replace(support, at_risk=int(curve.risk_at[index]), events_through=int(curve.events_through[index]),
+                           censored_through=int(curve.censored_through[index]))
+        if curve is not None:
+            return replace(support, steps=_steps(curve, self.horizon))
+        return support
+
+    def replica_record(self, request, replica, index, coordinate, units, manifests, screening):
+        value = self.values[replica][index] if replica in self.values else np.nan
+        support = self._replica_support(replica, index)
+        status = OBSERVED if np.isfinite(value) else _replica_status(support)
+        manifest = manifests[replica]
+        return _record(request, self.group, coordinate, units, self.window, "replica", replica[0], replica,
+                       float(value) if np.isfinite(value) else None, status, (replica,),
+                       (replica,) if np.isfinite(value) else (), self.counts[replica] or 0,
+                       (manifest.grid_sha256,), (manifest.scientific_id,), screening, self.policy,
+                       sample_windows_ps=(self.spans[replica],), episode_support=support)
+
+    def system_record(self, request, index, coordinate, units, manifests, screening):
+        """The system record at one coordinate and its draws (``None`` without an interval)."""
+        members, contributing = self.members, self.included
+        points = [self.values[r][index] for r in contributing]
+        value = float(np.mean(points)) if points else None
+        states = set()
+        for replica in members:
+            replica_value = self.values[replica][index] if replica in self.values else np.nan
+            states.add(OBSERVED if np.isfinite(replica_value)
+                       else _replica_status(self._replica_support(replica, index)))
+        status = OBSERVED if value is not None else states.pop() if len(states) == 1 else MISSING
+        supports, curves = self.supports, self.curves
+        totals = {name: sum(getattr(supports[r], name) for r in contributing)
+                  for name in ("episodes", "completed", "censored", "unobserved_onset")}
+        if self.survival and contributing:
+            totals.update({name: sum(int(getattr(curves[r], array)[index]) for r in contributing)
+                           for name, array in (("at_risk", "risk_at"), ("events_through", "events_through"),
+                                               ("censored_through", "censored_through"))})
+        elif contributing:
+            totals["steps"] = _mean_steps([curves[r] for r in contributing], self.horizon)
+        member_status = {supports[r].status for r in members}
+        label = ("supported" if self.complete else "incomplete_support" if contributing
+                 else member_status.pop() if len(member_status) == 1 else "horizon_unsupported")
+        first = supports[members[0]]
+        support = EpisodeSupport(first.gap_ps, first.convention, self.horizon, label,
+                                  sampling_interval_ps=self.interval, **totals)
+        record = _record(request, self.group, coordinate, units, self.window, "system", self.system, None,
+                         value, status, tuple(members), tuple(contributing),
+                         sum(self.counts[r] or 0 for r in contributing),
+                         tuple(manifests[r].grid_sha256 for r in members),
+                         tuple(manifests[r].scientific_id for r in members), screening, self.policy,
+                         replica_sd=float(np.std(points, ddof=1)) if len(points) > 1 else None,
+                         small_replica_warning=len(contributing) < 5,
+                         sample_windows_ps=tuple(self.spans[r] for r in members), episode_support=support)
+        if self.resamples is None:
+            return record, None
+        draws = np.array([self.values[r][index] for r in contributing])[self.resamples].mean(axis=1)
+        return _with_interval(record, draws, self.policy, "replica_cluster_percentile"), draws
+
+
+def _episode_contrast(left, right, left_draws, right_draws, policy):
+    """The direct ``right - left`` contrast of two system records on the window they share."""
+    value = right.value - left.value if left.value is not None and right.value is not None else None
+    record = replace(
+        right, record_kind="contrast", reference_system=left.system, value=value, replica_sd=None,
+        observation_status=OBSERVED if value is not None else ABSENT if ABSENT in (
+            left.observation_status, right.observation_status) else MISSING,
+        expected_replicas=left.expected_replicas + right.expected_replicas,
+        contributing_replicas=left.contributing_replicas + right.contributing_replicas,
+        eligible_count=left.eligible_count + right.eligible_count,
+        coverage_receipts=left.coverage_receipts + right.coverage_receipts,
+        scientific_evidence_receipts=left.scientific_evidence_receipts + right.scientific_evidence_receipts,
+        sample_windows_ps=left.sample_windows_ps + right.sample_windows_ps,
+        small_replica_warning=left.small_replica_warning or right.small_replica_warning,
+        confidence_interval=None, confidence_level=None, interval_method=None,
+        uncertainty_status="unsupported", bootstrap_draws=0, resampling_algorithm=None,
+        design="independent", episode_support=None)
+    if left_draws is not None and right_draws is not None:
+        record = _with_interval(record, right_draws - left_draws, policy, "direct_replica_cluster_percentile")
+    return record
 
 
 # ------------------------------------------------- state-conditioned means and correlations (#368)
@@ -526,12 +657,13 @@ def _correspondence(manifests):
             raise ValueError(f"Paired evidence of {replica} does not share one exact topology and sample grid")
 
 
-def _matched_columns(features, manifests, sources, window, read_budget):
+def _matched_columns(features, manifests, sources, windows, read_budget):
     """Each replica's feature columns, decoded one replica at a time, with equal projected samples."""
     for replica in manifests[0]:
         columns = []
         for (parent, group, roles), admitted in zip(features, manifests):
-            columns.append(_column(admitted[replica], sources[parent.key][replica].root, window, group, roles,
+            columns.append(_column(admitted[replica], sources[parent.key][replica].root, windows[replica[0]], group,
+                                   roles,
                                    read_budget))
         grids = [column[0] for column in columns if column is not None]
         if any(not (np.array_equal(grid.ordinals, grids[0].ordinals) and np.array_equal(grid.time_ps, grids[0].time_ps)
@@ -609,17 +741,20 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
             + metadata > available):
         raise ValueError("Paired inference exceeds its byte budget; raise budget_bytes, lower the draw count "
                          "or narrow the inference window")
-    window = common_window({(i, r): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},
-                           policy)
-    identity = (asdict(request.key), asdict(window), asdict(policy),
+    # Each system's window is the coverage both parents of all its replicas share.
+    windows = system_windows({(*r, i): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},
+                             policy)
+    # A pair without shared coverage is reported before any record; each system keeps its own estimates.
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
+    identity = (asdict(request.key), asdict(policy),
                 [(r, *(m[r].scientific_id for m in manifests), asdict(systems[r[0]])) for r in manifests[0]])
     if conditional:
         group = (_feature(second, features[1][1]), state_spec["label"])
-        yield from _conditional(request, second, group, state_spec, features, manifests, sources, window,
+        yield from _conditional(request, second, group, state_spec, features, manifests, sources, windows,
                                 read_budget, policy, identity, contrasts)
     else:
         group = (f"{_feature(first, features[0][1])}~{_feature(second, features[1][1])}",)
-        yield from _correlation(request, criterion["method"], group, features, manifests, sources, window,
+        yield from _correlation(request, criterion["method"], group, features, manifests, sources, windows,
                                 read_budget, policy, identity, contrasts)
 
 
@@ -676,7 +811,7 @@ def _system_support(records, supports):
     return ConditionalSupport(**totals, status=status)
 
 
-def _conditional(request, outcome, group, state_spec, features, manifests, sources, window, read_budget, policy,
+def _conditional(request, outcome, group, state_spec, features, manifests, sources, windows, read_budget, policy,
                  identity, contrasts):
     """Conditional mean as the ratio of in-state outcome sums, and state occupancy, per replica.
 
@@ -691,16 +826,16 @@ def _conditional(request, outcome, group, state_spec, features, manifests, sourc
     """
     state_parent = features[0][0]
     terms = _observable_roles(outcome)
-    means, occupancies, supports = [], [], {}
-    for replica, columns in _matched_columns(features, manifests, sources, window, read_budget):
+    means, occupancies, supports, samples = [], [], {}, {}
+    for replica, columns in _matched_columns(features, manifests, sources, windows, read_budget):
         labels, measured = columns
         # Only the derived rows and times are retained: no column outlives its replica's iteration.
         del columns
         receipts = _receipts(manifests, replica)
         if labels is None:
             supports[replica] = ConditionalSupport(0, 0, 0, 0, "state_population_absent")
-            means.append(_absent(replica, window, 2, receipts))
-            occupancies.append(_absent(replica, window, 0, receipts))
+            means.append(_absent(replica, windows[replica[0]], 2, receipts))
+            occupancies.append(_absent(replica, windows[replica[0]], 0, receipts))
             del labels, measured
             continue
         inside, labelled = _state_indicator(labels, state_parent, state_spec)
@@ -713,6 +848,9 @@ def _conditional(request, outcome, group, state_spec, features, manifests, sourc
             value, valid = _observable(measured, terms)
         del labels, measured
         supports[replica] = _conditional_support(inside, labelled, valid)
+        if contrasts:
+            # Kept to count a contrast's support on the shorter window its two systems share.
+            samples[replica] = times, inside, labelled, valid
         state = np.where(labelled != OBSERVED, labelled, np.where(inside, valid, OBSERVED)).astype(np.uint8)
         rows = np.where((state == OBSERVED)[:, None],
                         np.column_stack([np.where(inside, value, 0.), inside.astype(float)]), np.nan)
@@ -723,31 +861,57 @@ def _conditional(request, outcome, group, state_spec, features, manifests, sourc
     def diagnostics(rows):
         return (*ratio_linearization(rows), rows[:, 1])
 
+    def support_on(replica, rows):
+        """The replica's conditional support on ``rows`` (a slice) of its series."""
+        if rows == slice(None) or replica not in samples:
+            return supports[replica]
+        _, inside, labelled, valid = samples[replica]
+        return _conditional_support(inside[rows], labelled[rows], valid[rows])
+
+    def on_window(window):
+        """Every replica's support on a contrast window shorter than its system's own."""
+        counted = {}
+        for replica, support in supports.items():
+            if replica not in samples or window == windows[replica[0]]:
+                counted[replica] = support
+            else:
+                times = samples[replica][0]
+                counted[replica] = support_on(replica, slice(np.searchsorted(times, window.start_ps),
+                                                             np.searchsorted(times, window.stop_ps, side="right")))
+        return counted
+
     def attach(records):
         for record in records:
-            support = (supports[record.replica] if record.record_kind == "replica"
-                       else _system_support(record, supports))
+            if record.record_kind == "replica":
+                support = supports[record.replica]
+            elif record.record_kind == "contrast":
+                support = _system_support(record, on_window(record.window))
+            else:
+                support = _system_support(record, supports)
             yield replace(record, conditional_support=support)
 
+    def undefined(replica, rows):
+        # Observed frames without an in-state outcome: why, on the frames this estimate keeps.
+        return _UNAVAILABLE.get(support_on(replica, rows).status, INVALID)
+
     yield from attach(infer_scalar(
-        request.key, group, units, window, iter(means), policy, identity, contrasts, nonlinear=ratio_of_sums,
-        diagnostics=diagnostics, observations=lambda rows: rows[:, 1].sum(),
-        undefined=lambda replica, rows: _UNAVAILABLE[supports[replica].status]))
-    yield from attach(infer_scalar(request.key, group, "Fraction", window, iter(occupancies), policy, identity,
+        request.key, group, units, windows, iter(means), policy, identity, contrasts, nonlinear=ratio_of_sums,
+        diagnostics=diagnostics, observations=lambda rows: rows[:, 1].sum(), undefined=undefined))
+    yield from attach(infer_scalar(request.key, group, "Fraction", windows, iter(occupancies), policy, identity,
                                    contrasts, coordinate=("state_occupancy",)))
 
 
-def _correlation(request, method, group, features, manifests, sources, window, read_budget, policy, identity,
+def _correlation(request, method, group, features, manifests, sources, windows, read_budget, policy, identity,
                  contrasts):
     """Within-replica Pearson or Spearman coefficient of matched jointly valid samples."""
     terms = tuple(_observable_roles(parent) for parent, _, _ in features)
 
     def series():
-        for replica, columns in _matched_columns(features, manifests, sources, window, read_budget):
+        for replica, columns in _matched_columns(features, manifests, sources, windows, read_budget):
             receipts = _receipts(manifests, replica)
             if any(column is None for column in columns):
                 del columns
-                yield _absent(replica, window, 2, receipts)
+                yield _absent(replica, windows[replica[0]], 2, receipts)
                 continue
             (x, x_state), (y, y_state) = (_observable(column, term) for column, term in zip(columns, terms))
             times = columns[0][0].time_ps.copy()
@@ -771,6 +935,6 @@ def _correlation(request, method, group, features, manifests, sources, window, r
         return x, y, x * y
 
     endpoints = tuple((parent.key, groups) for parent, groups, _ in features)
-    for record in infer_scalar(request.key, group, "Dimensionless", window, series(), policy, identity, contrasts,
+    for record in infer_scalar(request.key, group, "Dimensionless", windows, series(), policy, identity, contrasts,
                                nonlinear=coefficient, diagnostics=diagnostics):
         yield replace(record, pair_features=endpoints)

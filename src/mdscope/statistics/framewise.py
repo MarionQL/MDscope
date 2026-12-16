@@ -9,7 +9,7 @@ from ..contracts.measurements import DSSP_STATES, estimator_definition
 from ..contracts.outputs import ObservationState, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import (KEY_BYTES, admit_manifest_metadata, admit_replicas, check_contrasts, common_window,
+from .common import (covered_contrasts, KEY_BYTES, admit_manifest_metadata, admit_replicas, check_contrasts, system_windows,
                      compatible_contrasts, contrast_record_bytes, temporal_support, validate_policy)
 from .scalar import infer_scalar
 
@@ -28,26 +28,34 @@ def _column(replica, manifest, root, window, role, group, budget_bytes):
                                      batch.values.data[:, 0], np.nan)
         used = stop
     if not used:
-        raise ValueError(f"{replica} has no observations sampled inside the common physical window")
+        raise ValueError(f"{replica} has no observations sampled inside its system's physical window")
     return times[:used], values[:used], state[:used]
 
 
-def _infer_occupancies(request, manifests, matrices, groups, coordinate, cohort, window, policy, identity, contrasts):
+def _infer_occupancies(request, manifests, matrices, groups, coordinate, cohort, windows, policy, identity,
+                       contrasts):
     """Project joint indicator frames onto pointwise occupancies with the same bootstrap indices."""
     support = {}
-    for replica, (times, _, indicators) in matrices.items():
-        diagnostics = [temporal_support(times, column, policy) for column in indicators.T]
-        effective = [count for _, count in diagnostics]
-        support[replica] = (max(block for block, _ in diagnostics),
-                            min(effective) if all(count is not None for count in effective) else None)
+
+    def joint_support(replica, rows):
+        """Block and effective support of every category's indicator on the same frames."""
+        if (replica, rows.start, rows.stop) not in support:
+            times, _, indicators = matrices[replica]
+            diagnostics = [temporal_support(times[rows], column, policy) for column in indicators[rows].T]
+            effective = [count for _, count in diagnostics]
+            support[replica, rows.start, rows.stop] = (
+                max(block for block, _ in diagnostics),
+                min(effective) if all(count is not None for count in effective) else None)
+        return support[replica, rows.start, rows.stop]
+
     for index, group in enumerate(groups):
         series = ((replica, times, indicators[:, index], state, manifests[replica].grid_sha256,
                    manifests[replica].scientific_id) for replica, (times, state, indicators) in matrices.items())
-        yield from infer_scalar(request.key, group, "Fraction", window, series, policy, identity, contrasts,
-                                coordinate=coordinate, joint_support=support, draw_group=cohort)
+        yield from infer_scalar(request.key, group, "Fraction", windows, series, policy, identity, contrasts,
+                                coordinate=coordinate, joint_support=joint_support, draw_group=cohort)
 
 
-def _conformational_categories(request, sources, manifests, window, inventory, read_budget):
+def _conformational_categories(request, sources, manifests, windows, inventory, read_budget):
     """Join each configured bin's indicator on one replica-local frame grid before inference."""
     bins = json.loads(dict(request.criterion_values)["bins"])
     groups = tuple((request.key.run_id, item[0]) for item in bins)
@@ -55,12 +63,12 @@ def _conformational_categories(request, sources, manifests, window, inventory, r
         raise ValueError("Conformational evidence must contain every exact configured state bin")
     matrices = {}
     for replica, manifest in manifests.items():
-        times, values, states = _column(replica, manifest, sources[replica].root, window,
+        times, values, states = _column(replica, manifest, sources[replica].root, windows[replica[0]],
                                         "eligible_state", groups[0], read_budget)
         indicators = np.empty((len(values), len(groups)))
         indicators[:, 0] = values
         for index, group in enumerate(groups[1:], start=1):
-            phase, values, state = _column(replica, manifest, sources[replica].root, window,
+            phase, values, state = _column(replica, manifest, sources[replica].root, windows[replica[0]],
                                             "eligible_state", group, read_budget)
             if not np.array_equal(phase, times) or not np.array_equal(state, states):
                 raise ValueError("Conformational states must share exact observed-frame coverage")
@@ -71,7 +79,7 @@ def _conformational_categories(request, sources, manifests, window, inventory, r
     return matrices, groups
 
 
-def _dssp_occupancies(request, sources, window, units, inventories, resolve, categories, read_budget, policy,
+def _dssp_occupancies(request, sources, windows, units, inventories, resolve, categories, read_budget, policy,
                       identity):
     """Read full residue assignments and reduce named states on their shared assigned-frame denominator.
 
@@ -90,7 +98,7 @@ def _dssp_occupancies(request, sources, window, units, inventories, resolve, cat
         published, pairs = resolve(group)
         matrices = {}
         for replica, manifest in published.items():
-            times, values, state = _column(replica, manifest, sources[replica].root, window,
+            times, values, state = _column(replica, manifest, sources[replica].root, windows[replica[0]],
                                            "residue_state", group, read_budget)
             assigned = state == ObservationState.OBSERVED
             indicators = np.full((len(values), len(codes)), np.nan)
@@ -99,7 +107,7 @@ def _dssp_occupancies(request, sources, window, units, inventories, resolve, cat
             matrices[replica] = times, state, indicators
         state_groups = tuple((*group, name) for name in categories)
         yield from _infer_occupancies(request, published, matrices, state_groups, (residue_number(group[1]),), group,
-                                      window, policy, identity, pairs)
+                                      windows, policy, identity, pairs)
         del published, pairs, matrices
 
 
@@ -113,7 +121,7 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrasts=(), inc
     the group with the same unit and correspondence; another is passed to
     ``incompatible(pair, reason)`` or, with no reporter, refused. A group's
     replicas and contrasts are resolved when it is inferred and released
-    after it. One common window and draw identity serve every group, so a
+    after it. Each system's own window and draw identity serve all its groups, so a
     system's estimates do not depend on which groups the other systems
     publish. Configured conformational bins are one joint category set that
     every replica must publish whole.
@@ -167,26 +175,28 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrasts=(), inc
         return ({replica: manifest for replica, manifest in manifests.items() if replica[0] in signatures},
                 compatible_contrasts(contrasts, signatures, reason, incompatible))
 
-    window = common_window(manifests, policy)
-    identity = (asdict(request.key), asdict(window), asdict(policy),
+    windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
+    identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     if dssp_states is not None:
-        yield from _dssp_occupancies(request, sources, window, units, inventories, resolve, dssp_states,
+        yield from _dssp_occupancies(request, sources, windows, units, inventories, resolve, dssp_states,
                                      read_budget, policy, identity)
         return
     if role == "eligible_state":
         if any(held != units for held in inventories.values()):
             raise ValueError("Conformational evidence must contain every exact configured state bin")
-        matrices, state_groups = _conformational_categories(request, sources, manifests, window, units, read_budget)
+        matrices, state_groups = _conformational_categories(request, sources, manifests, windows, units, read_budget)
         yield from _infer_occupancies(request, manifests, matrices, state_groups, (), (request.key.run_id,),
-                                      window, policy, identity, contrasts)
+                                      windows, policy, identity, contrasts)
         return
     for group in sorted(units):
         published, pairs = resolve(group)
-        series = ((replica, *_column(replica, manifest, sources[replica].root, window, role, group, read_budget),
+        series = ((replica, *_column(replica, manifest, sources[replica].root, windows[replica[0]], role, group,
+                                     read_budget),
                    manifest.grid_sha256, manifest.scientific_id) for replica, manifest in published.items())
         sequence = definition.id == "minimum_distance_proximity" and group[0] != "unavailable"
-        yield from infer_scalar(request.key, group, units[group], window, series, policy, identity, pairs,
+        yield from infer_scalar(request.key, group, units[group], windows, series, policy, identity, pairs,
                                 coordinate=(residue_number(group[0]),) if sequence else (),
                                 circular=role == "circular_angle")
         del published, pairs, series

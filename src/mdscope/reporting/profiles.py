@@ -13,6 +13,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.reporting import COMPOSITIONS, FigurePlan, NEUTRAL_INTERVAL_COLOR
 from .layout import DEFAULT_STYLE, admit_page, structural_page
 from .prepare import competing_residues, contiguous_segments, sequence_overlays
+from .saved_products import panel_windows_agree
 from .render import interval_color, save_figure
 
 
@@ -34,14 +35,12 @@ def plan_structural_figures(inventory, systems):
         profiles[measurement, family].append(key)
     for (measurement, family), keys in sorted(profiles.items(), key=lambda entry: repr(entry[0])):
         units = {inventory[key]["units"] for key in keys}
-        windows = {(item["start_ps"], item["stop_ps"])
-                   for item in (inventory[key]["window"] for key in keys)}
         axes = {}
         for key in keys:
             other = axes.setdefault((key[1][0], key[2]), key[1])
             if other != key[1]:
                 raise ValueError(competing_residues(other, key[1], key[2][0] if key[2] else None))
-        if len(units) != 1 or len(windows) != 1:
+        if len(units) != 1 or not panel_windows_agree(inventory[key] for key in keys):
             raise ValueError("Structural figure requires exact unique axes and compatible units and windows")
         keys.sort(key=lambda key: (key[1][0], key[2]))
         identifier = family + "_" + sha256(repr(measurement).encode()).hexdigest()[:16]

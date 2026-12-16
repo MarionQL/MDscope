@@ -279,9 +279,12 @@ def test_pooled_radial_draws_and_direct_contrasts(tmp_path):
         if record.replica:
             assert record.value == pytest.approx(expected[record.replica])
             counts, exposure = data[record.replica]
-            identity = (asdict(req.key), asdict(record.window), asdict(policy),
-                        [(r, m.scientific_id, asdict(sources[r].system)) for r, m in sorted(manifests.items())])
-            stream_key = draw_key(policy.seed, identity, record.group, record.replica, "temporal")
+            # Keyed by the replica's own system's replicas, then its system's window.
+            identity = (asdict(req.key), asdict(policy),
+                        [(r, m.scientific_id, asdict(sources[r].system)) for r, m in sorted(manifests.items())
+                         if r[0] == record.replica[0]])
+            stream_key = draw_key(policy.seed, identity, asdict(record.window), record.group, record.replica,
+                                  "temporal")
             draws = []
             for ordinal in range(policy.draws):
                 starts = draw_rng(stream_key, ordinal).integers(0, n - 1, size=n // 2)

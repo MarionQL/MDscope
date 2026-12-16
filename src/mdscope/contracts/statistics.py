@@ -16,8 +16,11 @@ if TYPE_CHECKING:
 # topology-derived census (#406); the draw algorithm itself is unchanged. Statistics
 # manifest version 4 records it. Earlier generations (versions 2 and 3, three-part
 # replica keys) remain verifiable archives but are never read as current inputs.
-RESAMPLING_ALGORITHM = "coordinate_keyed_philox_v2"
-STATISTICS_VERSION = 4
+# Version 3 keys a system's draws by its own replicas and window alone, so no other system changes them; a
+# contrast's window is the one its two systems share. Statistics manifest version 5 records it, with the
+# distinct physical windows of each range's records (``windows``) in place of one shared window.
+RESAMPLING_ALGORITHM = "coordinate_keyed_philox_v3"
+STATISTICS_VERSION = 5
 
 
 @dataclass(frozen=True)

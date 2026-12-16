@@ -154,8 +154,11 @@ def test_saved_residence_episodes_reach_rmst_and_survival_with_replica_cluster_i
     # Equal-replica systems over one fixed membership; intervals resample replica curves, never episodes.
     sources = {r: s for r, s in _sources(built, "pairs").items()}
     manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
-    identity = (asdict(REQUESTS["rmst"].key), asdict(window), asdict(POLICY),
-                [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
+    # A system's replica clusters are keyed by its own replicas, then its own window.
+    def identity(system):
+        return ((asdict(REQUESTS["rmst"].key), asdict(POLICY),
+                 [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items() if r[0] == system]),
+                asdict(window))
     draws = {}
     for system in (X, Y):
         members = [r for r in sorted(W1) if r[0] == system]
@@ -164,7 +167,7 @@ def test_saved_residence_episodes_reach_rmst_and_survival_with_replica_cluster_i
         assert record.contributing_replicas == tuple(members) and record.small_replica_warning
         assert record.replica_sd == pytest.approx(np.std([rmst[r] for r in members], ddof=1))
         draws[system] = np.array([np.mean([rmst[members[i]] for i in _generator(
-            POLICY.seed, j, identity, list(RESIDENT), system, "replica_clusters").integers(2, size=2)])
+            POLICY.seed, j, *identity(system), list(RESIDENT), system, "replica_clusters").integers(2, size=2)])
                                   for j in range(POLICY.draws)])
         assert record.confidence_interval == pytest.approx(tuple(np.quantile(draws[system], [.025, .975])))
         assert (record.interval_method, record.bootstrap_draws) == ("replica_cluster_percentile", POLICY.draws)
@@ -334,13 +337,13 @@ def test_state_conditioned_mean_and_occupancy_match_matched_frame_oracles(tmp_pa
     sources = {key: _sources(built, key.run_id) for key in request.dependencies}
     manifests = [{r: load_evidence_manifest(s.root) for r, s in sorted(sources[key].items())}
                  for key in request.dependencies]
-    identity = (asdict(request.key), asdict(record.window), asdict(POLICY),
-                [(r, *(m[r].scientific_id for m in manifests), asdict(sources[request.dependencies[0]][r].system))
-                 for r in manifests[0]])
+    identity = ((asdict(request.key), asdict(POLICY),
+                 [(r, *(m[r].scientific_id for m in manifests), asdict(sources[request.dependencies[0]][r].system))
+                  for r in manifests[0] if r[0] == replica[0]]), asdict(record.window))
     block = record.block_lengths[0]
     draws = []
     for j in range(POLICY.draws):
-        starts, stops = _blocks(len(rows), block, _generator(POLICY.seed, j, identity, list(group), list(replica),
+        starts, stops = _blocks(len(rows), block, _generator(POLICY.seed, j, *identity, list(group), list(replica),
                                                               "temporal"))
         sample = np.concatenate([rows[a:b] for a, b in zip(starts, stops)])
         draws.append(sample[:, 0].sum() / sample[:, 1].sum() if sample[:, 1].sum() else np.nan)
@@ -377,13 +380,14 @@ def test_paired_spearman_correlation_resamples_matched_rows_and_reverses_exactly
     record = rows["replica", replica, ()]
     sources = _sources(built, "coordination")
     manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
-    identity = (asdict(request.key), asdict(record.window), asdict(POLICY),
-                [(r, m.scientific_id, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
+    identity = ((asdict(request.key), asdict(POLICY),
+                 [(r, m.scientific_id, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()
+                  if r[0] == replica[0]]), asdict(record.window))
     xy = np.column_stack([W1[replica], W2[replica]]).astype(float)
     draws = []
     for j in range(POLICY.draws):
         starts, stops = _blocks(len(xy), record.block_lengths[0],
-                                _generator(POLICY.seed, j, identity, list(group), list(replica), "temporal"))
+                                _generator(POLICY.seed, j, *identity, list(group), list(replica), "temporal"))
         sample = pd.DataFrame(np.concatenate([xy[a:b] for a, b in zip(starts, stops)]))
         draws.append(sample[0].corr(sample[1], method="spearman"))
     if np.isfinite(draws).all():
@@ -481,8 +485,11 @@ def test_dssp_state_conditioned_sasa_distinguishes_absent_state_invalid_and_zero
     assert means["replica", (X, "1"), ()].group == ("sasa/default[A,A:ALA:2]", "helix")
 
 
-def _dssp_sasa(tmp_path, labels, areas, label_state=None, area_state=None):
-    """Saved DSSP labels and SASA outcomes at A:ALA:2 for each replica, written from code strings."""
+def _dssp_sasa(tmp_path, labels, areas, label_state=None, area_state=None, frames=None):
+    """Saved DSSP labels and SASA outcomes at A:ALA:2 for each replica, written from code strings.
+
+    ``frames`` optionally maps a replica to its frame ordinals (and times in ps); 0, 1, … by default.
+    """
     requests = _dssp_requests()
     dssp, sasa = requests["dssp"], requests["sasa"]
     sources = {dssp.key: {}, sasa.key: {}}
@@ -492,10 +499,11 @@ def _dssp_sasa(tmp_path, labels, areas, label_state=None, area_state=None):
         astate = np.full((n, 1), OBSERVED, np.uint8) if area_state is None else area_state[replica][:, None]
         sources[dssp.key][replica] = _synthetic(tmp_path, dssp, replica, "residue_state", "DSSP code",
                                                 (("A", "A:ALA:2"),), np.array([[DSSP_STATES.index(c)] for c in codes],
-                                                                              np.uint8), lstate)
+                                                                              np.uint8), lstate,
+                                                frames=(frames or {}).get(replica))
         sources[sasa.key][replica] = _synthetic(tmp_path, sasa, replica, "residue_or_lipid_area", "nm²",
                                                 (("A", "A:ALA:2"),), np.asarray(areas[replica], float)[:, None],
-                                                astate)
+                                                astate, frames=(frames or {}).get(replica))
     return requests["state_conditioned_mean"], (dssp, sasa), sources
 
 
@@ -819,13 +827,15 @@ def test_system_intervals_resample_replica_clusters_on_canonical_streams(tmp_pat
     rows = _rows(infer_episodes(CONTACT_RMST, CONTACTS, sources, POLICY, contrasts=((X, Y),)), ("A", "B"))
     rmst = {replica: _oracle_rmst(list(column), 3.) for replica, column in codes.items()}
     manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
-    identity = (asdict(CONTACT_RMST.key), asdict(PhysicalWindow(0., 119.)), asdict(POLICY),
-                [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
+    def identity(system):
+        return ((asdict(CONTACT_RMST.key), asdict(POLICY),
+                 [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items() if r[0] == system]),
+                asdict(PhysicalWindow(0., 119.)))
     draws = {}
     for system in (X, Y):
         members = sorted(r for r in codes if r[0] == system)
         values = np.array([rmst[r] for r in members])
-        draws[system] = np.array([values[_generator(POLICY.seed, j, identity, ["A", "B"], system,
+        draws[system] = np.array([values[_generator(POLICY.seed, j, *identity(system), ["A", "B"], system,
                                                     "replica_clusters").integers(5, size=5)].mean()
                                   for j in range(POLICY.draws)])
         record = rows["system", system, ()]
@@ -1170,7 +1180,8 @@ def test_many_canonical_durations_and_replica_curves_are_admitted_before_any_dec
         charged.clear()
         peak, count = _streamed_peak(run, budget, tmp_path)
         assert peak <= budget, (name, peak, budget)
-        # One admission per run (warm-up and measured), on the manifest bound of 83 knots per replica.
+        # One admission per run (warm-up and measured), on the manifest bound of 83 knots per replica;
+        # it already holds every identity's X−Y contrast unit.
         assert len(charged) == 2 and charged[0] == {replica: 83 for replica in replicas}, charged
         coordinates = count // (2 * (len(replicas) + 3))
         assert 40 < coordinates <= 2 + 81 if name == "survival" else coordinates == 1, (name, count)
@@ -1456,19 +1467,22 @@ def test_identity_curves_and_evaluations_are_released_before_the_next_identity_i
     sources = _contact_sources(tmp_path, {replica: (rng.random((80, 2)) < .6).astype(int)
                                           for replica in [(X, "1"), (X, "2"), (Y, "1"), (Y, "2")]})
     owned, overlaps = [], []
-    records, column = derived._episode_records, derived._column
+    unit, column = derived._EpisodeUnit, derived._column
 
-    def watched_records(request, group, durations, units, window, manifests, systems, curves, *rest):
-        owned.extend((group, weakref.ref(array)) for curve in curves.values() if curve is not None
-                     for array in (curve.knots, curve.survival, curve.values, curve.risk_at, curve.events_through))
-        owned.append((group, weakref.ref(durations)))
-        yield from records(request, group, durations, units, window, manifests, systems, curves, *rest)
+    class WatchedUnit(unit):
+        def __init__(self, *args):
+            super().__init__(*args)
+            curves = self.curves.values()
+            owned.extend((self.group, weakref.ref(array)) for curve in curves if curve is not None
+                         for array in (curve.knots, curve.survival, curve.values, curve.risk_at,
+                                       curve.events_through))
+            owned.append((self.group, weakref.ref(self.durations)))
 
     def watched_column(manifest, root, window, group, roles, budget):
         overlaps.append(sum(ref() is not None for owner, ref in owned if owner != group))
         return column(manifest, root, window, group, roles, budget)
 
-    monkeypatch.setattr(derived, "_episode_records", watched_records)
+    monkeypatch.setattr(derived, "_EpisodeUnit", WatchedUnit)
     monkeypatch.setattr(derived, "_column", watched_column)
     for name, run in _episode_requests(
             survival={"estimator": "event_survival_function", "horizon_ps": 6},
