@@ -243,6 +243,13 @@ def test_oversized_grid_chunk_search_and_incompatible_inputs(tmp_path):
     with pytest.raises(ValueError, match="lower trajectory.chunk_frames to at most 2"):
         stream((req,), tmp_path, planned=plan, xyz=np.repeat(POSITIONS[None], 3, axis=0), chunk=3)
     assert not evidence_root(tmp_path, req.key).exists()
+    # No checkpoint is left with the refused chunk: lowering chunk_frames as directed runs.
+    assert not (tmp_path / "stream" / "checkpoint.json").exists()
+    _, done = stream((req,), tmp_path, xyz=np.repeat(POSITIONS[None], 3, axis=0), chunk=2)
+    assert evidence_root(tmp_path, req.key).exists() and not (tmp_path / "stream").exists()
+    # A selection shorter than the stripe limit is not refused for its configured chunk.
+    _, done = stream((req,), tmp_path / "short", xyz=np.repeat(POSITIONS[None], 2, axis=0), chunk=100)
+    assert read(tmp_path / "short", done[req.key], "bin_weight")[0].shape[0] == 2
 
 
 def test_independent_histogram_boundary():
@@ -384,9 +391,11 @@ def test_bounded_pair_candidates_refuse_before_search_and_retry(tmp_path, monkey
 
         patch.setattr(pairs, "FastNS", forbidden)
         with pytest.raises(MemoryLimitError, match="grid candidates.*Run with more memory"):
-            stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(1 << 20))
+            stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(800_000))
     assert not evidence_root(tmp_path, request.key).exists()
-    _, done = stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(3 << 20))
+    # The target's 1,600 candidates (256 kB) cannot be divided: they exceed the half of the batch that
+    # divisible chunks take, but get a chunk of their own within the whole batch.
+    _, done = stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(1 << 20))
     counts, state = read(tmp_path, done[request.key], "radial_pair_count")
     assert counts.item() == n and state.item() == OBSERVED
 

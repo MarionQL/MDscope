@@ -384,6 +384,38 @@ def test_live_reductions_and_searches_reserve_from_one_allowance(tmp_path):
         _run(tmp_path / "sites", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(15_000)))
 
 
+def test_every_criterion_of_one_search_bounds_its_frame_tallies_together(tmp_path):
+    # Two criteria share one search: both frame tallies are live until the frame is counted. Each
+    # alone fits ``spare``; together they do not, and the frame is refused before it is counted.
+    from mdscope.core.coordinate_contracts import FrameView
+
+    topo = _topology(20, list(range(20)), chains=["A"] * 20)
+    positions = np.random.default_rng(1).uniform(0, 10, (20, 3))
+    run = {"estimator": "contact_count", "left": "all", "right": "all", "axis_kinds": ["residue", "residue"]}
+    runs = {"a": {**run, "cutoff_A": 3.}, "b": {**run, "cutoff_A": 3.5}}
+    plan = plan_replica(measurement_requests({"analyses": nested("contacts", runs)}), topo, tmp_path,
+                        replica=REPLICA, trajectory_id="pair-fixture")
+    allowance = Allowance(1 << 24)
+    search, = build_observers(plan, allowance)
+    assert len(search.reductions) == 2
+    view = FrameView(0, 0, 0., positions, triclinic_vectors([10, 10, 10, 90, 90, 90]), "source", True)
+    search.update(view)
+    sizes = []
+    for options, reduction, _, _ in search.reductions:
+        tally = reduction.tally()
+        for li, ri, d2 in search._hits(PeriodicCell(view.box), positions):
+            keep = search._qualifies(options, d2)
+            reduction.add(tally, li[keep], ri[keep])
+        sizes.append(reduction.tally_rows(tally) * pairs.ROW_BYTES)
+    assert min(sizes) > 0
+    # Hold rows so that spare fits either criterion's tally, not both.
+    allowance.held = allowance.total - allowance.reserved - allowance.needed - 2 * (max(sizes) + min(sizes) // 2)
+    assert max(sizes) <= allowance.spare < sum(sizes)
+    with pytest.raises(MemoryLimitError, match="observed physical pair identities .*held by the search's other "
+                                               "criteria"):
+        search.update(view)
+
+
 def test_reported_membrane_search_of_33468_sites_runs_within_ample_memory(tmp_path):
     # The reported refusal: 33,468 searched atoms × 384 B exceeded the fixed eighth (8 MiB) of a
     # 64 MiB per-run budget before any frame was read. The search's per-atom structures now take

@@ -58,19 +58,26 @@ def principal_axis(sites, weights=None):
     return axis if sign > 0 else -axis
 
 
-def nearest_distance(cell, target, partner, *, scratch_bytes):
-    """Complete minimum over all eligible site pairs with bounded scratch."""
+def nearest_distance(cell, target, partner, *, scratch_bytes, positions=None):
+    """Complete minimum over all eligible site pairs with bounded scratch.
+
+    With ``positions``, ``target`` and ``partner`` are atom indices into it and
+    coordinates are gathered one tile at a time, so no copy of a whole
+    selection is held; otherwise they are coordinates.
+    """
     tile = scratch_bytes // 256
     if tile < 1:
         raise ValueError("Nearest distance requires at least 256 scratch bytes")
     if not len(target) or not len(partner):
         return None
     best = np.inf
+    gather = (lambda sites: positions[sites]) if positions is not None else np.asarray
     partner = np.asarray(partner)
-    for site in target:
-        for offset in range(0, len(partner), tile):
-            displacement = cell.minimum_image(partner[offset:offset + tile] - site)
-            best = min(best, np.einsum("ij,ij->i", displacement, displacement).min())
+    for start in range(0, len(target), tile):
+        for site in gather(np.asarray(target)[start:start + tile]):
+            for offset in range(0, len(partner), tile):
+                displacement = cell.minimum_image(gather(partner[offset:offset + tile]) - site)
+                best = min(best, np.einsum("ij,ij->i", displacement, displacement).min())
     return float(np.sqrt(best))
 
 
@@ -162,8 +169,9 @@ class Geometry:
     def _measure(self, cell, positions):
         estimator = self.estimator
         if estimator == "minimum_distance_proximity":
-            partner, scratch = positions[self.partner], max(256, self.allowance.scratch())
-            return [nearest_distance(cell, positions[atoms], partner, scratch_bytes=scratch)
+            # Coordinates are gathered tile by tile from the frame: no copy of a whole selection is held.
+            scratch = max(256, self.allowance.scratch())
+            return [nearest_distance(cell, atoms, self.partner, scratch_bytes=scratch, positions=positions)
                     for atoms in self.targets]
         if any(not sites.size for sites in self.sites):
             return [None] * len(self.groups)

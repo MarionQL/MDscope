@@ -77,7 +77,7 @@ def aqueous_slab_density(positions, membrane, lengths, half_width_A, axis):
     return count, volume, ObservationState.OBSERVED
 
 
-def rdf_histogram(frame, target, partner, request, *, cell, edges, scratch_bytes):
+def rdf_histogram(frame, target, partner, request, *, cell, edges, scratch_bytes, limit_bytes=None):
     """Accumulate matched target-to-partner distances with bounded exact search.
 
     Every non-self ordered pair is counted once. For overlapping selections
@@ -88,7 +88,7 @@ def rdf_histogram(frame, target, partner, request, *, cell, edges, scratch_bytes
         raise ValueError("Incompatible RDF source phase")
     counts = np.zeros(len(edges) - 1, dtype=np.int64)
     for _, _, square in contact_pairs(cell, frame.positions, target, partner, cutoff=edges[-1],
-                                      scratch_bytes=scratch_bytes, remedy="Run with more memory, or narrow the selections"):
+                                      scratch_bytes=scratch_bytes, limit_bytes=limit_bytes, remedy="Run with more memory, or narrow the selections"):
         counts += np.histogram(np.sqrt(square), bins=edges)[0]
     return counts
 
@@ -157,7 +157,9 @@ class RadialDistribution(ProfileBuffer):
             row[-1] = ObservationState.INVALID_DENOMINATOR
             return
         row[0, 0] = rdf_histogram(frame, self.target, self.partner, self.request, cell=cell,
-                                  edges=self.edges[0], scratch_bytes=max(CANDIDATE_BYTES, self.allowance.scratch(8192 + self.fixed_charge)))
+                                  edges=self.edges[0],
+                                  scratch_bytes=max(CANDIDATE_BYTES, self.allowance.scratch(8192 + self.fixed_charge)),
+                                  limit_bytes=self.allowance.batch - 8192 - self.fixed_charge)
         row[1, 0] = exposure
         row[2, 0] = len(self.target)
         row[3, 0] = rho

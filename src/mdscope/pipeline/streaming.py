@@ -187,6 +187,11 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
                     raise ValueError("Alternate MSD topology identity or atom order differs")
                 if len(msd.trajectory) != len(universe.trajectory):
                     raise ValueError("Alternate MSD trajectory has different frame coverage")
+            # Checked before any checkpoint is written, so lowering chunk_frames as directed starts afresh.
+            pending = (len(indices) if checkpoint is None else
+                       len(indices) - checkpoint["next_part"] * checkpoint["chunk_frames"])
+            _check_stripes(observers, min(chunk_frames if checkpoint is None else checkpoint["chunk_frames"],
+                                          pending))
             if checkpoint is None:
                 checkpoint = {**header, "keys": sorted([[k.estimator_id, k.run_id, k.scientific_id]
                                                         for k in plan.pending]),
@@ -226,6 +231,20 @@ def _check_observers(plan, observers):
             raise ValueError(f"{type(observer).__name__} must observe its measurements' coordinate phase")
 
 
+def _check_stripes(observers, frames):
+    """Refuse a pending part of ``frames`` frames that one stored evidence stripe of an observer cannot hold.
+
+    ``frames`` is the largest part still to be measured: a short selection or
+    a resumed tail is checked by its own length, not the configured chunk.
+    """
+    for observer in observers:
+        # The evidence format bounds the frames of one stored stripe, whatever the memory.
+        if getattr(observer, "stripe_frames", frames) < frames:
+            raise ValueError(f"{_label(observer.keys[0])}: one stored evidence stripe holds at most "
+                             f"{observer.stripe_frames} of its frames; lower trajectory.chunk_frames to at most "
+                             f"{observer.stripe_frames}")
+
+
 def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None, allowance=None):
     """Update observers frame by frame, then flush and commit each chunk.
 
@@ -237,12 +256,6 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None,
     images = _fitted_images(plan, phases["fitted"]) if phases["fitted"] else None
     chunk = checkpoint["chunk_frames"]
     last_time = checkpoint["last_time_ps"]
-    for observer in observers:
-        # The evidence format bounds the frames of one stored stripe, whatever the memory.
-        if getattr(observer, "stripe_frames", chunk) < chunk:
-            raise ValueError(f"{_label(observer.keys[0])}: one stored evidence stripe holds at most "
-                             f"{observer.stripe_frames} of its frames; lower trajectory.chunk_frames to at most "
-                             f"{observer.stripe_frames}")
     sized = tuple(observer for observer in observers if hasattr(observer, "frame_bytes"))
     if allowance is None:
         # The observers' shared allowance (build_observers), or the process's own.

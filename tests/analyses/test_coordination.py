@@ -313,11 +313,11 @@ def test_bridge_groups_and_joins_are_sized_within_the_allowance(tmp_path):
     plan, _ = _crowd(tmp_path / "groups")
     with pytest.raises(MemoryLimitError, match="435 eligible bridge groups"):
         build_observers(plan, Allowance(120_000))
-    # At 300 kB the groups, the search's batch and a frame of rows fit, but the frame's share of what
-    # is left holds fewer than its 900 joins (57.6 kB), so the expansion is refused before it is allocated.
+    # At 260 kB the groups, the search's batch and a frame of rows fit, but what the frame's tallies leave of
+    # its share holds fewer than its 900 joins (57.6 kB), so the expansion is refused before it is allocated.
     plan, reader = _crowd(tmp_path / "joins")
     with pytest.raises(MemoryLimitError, match="900 joins"):
-        streaming.run_replica(plan, build_observers(plan, Allowance(300_000)), reader, tmp_path / "joins",
+        streaming.run_replica(plan, build_observers(plan, Allowance(260_000)), reader, tmp_path / "joins",
                               chunk_frames=1, encoding="npy")
     plan, reader = _crowd(tmp_path / "fits")
     manifest, = streaming.run_replica(plan, build_observers(plan, Allowance(400_000)), reader, tmp_path / "fits",

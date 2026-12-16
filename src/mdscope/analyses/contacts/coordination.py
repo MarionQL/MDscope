@@ -12,7 +12,7 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import _ANY, _NARROW, FACING, GROUP_BYTES, ROW_BYTES, _axis, _require_salt_bridge, merge_codes, sequence_positions
+from .pairs import _ANY, _NARROW, FACING, GROUP_BYTES, _axis, _require_salt_bridge, merge_codes, sequence_positions
 
 REGION = "contact"
 # Bytes per class-pair element of the exclusion eligibility: the exclusion
@@ -229,15 +229,18 @@ class CoordinationReduction:
         tally[0] = merge_codes(tally[0], code)
         del code
         tally[1] = merge_codes(tally[1], ti * len(self.partners) + self.partner_code[pi])
-        if sum(map(len, tally)) * ROW_BYTES > self.allowance.spare:
-            self.allowance.refuse(f"One frame's {sum(map(len, tally))} observed coordination identities",
-                                  sum(map(len, tally)) * ROW_BYTES, _NARROW)
+
+    observed = "coordination identities"
+
+    @staticmethod
+    def tally_rows(tally):
+        return sum(map(len, tally))
 
     def count_units(self):
         """Target units whose counts one chunk reduces: a quarter of this frame's scratch (counts and three temporaries), at least one."""
         return max(1, self.allowance.scratch() // 4 // (len(self.partners) * COUNT_BYTES))
 
-    def counts(self, tally):
+    def counts(self, tally, free=None):
         """Per group: summed distinct partners, occupied units, summed connected fractions and touched sites.
 
         Units are reduced in chunks sized from what the retained rows leave

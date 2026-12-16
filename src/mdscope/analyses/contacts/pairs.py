@@ -105,7 +105,7 @@ def candidate_bounds(cell, positions, left, right, radius):
     return census[tuple(bin_of(left).T)]
 
 
-def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, unordered=False,
+def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, limit_bytes=None, unordered=False,
                   remedy="Run with more memory, or narrow the selections or the cutoff"):
     """Yield every exact minimum-image hit of ``left`` × ``right`` within ``cutoff`` Å.
 
@@ -113,7 +113,10 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, unorde
     chunk is ``(li, ri, d2)``: int64 positions into ``left`` and ``right`` and
     float64 squared minimum-image distances in Å², inclusive of ``cutoff``.
     Chunks are sized before the search so that their candidate bound fits
-    ``scratch_bytes``; a single atom whose bound exceeds it is refused. An
+    ``scratch_bytes``. Work divides only between atoms, so a single atom whose
+    bound exceeds it gets a chunk of its own when that fits ``limit_bytes``
+    (what one indivisible batch may use; ``scratch_bytes`` if omitted), and
+    is refused otherwise. An
     atom never pairs with itself; ``unordered`` keeps each identical-set atom
     pair once. The search radius must stay below half the narrowest cell
     width, where the minimum image is unique. ``cell.box`` must be in the
@@ -130,9 +133,13 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, unorde
     capacity = scratch_bytes // CANDIDATE_BYTES
     # The census radius adds the float32 slack of the grid's own distance test.
     bounds = candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
-    if bounds.max() > capacity:
-        raise MemoryLimitError(f"A contact site has {int(bounds.max())} grid candidates; one candidate batch holds "
-                         f"{capacity}. {remedy}")
+    largest = int(bounds.max())
+    if largest > capacity:
+        limit = (scratch_bytes if limit_bytes is None else limit_bytes) // CANDIDATE_BYTES
+        if largest > limit:
+            raise MemoryLimitError(f"A contact site has {largest} grid candidates; one candidate batch holds "
+                                   f"{max(capacity, limit)}. {remedy}")
+        capacity = largest
     grid = FastNS(radius, positions[right].astype(np.float32), dimensions.astype(np.float32), pbc=True)
     square = cutoff ** 2
     start, total = 0, np.cumsum(bounds)
@@ -451,11 +458,15 @@ class PairReduction:
         groups, codes = self._incident(ga, gb, a * self.span + b)
         tally[0] += np.bincount(groups, minlength=len(self.groups))
         tally[1] = merge_codes(tally[1], codes * len(self.groups) + groups)
-        if len(tally[1]) * ROW_BYTES > self.allowance.spare:
-            self.allowance.refuse(f"One frame's {len(tally[1])} observed physical pair identities",
-                                  len(tally[1]) * ROW_BYTES, _NARROW)
 
-    def counts(self, tally):
+    observed = "physical pair identities"
+
+    @staticmethod
+    def tally_rows(tally):
+        """Identity rows a frame's tally holds (its group multiplicities are fixed and small)."""
+        return len(tally[1])
+
+    def counts(self, tally, free=None):
         """Pair multiplicity and distinct physical pairs per group."""
         return tally[0], np.bincount(tally[1] % len(self.groups), minlength=len(self.groups))
 
@@ -563,18 +574,33 @@ class ContactSearch:
                 for (options, reduction, _, _), tally in zip(self.reductions, tallies):
                     keep = self._qualifies(options, qualification)
                     self._reduce(reduction, tally, li[keep], ri[keep], qualification, keep)
+                    self._bound(tallies, reduction, tally)
         except UndefinedGeometry:
             # Coordinates that cannot define the criterion leave the frame unobserved.
             for *_, rows in self.reductions:
                 rows.append(None)
             return
         for (_, reduction, _, rows), tally in zip(self.reductions, tallies):
-            rows.append(reduction.counts(tally))
+            # Every criterion's tally stays live until the frame is counted: a join expansion takes what is left.
+            free = self.allowance.spare - ROW_BYTES * sum(r.tally_rows(t) for (_, r, _, _), t
+                                                           in zip(self.reductions, tallies))
+            rows.append(reduction.counts(tally, free))
+
+    def _bound(self, tallies, reduction, tally):
+        """Refuse a frame whose tallies, over every criterion of this search together, outgrow ``spare``."""
+        live = ROW_BYTES * sum(r.tally_rows(t) for (_, r, _, _), t in zip(self.reductions, tallies))
+        if live > self.allowance.spare:
+            rows = reduction.tally_rows(tally)
+            others = live - ROW_BYTES * rows
+            self.allowance.refuse(f"One frame's {rows} observed {reduction.observed}"
+                                  + (f" (with {others / 1024:.1f} KiB held by the search's other criteria)"
+                                     if others else ""), live, _NARROW)
 
     def _hits(self, cell, positions):
         """Exact left × right hits at the largest cutoff, with squared distances."""
         return contact_pairs(cell, positions, self.left, self.right, cutoff=self.cutoff,
-                             scratch_bytes=self.candidate_bytes(), unordered=self.unordered)
+                             scratch_bytes=self.candidate_bytes(), limit_bytes=self.allowance.batch - self.site_bytes,
+                             unordered=self.unordered)
 
     def candidate_bytes(self):
         """Candidate chunks of this frame: a bounded share of what the retained rows and tables leave."""

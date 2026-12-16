@@ -29,7 +29,7 @@ ARM_TOLERANCE_A = 1e-6
 TRIPLET_BYTES = 320
 
 
-def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, scratch_bytes):
+def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cutoff, scratch_bytes, limit_bytes=None):
     """Yield every D–H···A triplet whose donor–acceptor distance is within ``cutoff`` Å, inclusive.
 
     ``donors`` and ``hydrogens`` are aligned topology indices of validated
@@ -40,7 +40,8 @@ def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cut
     donor never accepts its own hydrogen. The donor–acceptor search and the
     expansion of its hits to every bonded hydrogen fit ``scratch_bytes``
     together: search chunks are sized for the donor with the most hydrogens
-    before any candidate is expanded. A D–H bond or candidate H···A arm of
+    before any candidate is expanded; one donor whose candidates exceed that
+    share is searched alone when it fits ``limit_bytes``. A D–H bond or candidate H···A arm of
     at most ``ARM_TOLERANCE_A`` has no angle: the frame raises
     ``UndefinedGeometry``.
     """
@@ -50,8 +51,11 @@ def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cut
     order = np.argsort(donors, kind="stable")
     sites, first, size = np.unique(donors[order], return_index=True, return_counts=True)
     expansion = int(size.max(initial=1))
-    search = scratch_bytes * CANDIDATE_BYTES // (CANDIDATE_BYTES + expansion * TRIPLET_BYTES)
-    for si, ai, d2 in contact_pairs(cell, positions, sites, acceptors, cutoff=cutoff, scratch_bytes=search):
+    share = CANDIDATE_BYTES / (CANDIDATE_BYTES + expansion * TRIPLET_BYTES)
+    search = int(scratch_bytes * share)
+    limit = None if limit_bytes is None else int(limit_bytes * share)
+    for si, ai, d2 in contact_pairs(cell, positions, sites, acceptors, cutoff=cutoff, scratch_bytes=search,
+                                    limit_bytes=limit):
         # Expand each donor–acceptor hit to the donor's bonded hydrogens.
         rows = np.repeat(np.arange(len(si)), size[si])
         offset = np.arange(len(rows)) - np.repeat(np.cumsum(size[si]) - size[si], size[si])
@@ -142,7 +146,7 @@ class HydrogenBondSearch(ContactSearch):
         """
         for donor, hydrogen, acceptor, d2, angle in hydrogen_bond_triplets(
                 cell, positions, self.donors, self.hydrogens, self.acceptors, cutoff=self.cutoff,
-                scratch_bytes=self.candidate_bytes()):
+                scratch_bytes=self.candidate_bytes(), limit_bytes=self.allowance.batch - self.site_bytes):
             forward = (self.slot["left"][donor] >= 0) & (self.slot["right"][acceptor] >= 0)
             reverse = (self.slot["left"][acceptor] >= 0) & (self.slot["right"][donor] >= 0)
             if self.unordered:
