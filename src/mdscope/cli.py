@@ -329,7 +329,8 @@ def statistics(cfg, base, requests, destination, *, log=print):
             supported.append(request)
     if not supported:
         raise ValueError("No configured run has saved inference; mdscope catalog lists availability")
-    saved_sources(cfg, base, requests, (), budget_bytes=budget)  # every replica's receipt and sample
+    receipts = {}  # each replica's input receipt, read once for every inference below
+    saved_sources(cfg, base, requests, (), budget_bytes=budget, receipts=receipts)  # every receipt and sample
     stored = {request.key for request in frame_requests(requests) + burial_requests(requests)}
     contrasts = named_contrasts(cfg.get("statistics"), cfg["systems"])
     pairs = tuple(dict.fromkeys(contrasts.values()))
@@ -347,7 +348,7 @@ def statistics(cfg, base, requests, destination, *, log=print):
         for request in supported:
             log(f"inferring {request.key.estimator_id}/{request.key.run_id}")
             keys = {request.key, *request.dependencies} & stored
-            sources, remaining = saved_sources(cfg, base, requests, keys, budget_bytes=budget)
+            sources, remaining = saved_sources(cfg, base, requests, keys, budget_bytes=budget, receipts=receipts)
             alignment = alignments.get(request.key)
             if alignment:
                 # The content identity each replica's evidence was bound to, checked against its receipt.
@@ -469,7 +470,7 @@ def _parser():
 
 
 def main(argv=None):
-    from .errors import ConfigError
+    from .errors import UserInputError
 
     args = _parser().parse_args(argv)
     try:
@@ -480,7 +481,7 @@ def main(argv=None):
             else:
                 for item in data["measurements"]:
                     availability = item["inference"] or f"unavailable — {item['unavailable']}"
-                    print(f"{item['owner']:>18}  {item['estimator']:<36} {item['units']:<24} {availability}")
+                    print(f"{', '.join(item['configured_in']):>18}  {item['estimator']:<36} {item['units']:<24} {availability}")
                 print("\ncompositions:")
                 for item in data["compositions"]:
                     default = " (default)" if item["default"] else ""
@@ -546,7 +547,9 @@ def main(argv=None):
                 print(line)
             print(args.output)
             return 0
-    except (ConfigError, ValueError, FileExistsError, FileNotFoundError) as exc:
+    # OSError covers what the filesystem refuses (permissions, a destination another run created first,
+    # an unsupported lock), which a user corrects without a traceback.
+    except (UserInputError, ValueError, OSError) as exc:
         print(f"mdscope {args.command}: {exc}", file=sys.stderr)
         return 2
     return 1

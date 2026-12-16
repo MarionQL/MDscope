@@ -2,16 +2,13 @@
 import hashlib
 import json
 
-import pandas as pd
 import pytest
 
 from mdscope import config
 from mdscope.core import persistence, provenance
 
 
-@pytest.mark.parametrize("name", [
-    "ensure_dir", "atomic_json", "atomic_text", "atomic_parquet",
-])
+@pytest.mark.parametrize("name", ["ensure_dir", "atomic_json", "durable_bytes", "sync_directory", "sync_file"])
 def test_persistence_helpers_are_owned_by_core(name):
     assert not hasattr(config, name)
     assert callable(getattr(persistence, name))
@@ -23,36 +20,17 @@ def test_provenance_helpers_are_owned_by_core(name):
     assert callable(getattr(provenance, name))
 
 
-def test_atomic_text_and_json_roundtrip_and_replace(tmp_path):
-    target = tmp_path / "nested" / "state.txt"
-    persistence.atomic_text(target, "old")
-    persistence.atomic_text(target, "new")
-    assert target.read_text() == "new"
+def test_atomic_json_roundtrip_and_replace(tmp_path):
     metadata = tmp_path / "nested" / "data.json"
     persistence.atomic_json(metadata, {"x": 1})
     persistence.atomic_json(metadata, {"x": 2})
     assert json.loads(metadata.read_text()) == {"x": 2}
-    assert set(target.parent.iterdir()) == {target, metadata}
+    assert list(metadata.parent.iterdir()) == [metadata]
 
 
-def test_parquet_roundtrip_and_replace(tmp_path):
-    dest = tmp_path / "nested" / "summary.parquet"
-    persistence.atomic_parquet(dest, pd.DataFrame({"time_ps": [1., 2.], "metric": [4, 5]}))
-    persistence.atomic_parquet(dest, pd.DataFrame({"time_ps": [3.], "metric": [6]}))
-    pd.testing.assert_frame_equal(pd.read_parquet(dest), pd.DataFrame({"time_ps": [3.], "metric": [6]}))
-    assert list(dest.parent.iterdir()) == [dest]
-
-
-@pytest.mark.parametrize("writer,initial,replacement", [
-    (persistence.atomic_text, "previous", "replacement"),
-    (persistence.atomic_json, {"value": 1}, {"value": 2}),
-    (persistence.atomic_parquet, pd.DataFrame({"x": [1]}), pd.DataFrame({"x": [2]})),
-])
-def test_failed_replace_preserves_existing_file_and_removes_temporary(
-    tmp_path, monkeypatch, writer, initial, replacement,
-):
+def test_failed_replace_preserves_existing_file_and_removes_temporary(tmp_path, monkeypatch):
     target = tmp_path / "saved"
-    writer(target, initial)
+    persistence.atomic_json(target, {"value": 1})
     old = target.read_bytes()
 
     def broken_replace(source, destination):
@@ -60,9 +38,38 @@ def test_failed_replace_preserves_existing_file_and_removes_temporary(
 
     monkeypatch.setattr(persistence.os, "replace", broken_replace)
     with pytest.raises(OSError, match="injected replacement failure"):
-        writer(target, replacement)
+        persistence.atomic_json(target, {"value": 2})
     assert target.read_bytes() == old
     assert list(tmp_path.iterdir()) == [target]
+
+
+def test_written_files_and_their_directory_are_flushed_before_they_count(tmp_path, monkeypatch):
+    """A renamed file must already be on stable storage, and so must the directory entry that names it."""
+    synced = []
+    real = persistence.os.fsync
+    monkeypatch.setattr(persistence.os, "fsync", lambda fd: synced.append(persistence.os.fstat(fd).st_mode) or real(fd))
+    replaced = []
+    real_replace = persistence.os.replace
+    monkeypatch.setattr(persistence.os, "replace", lambda *a: replaced.append(len(synced)) or real_replace(*a))
+    persistence.atomic_json(tmp_path / "checkpoint.json", {"next_part": 1})
+    import stat
+    assert replaced == [1] and stat.S_ISREG(synced[0]) and stat.S_ISDIR(synced[1])
+    persistence.durable_bytes(tmp_path / "part", b"payload")
+    assert (tmp_path / "part").read_bytes() == b"payload" and stat.S_ISREG(synced[2])
+    with pytest.raises(FileExistsError):
+        persistence.durable_bytes(tmp_path / "part", b"other")
+
+
+def test_created_directories_are_flushed_into_their_parents(tmp_path, monkeypatch):
+    synced = []
+    real = persistence.sync_directory
+    monkeypatch.setattr(persistence, "sync_directory", lambda path: synced.append(path) or real(path))
+    target = tmp_path / "evidence" / "estimator" / "run"
+    assert persistence.ensure_dir(target) == target and target.is_dir()
+    # Outermost first, so each new name is durable before anything below it.
+    assert synced == [tmp_path, tmp_path / "evidence", tmp_path / "evidence" / "estimator"]
+    synced.clear()
+    assert persistence.ensure_dir(target) == target and synced == []
 
 
 def test_config_hash_matches_previous_deterministic_contract():
@@ -70,26 +77,3 @@ def test_config_hash_matches_previous_deterministic_contract():
     expected = hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:16]
     assert provenance.config_hash(obj) == expected
     assert provenance.config_hash({"a": {"value": 1}, "b": [2, 3]}) == expected
-
-
-def test_chunk_publication_unifies_missing_columns_and_preserves_output_on_failure(tmp_path):
-    import pyarrow.parquet as pq
-
-    chunks = []
-    for i, table in enumerate((pd.DataFrame({'time_ps': [0., 1.], 'a': [1, 2]}),
-                               pd.DataFrame({'time_ps': [2.], 'b': [3]}))):
-        path = tmp_path / f'part-{i}.parquet'
-        table.to_parquet(path, index=False)
-        chunks.append(path)
-    target = tmp_path / 'result.parquet'
-    assert persistence.atomic_parquet_parts(target, chunks, fill_missing=0) == 3
-    pd.testing.assert_frame_equal(pd.read_parquet(target), pd.DataFrame({
-        'time_ps': [0., 1., 2.], 'a': [1, 2, 0], 'b': [0, 0, 3],
-    }))
-    assert pq.read_metadata(target).num_row_groups == 2
-    before = target.read_bytes()
-    chunks[1].write_bytes(b'corrupt')
-    with pytest.raises(Exception, match='Parquet'):
-        persistence.atomic_parquet_parts(target, chunks)
-    assert target.read_bytes() == before
-    assert set(tmp_path.iterdir()) == {*chunks, target}

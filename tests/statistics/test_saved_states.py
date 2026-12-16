@@ -462,3 +462,43 @@ def test_framewise_group_metadata_is_resolved_per_group_and_charged(tmp_path, mo
     assert len([r for r in rows if r.record_kind == "contrast"]) == 3 * residues + 2
     monkeypatch.setattr(framewise, "compatible_contrasts", compatible)
     _separately(request, sources, rows, contrasts[:2])
+
+
+@pytest.mark.parametrize("residues", [4, 32])
+def test_framewise_inference_decodes_each_manifest_a_constant_number_of_times(tmp_path, monkeypatch, residues):
+    """Reading a replica's groups one at a time reuses its checked inventory instead of reloading the manifest."""
+    from mdscope.core import evidence_io
+
+    request, = measurement_requests({"analyses": {"geometry": {"minimum_distance_proximity": {"contacts": {
+        "sites": ["resid 1-99", "resid 100"]}}}}})
+    groups = tuple((f"A:LEU:{i}", "lipid") for i in range(1, residues + 1))
+    sources = _framewise_study(tmp_path, request, "complete_minimum", "Å",
+                               {"H1": (groups, (3., 5.)), "H2": (groups, (6., 8.))})
+    loads = []
+    real = evidence_io._load_manifest
+    monkeypatch.setattr(evidence_io, "_load_manifest", lambda root: loads.append(root) or real(root))
+    rows = list(infer_configured(request, {request.key: sources}, POLICY, contrasts=(("H1", "H2"),)))
+    assert len({row.group for row in rows}) == residues
+    # Admission and the first projection of each replica; never one reload per group.
+    assert len(loads) == 2 * len(sources)
+
+
+def test_a_changed_manifest_file_is_refused_after_its_inventory_was_reused(tmp_path):
+    from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest
+
+    request, = measurement_requests({"analyses": {"geometry": {"minimum_distance_proximity": {"contacts": {
+        "sites": ["resid 1-99", "resid 100"]}}}}})
+    groups = (("A:LEU:1", "lipid"), ("A:LEU:2", "lipid"))
+    source = _framewise_study(tmp_path, request, "complete_minimum", "Å", {"H1": (groups, (3.,))})[("H1", "0")]
+    manifest = load_evidence_manifest(source.root)
+
+    def read(group):
+        return list(iter_evidence(manifest, source.root, replica=manifest.replica, key=request.key,
+                                  window=manifest.window, groups=(group,), roles=("complete_minimum",),
+                                  budget_bytes=16 << 20))
+
+    assert read(groups[0]) and read(groups[1])
+    path = source.root / "manifest.json"
+    path.write_text(path.read_text().replace('"complete": true', '"complete": false'))
+    with pytest.raises(ValueError):
+        read(groups[0])

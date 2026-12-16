@@ -23,6 +23,7 @@ from math import prod
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
+import weakref
 
 import numpy as np
 
@@ -34,7 +35,7 @@ from ..contracts.outputs import (
     validate_evidence_batch, validate_profile_group,
     validate_profile_streams,
 )
-from .persistence import atomic_json, ensure_dir
+from .persistence import atomic_json, durable_bytes, ensure_dir, sync_directory
 from .provenance import file_digest
 
 if TYPE_CHECKING:
@@ -118,7 +119,7 @@ def _write_part(root, parts, rows, grid, encoding, role=None, group=None):
         payload.nbytes, sha256(payload).hexdigest(), sha256(_bytes(rows)).hexdigest(), rows.nbytes, role, group,
     )
     _decode(payload, part, rows.dtype)
-    (root / part.path).write_bytes(payload)
+    durable_bytes(root / part.path, payload)
     parts.append(part)
 
 
@@ -536,6 +537,7 @@ def write_evidence(
         # A competing successful writer has a nonempty destination; rename fails
         # rather than replacing that generation.
         root.rename(destination)
+        sync_directory(destination.parent)
     return manifest
 
 
@@ -812,6 +814,46 @@ def _batch(manifest, stream, grid, rows):
         intrinsic_axes=stream.intrinsic_axes)
 
 
+# Inventories of manifests already checked against their committed file, keyed by the manifest
+# object's identity and released with it, with the file's status receipt at that check.
+_CHECKED: dict[int, tuple[weakref.ref, tuple[str, tuple[int, ...]], tuple]] = {}
+
+
+def _status(path):
+    status = path.stat()
+    return status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino, status.st_dev
+
+
+def _current_inventory(manifest, root):
+    """``_inventory(manifest)``, refusing a manifest that differs from the one committed under ``root``.
+
+    The committed file is decoded and compared once per manifest object; later
+    projections of the same object reuse that inventory while the file's
+    status receipt (size, times, inode, device) is unchanged, so reading a
+    manifest's groups one at a time costs constant work per call instead of
+    a whole reload.
+    """
+    path = root / "manifest.json"
+    try:
+        receipt = (str(root), _status(path))
+    except OSError as exc:
+        raise ValueError("Missing or invalid committed evidence manifest") from exc
+    held = _CHECKED.get(id(manifest))
+    if held is not None and held[0]() is manifest and held[1] == receipt:
+        return held[2]
+    inventory = _inventory(manifest)
+    if manifest != load_evidence_manifest(root):
+        raise ValueError("Stale saved evidence manifest")
+    try:
+        receipt_after = (str(root), _status(path))
+    except OSError as exc:
+        raise ValueError("Missing or invalid committed evidence manifest") from exc
+    if receipt_after == receipt:
+        key = id(manifest)
+        _CHECKED[key] = (weakref.ref(manifest, lambda _, key=key: _CHECKED.pop(key, None)), receipt, inventory)
+    return inventory
+
+
 def iter_evidence(
     manifest: EvidenceManifest, root: Path, *, replica: ReplicaKey, key: MeasurementKey,
     window: PhysicalWindow, groups: tuple[GroupKey, ...], roles: tuple[EvidenceRole, ...],
@@ -835,9 +877,7 @@ def iter_evidence(
         budget_bytes = _budget_after_metadata(
             budget_bytes, profile_metadata_bytes(manifest) + profile_manifest_read_bytes(root),
         )
-    streams, grid, inventory = _inventory(manifest)
-    if manifest != load_evidence_manifest(root):
-        raise ValueError("Stale saved evidence manifest")
+    streams, grid, inventory = _current_inventory(manifest, root)
     wanted = {}
     for group in groups:
         for role in roles:
