@@ -1462,19 +1462,22 @@ def test_identity_curves_and_evaluations_are_released_before_the_next_identity_i
     sources = _contact_sources(tmp_path, {replica: (rng.random((80, 2)) < .6).astype(int)
                                           for replica in [(X, "1"), (X, "2"), (Y, "1"), (Y, "2")]})
     owned, overlaps = [], []
-    records, column = derived._episode_records, derived._column
+    unit, column = derived._EpisodeUnit, derived._column
 
-    def watched_records(request, group, durations, units, window, manifests, systems, curves, *rest):
-        owned.extend((group, weakref.ref(array)) for curve in curves.values() if curve is not None
-                     for array in (curve.knots, curve.survival, curve.values, curve.risk_at, curve.events_through))
-        owned.append((group, weakref.ref(durations)))
-        yield from records(request, group, durations, units, window, manifests, systems, curves, *rest)
+    class WatchedUnit(unit):
+        def __init__(self, *args):
+            super().__init__(*args)
+            curves = self.curves.values()
+            owned.extend((self.group, weakref.ref(array)) for curve in curves if curve is not None
+                         for array in (curve.knots, curve.survival, curve.values, curve.risk_at,
+                                       curve.events_through))
+            owned.append((self.group, weakref.ref(self.durations)))
 
     def watched_column(manifest, root, window, group, roles, budget):
         overlaps.append(sum(ref() is not None for owner, ref in owned if owner != group))
         return column(manifest, root, window, group, roles, budget)
 
-    monkeypatch.setattr(derived, "_episode_records", watched_records)
+    monkeypatch.setattr(derived, "_EpisodeUnit", WatchedUnit)
     monkeypatch.setattr(derived, "_column", watched_column)
     for name, run in _episode_requests(
             survival={"estimator": "event_survival_function", "horizon_ps": 6},

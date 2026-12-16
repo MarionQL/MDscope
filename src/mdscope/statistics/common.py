@@ -196,6 +196,29 @@ def system_windows(manifests, policy):
     return windows
 
 
+NO_SHARED_COVERAGE = "The two contrasted systems share no physical coverage"
+
+
+def covered_contrasts(contrasts, windows, incompatible=None):
+    """Keep the contrasts whose two systems' windows overlap: each is inferred on their shared window.
+
+    A pair with no shared coverage is passed to ``incompatible(pair,
+    reason)``, or refused before any record is written when no reporter is
+    given. Pairs naming a system without a window are left to the caller.
+    """
+    kept = []
+    for pair in contrasts:
+        if all(system in windows for system in pair):
+            left, right = (windows[system] for system in pair)
+            if max(left.start_ps, right.start_ps) > min(left.stop_ps, right.stop_ps):
+                if incompatible is None:
+                    raise ValueError(f"{NO_SHARED_COVERAGE}: {pair[0]} and {pair[1]}")
+                incompatible(pair, NO_SHARED_COVERAGE)
+                continue
+        kept.append(pair)
+    return tuple(kept)
+
+
 def draw_key(seed, *coordinate):
     """128-bit stream key of one canonical draw coordinate, without its draw ordinal.
 

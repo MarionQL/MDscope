@@ -10,7 +10,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_replicas, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
@@ -65,6 +65,7 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
             + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("RMSF aligned residue evidence exceeds the scalar scratch budget")
     windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), group, asdict(policy), fit_definition,
                 [(r, m.scientific_id, asdict(definitions[r[0]])) for r, m in manifests.items()])
 

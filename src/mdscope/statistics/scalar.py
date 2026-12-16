@@ -71,8 +71,9 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
     Missing values or irregular retained timestamps disable temporal draws.
     A ``screen`` (``selection.ScreenState``) that is not ``qualified`` keeps
     every point and skips all draws; its status labels every record.
-    ``undefined(replica, observed_values)`` names the state of a replica whose
-    observed frames define no estimate (default ``INVALID_DENOMINATOR``).
+    ``undefined(replica, rows)`` names the state of a replica whose observed
+    frames in ``rows`` (a slice of its series: all of it, or the part a
+    contrast window keeps) define no estimate (default ``INVALID_DENOMINATOR``).
     ``observations(values)`` counts the retained frames that observe the
     estimand itself (a conditional mean's in-state outcomes): effective
     support is then that count over the largest statistical inefficiency of
@@ -129,7 +130,7 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
         state = (ObservationState.OBSERVED if np.isfinite(point)
                  else ObservationState(states[0]) if states.size and np.all(states == states[0])
                  and states[0] != ObservationState.OBSERVED
-                 else (undefined(replica, values[valid]) if undefined is not None
+                 else (undefined(replica, rows) if undefined is not None
                        else ObservationState.INVALID_DENOMINATOR)
                  if n else ObservationState.MISSING_OBSERVATION)
         record = StatisticalRecord(

@@ -8,7 +8,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.membrane import leaflet_apl
-from .common import (admit_replicas, check_contrasts, system_windows, compatible_contrasts,
+from .common import (covered_contrasts, admit_replicas, check_contrasts, system_windows, compatible_contrasts,
                      contrast_record_bytes, validate_policy)
 from .scalar import infer_scalar
 
@@ -77,6 +77,7 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
         raise ValueError("Scalar inference exceeds byte budget")
     contrasts = check_contrasts(contrasts, definitions)
     windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(definitions[r[0]]), m.binding.eligible_population)
                  for r, m in manifests.items()])
@@ -167,9 +168,7 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
     infer = {"scalar": infer_measurement, "displacement": infer_measurement, "membrane": infer_membrane,
              "composition": infer_composition, "distributions": infer_distributions,
              "pairwise": infer_pairwise, "framewise": infer_framewise}[adapter]
-    if adapter in ("framewise", "scalar", "displacement"):
-        options["incompatible"] = incompatible
-    yield from infer(request, own, policy, **options)
+    yield from infer(request, own, policy, incompatible=incompatible, **options)
 
 
 def group_inventory(request, sources, *, budget_bytes):

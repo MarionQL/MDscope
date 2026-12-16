@@ -62,9 +62,15 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                     raise ValueError("Statistical records must be contiguous per exact scalar identity")
                 if entry["units"] != record.units:
                     raise ValueError("Incompatible statistics units within a scalar identity")
-                # Each system has its own window and a contrast the window its two systems share.
-                if asdict(record.window) not in entry["windows"]:
-                    entry["windows"].append(asdict(record.window))
+                # Each system has its own window and a contrast the window its two systems share: one
+                # window per panel (system, reference system), whose replica records share it.
+                panel = {"system": record.system, "reference_system": record.reference_system}
+                held = next((item for item in entry["windows"] if {name: item[name] for name in panel} == panel),
+                            None)
+                if held is None:
+                    entry["windows"].append({**panel, **asdict(record.window)})
+                elif {name: held[name] for name in ("start_ps", "stop_ps")} != asdict(record.window):
+                    raise ValueError("Incompatible statistics windows within one system or contrast")
                 if record.resampling_algorithm not in ((RESAMPLING_ALGORITHM,) if record.bootstrap_draws
                                                       else (None,)):
                     raise ValueError("A statistics generation records one resampling algorithm for its draws")

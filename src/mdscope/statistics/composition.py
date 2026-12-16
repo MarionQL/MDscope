@@ -22,7 +22,7 @@ import numpy as np
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 ROLES = ("local_count", "local_total", "available_count", "available_total")
@@ -81,7 +81,8 @@ def _replica_series(manifest, root, replica, key, window, group, budget):
     return replica, times[:stop], counts[:stop], state[:stop], manifest.grid_sha256, manifest.scientific_id
 
 
-def infer_composition(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20):
+def infer_composition(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20,
+                      incompatible=None):
     """Yield every type's replica, equal-replica system and optional direct contrast fold records.
 
     ``sources`` maps each replica to its ``contracts.statistics.ReplicaSource``
@@ -101,6 +102,7 @@ def infer_composition(request, sources, policy=InferencePolicy(), *, contrasts=(
             + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("Composition counts and draws exceed the inference budget")
     windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     groups = sorted({stream.group for m in manifests.values() for stream in m.streams})

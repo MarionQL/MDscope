@@ -20,7 +20,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 # The framewise value role and the record units of each scalar estimator.
@@ -68,7 +68,8 @@ def _series(manifest, root, replica, key, window, group, roles, budget):
     return times[:stop], columns[:stop], state[:stop]
 
 
-def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20):
+def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20,
+                   incompatible=None):
     """Yield every group's replica, equal-replica system and optional direct contrast records.
 
     ``sources`` maps each replica to its ``contracts.statistics.ReplicaSource``
@@ -90,6 +91,7 @@ def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), 
             + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("Membrane inference series and draws exceed the inference budget")
     windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     order = estimator == "lipid_order"

@@ -14,6 +14,7 @@ from ..contracts.measurements import estimator_definition
 from ..contracts.reporting import SavedFigurePlan
 from .interpretation import Interpretation, group_label, quantity
 from .layout import ATLAS_PANELS, ATLAS_TILE, DEFAULT_STYLE, atlas_tile, page_charge
+from .saved_products import panel_windows_agree
 from .prepare import (DisplaySummary, cell_mark, pages, saved_row_charge, sequence_annotation_charge,
                       sequence_overlays, summarize_display, visible)
 
@@ -70,11 +71,14 @@ def prepare_atlas(plan, inventory, load, systems, annotations, *, metadata_bytes
     kind = ("occupancy" if units == "fraction" else "correlation"
             if units == "dimensionless" and definition.group_axes == ("feature_pair",) else "native")
 
+    if not panel_windows_agree(inventory[key] for key in plan.record_keys):
+        raise ValueError("Pair atlas requires compatible units and physical windows")
+
     def global_rows():
         nonlocal negative
         for key in plan.record_keys:
             item = inventory[key]
-            if (item["units"], set(item["windows"])) != (first["units"], set(first["windows"])):
+            if item["units"] != first["units"]:
                 raise ValueError("Pair atlas requires compatible units and physical windows")
             _, group, coordinates = key
             if definition.group_axes == ("feature_pair",):

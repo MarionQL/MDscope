@@ -8,7 +8,7 @@ from ..analyses.structure.burial import burial_difference
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_replicas, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
@@ -49,6 +49,7 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
             + 32 * policy.draws * (len(definitions) + 1) + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("Structural inference exceeds its record and scratch budget")
     windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
     coordinate = (residue_number(group[1]),) if len(group) == 2 else ()
     identity = (asdict(request.key), group, asdict(policy),
                 [(r, m.scientific_id, asdict(definitions[r[0]])) for r, m in manifests.items()])

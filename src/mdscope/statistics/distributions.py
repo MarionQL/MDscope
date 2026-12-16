@@ -10,7 +10,7 @@ from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
@@ -64,7 +64,8 @@ def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
     return times[:used], values[:used], state[:used]
 
 
-def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20):
+def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20,
+                        incompatible=None):
     """Yield time-matched, pointwise records with physical bin centers in Å.
 
     Cartesian density averages the frame weight/measure ratios. RDF pools
@@ -99,6 +100,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
         raise ValueError("Distribution inference budget cannot hold one bin's temporal series and draws. "
                          "Raise budget_bytes")
     windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
     edges = options.pop("edges_A")
     centers = tuple((edges_i[:-1] + np.diff(edges_i) / 2) for edges_i in map(np.asarray, edges))
     shape = tuple(map(len, centers))

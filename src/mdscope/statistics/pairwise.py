@@ -24,7 +24,7 @@ from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import (KEY_BYTES, RECORD_BYTES, admit_replicas, check_contrasts, system_windows,
+from .common import (covered_contrasts, KEY_BYTES, RECORD_BYTES, admit_replicas, check_contrasts, system_windows,
                      contrast_record_bytes, ratio_linearization, ratio_of_sums, validate_policy)
 from .scalar import infer_scalar
 from .selection import SCREEN_THRESHOLD, occupancy_union
@@ -183,7 +183,7 @@ def _frame_values(series, terms, ratio):
 
 
 def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), threshold=SCREEN_THRESHOLD,
-                   budget_bytes=64 << 20, tile_groups=256):
+                   budget_bytes=64 << 20, tile_groups=256, incompatible=None):
     """Yield every group's unfiltered records, with inference unless a pairwise identity is screened out.
 
     ``sources`` maps each replica to its ``contracts.statistics.ReplicaSource``
@@ -211,6 +211,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     presence = _PRESENCE.get(definition.id, "pair_presence")
     roles = tuple(dict.fromkeys(((presence,) if screened else ()) + terms[0] + terms[1]))
     windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # The decoder's stripe lease has one half of the budget; the other half holds what
     # is live while a group is inferred, across all replicas: one time column, every

@@ -9,7 +9,7 @@ from ..contracts.measurements import DSSP_STATES, estimator_definition
 from ..contracts.outputs import ObservationState, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import (KEY_BYTES, admit_manifest_metadata, admit_replicas, check_contrasts, system_windows,
+from .common import (covered_contrasts, KEY_BYTES, admit_manifest_metadata, admit_replicas, check_contrasts, system_windows,
                      compatible_contrasts, contrast_record_bytes, temporal_support, validate_policy)
 from .scalar import infer_scalar
 
@@ -176,6 +176,7 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrasts=(), inc
                 compatible_contrasts(contrasts, signatures, reason, incompatible))
 
     windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     if dssp_states is not None:
