@@ -10,7 +10,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrasts, compatible_contrasts, common_window, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_replicas, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
@@ -64,8 +64,9 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
     if (frames * (64 + 256 * largest) + 32 * policy.draws * (len(definitions) + 1)
             + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("RMSF aligned residue evidence exceeds the scalar scratch budget")
-    window = common_window(manifests, policy)
-    identity = (asdict(request.key), group, asdict(window), asdict(policy), fit_definition,
+    windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
+    identity = (asdict(request.key), group, asdict(policy), fit_definition,
                 [(r, m.scientific_id, asdict(definitions[r[0]])) for r, m in manifests.items()])
 
     def series():
@@ -74,7 +75,8 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
             size = manifest.frames.stop - manifest.frames.start
             coords, times = np.empty((size, len(signatures[replica[0]][1]), 3)), np.empty(size)
             used = 0
-            for batch in iter_evidence(manifest, source.root, replica=replica, key=request.key, window=window,
+            for batch in iter_evidence(manifest, source.root, replica=replica, key=request.key,
+                                       window=windows[replica[0]],
                                        groups=(group,), roles=("aligned_positional_evidence",),
                                        budget_bytes=read_budget):
                 stop = used + len(batch.grid.ordinals)
@@ -96,6 +98,6 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
         power = np.sum((coords - center) ** 2, axis=2)
         return (*coords.reshape(len(coords), 3 * coords.shape[1]).T, *power.T)
 
-    yield from infer_scalar(request.key, group, "Å", window, series(), policy, identity, contrasts,
+    yield from infer_scalar(request.key, group, "Å", windows, series(), policy, identity, contrasts,
                            nonlinear=estimate, diagnostics=diagnostics,
                            coordinate=(residue_number(group[1]),))

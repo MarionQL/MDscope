@@ -48,7 +48,7 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                 entry, digest = ranges.setdefault(key, ({"offset": stream.tell(), "bytes": 0, "rows": 0,
                     "measurement": asdict(record.measurement), "group": record.group,
                     "coordinate": record.metric_coordinate, "units": record.units,
-                    "window": asdict(record.window), "systems": [],
+                    "windows": [], "systems": [],
                     **({"alignment": alignments[record.measurement]} if record.measurement in alignments else {})},
                     sha256()))
                 features = record.pair_features
@@ -61,8 +61,17 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
                         entry["systems"].append(system)
                 if stream.tell() != entry["offset"] + entry["bytes"]:
                     raise ValueError("Statistical records must be contiguous per exact scalar identity")
-                if entry["units"] != record.units or entry["window"] != asdict(record.window):
-                    raise ValueError("Incompatible statistics units or windows within a scalar identity")
+                if entry["units"] != record.units:
+                    raise ValueError("Incompatible statistics units within a scalar identity")
+                # Each system has its own window and a contrast the window its two systems share: one
+                # window per panel (system, reference system), whose replica records share it.
+                panel = {"system": record.system, "reference_system": record.reference_system}
+                held = next((item for item in entry["windows"] if {name: item[name] for name in panel} == panel),
+                            None)
+                if held is None:
+                    entry["windows"].append({**panel, **asdict(record.window)})
+                elif {name: held[name] for name in ("start_ps", "stop_ps")} != asdict(record.window):
+                    raise ValueError("Incompatible statistics windows within one system or contrast")
                 if record.resampling_algorithm not in ((RESAMPLING_ALGORITHM,) if record.bootstrap_draws
                                                       else (None,)):
                     raise ValueError("A statistics generation records one resampling algorithm for its draws")

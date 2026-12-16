@@ -8,7 +8,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.membrane import leaflet_apl
-from .common import (admit_replicas, check_contrasts, common_window, compatible_contrasts,
+from .common import (covered_contrasts, admit_replicas, check_contrasts, system_windows, compatible_contrasts,
                      contrast_record_bytes, validate_policy)
 from .scalar import infer_scalar
 
@@ -48,7 +48,8 @@ def _replica_series(replica, manifest, root, window, group, budget_bytes):
     return replica, times[:used], ratios[:used], states[:used], manifest.grid_sha256, manifest.scientific_id
 
 
-def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=64 << 20, contrasts=()):
+def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=64 << 20, contrasts=(),
+                      incompatible=None):
     """Yield exact replica, equal-system and optional direct contrast records.
 
     ``saved`` maps each replica to its ``ReplicaSource``: evidence root, local
@@ -59,7 +60,8 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     if request.key.estimator_id in {"diffusion_coefficient", "single_origin_msd", "multi_origin_msd"}:
         from .displacement import infer_displacement
 
-        yield from infer_displacement(request, saved, policy, budget_bytes=budget_bytes, contrasts=contrasts)
+        yield from infer_displacement(request, saved, policy, budget_bytes=budget_bytes, contrasts=contrasts,
+                                      incompatible=incompatible)
         return
     if request.key.estimator_id != "area_per_lipid" or not saved:
         raise ValueError("Saved inference requires an exact APL request and evidence")
@@ -74,14 +76,15 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
             + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("Scalar inference exceeds byte budget")
     contrasts = check_contrasts(contrasts, definitions)
-    window = common_window(manifests, policy)
-    identity = (asdict(request.key), asdict(window), asdict(policy),
+    windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
+    identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(definitions[r[0]]), m.binding.eligible_population)
                  for r, m in manifests.items()])
     for group in (("lower",), ("upper",)):
-        series = (_replica_series(replica, manifest, saved[replica].root, window, group, read_budget)
+        series = (_replica_series(replica, manifest, saved[replica].root, windows[replica[0]], group, read_budget)
                   for replica, manifest in manifests.items())
-        yield from infer_scalar(request.key, group, "Å²/lipid", window, series, policy, identity, contrasts)
+        yield from infer_scalar(request.key, group, "Å²/lipid", windows, series, policy, identity, contrasts)
 
 
 # One availability table serves CLI inference, planning and publication.
@@ -140,7 +143,7 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
     options = {"contrasts": contrasts, "budget_bytes": budget_bytes}
     if adapter == "episodes":
         parent, = parents
-        yield from infer_episodes(request, parent, sources[parent.key], policy, **options)
+        yield from infer_episodes(request, parent, sources[parent.key], policy, incompatible=incompatible, **options)
         return
     if adapter == "paired":
         yield from infer_paired(request, parents, {parent.key: sources[parent.key] for parent in parents},
@@ -165,9 +168,7 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
     infer = {"scalar": infer_measurement, "displacement": infer_measurement, "membrane": infer_membrane,
              "composition": infer_composition, "distributions": infer_distributions,
              "pairwise": infer_pairwise, "framewise": infer_framewise}[adapter]
-    if adapter == "framewise":
-        options["incompatible"] = incompatible
-    yield from infer(request, own, policy, **options)
+    yield from infer(request, own, policy, incompatible=incompatible, **options)
 
 
 def group_inventory(request, sources, *, budget_bytes):

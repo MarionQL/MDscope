@@ -11,6 +11,30 @@ from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION, Sta
 from ..errors import ResourceRefusal
 
 
+def _panel_windows(windows):
+    """A range's ``{(system, reference_system): PhysicalWindow}``: one window per system or contrast panel."""
+    if not isinstance(windows, list) or not windows:
+        raise ValueError("Invalid scalar range windows")
+    panels = {}
+    for window in windows:
+        if (not isinstance(window, dict) or set(window) != {"system", "reference_system", "start_ps", "stop_ps"}
+                or not isinstance(window["system"], str)
+                or not (window["reference_system"] is None or isinstance(window["reference_system"], str))):
+            raise ValueError("Invalid scalar range windows")
+        panel = window["system"], window["reference_system"]
+        if panel in panels:
+            raise ValueError("Invalid scalar range windows")
+        panels[panel] = PhysicalWindow(window["start_ps"], window["stop_ps"])
+    return panels
+
+
+def panel_windows_agree(items):
+    """Whether every system or contrast panel has one window across ``items`` (inventory ranges)."""
+    seen = {}
+    return all(seen.setdefault(panel, window) == window
+               for item in items for panel, window in item["windows"].items())
+
+
 def read_statistics_inventory(root, *, budget_bytes, named_contrasts=False):
     """Admit scalar range receipts before opening a numerical record file.
 
@@ -47,6 +71,7 @@ def read_statistics_inventory(root, *, budget_bytes, named_contrasts=False):
             raise ValueError("Invalid scalar range inventory")
         if "pair_features" in item:
             item["pair_features"] = _pair_features(item["pair_features"])
+        item["windows"] = _panel_windows(item.get("windows"))
         if "systems" in item and (not isinstance(item["systems"], list) or not item["systems"]
                                   or len(set(item["systems"])) != len(item["systems"])
                                   or not all(isinstance(system, str) and system for system in item["systems"])):
@@ -142,7 +167,8 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes, selection=N
                 record = _decode_record(json.loads(line))
                 if ((record.measurement, record.group, record.metric_coordinate) != key
                         or record.pair_features != item.get("pair_features")
-                        or record.units != item["units"] or record.window != PhysicalWindow(**item["window"])):
+                        or record.units != item["units"]
+                        or item["windows"].get((record.system, record.reference_system)) != record.window):
                     raise ValueError("Saved scalar record identity differs from its range receipt")
                 held.update(dict.fromkeys(system for system in (record.reference_system, record.system) if system))
                 if selection is None or selection.admits(record):

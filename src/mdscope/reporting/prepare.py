@@ -325,15 +325,17 @@ def summarize_display(rows, systems):
     lo = hi = extent = 0.
     panels = set()
     units = ""
-    window = None
+    windows = {}
     replica_only = True
     confidence_levels = set()
     episode_samples = set()
     support = {"support": Counter(), "conditional_support": Counter(), "episode_support": Counter()}
     for row in rows:
-        if window is not None and (row.units, row.window) != (units, window):
+        # Each system has its own window and each contrast its pair's: one window per panel, one unit overall.
+        panel = (row.system, row.reference_system)
+        if (units and row.units != units) or windows.setdefault(panel, row.window) != row.window:
             raise ValueError("Saved figure requires compatible units and physical windows")
-        units, window = row.units, row.window
+        units = row.units
         panels.add((row.system, row.reference_system))
         replica_only &= row.record_kind == "replica"
         support["support"][f"{row.observation_status.name.lower()}/{row.screening_status}/{row.uncertainty_status}"] += 1

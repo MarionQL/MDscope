@@ -176,16 +176,18 @@ def test_tiles_and_reversal_reuse_canonical_draws_and_exact_percentiles(tmp_path
     # Independent replica draws for one qualifying group: exact linear percentiles of all draws.
     replica = (X, "1")
     manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
-    identity = (asdict(COUNT.key), asdict(PhysicalWindow(0., N - 1.)), asdict(POLICY),
-                [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
+    # A replica's draws are keyed by its own system's replicas, then its system's window.
+    identity = ((asdict(COUNT.key), asdict(POLICY),
+                 [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items() if r[0] == X]),
+                asdict(PhysicalWindow(0., N - 1.)))
     record = next(r for r in reference if r.group == ("exact", "p") and r.replica == replica)
     series = _count_series(sources[replica])
     prefix = np.r_[0., np.cumsum(series)]
-    draws = [moving_block_mean(prefix, 2, _generator(POLICY.seed, j, identity, ("exact", "p"), replica, "temporal"))
+    draws = [moving_block_mean(prefix, 2, _generator(POLICY.seed, j, *identity, ("exact", "p"), replica, "temporal"))
              for j in range(POLICY.draws)]
     assert record.confidence_interval == interval(draws)
     # Each ordinal is seekable: computing the draws in two batches, the later one first, changes nothing.
-    batches = [moving_block_mean(prefix, 2, draw_rng(draw_key(POLICY.seed, identity, ("exact", "p"), replica,
+    batches = [moving_block_mean(prefix, 2, draw_rng(draw_key(POLICY.seed, *identity, ("exact", "p"), replica,
                                                                "temporal"), j))
                for j in (*range(100, 200), *range(100))]
     assert batches[100:] + batches[:100] == draws
@@ -489,12 +491,13 @@ def _reference_system_draws(rows_by_replica, identity, system):
     replicas = sorted(rows_by_replica)
     draws = []
     for j in range(POLICY.draws):
-        chosen = _generator(POLICY.seed, j, identity, GROUPS[GROUP], system, "occurrences").integers(
+        chosen = _generator(POLICY.seed, j, *identity(system), GROUPS[GROUP], system, "occurrences").integers(
             len(replicas), size=len(replicas))
         values = []
         for occurrence, index in enumerate(chosen):
             rows = rows_by_replica[replicas[index]]
-            rng = _generator(POLICY.seed, j, identity, GROUPS[GROUP], system, occurrence, replicas[index], "temporal")
+            rng = _generator(POLICY.seed, j, *identity(system), GROUPS[GROUP], system, occurrence, replicas[index],
+                             "temporal")
             spans = _reference_blocks(len(rows), POLICY.block_frames, rng)
             values.append(_reference_ratio(np.concatenate([rows[a:b] for a, b in spans])))
         draws.append(np.mean(values))
@@ -517,8 +520,11 @@ def test_pair_enrichment_ratio_of_sums_and_hierarchical_contrast_match_independe
     assert got["contrast", Y].value == pytest.approx(systems[Y] - systems[X], rel=1e-12)
     # Direct hierarchical contrast: replica occurrences and moving blocks resampled within each system.
     manifests = {r: load_evidence_manifest(s.root) for r, s in sorted(sources.items())}
-    identity = (asdict(request.key), asdict(PhysicalWindow(0., 39.)), asdict(POLICY),
-                [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items()])
+    # A system's draws are keyed by its own replicas, then its own window.
+    def identity(system):
+        return ((asdict(request.key), asdict(POLICY),
+                 [(r, m.scientific_id, asdict(sources[r].system)) for r, m in manifests.items() if r[0] == system]),
+                asdict(PhysicalWindow(0., 39.)))
     draws = {s: _reference_system_draws({r: rows[r] for r in replicas if r[0] == s}, identity, s) for s in (X, Y)}
     assert got["system", X].confidence_interval == pytest.approx(interval(draws[X]), rel=1e-12)
     assert got["contrast", Y].confidence_interval == pytest.approx(interval(draws[Y] - draws[X]), rel=1e-12)

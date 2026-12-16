@@ -101,15 +101,16 @@ def test_moving_block_draws_resample_paired_frames_and_reverse_exactly(tmp_path)
         assert r.value == -f.value and r.confidence_interval == (-hi, -lo)
         assert f.interval_method == "direct_hierarchical_moving_block"
     # Independent replica reference: whole frames (all four counts) are resampled in moving
-    # blocks and the pooled fold is recomputed from the resampled counts in every draw.
-    window = asdict(forward[0].window)
-    identity = (asdict(REQUEST.key), window, asdict(POLICY),
-                [(replica, source_manifest_id(source), asdict(source.system))
-                 for replica, source in sorted(sources.items())])
+    # blocks and the pooled fold is recomputed from the resampled counts in every draw. A replica's
+    # draws are keyed by its own system's replicas and window only.
     replica = (SYSTEMS[1], "2")
+    window = asdict(next(x for x in forward if x.replica == replica).window)
+    identity = (asdict(REQUEST.key), asdict(POLICY),
+                [(other, source_manifest_id(source), asdict(source.system))
+                 for other, source in sorted(sources.items()) if other[0] == replica[0]])
     local, available = data[SYSTEMS[1], 2]
     group = ("SOL", "contact")
-    key = common.draw_key(POLICY.seed, identity, group, replica, "temporal")
+    key = common.draw_key(POLICY.seed, identity, window, group, replica, "temporal")
     draws = []
     for ordinal in range(POLICY.draws):
         starts, stops = common.moving_blocks(len(local), 4, common.draw_rng(key, ordinal))
