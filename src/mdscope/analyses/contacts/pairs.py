@@ -114,9 +114,12 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, limit_
     float64 squared minimum-image distances in Å², inclusive of ``cutoff``.
     Chunks are sized before the search so that their candidate bound fits
     ``scratch_bytes``. Work divides only between atoms, so a single atom whose
-    bound exceeds it gets a chunk of its own when that fits ``limit_bytes``
-    (what one indivisible batch may use; ``scratch_bytes`` if omitted), and
-    is refused otherwise. An
+    bound exceeds it is searched alone, in a chunk of its own, when that fits
+    ``limit_bytes`` (what one indivisible batch may use now, or a callable
+    returning it, evaluated before each such chunk so that it can deduct what
+    the caller holds live; ``scratch_bytes`` if omitted), and is refused,
+    before allocation, otherwise. Other atoms are still packed within
+    ``scratch_bytes``. An
     atom never pairs with itself; ``unordered`` keeps each identical-set atom
     pair once. The search radius must stay below half the narrowest cell
     width, where the minimum image is unique. ``cell.box`` must be in the
@@ -133,18 +136,26 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, limit_
     capacity = scratch_bytes // CANDIDATE_BYTES
     # The census radius adds the float32 slack of the grid's own distance test.
     bounds = candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
-    largest = int(bounds.max())
-    if largest > capacity:
-        limit = (scratch_bytes if limit_bytes is None else limit_bytes) // CANDIDATE_BYTES
-        if largest > limit:
-            raise MemoryLimitError(f"A contact site has {largest} grid candidates; one candidate batch holds "
+
+    def alone(candidates):
+        # An oversized site's own chunk, refused unless it fits what one batch may use now.
+        limit = (scratch_bytes if limit_bytes is None else limit_bytes() if callable(limit_bytes)
+                 else limit_bytes) // CANDIDATE_BYTES
+        if candidates > limit:
+            raise MemoryLimitError(f"A contact site has {candidates} grid candidates; one candidate batch holds "
                                    f"{max(capacity, limit)}. {remedy}")
-        capacity = largest
+
+    if int(bounds.max()) > capacity:
+        alone(int(bounds.max()))
     grid = FastNS(radius, positions[right].astype(np.float32), dimensions.astype(np.float32), pbc=True)
     square = cutoff ** 2
     start, total = 0, np.cumsum(bounds)
     while start < len(left):
         stop = int(np.searchsorted(total, (total[start - 1] if start else 0) + capacity, side="right"))
+        if stop == start:
+            # This site alone exceeds the packing share: it is searched by itself.
+            alone(int(bounds[start]))
+            stop = start + 1
         pairs = grid.search(positions[left[start:stop]].astype(np.float32)).get_pairs()
         li = pairs[:, 0].astype(np.int64) + start
         ri = pairs[:, 1].astype(np.int64)
@@ -546,7 +557,7 @@ class ContactSearch:
             context = {name: value for name, value in extra.items() if name in reduction.context}
             self.reductions.append((options, reduction(table, self.left, self.right, options,
                                                        allowance=allowance, **context), grouped, []))
-        self.site_bytes = sites
+        self.site_bytes, self.live = sites, 0
         self.frame_bytes = FRAME_BYTES * sum(len(reduction.groups) for _, reduction, _, _ in self.reductions)
         self.keys = tuple(request.key for _, _, grouped, _ in self.reductions for request, _, _ in grouped)
         self.cutoff = max(options["cutoff_A"] for options, *_ in self.reductions)
@@ -569,6 +580,7 @@ class ContactSearch:
                 rows.append(None)
             return
         tallies = [reduction.tally() for _, reduction, _, _ in self.reductions]
+        self.live = 0
         try:
             for li, ri, qualification in self._hits(cell, frame.positions):
                 for (options, reduction, _, _), tally in zip(self.reductions, tallies):
@@ -588,7 +600,7 @@ class ContactSearch:
 
     def _bound(self, tallies, reduction, tally):
         """Refuse a frame whose tallies, over every criterion of this search together, outgrow ``spare``."""
-        live = ROW_BYTES * sum(r.tally_rows(t) for (_, r, _, _), t in zip(self.reductions, tallies))
+        live = self.live = ROW_BYTES * sum(r.tally_rows(t) for (_, r, _, _), t in zip(self.reductions, tallies))
         if live > self.allowance.spare:
             rows = reduction.tally_rows(tally)
             others = live - ROW_BYTES * rows
@@ -599,8 +611,12 @@ class ContactSearch:
     def _hits(self, cell, positions):
         """Exact left × right hits at the largest cutoff, with squared distances."""
         return contact_pairs(cell, positions, self.left, self.right, cutoff=self.cutoff,
-                             scratch_bytes=self.candidate_bytes(), limit_bytes=self.allowance.batch - self.site_bytes,
+                             scratch_bytes=self.candidate_bytes(), limit_bytes=self.candidate_limit,
                              unordered=self.unordered)
+
+    def candidate_limit(self):
+        """What one oversized site's candidates may use now: the batch less the sites and the live tallies."""
+        return self.allowance.batch - self.site_bytes - self.live
 
     def candidate_bytes(self):
         """Candidate chunks of this frame: a bounded share of what the retained rows and tables leave."""

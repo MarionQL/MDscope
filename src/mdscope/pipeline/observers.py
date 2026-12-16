@@ -399,7 +399,7 @@ def build_observers(plan: ReplicaPlan, allowance: Allowance | None = None) -> tu
             observers.append(DisplacementSource(plan.requests[key], plan.bindings[key], allowance,
                                                 DEFAULT_MAX_PART_BYTES))
         elif key.estimator_id == "sasa":
-            observers.append(SASA(*args, plan.table))
+            observers.append(SASA(*args, plan.table, allowance))
         elif key.estimator_id == "rmsd":
             observers.append(RMSD(*args, plan.fits[plan.fit_ids[key]]))
         elif key.estimator_id in {"radius_of_gyration", "shape_anisotropy"}:

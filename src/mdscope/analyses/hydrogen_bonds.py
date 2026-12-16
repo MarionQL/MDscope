@@ -53,7 +53,8 @@ def hydrogen_bond_triplets(cell, positions, donors, hydrogens, acceptors, *, cut
     expansion = int(size.max(initial=1))
     share = CANDIDATE_BYTES / (CANDIDATE_BYTES + expansion * TRIPLET_BYTES)
     search = int(scratch_bytes * share)
-    limit = None if limit_bytes is None else int(limit_bytes * share)
+    limit = (None if limit_bytes is None else (lambda: int(limit_bytes() * share)) if callable(limit_bytes)
+             else int(limit_bytes * share))
     for si, ai, d2 in contact_pairs(cell, positions, sites, acceptors, cutoff=cutoff, scratch_bytes=search,
                                     limit_bytes=limit):
         # Expand each donor–acceptor hit to the donor's bonded hydrogens.
@@ -146,7 +147,7 @@ class HydrogenBondSearch(ContactSearch):
         """
         for donor, hydrogen, acceptor, d2, angle in hydrogen_bond_triplets(
                 cell, positions, self.donors, self.hydrogens, self.acceptors, cutoff=self.cutoff,
-                scratch_bytes=self.candidate_bytes(), limit_bytes=self.allowance.batch - self.site_bytes):
+                scratch_bytes=self.candidate_bytes(), limit_bytes=self.candidate_limit):
             forward = (self.slot["left"][donor] >= 0) & (self.slot["right"][acceptor] >= 0)
             reverse = (self.slot["left"][acceptor] >= 0) & (self.slot["right"][donor] >= 0)
             if self.unordered:

@@ -260,7 +260,9 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None,
     if allowance is None:
         # The observers' shared allowance (build_observers), or the process's own.
         allowance = next((o.allowance for o in sized if hasattr(o, "allowance")), None) or Allowance.detect()
-    flush = flush_frames(allowance, sum(o.frame_bytes for o in sized), chunk)
+    # Rows are held for the largest part still to measure: a short selection or resumed tail holds fewer.
+    largest = min(chunk, len(indices) - checkpoint["next_part"] * chunk)
+    flush = flush_frames(allowance, sum(o.frame_bytes for o in sized), max(1, largest))
     for part in range(checkpoint["next_part"], checkpoint["n_parts"]):
         ordinals = np.arange(part * chunk, min(len(indices), (part + 1) * chunk), dtype=np.int64)
         sources = indices.start + ordinals * indices.step

@@ -408,7 +408,9 @@ def test_every_criterion_of_one_search_bounds_its_frame_tallies_together(tmp_pat
             reduction.add(tally, li[keep], ri[keep])
         sizes.append(reduction.tally_rows(tally) * pairs.ROW_BYTES)
     assert min(sizes) > 0
-    # Hold rows so that spare fits either criterion's tally, not both.
+    # Hold rows so that spare fits either criterion's tally, not both; a larger batch claimed by another
+    # measurement leaves the search's own candidate chunks their room.
+    allowance.needed += 1 << 16
     allowance.held = allowance.total - allowance.reserved - allowance.needed - 2 * (max(sizes) + min(sizes) // 2)
     assert max(sizes) <= allowance.spare < sum(sizes)
     with pytest.raises(MemoryLimitError, match="observed physical pair identities .*held by the search's other "
@@ -585,3 +587,51 @@ def test_mixed_residue_and_type_axes_exclude_a_residue_from_its_own_molecule(tmp
     assert values["physical_pair_count"] == [1]
     (_, reduction, _, _), = build_observers(plan)[0].reductions
     assert reduction.groups == (("?::1", "LIP"),) and reduction.possible.tolist() == [2]
+
+
+def test_an_oversized_site_is_searched_alone_within_what_the_batch_leaves_now(monkeypatch):
+    # Site 0 has far more grid candidates than one packing share; the other sites have few. Site 0
+    # gets a chunk of its own, the others are still packed within the share, and the hits are exact.
+    rng = np.random.default_rng(4)
+    cell = PeriodicCell(np.eye(3) * 30)
+    positions = rng.uniform(0, 30, (400, 3))
+    positions[200:350] = positions[0] + rng.uniform(-1.5, 1.5, (150, 3))
+    left, right = np.arange(0, 100), np.arange(100, 400)
+    radius = 3. + pairs._guard(cell, positions, 3., (left, right))
+    bounds = pairs.candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
+    capacity = 4 * int(np.median(bounds))
+    assert bounds[0] > capacity
+    searched = []
+    grid = pairs.FastNS
+
+    class Recording:
+        def __init__(self, *args, **kwargs):
+            self.grid = grid(*args, **kwargs)
+
+        def search(self, query):
+            searched.append(len(query))
+            return self.grid.search(query)
+
+    monkeypatch.setattr(pairs, "FastNS", Recording)
+    limits = []
+
+    def limit():
+        limits.append(True)
+        return int(bounds.max()) * pairs.CANDIDATE_BYTES
+
+    hits = list(pairs.contact_pairs(cell, positions, left, right, cutoff=3., scratch_bytes=capacity
+                                    * pairs.CANDIDATE_BYTES, limit_bytes=limit))
+    found = {(int(left[i]), int(right[j])) for li, ri, _ in hits for i, j in zip(li, ri)}
+    tree = cKDTree(positions % 30, boxsize=30)
+    expected = {(int(a), int(b)) for a in left for b in tree.query_ball_point(positions[a] % 30, 3.)
+                if b in set(right.tolist())}
+    assert found == expected
+    starts = np.cumsum([0, *searched])
+    assert searched[0] == 1 and limits
+    for start, size in zip(starts[1:], searched[1:]):
+        assert size == 1 or bounds[start:start + size].sum() <= capacity
+    # What the batch leaves when that site is reached decides: less than its candidates is refused.
+    with pytest.raises(MemoryLimitError, match=f"has {int(bounds.max())} grid candidates"):
+        list(pairs.contact_pairs(cell, positions, left, right, cutoff=3., scratch_bytes=capacity
+                                 * pairs.CANDIDATE_BYTES, limit_bytes=lambda: int(bounds.max() - 1)
+                                 * pairs.CANDIDATE_BYTES))

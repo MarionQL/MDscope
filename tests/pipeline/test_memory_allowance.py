@@ -370,3 +370,18 @@ def test_binding_membrane_profile_and_displacement_runs_costs_less_than_the_topo
     without, table = peak(base)
     with_bindings, _ = peak(bound)
     assert with_bindings - without < table
+
+
+def test_rows_are_held_for_the_frames_still_to_measure_not_the_configured_chunk(tmp_path, reference):
+    # Ten frames under a chunk of 1,000: the stream holds rows for ten frames, so a search's
+    # candidate work keeps the rest of the batch. The measurements are unchanged (one part, not three).
+    live = Allowance(1 << 24)
+    plan = _plan(tmp_path)
+    observers = build_observers(plan, live)
+    frame_bytes = sum(observer.frame_bytes for observer in observers)
+    assert live.retained // frame_bytes > FRAMES
+    manifests = streaming.run_replica(plan, observers, _reader, tmp_path, chunk_frames=1000, encoding="npy",
+                                      allowance=live)
+    assert live.held == FRAMES * frame_bytes
+    assert {k: m.scientific_id for k, m in manifests.items()} == {k: m.scientific_id
+                                                                  for k, m in reference[0].items()}
