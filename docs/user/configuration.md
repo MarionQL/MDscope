@@ -7,7 +7,7 @@ flowchart LR
     Y --> A[analyses → family → estimator → named run]
     Y --> I[statistics → window, support, named contrasts]
     Y --> P[publication → baseline figures and overrides]
-    Y --> E[execution → chunks and budgets]
+    Y --> E[execution → chunks; optional memory]
 ```
 
 The smallest study names one system, its replicas and one measurement:

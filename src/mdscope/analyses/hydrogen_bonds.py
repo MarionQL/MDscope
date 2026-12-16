@@ -142,7 +142,7 @@ class HydrogenBondSearch(ContactSearch):
         """
         for donor, hydrogen, acceptor, d2, angle in hydrogen_bond_triplets(
                 cell, positions, self.donors, self.hydrogens, self.acceptors, cutoff=self.cutoff,
-                scratch_bytes=self.shares["candidates"]):
+                scratch_bytes=self.candidate_bytes):
             forward = (self.slot["left"][donor] >= 0) & (self.slot["right"][acceptor] >= 0)
             reverse = (self.slot["left"][acceptor] >= 0) & (self.slot["right"][donor] >= 0)
             if self.unordered:

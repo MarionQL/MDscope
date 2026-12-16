@@ -156,8 +156,8 @@ def test_consolidated_named_study_recovery_and_saved_export(tmp_path_factory, mo
     builds = []
     build = runner.build_observers
 
-    def build_new_only(plan):
-        observers = build(plan)
+    def build_new_only(plan, *args):
+        observers = build(plan, *args)
         keys = {key for observer in observers for key in observer.keys}
         assert keys.isdisjoint(completed)
         assert keys == plan.pending

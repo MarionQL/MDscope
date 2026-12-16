@@ -123,6 +123,11 @@ def _write_part(root, parts, rows, grid, encoding, role=None, group=None):
     parts.append(part)
 
 
+def grid_sha256(grid: FrameGrid) -> str:
+    """The ``grid_sha256`` a generation covering exactly ``grid`` records, however its stripes divide it."""
+    return sha256(_bytes(_grid_rows(grid))).hexdigest()
+
+
 def _grid_rows(grid):
     rows = np.empty(len(grid.ordinals), dtype=_GRID)
     rows["ordinal"], rows["source"], rows["time"], rows["valid"] = (
@@ -798,6 +803,86 @@ def _read_grid(root, part):
             or PhysicalWindow(float(rows["time"][0]), float(rows["time"][-1])) != part.window):
         raise ValueError("Grid interval differs from receipt")
     return rows
+
+
+def _layout(batch):
+    """Digest of what a batch's rows mean: measurement, role, unit, groups, intrinsic axes and row dtype."""
+    dtype = _row_dtype(batch.values.dtype, batch.intrinsic_axes)
+    return sha256(repr((batch.binding.key, batch.role, batch.unit, batch.groups, batch.intrinsic_axes,
+                        dtype.descr)).encode()).hexdigest()
+
+
+def stage_rows(root: Path, batches: Iterable[EvidenceBatch]) -> None:
+    """Write one flush of a measurement's batches as transient rows for ``chunk_batches``.
+
+    The flush's frame grid and, per batch, one group-major row array (one
+    row per group over the flush's frames) are written group by group, so
+    staging holds one group's rows beyond the batches themselves. Staged
+    rows are scratch of the process that wrote them, never evidence: they
+    are read back only by that process, at the end of the same chunk, and
+    are discarded after an interruption, so they carry no manifest, digest
+    or receipt.
+    """
+    root = ensure_dir(Path(root))
+    layout = []
+    for index, batch in enumerate(batches):
+        if not index:
+            np.save(root / "grid.npy", _grid_rows(batch.grid))
+        dtype = _row_dtype(batch.values.dtype, batch.intrinsic_axes)
+        rows = np.lib.format.open_memmap(root / f"rows-{index:06d}.npy", mode="w+", dtype=dtype,
+                                         shape=(len(batch.groups), len(batch.grid.ordinals)))
+        for group in range(len(batch.groups)):
+            rows[group] = _group_rows(batch, group)
+        rows.flush()
+        del rows
+        layout.append(_layout(batch))
+    (root / "layout.json").write_text(json.dumps(layout))
+
+
+def chunk_batches(staged: Iterable[Path], batches: Iterable[EvidenceBatch]) -> Iterator[EvidenceBatch]:
+    """One batch per role and group over consecutive staged flushes followed by ``batches``.
+
+    Each staged flush was written (``stage_rows``) from an earlier flush of
+    the producer that flushed ``batches``, over the frames just before the
+    next; ``batches`` hold the last frames. Every yielded batch covers all of
+    these frames for one role and group, in the order of ``batches`` and
+    their groups, so ``write_evidence`` lays the result out exactly as it
+    lays out one flush of all the frames. Staged rows are memory-mapped and
+    read one group at a time; only the shared grid rows are held throughout.
+    """
+    generations = []
+    for root in staged:
+        root = Path(root)
+        generations.append((root, json.loads((root / "layout.json").read_text()), np.load(root / "grid.npy")))
+    definition, count = None, 0
+    for index, batch in enumerate(batches):
+        definition = definition or estimator_definition(batch.binding.key.estimator_id)
+        grid = np.concatenate([rows for *_, rows in generations] + [_grid_rows(batch.grid)])
+        layout, dtype = _layout(batch), _row_dtype(batch.values.dtype, batch.intrinsic_axes)
+        staged_rows = []
+        for root, layouts, rows in generations:
+            if index >= len(layouts) or layouts[index] != layout:
+                raise ValueError("Staged evidence differs from its chunk's measurement, groups or role schema")
+            staged_rows.append(np.load(root / f"rows-{index:06d}.npy", mmap_mode="r"))
+            if staged_rows[-1].dtype != dtype or staged_rows[-1].shape != (len(batch.groups), len(rows)):
+                raise ValueError("Staged evidence differs from its chunk's role schema")
+        if np.any(np.diff(grid["ordinal"]) != 1):
+            raise ValueError("Staged evidence does not cover its chunk's leading frames contiguously")
+        whole = replace(batch.grid, ordinals=grid["ordinal"], source_indices=grid["source"], time_ps=grid["time"],
+                        valid=grid["valid"])
+        for group_index, group in enumerate(batch.groups):
+            rows = np.concatenate([held[group_index] for held in staged_rows] + [_group_rows(batch, group_index)])
+            state, eligible = rows["state"][:, None, ...], rows["eligible"][:, None, ...]
+            values = np.ma.array(rows["value"][:, None, ...], mask=state != ObservationState.OBSERVED, copy=False)
+            merged = EvidenceBatch(batch.binding, whole, batch.role, batch.unit, (group,), values, state, eligible,
+                                   intrinsic_axes=batch.intrinsic_axes)
+            validate_evidence_batch(merged, definition)
+            yield merged
+            del rows, values, merged
+        del staged_rows
+        count = index + 1
+    if any(len(layouts) != count for _, layouts, _ in generations):
+        raise ValueError("Staged evidence differs from its chunk's measurement, groups or role schema")
 
 
 def _batch(manifest, stream, grid, rows):

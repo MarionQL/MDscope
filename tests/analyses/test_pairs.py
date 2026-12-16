@@ -1,5 +1,6 @@
 """Independent periodic, multiplicity, eligibility and recovery checks for geometric pairs."""
 
+from collections import Counter
 import itertools
 import shutil
 
@@ -8,12 +9,14 @@ from MDAnalysis.coordinates.memory import MemoryReader
 from MDAnalysis.lib.mdamath import triclinic_vectors
 import numpy as np
 import pytest
+from scipy.spatial import cKDTree
 
 from mdscope.analyses.contacts import pairs
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
 from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest
 from mdscope.core.periodic import PeriodicCell
+from mdscope.core.resources import Allowance, MemoryLimitError, flush_frames
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 from analysis_runs import nested
@@ -349,32 +352,64 @@ def test_dense_contacts_are_chunked_before_allocation_or_refused(monkeypatch):
     assert len(_RecordingNS.calls) > 1 and max(n for _, n in _RecordingNS.calls) <= 240
     assert found.keys() == _oracle(cell.box, positions, atoms, atoms, 4., True).keys()
     _RecordingNS.calls.clear()
-    with pytest.raises(ValueError, match="grid candidates; the contact scratch budget allows 150"):
+    with pytest.raises(ValueError, match="grid candidates; one candidate batch holds 150"):
         _hits(cell, positions, atoms, atoms, 4., True, scratch=150 * pairs.CANDIDATE_BYTES)
     assert not _RecordingNS.calls  # Refused before any search allocated candidates.
 
 
-def test_search_budget_shares_bound_concurrent_reductions_sites_and_retained_frames(tmp_path):
-    # 20 one-atom residues on one chain: 210 unordered residue-pair groups per reduction.
+def test_live_reductions_and_searches_reserve_from_one_allowance(tmp_path):
+    # 20 one-atom residues on one chain: 210 unordered residue-pair groups (53.8 kB) per reduction.
     topo = _topology(20, list(range(20)), chains=["A"] * 20)
     frames = [np.random.default_rng(1).uniform(0, 10, (20, 3))] * 3
     run = {"estimator": "contact_count", "left": "all", "right": "all", "axis_kinds": ["residue", "residue"]}
-    groups, budget = 210, 170_000
-    assert budget // 2 >= groups * pairs.GROUP_BYTES > budget // 4
-    assert budget // 8 >= groups * pairs.FRAME_BYTES > budget // 16
-    one = {"a": {**run, "cutoff_A": 3., "budget_bytes": budget}}
-    _run(tmp_path / "one", topo, frames, one)
-    # A second criterion on the same search is a second live reduction: each gets half the share.
-    two = {**one, "b": {**run, "cutoff_A": 4., "budget_bytes": budget}}
-    with pytest.raises(ValueError, match="reduction's share of the frame budget"):
-        _run(tmp_path / "two", topo, frames, two)
-    # The retained share holds one frame of rows and flush payload, so a two-frame chunk is refused
-    # before its second row is kept.
-    with pytest.raises(ValueError, match="lower trajectory.chunk_frames to at most 1"):
-        _run(tmp_path / "chunk", topo, frames, one, chunk=2)
-    # Per-atom search structures have their own share, checked before any frame.
-    with pytest.raises(ValueError, match="Contact search structures for 40 atoms"):
-        _run(tmp_path / "sites", topo, frames, {"a": {**one["a"], "budget_bytes": 100_000}})
+    one = {"a": {**run, "cutoff_A": 3.}}
+    reserved = 210 * pairs.GROUP_BYTES
+    # 100 kB keeps a quarter for one batch: 75 kB holds one reduction's groups, not two.
+    _run(tmp_path / "one", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(100_000)))
+    # A second criterion on the same search is a second live reduction.
+    two = {**one, "b": {**run, "cutoff_A": 4.}}
+    with pytest.raises(MemoryLimitError, match=f"210 eligible pair groups.*{reserved / 1024:.1f} KiB already "
+                                               "held by the other measurements"):
+        _run(tmp_path / "two", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(100_000)))
+    # So is a reduction of another search: the allowance is one bound for every live observer.
+    other = {**one, "c": {**run, "left": "resid 1:19", "right": "resid 1:19", "cutoff_A": 3.}}
+    with pytest.raises(MemoryLimitError, match="already held by the other measurements"):
+        _run(tmp_path / "other", topo, frames, other, observers=lambda plan: build_observers(plan, Allowance(100_000)))
+    _run(tmp_path / "both", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(200_000)))
+    # One frame's per-atom search structures are one batch, refused before any frame is read.
+    with pytest.raises(MemoryLimitError, match="contact search over 40 atoms"):
+        _run(tmp_path / "sites", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(40_000)))
+
+
+def test_reported_membrane_search_of_33468_sites_runs_within_ample_memory(tmp_path):
+    # The reported refusal: 33,468 searched atoms × 384 B exceeded the fixed eighth (8 MiB) of a
+    # 64 MiB per-run budget before any frame was read. The search's per-atom structures now take
+    # one batch of the process allowance, and a still-configured budget_bytes is accepted unused.
+    n = 33_468
+    # Two-atom bonded lipids of two species, alternating.
+    topo = _topology(n, (np.arange(n) // 2).tolist(), bonds=[(i, i + 1) for i in range(0, n, 2)],
+                     resnames=["POPC", "CHOL"] * (n // 4))
+    anchors = {"POPC": np.arange(0, n, 4), "CHOL": np.arange(2, n, 4)}
+    rng = np.random.default_rng(11)
+    frames = rng.uniform(0, 70, (2, n, 3))
+    runs = {"lipids": {"estimator": "atom_pair_contact_count", "left": "all", "right": "all", "cutoff_A": 4.,
+                       "axis_kinds": ["molecular_type", "molecular_type"], "budget_bytes": 64 << 20}}
+    allowance = Allowance(256 << 20)
+    plan, manifests = _run(tmp_path, topo, frames, runs, anchors=anchors,
+                           boxes=np.tile([70, 70, 70, 90, 90, 90], (2, 1)),
+                           observers=lambda plan: build_observers(plan, allowance), chunk=2)
+    values = _read(tmp_path, manifests)
+    (key,) = manifests
+    # Independent count on the first frame: every unordered atom pair within 4 Å of two different
+    # lipids, by species pair.
+    found = cKDTree(frames[0], boxsize=70).query_pairs(4., output_type="ndarray")
+    found = found[found[:, 0] // 2 != found[:, 1] // 2]
+    species = np.where(np.arange(n) // 2 % 2, "CHOL", "POPC")
+    expected = Counter(tuple(sorted(pair)) for pair in species[found].tolist())
+    groups = {g: v for (_, _, role, g), v in values.items() if role == "atom_pair_count"}
+    assert {tuple(sorted(g)) for g in groups} == set(expected)
+    for group, (counts, states) in groups.items():
+        assert counts[0] == expected[tuple(sorted(group))] and (states == ObservationState.OBSERVED).all()
 
 
 def test_candidate_census_bins_only_the_searched_atoms():
@@ -404,15 +439,16 @@ def test_measured_frame_allocations_stay_within_the_declared_budget(tmp_path):
     rng = np.random.default_rng(6)
     n = 120
     topo = _topology(n, list(range(n)), chains=["A"] * n)
-    budget = 1 << 24
+    allowance = Allowance(1 << 24)
     runs = {name: {"estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": cutoff,
-                   "axis_kinds": ["residue", "residue"], "budget_bytes": budget}
+                   "axis_kinds": ["residue", "residue"]}
             for name, cutoff in (("near", 3.), ("far", 6.))}
     plan = plan_replica(measurement_requests({"analyses": nested("contacts", runs)}), topo, tmp_path,
                         replica=REPLICA, trajectory_id="measured")
-    observer, = build_observers(plan)
+    observer, = build_observers(plan, allowance)
     box = np.eye(3) * 20
-    frames = observer.max_frames
+    # As many frames as the stream would retain before flushing them.
+    frames = flush_frames(allowance, observer.frame_bytes, 1 << 20)
     tracemalloc.start()
     try:
         for index in range(frames):
@@ -425,10 +461,10 @@ def test_measured_frame_allocations_stay_within_the_declared_budget(tmp_path):
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert frames >= 1 and batches and peak <= budget
+    assert frames >= 1 and batches and peak <= allowance.total
 
 
-def _cluster_update_peak(tmp_path, runs, residues, per_residue, budget, family="contacts"):
+def _cluster_update_peak(tmp_path, runs, residues, per_residue, allowance, family="contacts"):
     """Python-traced peak of one frame update of an adversarial dense cluster, above the observer's baseline.
 
     Every atom lies within 2 Å of every other, so each grid candidate bound is
@@ -440,11 +476,9 @@ def _cluster_update_peak(tmp_path, runs, residues, per_residue, budget, family="
 
     n = residues * per_residue
     topo = _topology(n, np.repeat(np.arange(residues), per_residue).tolist(), chains=["A"] * n)
-    for spec in runs.values():
-        spec["budget_bytes"] = budget
     plan = plan_replica(measurement_requests({"analyses": nested(family, runs)}), topo, tmp_path,
                         replica=REPLICA, trajectory_id="cluster")
-    observer, = build_observers(plan)
+    observer, = build_observers(plan, allowance)
     positions = 30 + np.random.default_rng(8).uniform(-1, 1, (n, 3))
     positions.flags.writeable = False
     tracemalloc.start()
@@ -457,22 +491,22 @@ def _cluster_update_peak(tmp_path, runs, residues, per_residue, budget, family="
     return observer, peak
 
 
-def test_dense_chunk_transients_stay_within_the_candidate_share(tmp_path):
-    # Ten residues of 60 atoms in one cluster: about 1.8e5 exact hits in chunks that fill the
-    # candidate share, while only 45 residue pairs accumulate. The search used to keep its pair
-    # array and displacement vectors alive while reductions consumed each chunk (2.18 MB, above
-    # the 2.0 MB share).
+def test_dense_chunk_transients_stay_within_one_batch(tmp_path):
+    # Ten residues of 60 atoms in one cluster: about 1.8e5 exact hits in chunks that fill one
+    # batch, while only 45 residue pairs accumulate. The search releases its pair array and
+    # displacement vectors before reductions consume each chunk.
     runs = {"pairs": {"estimator": "contact_count", "left": "all", "right": "all", "cutoff_A": 4.5,
                       "axis_kinds": ["residue", "residue"]}}
-    observer, peak = _cluster_update_peak(tmp_path, runs, 10, 60, 8_000_000)
-    assert peak <= observer.shares["candidates"]
+    allowance = Allowance(8_000_000)
+    observer, peak = _cluster_update_peak(tmp_path, runs, 10, 60, allowance)
+    assert peak <= allowance.batch
 
 
-def test_contact_budget_is_a_resource_outside_scientific_identity():
-    small, large = (measurement_requests({"analyses": {"contacts": {"contact_count": {"pair": {
-        "left": "all", "right": "all", "cutoff_A": 4., "budget_bytes": budget,
-    }}}}})[0] for budget in (1 << 12, 1 << 20))
-    assert small.key == large.key and dict(small.resources) != dict(large.resources)
+def test_a_configured_contact_budget_is_accepted_and_unused():
+    plain, *budgeted = (measurement_requests({"analyses": {"contacts": {"contact_count": {"pair": {
+        "left": "all", "right": "all", "cutoff_A": 4., **extra}}}}})[0]
+        for extra in ({}, {"budget_bytes": 1 << 12}, {"budget_bytes": 1 << 30}))
+    assert all(request == plain for request in budgeted) and plain.resources == ()
 
 
 def test_sequence_neighbors_follow_biological_resids(tmp_path):

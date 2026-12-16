@@ -353,10 +353,8 @@ def _contact_requests(runs, family="contacts"):
             raise ValueError(f"{name}: contact detection requires a positive finite cutoff in Å")
         if type(options.setdefault("inclusive", declared(family, estimator, "inclusive"))) is not bool:
             raise ValueError(f"{name}: inclusive must be boolean")
-        # A search's own frame budget, divided among its live allocations (contacts.pairs.budget_shares).
-        resources = {"budget_bytes": options.pop("budget_bytes", declared(family, estimator, "budget_bytes"))}
-        if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 4096:
-            raise ValueError(f"{name}: contact scratch budget must be at least 4096 bytes")
+        # An existing budget_bytes is accepted and unused: searches size their work from the process allowance.
+        options.pop("budget_bytes", None)
         if options.setdefault("chemistry", "hydrogen_bond" if hbonds
                               else declared(family, estimator, "chemistry")) not in (
                 {"hydrogen_bond"} if hbonds else {"geometric", "salt_bridge"}):
@@ -398,7 +396,7 @@ def _contact_requests(runs, family="contacts"):
             if not isinstance(spec["reference"], str):
                 raise ValueError(f"{name}: a matched local reference is an atom selection")
             selections += (SelectionInput("reference", spec["reference"], "source"),)
-        yield _measurement_request(estimator, item.name, selections, options, grouping, resources=resources)
+        yield _measurement_request(estimator, item.name, selections, options, grouping)
 
 
 def measurement_path(request) -> str:

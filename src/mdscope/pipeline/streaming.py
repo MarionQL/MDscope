@@ -5,6 +5,7 @@ Layout under a replica's output directory::
     evidence/<estimator>/<run>/             published complete generation
     stream/checkpoint.json                  restart state, replaced last per chunk
     stream/parts/<estimator>/<run>/part-NNNNNN/   committed per-chunk generations
+    stream/staging/part-NNNNNN/<estimator>/<run>/sub-NNNNNN/   uncommitted rows of the chunk in progress
 
 Every chunk of sampled frames is committed as one immutable
 ``core.evidence_io`` generation per pending measurement, then recorded in the
@@ -14,6 +15,19 @@ a nonempty stream without a checkpoint is refused. Once every chunk is committed
 parts are consolidated into one published generation per measurement and
 ``stream/`` is removed. Ready measurements are never scheduled, read or
 rewritten, and the trajectory is opened only when frames remain.
+
+Observers that report ``frame_bytes`` (the contact and hydrogen-bond
+searches) are flushed within a chunk whenever the rows that all of them
+retain together would outgrow the process allowance
+(``core.resources.flush_frames``). Each such flush is written to staging as
+raw group-major rows (``core.evidence_io.stage_rows``); at the end of the
+chunk each staged measurement's part is written from its staged rows and its
+last rows, one role and group over the whole chunk at a time
+(``core.evidence_io.chunk_batches``),
+and committed with every other measurement's part exactly as before. The
+checkpoint boundary, the part's bytes and every recorded receipt are those
+of an unstaged chunk, so staging is invisible to recovery: anything staged is
+uncommitted, and is pruned and recomputed after an interruption.
 """
 from __future__ import annotations
 
@@ -37,12 +51,13 @@ from ..contracts.outputs import FrameGrid, FrameRange
 from ..core.alignment import apply_transform, fit_transform
 from ..core.coordinate_contracts import FrameView
 from ..core.evidence_io import (
-    DEFAULT_ADMISSION_BYTES, iter_evidence, load_evidence_manifest, profile_metadata_bytes, verify_evidence,
-    write_evidence,
+    DEFAULT_ADMISSION_BYTES, chunk_batches, grid_sha256, iter_evidence, load_evidence_manifest, profile_metadata_bytes,
+    stage_rows, verify_evidence, write_evidence,
 )
 from ..core.molecules import topology_identity
 from ..core.periodic import PeriodicCell, SelectionImage
 from ..core.persistence import atomic_json
+from ..core.resources import flush_frames
 from ..core.sampling import check_sampled_frames, sampled_frames_check
 from .observers import FRAME_PHASES, evidence_root
 
@@ -50,6 +65,7 @@ if TYPE_CHECKING:
     import MDAnalysis as mda
 
     from ..contracts.outputs import EvidenceBatch, EvidenceManifest
+    from ..core.resources import Allowance
     from .observers import Observer, ReplicaPlan
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -83,10 +99,18 @@ def _part_root(repout: Path, key: MeasurementKey, part: int) -> Path:
     return (repout / "stream") / "parts" / key.estimator_id / key.run_id / f"part-{part:06d}"
 
 
+def _staging(repout: Path, part: int) -> Path:
+    return (repout / "stream") / "staging" / f"part-{part:06d}"
+
+
+def _staged_root(repout: Path, key: MeasurementKey, part: int, index: int) -> Path:
+    return _staging(repout, part) / key.estimator_id / key.run_id / f"sub-{index:06d}"
+
+
 def run_replica(
     plan: ReplicaPlan, observers: tuple[Observer, ...], open_trajectory: Callable[[], mda.Universe],
     repout: Path, *, chunk_frames: int, encoding: str, open_msd_trajectory: Callable[[], mda.Universe] | None = None,
-    admitted: Callable[[], None] | None = None,
+    admitted: Callable[[], None] | None = None, allowance: Allowance | None = None,
 ) -> dict[MeasurementKey, EvidenceManifest]:
     """Produce and publish evidence for every pending measurement of ``plan``.
 
@@ -97,8 +121,10 @@ def run_replica(
     ``encoding`` is an explicit ``core.evidence_io`` layout; there is no
     default. ``admitted`` runs once any interrupted stream and its committed
     parts are verified, before anything is pruned, streamed or published (the
-    caller's input receipt is written there). Returns the newly published
-    manifests.
+    caller's input receipt is written there). ``allowance`` (by default the
+    one the sized observers share) decides how often their rows are flushed
+    within a chunk; it never affects what is measured or recorded. Returns
+    the newly published manifests.
     """
     repout = Path(repout)
     _check_observers(plan, observers)
@@ -119,12 +145,13 @@ def run_replica(
             raise ValueError(f"The filesystem of {repout} cannot lock the replica for its single writer ({exc}); "
                              "execute this replica from one job at a time on a filesystem with flock support") from exc
         return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory,
-                           admitted)
+                           admitted, allowance)
     finally:
         os.close(fd)
 
 
-def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory, admitted):
+def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory, admitted,
+                allowance):
     if any(evidence_root(repout, key).exists() != (key in plan.ready) for key in plan.requests):
         raise ValueError("Published evidence changed since planning; rebuild the replica plan")
     header = {"version": CHECKPOINT_VERSION, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
@@ -171,7 +198,8 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
             elif checkpoint["n_frames"] != len(indices):
                 raise ValueError("The trajectory has a different number of sampled frames than its interrupted stream")
             _prune_parts(root, committed)
-            checkpoint = _stream(plan, observers, universe, indices, repout, checkpoint, msd=msd)
+            checkpoint = _stream(plan, observers, universe, indices, repout, checkpoint, msd=msd,
+                                 allowance=allowance)
     else:
         _prune_parts(root, committed)
     for key in plan.pending:
@@ -199,18 +227,27 @@ def _check_observers(plan, observers):
             raise ValueError(f"{type(observer).__name__} must observe its measurements' coordinate phase")
 
 
-def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None):
-    """Update observers frame by frame, then flush and commit each chunk."""
+def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None, allowance=None):
+    """Update observers frame by frame, then flush and commit each chunk.
+
+    Sized observers (``frame_bytes``) are also flushed to staging every
+    ``flush`` frames within a chunk, when their retained rows together would
+    otherwise outgrow ``allowance``.
+    """
     phases = {phase: [o for o in observers if o.coordinate_role == phase] for phase in FRAME_PHASES}
     images = _fitted_images(plan, phases["fitted"]) if phases["fitted"] else None
     chunk = checkpoint["chunk_frames"]
     last_time = checkpoint["last_time_ps"]
+    sized = tuple(observer for observer in observers if hasattr(observer, "frame_bytes"))
+    if allowance is None:
+        allowance = next((observer.allowance for observer in sized), None)
+    flush = chunk if allowance is None else flush_frames(allowance, sum(o.frame_bytes for o in sized), chunk)
     for part in range(checkpoint["next_part"], checkpoint["n_parts"]):
         ordinals = np.arange(part * chunk, min(len(indices), (part + 1) * chunk), dtype=np.int64)
         sources = indices.start + ordinals * indices.step
         times = np.empty(len(ordinals))
         valid = np.empty(len(ordinals), dtype=bool)
-        read = 0
+        read = held = staged = 0
         source_frames = universe.trajectory[sources]
         if msd is None:
             frames = ((ts, None) for ts in source_frames)
@@ -255,20 +292,54 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None)
                         observer.update(fitted)
                     # Only one fitted coordinate array is alive at a time.
                     del fitted
+            if row + 1 - held == flush and row + 1 < len(sources):
+                _stage(repout, part, staged, plan, sized,
+                       _frame_grids(plan, *(a[held:row + 1] for a in (ordinals, sources, times, valid))))
+                held, staged = row + 1, staged + 1
         if read != len(sources):
             raise ValueError("The trajectory ended before the expected chunk coverage")
-        # Immutable backing prevents an observer from rewriting its own expected grid.
-        rows = tuple(np.frombuffer(array.tobytes(), dtype=array.dtype)
-                     for array in (ordinals, sources, times, valid))
-        grids = {"source": FrameGrid(plan.replica, *rows, plan.source_id, "source", "trajectory"),
-                 "validated_msd_source": FrameGrid(plan.replica, *rows, plan.source_id,
-                                                    "validated_msd_source", "trajectory"),
-                 **{("fitted", fit_id): FrameGrid(plan.replica, *rows, plan.source_id, "fitted", "none", fit_id)
-                    for fit_id in plan.fits}}
-        batches = tuple(batch for observer in observers
-                        for batch in observer.flush(_grid(grids, plan, observer.keys[0])))
-        checkpoint = commit_evidence_part(repout, part, batches, checkpoint=checkpoint, plan=plan, grids=grids)
+        grids = _frame_grids(plan, ordinals, sources, times, valid)
+        tail = _frame_grids(plan, *(a[held:] for a in (ordinals, sources, times, valid))) if staged else grids
+        batches = tuple(batch for observer in observers for batch in observer.flush(
+            _grid(tail if staged and observer in sized else grids, plan, observer.keys[0])))
+        checkpoint = commit_evidence_part(repout, part, batches, checkpoint=checkpoint, plan=plan, grids=grids,
+                                          staged={key: staged for o in sized for key in o.keys} if staged else {})
     return checkpoint
+
+
+def _frame_grids(plan, ordinals, sources, times, valid):
+    """The expected frame grid of every coordinate phase over these sampled frames."""
+    # Immutable backing prevents an observer from rewriting its own expected grid.
+    rows = tuple(np.frombuffer(array.tobytes(), dtype=array.dtype) for array in (ordinals, sources, times, valid))
+    return {"source": FrameGrid(plan.replica, *rows, plan.source_id, "source", "trajectory"),
+            "validated_msd_source": FrameGrid(plan.replica, *rows, plan.source_id, "validated_msd_source",
+                                              "trajectory"),
+            **{("fitted", fit_id): FrameGrid(plan.replica, *rows, plan.source_id, "fitted", "none", fit_id)
+               for fit_id in plan.fits}}
+
+
+def _stage(repout, part, index, plan, observers, grids):
+    """Write the rows the sized observers hold since their last flush to staging, one observer at a time."""
+    for observer in observers:
+        grouped = {}
+        for batch in observer.flush(_grid(grids, plan, observer.keys[0])):
+            grouped.setdefault(batch.binding.key, []).append(batch)
+        if set(grouped) != set(observer.keys):
+            raise ValueError(f"{type(observer).__name__} must flush every measurement it produces")
+        for key, batches in grouped.items():
+            _check_batches(key, batches, plan, _grid(grids, plan, key))
+            stage_rows(_staged_root(repout, key, part, index), batches)
+        del grouped
+
+
+def _check_batches(key, batches, plan, expected):
+    for batch in batches:
+        if batch.binding != plan.bindings[key]:
+            raise ValueError(f"Incompatible bound measurement identity for {_label(key)}")
+        if (any(getattr(batch.grid, name) != getattr(expected, name) for name in _GRID_METADATA)
+                or any(not np.array_equal(getattr(batch.grid, name), getattr(expected, name))
+                       for name in _GRID_ARRAYS)):
+            raise ValueError(f"Evidence frame grid differs from the expected chunk for {_label(key)}")
 
 
 def _grid(grids, plan, key):
@@ -360,6 +431,7 @@ def _place(image, cell, positions):
 def commit_evidence_part(
     repout: Path, part: int, batches: tuple[EvidenceBatch, ...], *,
     checkpoint: Mapping[str, object], plan: ReplicaPlan, grids: Mapping[str, FrameGrid],
+    staged: Mapping[MeasurementKey, int] | None = None,
 ) -> dict:
     """Commit one chunk of evidence for every key of ``checkpoint``, or nothing.
 
@@ -367,9 +439,13 @@ def commit_evidence_part(
     validated by ``write_evidence``). After checking schema continuity, the checkpoint is replaced,
     atomically, with the generations' physical IDs and the next part number.
     A failure before that replacement leaves the previous checkpoint in force;
-    the partial output is uncommitted and pruned on restart. Returns the new
+    the partial output is uncommitted and pruned on restart. A key in
+    ``staged`` has that many staged generations of this chunk's leading frames
+    (``_stage``); its ``batches`` hold the rest, and its part is written from
+    both, in order, and must cover exactly the chunk's grid. Returns the new
     checkpoint.
     """
+    staged = staged or {}
     if part != checkpoint["next_part"]:
         raise ValueError(f"Evidence part {part} cannot follow committed part {checkpoint['next_part'] - 1}")
     keys = {MeasurementKey(*key) for key in checkpoint["keys"]}
@@ -385,22 +461,34 @@ def commit_evidence_part(
     stop = min(start + checkpoint["chunk_frames"], checkpoint["n_frames"])
     if not np.array_equal(first_grid.ordinals, np.arange(start, stop)):
         raise ValueError(f"Evidence part {part} must cover sample ordinals [{start}, {stop})")
+    if set(staged) - keys:
+        raise ValueError("Staged evidence must belong to pending measurements")
     for key, key_batches in grouped.items():
-        expected = _grid(grids, plan, key)
-        for batch in key_batches:
-            if batch.binding != plan.bindings[key]:
-                raise ValueError(f"Incompatible bound measurement identity for {_label(key)}")
-            if (any(getattr(batch.grid, name) != getattr(expected, name) for name in _GRID_METADATA)
-                    or any(not np.array_equal(getattr(batch.grid, name), getattr(expected, name))
-                           for name in _GRID_ARRAYS)):
-                raise ValueError(f"Evidence frame grid differs from the expected chunk for {_label(key)}")
+        if key in staged:
+            # The staged rows and these last rows are checked as one whole part once it is written.
+            for batch in key_batches:
+                if batch.binding != plan.bindings[key]:
+                    raise ValueError(f"Incompatible bound measurement identity for {_label(key)}")
+        else:
+            _check_batches(key, key_batches, plan, _grid(grids, plan, key))
     parts = {label: list(ids) for label, ids in checkpoint["parts"].items()}
     for key in sorted(keys, key=_label):
         profile = estimator_definition(key.estimator_id).family in {"distributions", "displacement"}
         previous = load_evidence_manifest(_part_root(repout, key, part - 1), key=key) if part and profile else None
         budget = DEFAULT_ADMISSION_BYTES - profile_metadata_bytes(previous) if previous is not None else None
-        manifest = write_evidence(_part_root(repout, key, part), grouped[key], plan.requests[key],
+        batches = grouped[key]
+        if key in staged:
+            batches = chunk_batches([_staged_root(repout, key, part, index) for index in range(staged[key])],
+                                    grouped[key])
+        manifest = write_evidence(_part_root(repout, key, part), batches, plan.requests[key],
                                   encoding=checkpoint["encoding"], admission_budget_bytes=budget)
+        expected = _grid(grids, plan, key)
+        if key in staged and (manifest.frames != FrameRange(start, stop)
+                              or manifest.grid_sha256 != grid_sha256(expected)
+                              or (manifest.replica, manifest.source_id, manifest.coordinate_role,
+                                  manifest.box_provenance, manifest.fit_reference_id)
+                              != tuple(getattr(expected, name) for name in _GRID_METADATA)):
+            raise ValueError(f"Evidence frame grid differs from the expected chunk for {_label(key)}")
         if part:
             if previous is None:
                 previous = load_evidence_manifest(_part_root(repout, key, part - 1))
@@ -410,6 +498,8 @@ def commit_evidence_part(
     committed = {**checkpoint, "next_part": part + 1, "parts": parts,
                  "last_time_ps": float(first_grid.time_ps[-1])}
     atomic_json((repout / "stream") / "checkpoint.json", committed)
+    if _staging(repout, part).exists():
+        shutil.rmtree(_staging(repout, part))
     return committed
 
 
@@ -531,6 +621,9 @@ def _verify_part(path, manifest, physical_id, plan, key, frames, *, budget_bytes
 
 
 def _prune_parts(root, committed):
+    # Staged rows are never committed: a resumed chunk recomputes them.
+    if (root / "staging").exists():
+        shutil.rmtree(root / "staging")
     for entry in sorted(root.glob("parts/*/*/*")):
         if entry not in committed:
             if entry.is_dir():

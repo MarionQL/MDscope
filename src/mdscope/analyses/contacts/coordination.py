@@ -12,7 +12,7 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import _ANY, FACING, GROUP_BYTES, ROW_BYTES, _axis, _require_salt_bridge, sequence_positions
+from .pairs import _ANY, _NARROW, FACING, GROUP_BYTES, ROW_BYTES, _axis, _require_salt_bridge, merge_codes, sequence_positions
 
 REGION = "contact"
 # Bytes per class-pair element of the exclusion eligibility: the exclusion
@@ -62,18 +62,18 @@ class CoordinationReduction:
     and partner, as for ``pairs.PairReduction``) restrict eligible atom pairs
     to a donor facing an acceptor in either direction.
 
-    Every allocation is charged to the reduction's share before it is made:
-    its groups, then the per-unit denominators kept for the run and one
-    per-frame count chunk of units, then the construction-time class tables,
-    unit × partner-entity reach and chunked exclusion scratch (freed before
-    the first frame), and finally the accumulated frame identities. Declared
-    partner groups without any molecule count in the per-unit arrays but are
-    never widened per class row.
+    Its groups and the per-unit denominators kept for the stream are reserved
+    from the process ``allowance`` before they are built. Construction-time
+    class tables, the unit × partner-entity reach, the chunked exclusion
+    scratch (all freed before the first frame), each frame's accumulated
+    identities and its per-unit count chunks are each one batch of it.
+    Declared partner groups without any molecule count in the per-unit arrays
+    but are never widened per class row.
     """
 
     context = ("reference", "roles")
 
-    def __init__(self, table, target, partner, options, *, budget_bytes, reference=None, roles=None):
+    def __init__(self, table, target, partner, options, *, allowance, reference=None, roles=None):
         target_kind, partner_kind = options["axis_kinds"]
         if options["chemistry"] == "salt_bridge":
             _require_salt_bridge(table, target, partner)
@@ -97,10 +97,6 @@ class CoordinationReduction:
             sequence_positions(table, np.union1d(target, partner))
             self.sites = {"target": sequence_positions(table, target), "partner": sequence_positions(table, partner)}
         n_targets, n_partners = len(self.targets), len(self.partners)
-        free = budget_bytes - n_targets * n_partners * GROUP_BYTES
-        if free < 0:
-            raise ValueError(f"{n_targets * n_partners} eligible coordination groups exceed the reduction's share "
-                             f"({budget_bytes} bytes) of the frame budget; raise budget_bytes or declare fewer groups")
         self.groups = tuple((t, p) for t in self.targets for p in self.partners)
         self.population = target_kind == "molecular_type"
         self.compatible = _ANY if roles is None else FACING
@@ -112,27 +108,25 @@ class CoordinationReduction:
             np.empty((0, 2), np.int64), np.empty(0, np.int64))
         self.unit = self.unit.ravel().astype(np.int64)
         self.unit_code = units[:, 0].astype(np.int64)
-        # The run's per-unit denominators and one per-frame count chunk of at least one unit.
-        retained = len(units) * n_partners * UNIT_BYTES
-        if retained + n_partners * COUNT_BYTES > free:
-            raise ValueError(f"Per-target denominators for {len(units)} target units × {n_partners} partner groups "
-                             f"exceed the reduction's share of the frame budget; raise budget_bytes or narrow the "
-                             "target selection or declared partner groups")
-        free -= retained
-        self.count_units = max(1, min(len(units), (free // 4) // (n_partners * COUNT_BYTES)))
-        free -= self.count_units * n_partners * COUNT_BYTES
+        # The stream's groups and per-unit denominators, then per-frame count chunks of at least one unit.
+        allowance.reserve(f"{n_targets * n_partners} coordination groups with per-target denominators for "
+                          f"{len(units)} target units", n_targets * n_partners * GROUP_BYTES
+                          + len(units) * n_partners * UNIT_BYTES, _NARROW)
+        allowance.require_batch(f"One target unit's counts over {n_partners} partner groups",
+                                n_partners * COUNT_BYTES, _NARROW)
+        self.count_units = max(1, min(len(units), (allowance.batch // 4) // (n_partners * COUNT_BYTES)))
         self.span = int(table.atom_index.size) + 1
         if max(1, len(units) * n_partners) * self.span >= 1 << 62:
             raise ValueError("Coordination identity codes exceed 64-bit integers")
         (self.site_population, self.partner_population, self.target_population,
-         self.unit_partners) = self._eligible(table, target, partner, population, free)
+         self.unit_partners) = self._eligible(table, target, partner, population, allowance)
         self.eligible = (self.site_population > 0) & (self.partner_population > 0)
-        self.max_rows = max(1, free // ROW_BYTES)
+        self.allowance, self.max_rows = allowance, max(1, allowance.batch // ROW_BYTES)
 
-    def _eligible(self, table, target, partner, population, scratch):
+    def _eligible(self, table, target, partner, population, allowance):
         """Exact eligible sites, partners and target units of every group, and each unit's eligible partners.
 
-        ``scratch`` is in bytes. Exclusions depend only on each atom's unit,
+        Its scratch is one batch of ``allowance``. Exclusions depend only on each atom's unit,
         own entity, sequence position and role bits, so pairs are evaluated
         on those classes, in target row chunks whose scratch is sized before
         allocation after the class tables and the unit × partner-entity
@@ -143,10 +137,10 @@ class CoordinationReduction:
         if not len(target) or not len(partner):
             # An empty population has no eligible group: every group is published as absent.
             return empty, empty.copy(), empty.copy(), np.zeros((n_units, n_partners), dtype=np.int64)
+        scratch = allowance.batch
         classes = (len(target) + len(partner)) * CLASS_BYTES
-        if classes > scratch:
-            raise ValueError(f"Coordination eligibility classes for {len(target) + len(partner)} atoms exceed the "
-                             "reduction's share of the frame budget; raise budget_bytes or narrow the selections")
+        allowance.require_batch(f"Coordination eligibility classes for {len(target) + len(partner)} atoms", classes,
+                                _NARROW)
         zeros = (np.zeros(len(target), np.int64), np.zeros(len(partner), np.int64))
         if self.exclude is not None:
             chains = {chain: i for i, chain in enumerate(np.unique(table.chain_id[np.union1d(target, partner)]))}
@@ -172,9 +166,8 @@ class CoordinationReduction:
         # Each target class row holds ``width`` booleans and their comparison temporaries.
         capacity = (scratch - classes - reach) // ELIGIBILITY_BYTES
         if width > capacity:
-            raise ValueError(f"Coordination exclusion eligibility for {n_units} target units × {len(entity_start)} "
-                             "partner entities exceeds the reduction's share of the frame budget; raise "
-                             "budget_bytes or narrow the selections")
+            allowance.refuse(f"Coordination exclusion eligibility for {n_units} target units × {len(entity_start)} "
+                             "partner entities", classes + reach + width * ELIGIBILITY_BYTES, _NARROW)
         reached = np.zeros((n_units, len(entity_start)), dtype=bool)
         sites = np.zeros((n_targets, n_partners), dtype=np.int64)
         chunk = max(1, capacity // width)
@@ -234,12 +227,12 @@ class CoordinationReduction:
         ti, pi = ti[keep], pi[keep]
         del keep
         code = (self.unit[ti] * len(self.partners) + self.partner_code[pi]) * self.span + self.partner_entity[pi]
-        tally[0] = np.unique(np.concatenate([tally[0], code]))
+        tally[0] = merge_codes(tally[0], code)
         del code
-        tally[1] = np.unique(np.concatenate([tally[1], ti * len(self.partners) + self.partner_code[pi]]))
+        tally[1] = merge_codes(tally[1], ti * len(self.partners) + self.partner_code[pi])
         if sum(map(len, tally)) > self.max_rows:
-            raise ValueError("Observed coordination identities exceed the reduction's share of the frame budget; "
-                             "raise budget_bytes")
+            self.allowance.refuse(f"One frame's {sum(map(len, tally))} observed coordination identities",
+                                  sum(map(len, tally)) * ROW_BYTES, _NARROW)
 
     def counts(self, tally):
         """Per group: summed distinct partners, occupied units, summed connected fractions and touched sites.

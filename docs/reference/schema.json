@@ -10,6 +10,16 @@
       "pattern": "\\S",
       "default": "mdscope_results"
     },
+    "memory": {
+      "description": "Memory MDscope may use, e.g. 32GiB (resources only); omitted, the smallest limit detected when the work runs (cgroup, Slurm job, process limits, available memory); a value above a detected cgroup, Slurm or process limit is reduced to it",
+      "type": [
+        "integer",
+        "string",
+        "null"
+      ],
+      "pattern": "^\\s*\\d+(\\.\\d+)?\\s*[KMGTkmgt]?i?[Bb]?\\s*$",
+      "minimum": 1
+    },
     "frames": {
       "type": "object",
       "additionalProperties": false,
@@ -3177,10 +3187,9 @@
                   "minimum": 0
                 },
                 "budget_bytes": {
-                  "description": "Per-run scratch bound in bytes (resources only)",
+                  "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                   "type": "integer",
-                  "minimum": 4096,
-                  "default": 67108864
+                  "minimum": 4096
                 },
                 "reference": {
                   "description": "Matched local reference region atoms",
@@ -3258,10 +3267,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3340,10 +3348,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3422,10 +3429,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3504,10 +3510,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3586,10 +3591,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3668,10 +3672,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3750,10 +3753,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3832,10 +3834,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3914,10 +3915,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3996,10 +3996,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4078,10 +4077,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4160,10 +4158,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "reference": {
                     "description": "Matched local reference region atoms",
@@ -4257,10 +4254,9 @@
                   "minimum": 0
                 },
                 "budget_bytes": {
-                  "description": "Per-run scratch bound in bytes (resources only)",
+                  "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                   "type": "integer",
-                  "minimum": 4096,
-                  "default": 67108864
+                  "minimum": 4096
                 }
               }
             },
@@ -4343,10 +4339,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4435,10 +4430,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4527,10 +4521,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4619,10 +4612,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4711,10 +4703,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4803,10 +4794,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4895,10 +4885,9 @@
                     "minimum": 0
                   },
                   "budget_bytes": {
-                    "description": "Per-run scratch bound in bytes (resources only)",
+                    "description": "Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key",
                     "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",

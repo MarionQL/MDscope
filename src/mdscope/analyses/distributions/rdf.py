@@ -88,7 +88,7 @@ def rdf_histogram(frame, target, partner, request, *, cell, edges, scratch_bytes
         raise ValueError("Incompatible RDF source phase")
     counts = np.zeros(len(edges) - 1, dtype=np.int64)
     for _, _, square in contact_pairs(cell, frame.positions, target, partner, cutoff=edges[-1],
-                                      scratch_bytes=scratch_bytes):
+                                      scratch_bytes=scratch_bytes, remedy="Raise budget_bytes or narrow the selections"):
         counts += np.histogram(np.sqrt(square), bins=edges)[0]
     return counts
 
