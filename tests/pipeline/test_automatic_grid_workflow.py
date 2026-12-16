@@ -169,8 +169,7 @@ def test_resume_after_interruption_scans_nothing_and_keeps_the_grid(executed, tm
 
     with monkeypatch.context() as patch:
         patch.setattr(streaming, "atomic_json", interrupt)
-        with pytest.raises(OSError, match="injected"):
-            run("execute", config)
+        assert run("execute", config) == 2  # the injected OSError is reported, not raised
     scanned = []
     support = grids.replica_support
     monkeypatch.setattr(grids, "replica_support", lambda *args: scanned.append(args[2]) or support(*args))

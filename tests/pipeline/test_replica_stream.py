@@ -8,6 +8,7 @@ observers are minimal synthetic producers, not scientific implementations.
 from dataclasses import replace
 from hashlib import sha256
 import json
+import re
 import shutil
 
 import MDAnalysis as mda
@@ -388,6 +389,21 @@ def test_missing_checkpoint_preserves_committed_stream(tmp_path):
 
 
 @pytest.mark.recovery
+@pytest.mark.parametrize("content", [b"", b'{"version": 2, "replica"', b"[]", b"\xff\xfe"])
+def test_damaged_checkpoint_names_itself_and_the_recovery_step(tmp_path, content):
+    """An empty or truncated checkpoint, as a host losing power can leave, is refused unchanged with its path."""
+    with pytest.raises(RuntimeError):
+        run(tmp_path, fail_on_flush=1)
+    path = tmp_path / "stream/checkpoint.json"
+    path.write_bytes(content)
+    before = digest(tmp_path)
+    opened = []
+    with pytest.raises(ValueError, match=rf"Damaged checkpoint {re.escape(str(path))} .*Move .* aside"):
+        run(tmp_path, opened=opened)
+    assert digest(tmp_path) == before and not opened
+
+
+@pytest.mark.recovery
 @pytest.mark.parametrize("field,value,reason", [
     ("next_part", -1, "counters"),
     ("next_part", True, "counters"),
@@ -737,3 +753,17 @@ def test_replay_and_publication_resume_refuse_different_ready_grid(tmp_path, ref
     assert digest(tmp_path / "stream") == staged
     assert digest(evidence_root(tmp_path, APL.key)) == sibling
     assert not evidence_root(tmp_path, RMSD.key).exists()
+
+
+@pytest.mark.recovery
+def test_a_filesystem_without_locks_is_refused_before_anything_is_written(tmp_path, monkeypatch):
+    import errno
+
+    def unsupported(fd, operation):
+        raise OSError(errno.ENOSYS, "Function not implemented")
+
+    monkeypatch.setattr(streaming, "flock", unsupported)
+    opened = []
+    with pytest.raises(ValueError, match="cannot lock the replica for its single writer"):
+        run(tmp_path, opened=opened)
+    assert not opened and not (tmp_path / "stream").exists()
