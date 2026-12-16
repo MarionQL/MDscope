@@ -488,7 +488,7 @@ def test_unsupported_membrane_configurations_are_refused_before_streaming(tmp_pa
     # A retired budget_bytes is accepted; a run whose frame cannot fit the process allowance is refused.
     with pytest.raises(MemoryLimitError, match="construction needs .* Run with more memory"):
         build_observers(plan(requests(head("thickness") + "{anchors: 'name P', budget_bytes: 8192}}}}"), tmp_path),
-                        Allowance(24_576))
+                        Allowance(6_144))
     with pytest.raises(ValueError, match="needs the replica's fixed leaflet_cohort"):
         plan(requests(head("lipid_order") + "{carbons: 'name C1', leaflets: fixed}}}}"), tmp_path,
              leaflet_cohort=None)
@@ -526,11 +526,11 @@ def test_frame_scratch_stays_within_the_preflight_bound():
     # Every run's frame is one batch; their sequential peak is far below one batch.
     assert peak < declared
     tilt = next(r for r in observer.runs if r.key.run_id == "tilt")
-    assert tilt.block >= 36
+    assert tilt.block() >= 36
     tiny = plan([r for r in requests() if r.key.run_id == "tilt"], "/nonexistent-membrane-root")
     small = Allowance(480_000)
     tilt, = build_observers(tiny, small)[0].runs
-    assert 1 <= tilt.block < 36  # blocked pair formation under a small allowance
+    assert 1 <= tilt.block() < 36  # blocked pair formation under a small allowance
     tracemalloc.start()
     build_observers(tiny, Allowance(480_000))[0].update(view)
     _, peak = tracemalloc.get_traced_memory()
@@ -800,7 +800,7 @@ def test_many_frame_scalar_stream_is_flushed_within_its_chunk_or_refused_before_
     # An allowance that cannot hold the run is refused before any frame is read or anything published.
     with pytest.raises(MemoryLimitError, match="Run with more memory"):
         stream((thick,), tmp_path / "small", many, np.tile(BOX, (n, 1)), chunk_frames=n,
-               allowance=Allowance(25_000))
+               allowance=Allowance(6_250))
     assert not evidence_root(tmp_path / "small", thick.key).exists()
 
 
@@ -868,7 +868,7 @@ def test_oversized_bonded_partner_array_refuses_before_allocation(tmp_path, monk
         patch.setattr(membrane.np, "empty", guarded_empty)
         table = replace(planned.table, bonds=bonds)
         with pytest.raises(MemoryLimitError, match="bond scan construction needs .* Run with more memory"):
-            membrane.MembraneGeometry([(request, planned.bindings[request.key], bound)], table, Allowance(1_200_000))
+            membrane.MembraneGeometry([(request, planned.bindings[request.key], bound)], table, Allowance(300_000))
 
 
 def test_construction_refusal_preserves_ready_sibling_and_allows_missing_only_retry(tmp_path):
@@ -879,7 +879,7 @@ def test_construction_refusal_preserves_ready_sibling_and_allows_missing_only_re
     planned = plan((thick, depth), tmp_path)
     assert planned.ready == frozenset(published) and planned.pending == {depth.key}
     with pytest.raises(MemoryLimitError, match="topology graph construction needs .* Run with more memory"):
-        build_observers(planned, Allowance(252_000))
+        build_observers(planned, Allowance(63_000))
     assert saved.read_bytes() == bytes_before
     assert not evidence_root(tmp_path, depth.key).exists()
 

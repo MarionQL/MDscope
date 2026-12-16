@@ -23,10 +23,15 @@ compute node, never a login node resolving YAML):
   temporaries of the batch in flight.
 
 The allowance is one budget for the whole process, not one per observer.
-One computational batch runs at a time (``batch``), the persistent
-structures of every live observer are reserved from it (``reserve``), and
-what remains bounds the evidence rows that all observers retain together
-until they are flushed (``retained``). A unit of work that cannot be divided
+The persistent structures of every live observer are reserved from it
+(``reserve``); one computational batch runs at a time and may use whatever
+is not held (``batch``). Each producer claims the indivisible unit of its
+batch (``require_batch``); half of what neither the reservations nor the
+largest such unit need bounds the evidence rows that all observers retain
+together until they are flushed (``retained``). Divisible work (candidate
+chunks, tiles, blocks) is sized when it runs from half of what the rows and
+tables leave (``scratch``); what a frame's reductions accumulate as it
+arrives is checked against the other half (``spare``). A unit of work that cannot be divided
 (one frame's rows, one table of eligible groups, one atom's candidates) and
 does not fit is refused before allocation with ``MemoryLimitError``, naming
 what it needs, the allowance and its source. The allowance never enters a
@@ -182,6 +187,9 @@ class Allowance:
     total: int
     source: str = "explicit allowance"
     reserved: int = 0
+    # The largest single batch any producer has claimed, and the bytes of rows the stream retains.
+    needed: int = 0
+    held: int = 0
 
     @classmethod
     def detect(cls, setting=None, *, environ=None, cgroup=None, process=None, available=None, resident=None):
@@ -214,39 +222,78 @@ class Allowance:
 
     @property
     def batch(self):
-        """Bytes of one computational batch (candidate chunks, scratch tables); batches run one at a time."""
-        return self.total // 4
+        """Bytes one computational batch may use now: whatever reserved tables and retained rows do not hold.
+
+        Batches run one at a time, so an indivisible one may use all of it.
+        """
+        return max(0, self.total - self.reserved - self.held)
 
     @property
     def retained(self):
-        """Bytes left for evidence rows retained by every live observer together until a flush."""
-        return max(0, self.total - self.batch - self.reserved)
+        """Bytes for evidence rows retained by every live observer together until a flush.
+
+        Half of what neither the reserved tables nor the largest indivisible
+        batch claimed need, so that batch always fits beside the rows.
+        """
+        return max(0, self.total - self.reserved - self.needed) // 2
+
+    @property
+    def spare(self):
+        """Bytes a frame's reductions may accumulate as it arrives (observed pair identities, joins, rows).
+
+        Half of what the reserved tables, the retained rows and the largest
+        claimed batch leave; ``scratch`` takes at most the other half, so the
+        two together never exceed ``batch``.
+        """
+        return max(0, self.total - self.reserved - self.held - self.needed) // 2
+
+    def scratch(self, fixed=0):
+        """Bytes a divisible batch (candidate chunks, tiles, blocks) may take now beside ``fixed`` indivisible bytes.
+
+        Half of what is free, at most ``SCRATCH_CAP``: batching finer costs
+        little, and the other half is ``spare``. Producers claim only their
+        indivisible unit with ``require_batch`` and size their chunks from
+        this when they run, so chunks never crowd out the retained rows.
+        """
+        return max(0, min(SCRATCH_CAP, (self.batch - fixed) // 2))
 
     def refuse(self, what, needed, remedy):
         raise MemoryLimitError(f"{what} needs {_bytes(needed)}, more than this process can hold within its memory "
                                f"allowance of {self.describe()}. {remedy}")
 
     def require_batch(self, what, needed, remedy):
-        """Refuse one indivisible batch that cannot fit ``batch``."""
+        """Claim one indivisible batch, refusing it if it cannot fit ``batch``.
+
+        A producer claims the smallest unit it cannot divide (one atom's
+        candidates, one frame's tables, one construction phase), so the
+        retained rows always leave room for it.
+        """
         if needed > self.batch:
-            raise MemoryLimitError(f"{what} needs {_bytes(needed)} at once, more than one working batch "
-                                   f"({_bytes(self.batch)}, a quarter of this process's memory allowance of "
-                                   f"{self.describe()}). {remedy}")
+            held = self.reserved + self.held
+            self.refuse(f"{what} (with {_bytes(held)} already held by the measurements)" if held else what,
+                        needed, remedy)
+        self.needed = max(self.needed, needed)
 
     def reserve(self, what, nbytes, remedy):
         """Reserve a structure kept for the whole stream, refusing before it is built if it cannot fit."""
-        if self.reserved + nbytes > self.total - self.batch:
+        if self.reserved + nbytes > self.total - max(self.needed, self.held):
             self.refuse(f"{what} (with {_bytes(self.reserved)} already held by the other measurements)",
                         self.reserved + nbytes, remedy)
         self.reserved += nbytes
 
 
 def flush_frames(allowance, frame_bytes, chunk_frames, what="One frame of retained evidence"):
-    """Frames whose rows, ``frame_bytes`` each over every sized observer, fit ``retained``; at most ``chunk_frames``."""
+    """Frames whose rows, ``frame_bytes`` each over every sized observer, fit ``retained``; at most ``chunk_frames``.
+
+    The rows they occupy are then held, so ``batch`` is what is left beside them.
+    """
     if frame_bytes <= 0:
         return chunk_frames
     frames = allowance.retained // frame_bytes
     if frames < 1:
         allowance.refuse(f"{what} for all live measurements", frame_bytes,
                          "Run with more memory or measure fewer wide group axes at once.")
-    return min(chunk_frames, frames)
+    frames = min(chunk_frames, frames)
+    # The rows the stream will hold: per-frame work checked from now on fits beside them.
+    allowance.held = frames * frame_bytes
+    return frames

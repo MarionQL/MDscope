@@ -503,11 +503,13 @@ def test_fitted_and_source_rows_flushed_within_a_chunk_publish_identical_evidenc
 
     whole = measure(tmp_path / "whole", Allowance(1 << 30))
     assert not staged
+    probe = Allowance(1 << 30)
     frame_bytes = sum(observer.frame_bytes for observer in build_observers(
         plan_replica(requests, topology, tmp_path / "probe", replica=("s", "r"), trajectory_id="flushed", fits=fit),
-        Allowance(1 << 30)))
-    one = Allowance(4 * frame_bytes // 3 + 8)
-    assert flush_frames(Allowance(one.total), frame_bytes, 4) == 1
+        probe))
+    # Retained rows are half of what the reserved tables and the claimed batch leave: one frame here.
+    one = Allowance(2 * frame_bytes + probe.reserved + probe.needed + 1)
+    assert flush_frames(Allowance(one.total, reserved=probe.reserved, needed=probe.needed), frame_bytes, 4) == 1
     flushed = measure(tmp_path / "flushed", one)
     assert len(staged) == 3
     assert ({key: (m.scientific_id, m.physical_id) for key, m in flushed.items()}

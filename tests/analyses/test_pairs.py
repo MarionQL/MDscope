@@ -364,21 +364,24 @@ def test_live_reductions_and_searches_reserve_from_one_allowance(tmp_path):
     run = {"estimator": "contact_count", "left": "all", "right": "all", "axis_kinds": ["residue", "residue"]}
     one = {"a": {**run, "cutoff_A": 3.}}
     reserved = 210 * pairs.GROUP_BYTES
-    # 100 kB keeps a quarter for one batch: 75 kB holds one reduction's groups, not two.
-    _run(tmp_path / "one", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(100_000)))
+    # 120 kB holds one reduction's groups beside the search and a frame of its rows, not two.
+    _run(tmp_path / "one", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(120_000)))
     # A second criterion on the same search is a second live reduction.
     two = {**one, "b": {**run, "cutoff_A": 4.}}
     with pytest.raises(MemoryLimitError, match=f"210 eligible pair groups.*{reserved / 1024:.1f} KiB already "
                                                "held by the other measurements"):
-        _run(tmp_path / "two", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(100_000)))
-    # So is a reduction of another search: the allowance is one bound for every live observer.
+        _run(tmp_path / "two", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(120_000)))
+    # So is a reduction of another search: the allowance is one bound for every live observer, its
+    # tables and the rows they retain together.
     other = {**one, "c": {**run, "left": "resid 1:19", "right": "resid 1:19", "cutoff_A": 3.}}
     with pytest.raises(MemoryLimitError, match="already held by the other measurements"):
         _run(tmp_path / "other", topo, frames, other, observers=lambda plan: build_observers(plan, Allowance(100_000)))
-    _run(tmp_path / "both", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(200_000)))
-    # One frame's per-atom search structures are one batch, refused before any frame is read.
+    with pytest.raises(MemoryLimitError, match="One frame of retained evidence for all live measurements"):
+        _run(tmp_path / "rows", topo, frames, other, observers=lambda plan: build_observers(plan, Allowance(120_000)))
+    _run(tmp_path / "both", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(250_000)))
+    # One frame's per-atom search structures (40 × 384 B) are one batch, refused before any frame is read.
     with pytest.raises(MemoryLimitError, match="contact search over 40 atoms"):
-        _run(tmp_path / "sites", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(40_000)))
+        _run(tmp_path / "sites", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(15_000)))
 
 
 def test_reported_membrane_search_of_33468_sites_runs_within_ample_memory(tmp_path):

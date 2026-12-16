@@ -6,7 +6,6 @@ from MDAnalysis.lib.mdamath import triclinic_box, triclinic_vectors
 from ...contracts.measurements import radial_shell_volumes
 from ...contracts.outputs import ObservationState
 from ...core.periodic import PeriodicCell
-from ...core.resources import SCRATCH_CAP
 from ..contacts.pairs import CANDIDATE_BYTES, SITE_BYTES, _guard, contact_pairs, guard_band
 from . import ProfileBuffer
 from ...core.periodic import orthorhombic_lengths
@@ -109,7 +108,6 @@ class RadialDistribution(ProfileBuffer):
         self.fixed_charge = (SITE_BYTES * (len(self.target) + len(self.partner) + 27)
                              + 128 * len(self.membrane) + 192 * self.cells)
         self.require_space(self.fixed_charge + CANDIDATE_BYTES, "RDF setup and candidate search")
-        self.search_bytes = min(allowance.batch - 8192 - self.fixed_charge, SCRATCH_CAP)
         self.overlap = binding.radial_population[2]
         if self.aqueous and self.overlap:
             raise ValueError("Aqueous RDF requires disjoint target and partner sites for the matched reference")
@@ -159,7 +157,7 @@ class RadialDistribution(ProfileBuffer):
             row[-1] = ObservationState.INVALID_DENOMINATOR
             return
         row[0, 0] = rdf_histogram(frame, self.target, self.partner, self.request, cell=cell,
-                                  edges=self.edges[0], scratch_bytes=self.search_bytes)
+                                  edges=self.edges[0], scratch_bytes=max(CANDIDATE_BYTES, self.allowance.scratch(8192 + self.fixed_charge)))
         row[1, 0] = exposure
         row[2, 0] = len(self.target)
         row[3, 0] = rho

@@ -41,7 +41,6 @@ from ..contracts.outputs import EvidenceBatch, ObservationState
 from ..core.membrane import leaflet_apl
 from ..core.molecules import residue_keys
 from ..core.periodic import PeriodicCell, SelectionImage
-from ..core.resources import SCRATCH_CAP
 
 LEAFLETS = ("lower", "upper")
 # Largest sine between the normal cell vector and the face normal (in-plane shear only).
@@ -532,11 +531,14 @@ class _BilayerNormal(_Run):
         self.groups = tuple((leaflet,) for leaflet in LEAFLETS)
         n = int(self.eligible.sum())
         fixed = (24 + 9 * 8 + 16) * n
-        available = (min(self.allowance.batch, SCRATCH_CAP) - MARKER_BYTES * len(self.markers) * axes - fixed
-                     - self.eligible.nbytes)
-        self.block = available // (PAIR_BYTES * max(n, 1))
-        self.preflight(fixed + PAIR_BYTES * n * max(1, min(self.block, n)), axes, self.eligible.nbytes)
-        self.block = max(1, int(self.block))
+        # One marker's pairs is the indivisible unit; blocks are sized each frame from what is left.
+        self.preflight(fixed + PAIR_BYTES * n, axes, self.eligible.nbytes)
+        self.fixed = MARKER_BYTES * len(self.markers) * axes + fixed + self.eligible.nbytes
+        self.pair_row = PAIR_BYTES * max(n, 1)
+
+    def block(self):
+        """Markers whose neighbour pairs one block forms: a bounded share of what is free, at least one."""
+        return max(1, self.allowance.scratch(self.fixed) // self.pair_row)
 
     def update(self, shared):
         leaflets = shared.leaflets(self.axis)
@@ -551,7 +553,7 @@ class _BilayerNormal(_Run):
             members[side] = int(chosen.sum())
             if members[side]:
                 angle, _ = local_normal_deviation(face.cell, positions[chosen].astype(float), frame, self.radius,
-                                                  self.min_neighbors, self.block)
+                                                  self.min_neighbors, self.block())
                 valid = np.isfinite(angle)
                 fitted[side] = int(valid.sum())
                 means[side] = angle[valid].mean() if fitted[side] else 0.
@@ -582,8 +584,8 @@ def _bonded_partners(bonds, atoms, run, kept):
 
     def block_size(live):
         run.charge_setup("bond scan", live + _BOND_SCAN_BYTES)
-        available = run.allowance.batch - _SETUP_OVERHEAD - live
-        return min(BOND_BLOCK, available // _BOND_SCAN_BYTES)
+        available = run.allowance.scratch(_SETUP_OVERHEAD + live)
+        return max(1, min(BOND_BLOCK, available // _BOND_SCAN_BYTES))
 
     def matches(size):
         for start in range(0, len(bonds), size):

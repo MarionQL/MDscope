@@ -384,9 +384,9 @@ def test_bounded_pair_candidates_refuse_before_search_and_retry(tmp_path, monkey
 
         patch.setattr(pairs, "FastNS", forbidden)
         with pytest.raises(MemoryLimitError, match="grid candidates.*Run with more memory"):
-            stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(3 << 20))
+            stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(1 << 20))
     assert not evidence_root(tmp_path, request.key).exists()
-    _, done = stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(6 << 20))
+    _, done = stream((request,), tmp_path, xyz=xyz, topology=topology, allowance=Allowance(3 << 20))
     counts, state = read(tmp_path, done[request.key], "radial_pair_count")
     assert counts.item() == n and state.item() == OBSERVED
 
@@ -643,7 +643,7 @@ def test_large_grid_metadata_refused_before_observer_or_saved_decode(tmp_path, m
     with monkeypatch.context() as patch:
         patch.setattr(distributions, "profile_axes", forbidden)
         with pytest.raises(MemoryLimitError, match="the profile grid .*needs"):
-            build_observers(planned, Allowance(160_000))
+            build_observers(planned, Allowance(40_000))
     _, done = stream((high,), tmp_path)
     root = evidence_root(tmp_path, high.key)
     sources = {REPLICA: ReplicaSource(root, done[high.key].binding, census_definition((("fixture", 1),)))}
@@ -958,3 +958,34 @@ def test_recovery_preflight_preserves_checkpoint_and_sibling(tmp_path, monkeypat
     _, resumed = stream((sibling, pending), tmp_path, xyz=xyz)
     assert set(resumed) == {pending.key}
     assert (evidence_root(tmp_path, sibling.key) / "manifest.json").read_bytes() == before_sibling
+
+
+def test_one_batch_uses_whatever_the_tables_and_rows_do_not_hold(tmp_path):
+    # A 2-D grid's per-frame projection is one indivisible batch. It may use whatever the reserved
+    # profile grid and the retained rows leave, not a fixed share of the allowance: the smallest
+    # allowance that runs it gives it over half (it was once limited to a quarter).
+    edges = [np.linspace(-10, 10, 101).tolist()] * 2
+    req, = requests(grid=density("density_2d", edges))
+    xyz = np.repeat(POSITIONS[None], 4, axis=0)
+
+    def runs(total, root):
+        try:
+            return stream((req,), root, xyz=xyz, chunk=2, allowance=Allowance(total))[1]
+        except MemoryLimitError:
+            return None
+
+    low, high = 1 << 12, 1 << 26
+    while high - low > 1 << 10:
+        middle = (low + high) // 2
+        low, high = (low, middle) if runs(middle, tmp_path / f"probe-{middle}") else (middle, high)
+    smallest = Allowance(high)
+    probe = Allowance(high)
+    build_observers(plan_replica((req,), fixture(), tmp_path / "size", replica=REPLICA, trajectory_id="synthetic"),
+                    probe)
+    assert probe.needed > smallest.total // 2
+    done = runs(high, tmp_path / "smallest")
+    reference = stream((req,), tmp_path / "ample", xyz=xyz, chunk=2)[1]
+    for path, manifest in ((tmp_path / "smallest", done[req.key]), (tmp_path / "ample", reference[req.key])):
+        assert manifest.scientific_id == reference[req.key].scientific_id
+    np.testing.assert_array_equal(read(tmp_path / "smallest", done[req.key], "bin_weight")[0],
+                                  read(tmp_path / "ample", reference[req.key], "bin_weight")[0])

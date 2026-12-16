@@ -88,15 +88,30 @@ def test_detection_on_this_machine_is_positive():
 
 
 def test_reservations_and_retained_rows_share_one_allowance():
+    K = 1 << 10
     allowance = Allowance(1 << 20)
-    assert allowance.batch == 1 << 18 and allowance.retained == 3 << 18
-    allowance.reserve("first", 1 << 19, "remedy")
-    assert allowance.retained == 1 << 18
+    # Nothing held: one batch may use the whole allowance; scratch takes half of it.
+    assert allowance.batch == 1 << 20 and allowance.retained == 512 * K and allowance.spare == 512 * K
+    assert allowance.scratch() == 512 * K and allowance.scratch(256 * K) == 384 * K
+    allowance.require_batch("search", 256 * K, "remedy")
+    allowance.require_batch("smaller search", 64 * K, "remedy")
+    assert allowance.needed == 256 * K and allowance.retained == 384 * K and allowance.spare == 384 * K
+    allowance.reserve("first", 512 * K, "remedy")
+    assert allowance.batch == 512 * K and allowance.retained == 128 * K and allowance.spare == 128 * K
     with pytest.raises(MemoryLimitError, match=r"second \(with 512.0 KiB already held by the other measurements\)"):
-        allowance.reserve("second", (1 << 18) + 1, "remedy")
-    assert flush_frames(allowance, 1 << 16, 100) == 4 and flush_frames(allowance, 1 << 16, 3) == 3
+        allowance.reserve("second", 256 * K + 1, "remedy")
+    with pytest.raises(MemoryLimitError, match=r"big \(with 512.0 KiB already held by the measurements\)"):
+        allowance.require_batch("big", 512 * K + 1, "remedy")
+    assert flush_frames(allowance, 32 * K, 3) == 3 and allowance.held == 96 * K
+    assert flush_frames(allowance, 32 * K, 100) == 4 and allowance.held == 128 * K
+    # Retained rows leave the largest claimed unit its room; divisible scratch and a frame's
+    # accumulation share what is left, and together never exceed the batch.
+    assert allowance.batch == 384 * K >= allowance.needed and allowance.spare == 64 * K
+    assert allowance.scratch() == 192 * K and allowance.scratch() + allowance.spare <= allowance.batch
+    with pytest.raises(MemoryLimitError, match=r"later \(with 640.0 KiB already held by the measurements\)"):
+        allowance.require_batch("later", 384 * K + 1, "remedy")
     with pytest.raises(MemoryLimitError, match="One frame of retained evidence for all live measurements"):
-        flush_frames(allowance, (1 << 18) + 1, 100)
+        flush_frames(allowance, 128 * K + 1, 100)
 
 
 def test_memory_is_one_optional_top_level_setting():

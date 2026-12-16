@@ -275,8 +275,9 @@ def test_source_rows_flushed_within_a_chunk_publish_identical_evidence(tmp_path,
     assert not staged
     probe = Allowance(1 << 30)
     frame_bytes, = (o.frame_bytes for o in build_observers(plan((req,), tmp_path / "probe"), probe))
-    # Retained rows for three frames: each 8-frame chunk is flushed twice before it is committed.
-    allowance = Allowance(-(-(3 * frame_bytes + probe.reserved) * 4 // 3) + 8)
+    # Retained rows for three frames (half of what the cohorts and the claimed batch leave): each
+    # 8-frame chunk is flushed twice before it is committed.
+    allowance = Allowance(6 * frame_bytes + probe.reserved + probe.needed + 1)
     planned, flushed = run((req,), tmp_path / "flushed", chunk=8, alternate=opened, allowance=allowance)
     assert len(staged) == 2
     assert ((flushed[req.key].scientific_id, flushed[req.key].physical_id)

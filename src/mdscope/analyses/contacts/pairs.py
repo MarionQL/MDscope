@@ -30,7 +30,7 @@ from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
 from ...core.molecules import residue_keys
 from ...core.periodic import PeriodicCell
-from ...core.resources import SCRATCH_CAP, MemoryLimitError
+from ...core.resources import MemoryLimitError
 
 _NEGATIVE = {("ASP", "OD1"), ("ASP", "OD2"), ("GLU", "OE1"), ("GLU", "OE2")}
 _POSITIVE = {("LYS", "NZ"), ("ARG", "NH1"), ("ARG", "NH2")}
@@ -297,7 +297,7 @@ class PairReduction:
         bits = roles if roles is not None else (np.zeros(len(left), np.int64), np.zeros(len(right), np.int64))
         self.possible = self._possible(table, (left, right), bits, FACING if roles is not None else _ANY,
                                        (n_left, n_right), allowance)
-        self.max_pairs, self.allowance = max(1, allowance.batch // ROW_BYTES), allowance
+        self.allowance = allowance
 
     def _incident(self, ga, gb, code):
         """Each pair's group and identity code; a participation pair also counts for its partner's distinct label."""
@@ -356,15 +356,21 @@ class PairReduction:
         if self.same_kind and not self.exclude:
             return
         (l_ids, _, _, l_owner, l_first), (r_ids, _, _, r_owner, r_first) = sides
-        capacity = (allowance.batch - (len(l_ids) + len(r_ids)) * EXCLUSION_BYTES) // EXCLUSION_BYTES
+        fixed = (len(l_ids) + len(r_ids)) * EXCLUSION_BYTES
+        # An indivisible unit may use the whole batch; chunks take a bounded share of it.
+        limit = (allowance.batch - fixed) // EXCLUSION_BYTES
+        capacity = allowance.scratch(fixed) // EXCLUSION_BYTES
         if not self.same_kind:
             order = np.argsort(r_owner, kind="stable")
             ranked = r_owner[order]
             lo = np.searchsorted(ranked, l_owner, "left")
             size = np.where(l_owner >= 0, np.searchsorted(ranked, l_owner, "right") - lo, 0)
-            if size.max(initial=0) > capacity:
+            if size.max(initial=0) > limit:
                 allowance.refuse(f"Self-pair exclusions of {int(size.max())} entities of one molecule",
                                  EXCLUSION_BYTES * (int(size.max()) + len(l_ids) + len(r_ids)), _NARROW)
+            allowance.require_batch("Self-pair exclusions", EXCLUSION_BYTES * (int(size.max(initial=0)) + len(l_ids)
+                                                                + len(r_ids)), _NARROW)
+            capacity = max(capacity, int(size.max(initial=0)))
             ends = np.cumsum(size)
             start = 0 if ends.size and ends[-1] else len(size)
             while start < len(size):
@@ -376,8 +382,10 @@ class PairReduction:
                 yield i, order[np.repeat(lo[start:stop], counts) + offset]
                 start = stop
             return
-        if capacity < 1:
+        if limit < 1:
             allowance.refuse("Sequence-neighbor exclusions", EXCLUSION_BYTES * (len(l_ids) + len(r_ids) + 1), _NARROW)
+        allowance.require_batch("Sequence-neighbor exclusions", fixed + EXCLUSION_BYTES, _NARROW)
+        capacity = max(1, capacity)
         # Residues keyed by (chain, resid): one biological residue per key (sequence_positions).
         chains, chain_code = np.unique(np.r_[self.left_chain[l_first], self.right_chain[r_first]],
                                        return_inverse=True)
@@ -443,7 +451,7 @@ class PairReduction:
         groups, codes = self._incident(ga, gb, a * self.span + b)
         tally[0] += np.bincount(groups, minlength=len(self.groups))
         tally[1] = merge_codes(tally[1], codes * len(self.groups) + groups)
-        if len(tally[1]) > self.max_pairs:
+        if len(tally[1]) * ROW_BYTES > self.allowance.spare:
             self.allowance.refuse(f"One frame's {len(tally[1])} observed physical pair identities",
                                   len(tally[1]) * ROW_BYTES, _NARROW)
 
@@ -519,7 +527,7 @@ class ContactSearch:
         sites = (len(self.left) + len(self.right)) * SITE_BYTES
         allowance.require_batch(f"The contact search over {len(self.left) + len(self.right)} atoms",
                                 sites + CANDIDATE_BYTES, "Run with more memory or narrow the selections.")
-        self.allowance, self.candidate_bytes = allowance, min(allowance.batch - sites, SCRATCH_CAP)
+        self.allowance = allowance
         self.reductions = []
         for (criterion, reduction), grouped in members.items():
             options = {key: json.loads(value) for key, value in criterion}
@@ -527,6 +535,7 @@ class ContactSearch:
             context = {name: value for name, value in extra.items() if name in reduction.context}
             self.reductions.append((options, reduction(table, self.left, self.right, options,
                                                        allowance=allowance, **context), grouped, []))
+        self.site_bytes = sites
         self.frame_bytes = FRAME_BYTES * sum(len(reduction.groups) for _, reduction, _, _ in self.reductions)
         self.keys = tuple(request.key for _, _, grouped, _ in self.reductions for request, _, _ in grouped)
         self.cutoff = max(options["cutoff_A"] for options, *_ in self.reductions)
@@ -565,7 +574,11 @@ class ContactSearch:
     def _hits(self, cell, positions):
         """Exact left × right hits at the largest cutoff, with squared distances."""
         return contact_pairs(cell, positions, self.left, self.right, cutoff=self.cutoff,
-                             scratch_bytes=self.candidate_bytes, unordered=self.unordered)
+                             scratch_bytes=self.candidate_bytes(), unordered=self.unordered)
+
+    def candidate_bytes(self):
+        """Candidate chunks of this frame: a bounded share of what the retained rows and tables leave."""
+        return max(CANDIDATE_BYTES, self.allowance.scratch(self.site_bytes))
 
     @staticmethod
     def _reduce(reduction, tally, li, ri, qualification, keep):

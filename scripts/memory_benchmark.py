@@ -34,7 +34,7 @@ CASES = {
     "membrane": (None, "512MiB"),
     "wide": ("160MiB", "200MiB", "1GiB"),
     "combined": ("160MiB", "200MiB", "1GiB"),
-    "families": (None, "512MiB", "320MiB"),
+    "families": (None, "512MiB", "320MiB", "200MiB"),
 }
 
 

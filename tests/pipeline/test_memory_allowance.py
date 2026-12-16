@@ -56,14 +56,41 @@ def _reader():
                                     dimensions=np.tile([10, 10, 10, 90, 90, 90], (FRAMES, 1)))
 
 
+def _flushes(plan, total):
+    """Frames of retained rows a ``total`` allowance holds once every observer of ``plan`` is built.
+
+    ``None`` when the observers themselves cannot be built; 0 when not one frame fits.
+    """
+    allowance = Allowance(total)
+    try:
+        observers = build_observers(plan, allowance)
+    except MemoryLimitError:
+        return None
+    try:
+        return flush_frames(allowance, sum(observer.frame_bytes for observer in observers), 1 << 20)
+    except MemoryLimitError:
+        return 0
+
+
+def _smallest(plan, accept):
+    """The smallest allowance total for which ``accept(_flushes(plan, total))`` holds, by bisection.
+
+    Searches size their scratch from what is free, so the batch they claim
+    grows with the allowance and the retained share is found, not computed.
+    """
+    low, high = 1 << 10, 1 << 30
+    while high - low > 1:
+        middle = (low + high) // 2
+        low, high = (low, middle) if accept(_flushes(plan, middle)) else (middle, high)
+    return high
+
+
 def _flushing(runs, frames):
-    """An allowance whose retained rows hold exactly ``frames`` frames of every search of ``runs``."""
-    probe = Allowance(1 << 30)
-    observers = build_observers(_plan(PROBE, runs), probe)
-    frame_bytes = sum(observer.frame_bytes for observer in observers)
-    allowance = Allowance(ceil((frames * frame_bytes + probe.reserved) * 4 / 3) + 8)
-    assert flush_frames(Allowance(allowance.total, reserved=probe.reserved), frame_bytes, 1 << 20) == frames
-    return allowance
+    """The smallest allowance whose retained rows hold ``frames`` frames of every search of ``runs``."""
+    plan = _plan(PROBE, runs)
+    total = _smallest(plan, lambda held: (held or 0) >= frames)
+    assert _flushes(plan, total) == frames
+    return Allowance(total)
 
 
 def _run(root, allowance, runs=RUNS):
@@ -230,7 +257,8 @@ def test_adding_measurements_divides_the_allowance_instead_of_adding_to_it(tmp_p
         return flush(self, grid)
 
     monkeypatch.setattr(pairs.ContactSearch, "flush", recording)
-    allowance = _flushing(RUNS, 3)
+    # The smallest allowance in which one search alone retains a whole chunk and all three run.
+    allowance = max(_flushing({"near": RUNS["near"]}, CHUNK), _flushing(RUNS, 1), key=lambda a: a.total)
     rows = {}
     for name, runs in (("one", {"near": RUNS["near"]}), ("two", {k: RUNS[k] for k in ("near", "far")}),
                        ("three", RUNS)):
@@ -242,18 +270,16 @@ def test_adding_measurements_divides_the_allowance_instead_of_adding_to_it(tmp_p
         # Rows held at each flush, summed over every live search, never exceed the shared retained bytes.
         searches = {id(observer): observer for observer, _ in held}
         per_flush = max(n for _, n in held)
-        assert sum(o.frame_bytes for o in searches.values()) * per_flush <= live.retained
+        assert sum(o.frame_bytes for o in searches.values()) * per_flush <= live.held <= live.retained
         rows[name] = per_flush
     # More live measurements flush more often; the same allowance bounds them all.
-    assert rows["one"] == CHUNK and rows["two"] < rows["one"] and rows["three"] == 3
+    assert rows["one"] == CHUNK > rows["two"] >= rows["three"] >= 1
 
 
 def test_one_frame_that_cannot_fit_is_refused_before_any_frame_is_measured(tmp_path, monkeypatch):
-    probe = Allowance(1 << 30)
-    observers = build_observers(_plan(PROBE), probe)
-    frame_bytes = sum(observer.frame_bytes for observer in observers)
-    # Enough for the reserved tables and a batch, not for one retained frame of all three runs.
-    total = ceil((probe.reserved + frame_bytes // 2) * 4 / 3)
+    # The smallest allowance that builds every search: it holds their tables and batch, not one retained frame.
+    total = _smallest(_plan(PROBE), lambda held: held is not None)
+    assert _flushes(_plan(PROBE), total) == 0
     monkeypatch.setattr(pairs.ContactSearch, "update", lambda *_: pytest.fail("a frame was measured"))
     plan = _plan(tmp_path)
     live = Allowance(total)
@@ -291,11 +317,11 @@ def test_every_family_shares_one_allowance_and_flushes_to_identical_evidence(tmp
     # Every frame producer reports its retained rows; their sum, not any one of them, sizes the flush.
     assert all(hasattr(observer, "frame_bytes") for observer in observers)
     frame_bytes = sum(observer.frame_bytes for observer in observers)
-    contacts = sum(o.frame_bytes for o in observers if isinstance(o, pairs.ContactSearch))
-    # The contact searches alone would retain a whole chunk; with every family the rows are flushed.
-    allowance = Allowance(95_000)
-    assert flush_frames(Allowance(allowance.total, reserved=probe.reserved), contacts, CHUNK) == CHUNK
-    assert flush_frames(Allowance(allowance.total, reserved=probe.reserved), frame_bytes, CHUNK) == 3
+    assert frame_bytes > sum(o.frame_bytes for o in observers if isinstance(o, pairs.ContactSearch))
+    # The smallest allowance that retains three frames of every family; the contact searches alone would
+    # retain a whole chunk in it.
+    allowance = Allowance(_smallest(plan, lambda held: (held or 0) >= 3))
+    assert _flushes(plan, allowance.total) == 3 and _flushes(_plan(PROBE), allowance.total) >= CHUNK
     unflushed = _run_mixed(tmp_path / "reference", Allowance(1 << 30))
     assert not stages
     flushed = _run_mixed(tmp_path / "flushed", Allowance(allowance.total))

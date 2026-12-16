@@ -8,7 +8,6 @@ from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import EvidenceBatch, ObservationState
 from ..core.molecules import residue_keys
 from ..core.periodic import PeriodicCell, SelectionImage
-from ..core.resources import SCRATCH_CAP
 
 
 _RECONSTRUCTED = {"endpoint_distance", "projected_endpoint_displacement", "relative_position",
@@ -100,7 +99,7 @@ class Geometry:
 
     def __init__(self, request, binding, bound, table, allowance):
         self.keys = (request.key,)
-        self.binding = binding
+        self.binding, self.allowance = binding, allowance
         self.estimator = request.key.estimator_id
         self.role, = estimator_definition(self.estimator).required_evidence_roles
         self.options = {key: json.loads(value) for key, value in request.criterion_values}
@@ -129,8 +128,8 @@ class Geometry:
             self.partner = partner
             self.groups = tuple((keys[int(table.residue_index[atoms[0]])] if atoms.size else "unavailable", tag)
                                 for atoms in self.targets)
-            # One partner tile at a time, within one batch of the allowance.
-            self.scratch = min(allowance.batch, SCRATCH_CAP)
+            # One partner tile at a time, sized each frame from what the retained rows leave.
+            allowance.require_batch(f"{tag}: nearest-distance tiles", 256, "Run with more memory.")
             if np.intersect1d(target, partner).size:
                 raise ValueError("Nearest-distance target and partner selections must be disjoint")
         elif self.estimator == "conformational_categories":
@@ -163,9 +162,9 @@ class Geometry:
     def _measure(self, cell, positions):
         estimator = self.estimator
         if estimator == "minimum_distance_proximity":
-            partner = positions[self.partner]
-            return [nearest_distance(cell, positions[atoms], partner,
-                                     scratch_bytes=self.scratch) for atoms in self.targets]
+            partner, scratch = positions[self.partner], max(256, self.allowance.scratch())
+            return [nearest_distance(cell, positions[atoms], partner, scratch_bytes=scratch)
+                    for atoms in self.targets]
         if any(not sites.size for sites in self.sites):
             return [None] * len(self.groups)
         if estimator in {"dihedral_angle", "conformational_categories"}:
