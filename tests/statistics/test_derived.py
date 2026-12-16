@@ -1327,10 +1327,10 @@ def _refused_before_loading(monkeypatch, run, budget):
 def _traced_reloads(monkeypatch, run, budget):
     """Run once under tracemalloc and check every manifest reload of iter_evidence.
 
-    iter_evidence reloads its manifest once per decoded column (to refuse stale evidence) while
-    every admitted manifest is retained. The reload must come before any stripe of its column is
-    read, after the previous column's generator is exhausted (so the lease is idle), and be
-    released before the next. Returns the run-owned peak, the record count and each reload's
+    iter_evidence reloads each admitted manifest once, when its first column is decoded (to refuse
+    stale evidence), while every admitted manifest is retained; later columns reuse that check. The
+    reload must come before any stripe of its column is read, after the previous column's generator
+    is exhausted (so the lease is idle), and be released before the next. Returns the run-owned peak, the record count and each reload's
     live bytes at entry and transient peak. Callers warm the run first and pin evidence paths.
     """
     import gc
@@ -1372,8 +1372,8 @@ def _traced_reloads(monkeypatch, run, budget):
             tracemalloc.stop()
     opened = [i for i, event in enumerate(events) if event == ("open",)]
     reloads = [event[1:] for event in events if event[0] == "reload"]
-    assert count and opened and len(opened) == len(reloads)
-    assert all(events[i + 1][0] == "reload" for i in opened)
+    assert count and opened and reloads and len(reloads) <= len(opened)
+    assert all(events[i - 1] == ("open",) for i, event in enumerate(events) if event[0] == "reload")
     assert [event for event in events if event[0] in ("open", "close")] == [("open",), ("close",)] * len(opened)
     return peak, count, reloads
 
@@ -1392,7 +1392,7 @@ def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lea
     lease, available, _, reload = _manifest_split(sources, budget)
     assert lease == budget // 2 > reload
     peak, _, reloads = _traced_reloads(monkeypatch, run, budget)
-    assert pinned and len(reloads) == len(sources) * (6 if kind == "episodes" else 2)
+    assert pinned and len(reloads) == len(sources)  # one stale-evidence check per manifest
     # Run-owned peak, after the search runs warmed imports, caches and interned evidence paths.
     assert peak <= budget
     for live, transient in reloads:
@@ -1418,7 +1418,7 @@ def test_a_single_metadata_bound_replica_holds_its_reload_at_the_exact_least_bud
     with pytest.raises(ValueError, match="byte budget"):
         next(run(budget - 1))
     peak, _, reloads = _traced_reloads(monkeypatch, run, budget)
-    assert pinned and len(reloads) == (4 if kind == "episodes" else 2)
+    assert pinned and len(reloads) == 1
     assert peak <= budget
     for live, transient in reloads:
         assert live <= available and transient <= lease
@@ -1443,7 +1443,7 @@ def test_unequal_parent_manifests_size_the_lease_by_the_largest_reload(tmp_path,
     lease, available, _, _ = _manifest_split(sources, budget)
     assert lease == reload > budget // 2
     peak, _, reloads = _traced_reloads(monkeypatch, run, budget)
-    assert pinned and len(reloads) == len(sources) * (4 if kind == "episodes" else 2)
+    assert pinned and len(reloads) == len(sources)
     assert peak <= budget
     for live, transient in reloads:
         assert live <= available and transient <= lease

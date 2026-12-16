@@ -146,8 +146,7 @@ def test_an_interrupted_stream_of_the_earlier_rule_is_not_resumed(tmp_path, monk
     with monkeypatch.context() as patch:
         legacy(patch)
         patch.setattr(streaming, "atomic_json", interrupt)
-        with pytest.raises(OSError, match="injected"):
-            run("execute", config)
+        assert run("execute", config) == 2  # the injected OSError is reported, not raised
     stream = sorted((config.parent / "results/replicas").glob("*/*/stream/checkpoint.json"))
     assert len(stream) == 1
     before = digests(config.parent)

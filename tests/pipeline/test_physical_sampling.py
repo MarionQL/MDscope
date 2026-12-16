@@ -315,8 +315,7 @@ def test_an_interrupted_physical_stream_resumes_to_the_evidence_of_its_equivalen
 
     with monkeypatch.context() as patch:
         patch.setattr(streaming, "atomic_json", fail_second_commit)
-        with pytest.raises(OSError, match="injected"):
-            run("execute", physical)
+        assert run("execute", physical) == 2  # the injected OSError is reported, not raised
     assert list((physical.parent / "results").rglob("stream/checkpoint.json"))
     assert run("execute", physical) == 0
     assert not list((physical.parent / "results").rglob("stream"))
@@ -903,8 +902,7 @@ def _interrupted(tmp_path, monkeypatch, frames):
 
     with monkeypatch.context() as patch:
         patch.setattr(streaming, "atomic_json", fail_second_commit)
-        with pytest.raises(OSError, match="injected"):
-            run("execute", config)
+        assert run("execute", config) == 2  # the injected OSError is reported, not raised
     checkpoints = list((tmp_path / "results").rglob("stream/checkpoint.json"))
     assert checkpoints and all(json_of(path)["next_part"] == 1 for path in checkpoints)
     return config
