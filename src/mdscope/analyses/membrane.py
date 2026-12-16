@@ -41,6 +41,7 @@ from ..contracts.outputs import EvidenceBatch, ObservationState
 from ..core.membrane import leaflet_apl
 from ..core.molecules import residue_keys
 from ..core.periodic import PeriodicCell, SelectionImage
+from ..core.resources import SCRATCH_CAP
 
 LEAFLETS = ("lower", "upper")
 # Largest sine between the normal cell vector and the face normal (in-plane shear only).
@@ -531,7 +532,8 @@ class _BilayerNormal(_Run):
         self.groups = tuple((leaflet,) for leaflet in LEAFLETS)
         n = int(self.eligible.sum())
         fixed = (24 + 9 * 8 + 16) * n
-        available = self.allowance.batch - MARKER_BYTES * len(self.markers) * axes - fixed - self.eligible.nbytes
+        available = (min(self.allowance.batch, SCRATCH_CAP) - MARKER_BYTES * len(self.markers) * axes - fixed
+                     - self.eligible.nbytes)
         self.block = available // (PAIR_BYTES * max(n, 1))
         self.preflight(fixed + PAIR_BYTES * n * max(1, min(self.block, n)), axes, self.eligible.nbytes)
         self.block = max(1, int(self.block))

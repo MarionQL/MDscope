@@ -229,7 +229,9 @@ class Allowance:
     def require_batch(self, what, needed, remedy):
         """Refuse one indivisible batch that cannot fit ``batch``."""
         if needed > self.batch:
-            self.refuse(what, needed, remedy)
+            raise MemoryLimitError(f"{what} needs {_bytes(needed)} at once, more than one working batch "
+                                   f"({_bytes(self.batch)}, a quarter of this process's memory allowance of "
+                                   f"{self.describe()}). {remedy}")
 
     def reserve(self, what, nbytes, remedy):
         """Reserve a structure kept for the whole stream, refusing before it is built if it cannot fit."""

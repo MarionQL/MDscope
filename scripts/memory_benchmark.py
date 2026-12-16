@@ -79,9 +79,9 @@ def _families():
         "contacts": _nest(near),
         "distributions": {
             "density_2d": {"lateral": {"population": "all", "axis": "z",
-                                       "edges_A": [list(np.linspace(0, edge, 101))] * 2}},
+                                       "edges_A": [np.linspace(0, edge, 101).tolist()] * 2}},
             "rdf": {"lipid": {"target": "resname POPC", "partner": "resname CHOL", "reference": "bulk",
-                              "edges_A": [list(np.arange(0, 10.1, .1))]}}},
+                              "edges_A": [[round(.1 * i, 1) for i in range(101)]]}}},
         "membrane": {"thickness": {"t": {"anchors": "name P"}},
                      "bilayer_normal": {"n": {"anchors": "name P"}}},
         "geometry": {"minimum_distance_proximity": {"gap": {"sites": ["resid 1:20", "resid 100:16734"]}}},
