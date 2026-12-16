@@ -156,7 +156,7 @@ LEAFLET_COHORT = {
 STATISTICS = {
     "seed": _count("Resampling seed", 0, minimum=0),
     "draws": _count("Bootstrap draws", 2000),
-    "window_ps": Option("Common physical window [start, stop] in ps; null uses the shared coverage", "list",
+    "window_ps": Option("Physical window [start, stop] in ps; null uses each system's own shared coverage", "list",
                         nullable=True, items=Option("Time in ps", "number")),
     "block_frames": _count("Block length in frames; null chooses it from the autocorrelation", nullable=True),
     "min_effective": _count("Minimum effective samples for an interval", 20),

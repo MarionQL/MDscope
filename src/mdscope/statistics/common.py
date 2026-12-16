@@ -21,9 +21,9 @@ def check_contrasts(contrasts, systems):
 
     ``contrasts`` is a tuple of ordered ``(reference, target)`` pairs, empty
     for none. Any number of systems and contrasts may be inferred together:
-    each system's mean and draws are keyed by its own name, and each contrast
-    reads only its two systems, so neither the other systems nor the other
-    contrasts change it. An ordered pair may appear once; its reversal is a
+    each system's mean and draws are keyed by its own name, window and
+    replicas, and each contrast reads only its two systems over the window
+    they share, so neither the other systems nor the other contrasts change it. An ordered pair may appear once; its reversal is a
     distinct ordered contrast projected from the same canonical record.
     """
     contrasts = tuple(contrasts)
@@ -178,6 +178,24 @@ def common_window(manifests, policy):
     return PhysicalWindow(max(starts), min(stops))
 
 
+def system_windows(manifests, policy):
+    """Each system's inclusive window: its own replicas' shared physical coverage within the policy window.
+
+    A system's window never depends on another system's coverage; a direct
+    contrast uses the window its two systems share (``scalar.pair_window``).
+    """
+    by_system = {}
+    for replica, manifest in manifests.items():
+        by_system.setdefault(replica[0], {})[replica] = manifest
+    windows = {}
+    for system, members in by_system.items():
+        try:
+            windows[system] = common_window(members, policy)
+        except ValueError:
+            raise ValueError(f"The replicas of {system} and the inference window share no physical coverage") from None
+    return windows
+
+
 def draw_key(seed, *coordinate):
     """128-bit stream key of one canonical draw coordinate, without its draw ordinal.
 
@@ -188,6 +206,18 @@ def draw_key(seed, *coordinate):
     """
     payload = json.dumps([seed, *coordinate], separators=(",", ":"), ensure_ascii=True)
     return int.from_bytes(hashlib.blake2b(payload.encode(), digest_size=16).digest(), "little")
+
+
+def system_identity(identity, system):
+    """A draw identity restricted to one system's replicas.
+
+    Every adapter's identity ends with one entry per admitted replica, each
+    beginning with its ``(system, replica)`` key. A system's draws are keyed
+    by its own entries only, so adding, removing or re-executing another
+    system never changes them (docs/science/statistics.md).
+    """
+    *head, entries = identity
+    return (*head, [entry for entry in entries if entry[0][0] == system])
 
 
 def draw_rng(key, ordinal):

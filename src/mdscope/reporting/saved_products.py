@@ -47,6 +47,12 @@ def read_statistics_inventory(root, *, budget_bytes, named_contrasts=False):
             raise ValueError("Invalid scalar range inventory")
         if "pair_features" in item:
             item["pair_features"] = _pair_features(item["pair_features"])
+        if (not isinstance(item.get("windows"), list) or not item["windows"]
+                or any(not isinstance(window, dict) for window in item["windows"])):
+            raise ValueError("Invalid scalar range windows")
+        item["windows"] = [PhysicalWindow(**window) for window in item["windows"]]
+        if len(set(item["windows"])) != len(item["windows"]):
+            raise ValueError("Invalid scalar range windows")
         if "systems" in item and (not isinstance(item["systems"], list) or not item["systems"]
                                   or len(set(item["systems"])) != len(item["systems"])
                                   or not all(isinstance(system, str) and system for system in item["systems"])):
@@ -142,7 +148,7 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes, selection=N
                 record = _decode_record(json.loads(line))
                 if ((record.measurement, record.group, record.metric_coordinate) != key
                         or record.pair_features != item.get("pair_features")
-                        or record.units != item["units"] or record.window != PhysicalWindow(**item["window"])):
+                        or record.units != item["units"] or record.window not in item["windows"]):
                     raise ValueError("Saved scalar record identity differs from its range receipt")
                 held.update(dict.fromkeys(system for system in (record.reference_system, record.system) if system))
                 if selection is None or selection.admits(record):

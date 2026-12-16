@@ -8,7 +8,7 @@ from ..analyses.structure.burial import burial_difference
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import admit_replicas, check_contrasts, compatible_contrasts, common_window, contrast_record_bytes, validate_policy
+from .common import admit_replicas, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
@@ -48,16 +48,16 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
     if (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
             + 32 * policy.draws * (len(definitions) + 1) + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("Structural inference exceeds its record and scratch budget")
-    window = common_window(manifests, policy)
+    windows = system_windows(manifests, policy)
     coordinate = (residue_number(group[1]),) if len(group) == 2 else ()
-    identity = (asdict(request.key), group, asdict(window), asdict(policy),
+    identity = (asdict(request.key), group, asdict(policy),
                 [(r, m.scientific_id, asdict(definitions[r[0]])) for r, m in manifests.items()])
 
     def series():
         for replica, manifest in manifests.items():
             parts, values, states, times = {}, [], [], []
             for batch in iter_evidence(manifest, sources[replica].root, replica=replica, key=request.key,
-                                       window=window, groups=(group,), roles=roles,
+                                       window=windows[replica[0]], groups=(group,), roles=roles,
                                        budget_bytes=read_budget):
                 parts[batch.role] = batch.values[:, 0].filled(np.nan)
                 if len(parts) == len(roles):
@@ -68,7 +68,7 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
             yield (replica, *(np.concatenate(items) if items else np.array([]) for items in (times, values, states)),
                    manifest.grid_sha256, manifest.scientific_id)
 
-    yield from infer_scalar(request.key, group, "nm²", window, series(), policy, identity, contrasts,
+    yield from infer_scalar(request.key, group, "nm²", windows, series(), policy, identity, contrasts,
                            coordinate=coordinate)
 
 

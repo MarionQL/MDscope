@@ -24,7 +24,7 @@ from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import (KEY_BYTES, RECORD_BYTES, admit_replicas, check_contrasts, common_window,
+from .common import (KEY_BYTES, RECORD_BYTES, admit_replicas, check_contrasts, system_windows,
                      contrast_record_bytes, ratio_linearization, ratio_of_sums, validate_policy)
 from .scalar import infer_scalar
 from .selection import SCREEN_THRESHOLD, occupancy_union
@@ -210,7 +210,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     screened = pair_shaped(request)
     presence = _PRESENCE.get(definition.id, "pair_presence")
     roles = tuple(dict.fromkeys(((presence,) if screened else ()) + terms[0] + terms[1]))
-    window = common_window(manifests, policy)
+    windows = system_windows(manifests, policy)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # The decoder's stripe lease has one half of the budget; the other half holds what
     # is live while a group is inferred, across all replicas: one time column, every
@@ -226,12 +226,13 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), 
         raise ValueError("One pair group's evidence and draws exceed the inference budget; raise budget_bytes, "
                          "lower the draw count or narrow the inference window")
     tile_groups = min(tile_groups, (budget_bytes - read_budget - fixed) // per_group)
-    identity = (asdict(request.key), asdict(window), asdict(policy),
+    identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     groups = sorted({stream.group for m in manifests.values() for stream in m.streams})
     for start in range(0, len(groups), tile_groups):
         tile = tuple(groups[start:start + tile_groups])
-        loaded = {replica: _read_tile(manifest, sources[replica].root, replica, request.key, window, tile, roles,
+        loaded = {replica: _read_tile(manifest, sources[replica].root, replica, request.key, windows[replica[0]], tile,
+                                      roles,
                                       read_budget)
                   for replica, manifest in manifests.items()}
         for group in tile:
@@ -239,7 +240,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), 
             columns = {replica: loaded[replica].pop(group) for replica in manifests}
             screen = (screen_occupancies(manifests, {r: presence_occupancy(columns[r], presence) for r in manifests},
                                          threshold) if screened else None)
-            yield from infer_scalar(request.key, group, definition.units, window,
+            yield from infer_scalar(request.key, group, definition.units, windows,
                                     _group_series(manifests, columns, terms, ratio), policy, identity,
                                     contrasts, nonlinear=ratio_of_sums if ratio else None,
                                     diagnostics=ratio_linearization if ratio else None, screen=screen)

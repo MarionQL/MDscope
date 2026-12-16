@@ -815,7 +815,7 @@ statistics:
   draws: 2000
   # @option Resampling seed. Default: 0.
   seed: 0
-  # @option Common physical window [start, stop] in ps; null uses the shared coverage.
+  # @option Physical window [start, stop] in ps; null uses each system's own shared coverage.
   window_ps: null
   # @option Block length in frames; null chooses it from the autocorrelation.
   block_frames: null

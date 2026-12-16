@@ -1,15 +1,15 @@
 """Scalar summaries and direct independent contrasts over reduced frame series."""
 
 from collections import Counter, defaultdict
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import numpy as np
 
-from ..contracts.outputs import ObservationState
+from ..contracts.outputs import ObservationState, PhysicalWindow
 from ..contracts.statistics import RESAMPLING_ALGORITHM, StatisticalRecord
 from .circular import circular_mean, circular_offsets, wrap_degrees
 from .common import (draw_key, draw_rng, hierarchical_mean, interval, moving_block_mean, moving_blocks,
-                     temporal_support)
+                     system_identity, temporal_support)
 
 
 def ordered_contrast(canonical, *, reference, target):
@@ -46,12 +46,28 @@ def direct_contrasts(contrasts, canonical):
         yield ordered_contrast(record, reference=reference, target=target)
 
 
-def infer_scalar(measurement, group, units, window, series, policy, identity, contrasts=(), *, circular=False,
+def pair_window(first, second):
+    """The inclusive physical coverage two systems share: the window of their direct contrast."""
+    start, stop = max(first.start_ps, second.start_ps), min(first.stop_ps, second.stop_ps)
+    if start > stop:
+        raise ValueError("Two contrasted systems share no physical coverage")
+    return PhysicalWindow(start, stop)
+
+
+def infer_scalar(measurement, group, units, windows, series, policy, identity, contrasts=(), *, circular=False,
                  nonlinear=None, diagnostics=None, coordinate=(), screen=None, undefined=None, observations=None,
                  joint_support=None, draw_group=None):
     """Infer records from ordered replica tuples of times, values, states and receipts.
 
-    Adapters own evidence validation and the inclusive window projection.
+    ``windows`` maps each system to its own inclusive physical window (one
+    ``PhysicalWindow`` serves every system): the coverage its replicas share
+    with the policy window (``common.system_windows``). Adapters project each
+    replica's series onto its system's window. Replica and system records use
+    their system's window and draws keyed by that system's replicas alone
+    (``common.system_identity``), so no other system changes them. A direct
+    contrast uses the window its two systems share; when that is shorter than
+    either system's own, both systems are re-estimated on it, with draws keyed
+    by that window, so only the two contrasted systems determine it.
     Missing values or irregular retained timestamps disable temporal draws.
     A ``screen`` (``selection.ScreenState``) that is not ``qualified`` keeps
     every point and skips all draws; its status labels every record.
@@ -62,18 +78,23 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
     support is then that count over the largest statistical inefficiency of
     the diagnostics, so it never exceeds the observations available.
     Joint projections such as occupancy categories share the admitted support
-    and draw group of their underlying frames.
+    and draw group of their underlying frames: ``joint_support(replica, rows)``
+    gives a replica's block length and effective support on ``rows`` of its
+    series.
     """
     screening = "not_applicable" if screen is None else screen.status
     draws_allowed = screen is None or screen.status == "qualified"
     if nonlinear is not None and (circular or diagnostics is None):
         raise ValueError("A nonlinear scalar needs dependence diagnostics and no circular convention")
+    if isinstance(windows, PhysicalWindow):
+        windows = defaultdict(lambda shared=windows: shared)
     resampling_group = group if draw_group is None else draw_group
     aggregate = circular_mean if circular else np.mean
     estimate = nonlinear if nonlinear is not None else aggregate
-    by_system = defaultdict(list)
-    prefixes, distributions = {}, {}
-    for replica, times, values, states, grid_receipt, evidence_receipt in series:
+
+    def replica_estimate(replica, times, values, states, receipts, window, rows):
+        """One replica's record, and its draws and resampling prefix when it supports them."""
+        times, values, states = times[rows], values[rows], states[rows]
         valid = states == ObservationState.OBSERVED if nonlinear is not None else np.isfinite(values)
         n = int(valid.sum())
         if circular or nonlinear is not None:
@@ -90,16 +111,18 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
                 # min(N/g) · n/N = n / max(g): the estimand's own observations over their inefficiency.
                 effective = effective * observations(values) / len(values)
         elif joint_support is not None:
-            block, effective = joint_support[replica]
+            block, effective = joint_support(replica, rows)
         else:
             block, effective = temporal_support(times, values, policy)
+        prefix = distribution = None
         if (draws_allowed and effective is not None and effective >= policy.min_effective
                 and len(values) // block >= policy.min_blocks):
-            prefixes[replica] = (values if nonlinear is not None else
-                                 np.r_[0., np.cumsum(phasors if circular else values)])
-            key = draw_key(policy.seed, identity, resampling_group, replica, "temporal")
-            distributions[replica] = [_draw_mean(prefixes[replica], block, draw_rng(key, ordinal), circular, nonlinear)
-                                      for ordinal in range(policy.draws)]
+            prefix = (values if nonlinear is not None else
+                      np.r_[0., np.cumsum(np.exp(1j * np.deg2rad(values)) if circular else values)])
+            key = draw_key(policy.seed, system_identity(identity, replica[0]), asdict(window), resampling_group,
+                           replica, "temporal")
+            distribution = [_draw_mean(prefix, block, draw_rng(key, ordinal), circular, nonlinear)
+                            for ordinal in range(policy.draws)]
         point = float(estimate(values[valid])) if n else np.nan
         # A uniform unobserved state (absent, invalid or missing) is kept; observed
         # frames without a defined estimate have an invalid denominator.
@@ -113,57 +136,95 @@ def infer_scalar(measurement, group, units, window, series, policy, identity, co
             measurement, group, coordinate, units, window, "replica", replica[0], replica, None,
             point if np.isfinite(point) else None, state, (replica,), (replica,) if np.isfinite(point) else (), n, None,
             None, None, None, "unsupported", screening, None, policy.seed, (block,),
-            (grid_receipt,), (evidence_receipt,), effective_observations=(effective,),
+            (receipts[0],), (receipts[1],), effective_observations=(effective,),
             dependence_method="initial positive autocorrelation; twice g or configured override",
             circular_period=360. if circular else None,
             sample_windows_ps=((float(times[0]), float(times[-1])) if times.size else None,),
         )
-        if replica in distributions:
-            record = _with_interval(record, distributions.pop(replica), policy, "moving_block")
+        if distribution is not None:
+            record = _with_interval(record, distribution, policy, "moving_block")
+        return record, prefix
+
+    def system_estimate(system, records, prefixes, window):
+        """A system record over its replica records, and its hierarchical draws when every replica supports them."""
+        record = replace(_aggregate(records, "system"), small_replica_warning=len(records) < 5)
+        if len(records) < 2 or not all(r.replica in prefixes for r in records):
+            return record, None
+        # Draw coordinate (ordinal, occurrence, system, replica, temporal role): the occurrence
+        # choice and each occurrence's blocks are seekable per ordinal, never a shared sequence.
+        own, period = system_identity(identity, system), asdict(window)
+        choice = draw_key(policy.seed, own, period, resampling_group, system, "occurrences")
+        temporal = {(occurrence, index): draw_key(policy.seed, own, period, resampling_group, system, occurrence,
+                                                  records[index].replica, "temporal")
+                    for occurrence in range(len(records)) for index in range(len(records))}
+
+        def system_draw(ordinal):
+            def sample_replica(occurrence, index):
+                replica = records[index]
+                return _draw_mean(prefixes[replica.replica], replica.block_lengths[0],
+                                  draw_rng(temporal[occurrence, index], ordinal), circular, nonlinear)
+
+            return hierarchical_mean(len(records), draw_rng(choice, ordinal), sample_replica, reducer=aggregate)
+
+        draws = np.fromiter((system_draw(ordinal) for ordinal in range(policy.draws)), dtype=float,
+                            count=policy.draws)
+        return _with_interval(record, draws, policy, "hierarchical_moving_block"), draws
+
+    by_system, held = defaultdict(list), {}
+    prefixes = {}
+    for replica, times, values, states, grid_receipt, evidence_receipt in series:
+        record, prefix = replica_estimate(replica, times, values, states, (grid_receipt, evidence_receipt),
+                                          windows[replica[0]], slice(None))
+        if prefix is not None:
+            prefixes[replica] = prefix
+        if contrasts:
+            # Kept to re-estimate this system on a shorter window shared with a contrasted system.
+            held[replica] = (times, values, states, (grid_receipt, evidence_receipt))
         by_system[replica[0]].append(record)
         yield record
 
-    systems = {}
+    systems, distributions = {}, {}
     for system, records in by_system.items():
-        record = replace(_aggregate(records, "system"), small_replica_warning=len(records) < 5)
-        if len(records) >= 2 and all(r.replica in prefixes for r in records):
-            # Draw coordinate (ordinal, occurrence, system, replica, temporal role): the occurrence
-            # choice and each occurrence's blocks are seekable per ordinal, never a shared sequence.
-            choice = draw_key(policy.seed, identity, resampling_group, system, "occurrences")
-            temporal = {(occurrence, index): draw_key(policy.seed, identity, resampling_group, system, occurrence,
-                                                      records[index].replica, "temporal")
-                        for occurrence in range(len(records)) for index in range(len(records))}
-
-            def system_draw(ordinal):
-                def sample_replica(occurrence, index):
-                    replica = records[index]
-                    return _draw_mean(prefixes[replica.replica], replica.block_lengths[0],
-                                      draw_rng(temporal[occurrence, index], ordinal), circular, nonlinear)
-
-                return hierarchical_mean(len(records), draw_rng(choice, ordinal), sample_replica, reducer=aggregate)
-
-            draws = np.fromiter((system_draw(ordinal) for ordinal in range(policy.draws)), dtype=float,
-                                count=policy.draws)
+        record, draws = system_estimate(system, records, prefixes, windows[system])
+        if draws is not None:
             distributions[system] = draws
-            record = _with_interval(record, draws, policy, "hierarchical_moving_block")
         systems[system] = record
         yield record
 
+    def on_window(system, window):
+        """``system`` re-estimated on the shorter ``window`` it shares with a contrasted system."""
+        records, own = [], {}
+        for record in by_system[system]:
+            times, values, states, receipts = held[record.replica]
+            rows = slice(np.searchsorted(times, window.start_ps), np.searchsorted(times, window.stop_ps, side="right"))
+            if rows.start >= rows.stop and states.size and np.all(states == states[0]) \
+                    and states[0] != ObservationState.OBSERVED:
+                rows = slice(None)  # A uniformly unobserved replica (an absent population) keeps its state.
+            estimate_, prefix = replica_estimate(record.replica, times, values, states, receipts, window, rows)
+            if prefix is not None:
+                own[record.replica] = prefix
+            records.append(estimate_)
+        return system_estimate(system, records, own, window)
+
     def canonical(low, high):
-        left, right = systems[low], systems[high]
+        window = pair_window(windows[low], windows[high])
+        if window == windows[low] == windows[high]:
+            (left, left_draws), (right, right_draws) = ((systems[name], distributions.get(name))
+                                                        for name in (low, high))
+        else:
+            (left, left_draws), (right, right_draws) = (on_window(name, window) for name in (low, high))
         record = _aggregate((left, right), "contrast")
         value = right.value - left.value if left.value is not None and right.value is not None else None
         if value is not None and circular:
             value = float(wrap_degrees(value))
-        record = replace(record, system=high, reference_system=low, value=value, replica_sd=None,
+        record = replace(record, window=window, system=high, reference_system=low, value=value, replica_sd=None,
                          small_replica_warning=left.small_replica_warning or right.small_replica_warning,
                          observation_status=ObservationState.OBSERVED if value is not None
                          else ObservationState.ABSENT_POPULATION if ObservationState.ABSENT_POPULATION in (
                              left.observation_status, right.observation_status)
                          else ObservationState.MISSING_OBSERVATION, design="independent")
-        if low in distributions and high in distributions:
-            record = _with_interval(record, distributions[high] - distributions[low], policy,
-                                    "direct_hierarchical_moving_block")
+        if left_draws is not None and right_draws is not None:
+            record = _with_interval(record, right_draws - left_draws, policy, "direct_hierarchical_moving_block")
         return record
 
     yield from direct_contrasts(contrasts, canonical)

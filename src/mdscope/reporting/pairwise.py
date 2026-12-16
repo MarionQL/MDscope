@@ -74,7 +74,7 @@ def prepare_atlas(plan, inventory, load, systems, annotations, *, metadata_bytes
         nonlocal negative
         for key in plan.record_keys:
             item = inventory[key]
-            if (item["units"], item["window"]) != (first["units"], first["window"]):
+            if (item["units"], set(item["windows"])) != (first["units"], set(first["windows"])):
                 raise ValueError("Pair atlas requires compatible units and physical windows")
             _, group, coordinates = key
             if definition.group_axes == ("feature_pair",):

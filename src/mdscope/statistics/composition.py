@@ -22,7 +22,7 @@ import numpy as np
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import admit_replicas, check_contrasts, common_window, contrast_record_bytes, validate_policy
+from .common import admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 ROLES = ("local_count", "local_total", "available_count", "available_total")
@@ -100,12 +100,12 @@ def infer_composition(request, sources, policy=InferencePolicy(), *, contrasts=(
     if (frames * (8 * len(ROLES) + 9) * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
             + contrast_record_bytes(contrasts) > read_budget):
         raise ValueError("Composition counts and draws exceed the inference budget")
-    window = common_window(manifests, policy)
-    identity = (asdict(request.key), asdict(window), asdict(policy),
+    windows = system_windows(manifests, policy)
+    identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     groups = sorted({stream.group for m in manifests.values() for stream in m.streams})
     for group in groups:
-        series = (_replica_series(manifest, sources[replica].root, replica, request.key, window, group,
+        series = (_replica_series(manifest, sources[replica].root, replica, request.key, windows[replica[0]], group,
                                   read_budget) for replica, manifest in manifests.items())
-        yield from infer_scalar(request.key, group, "Fold", window, series, policy, identity, contrasts,
+        yield from infer_scalar(request.key, group, "Fold", windows, series, policy, identity, contrasts,
                                 nonlinear=composition_fold, diagnostics=fold_influence)

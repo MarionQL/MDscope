@@ -10,7 +10,7 @@ from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, check_contrasts, common_window, contrast_record_bytes, validate_policy
+from .common import admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
@@ -98,7 +98,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
     if tile < 1:
         raise ValueError("Distribution inference budget cannot hold one bin's temporal series and draws. "
                          "Raise budget_bytes")
-    window = common_window(manifests, policy)
+    windows = system_windows(manifests, policy)
     edges = options.pop("edges_A")
     centers = tuple((edges_i[:-1] + np.diff(edges_i) / 2) for edges_i in map(np.asarray, edges))
     shape = tuple(map(len, centers))
@@ -111,14 +111,14 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
         units = "Da/nm²" if area else "Da/nm³"
     else:
         units = "nm⁻²" if area else "nm⁻³"
-    identity = (asdict(request.key), asdict(window), asdict(policy),
+    identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     groups = ({stream.group for m in manifests.values() for stream in m.streams} if rdf else
               {group for m in manifests.values() for group in density_profile_groups(m.binding)})
     for group in sorted(groups):
         for start in range(0, bins, tile):
             stop = min(bins, start + tile)
-            data = {r: _tile(m, sources[r].root, window, group, roles, start, stop, read_budget)
+            data = {r: _tile(m, sources[r].root, windows[r[0]], group, roles, start, stop, read_budget)
                     for r, m in manifests.items()}
             for column in range(stop - start):
                 coordinate = tuple(float(axis[i]) for axis, i in zip(centers, np.unravel_index(start + column, shape)))
@@ -130,7 +130,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
                         reduced = pairs if rdf else pairs[:, 0] / pairs[:, 1]
                         yield replica, times, reduced, state[:, column], m.grid_sha256, m.scientific_id
 
-                yield from infer_scalar(request.key, group, units, window, series(), policy, identity, contrasts,
+                yield from infer_scalar(request.key, group, units, windows, series(), policy, identity, contrasts,
                                         coordinate=coordinate, nonlinear=rdf_from_counts if rdf else None,
                                         diagnostics=_radial_influence if rdf else None)
             del data, series

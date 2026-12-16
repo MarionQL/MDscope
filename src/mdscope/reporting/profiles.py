@@ -34,8 +34,7 @@ def plan_structural_figures(inventory, systems):
         profiles[measurement, family].append(key)
     for (measurement, family), keys in sorted(profiles.items(), key=lambda entry: repr(entry[0])):
         units = {inventory[key]["units"] for key in keys}
-        windows = {(item["start_ps"], item["stop_ps"])
-                   for item in (inventory[key]["window"] for key in keys)}
+        windows = {frozenset(inventory[key]["windows"]) for key in keys}
         axes = {}
         for key in keys:
             other = axes.setdefault((key[1][0], key[2]), key[1])

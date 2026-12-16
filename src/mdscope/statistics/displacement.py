@@ -1,7 +1,7 @@
 """Saved-only, descriptive displacement estimates over original source blocks."""
 
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import asdict, replace
 from heapq import merge
 import json
 
@@ -14,7 +14,8 @@ from ..analyses.displacement import (
 from ..contracts.outputs import ObservationState, PhysicalWindow, displacement_groups
 from ..contracts.statistics import InferencePolicy, StatisticalRecord
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import admit_replicas, check_contrasts, common_window, contrast_record_bytes, validate_policy
+from .common import (admit_replicas, check_contrasts, common_window, compatible_contrasts, contrast_record_bytes,
+                     system_windows, validate_policy)
 from .scalar import _aggregate, direct_contrasts
 
 OBSERVED = ObservationState.OBSERVED
@@ -146,8 +147,17 @@ def _descriptive(records, contrasts):
     yield from direct_contrasts(contrasts, canonical)
 
 
-def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None):
-    """Reduce canonical saved source evidence without any temporal resampling."""
+def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None,
+                       incompatible=None):
+    """Reduce canonical saved source evidence without any temporal resampling.
+
+    Each system is reduced on its own window (``common.system_windows``; for
+    a diffusion fit, the window its fit-capable replicas share), so no other
+    system changes its records. A contrast needs both systems on one window:
+    lag curves are not recomputed on a shorter shared window, so a contrast
+    of systems with different windows is passed to ``incompatible(pair,
+    reason)``, or refused without a reporter.
+    """
     estimator = request.key.estimator_id
     single, diffusion = estimator == "single_origin_msd", estimator == "diffusion_coefficient"
     if not (single or diffusion or estimator == "multi_origin_msd"):
@@ -174,19 +184,25 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
     scratch = (remaining - read_budget - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())
                - contrast_record_bytes(contrasts))
     interval = json.loads(dict(request.criterion_values)["fit_window_ps"]) if diffusion else None
-    window = common_window(manifests, policy) if not (single or diffusion) else None
+    windows = system_windows(manifests, policy) if not (single or diffusion) else None
+    paired = _same_window(contrasts, windows, incompatible) if windows is not None else contrasts
     cohorts = [displacement_groups(m.binding) for m in manifests.values()]
     groups = sorted(set().union(*(cohort.keys() for cohort in cohorts)))
     for group in groups:
         if diffusion:
-            window = _diffusion_window(manifests, sources, policy, group, interval, read_budget, scratch)
-        curves = {r: _replica_curve(m, sources[r].root, m.window if single else window, group, read_budget, scratch,
-                                   single=single) for r, m in manifests.items()}
+            by_system = defaultdict(dict)
+            for replica, manifest in manifests.items():
+                by_system[replica[0]][replica] = manifest
+            windows = {system: _diffusion_window(members, sources, policy, group, interval, read_budget, scratch)
+                       for system, members in by_system.items()}
+            paired = _same_window(contrasts, windows, incompatible)
+        curves = {r: _replica_curve(m, sources[r].root, m.window if single else windows[r[0]], group, read_budget,
+                                   scratch, single=single) for r, m in manifests.items()}
         if single:
             yield from _histories(request, manifests, curves, group)
             continue
         if diffusion:
-            yield from _diffusion_records(request, manifests, curves, group, window, contrasts, interval)
+            yield from _diffusion_records(request, manifests, curves, group, windows, paired, interval)
         else:
             dt = _common_cadence(dt for _, _, dt, _ in curves.values() if dt is not None)
             size = max((len(values) for values, _, _, _ in curves.values()), default=0)
@@ -195,9 +211,15 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
                 for r, (values, counts, _, unavailable) in curves.items():
                     count = int(counts[i]) if i < len(counts) else 0
                     records.append(_record(request, manifests[r], group, (float(i * dt) if i else 0.,),
-                                           window, "Å²", float(values[i]) if count else None,
+                                           windows[r[0]], "Å²", float(values[i]) if count else None,
                                            OBSERVED if count else unavailable, count))
-                yield from _descriptive(records, contrasts)
+                yield from _descriptive(records, paired)
+
+
+def _same_window(contrasts, windows, incompatible):
+    """The contrasts whose two systems cover one window; another is reported, or refused without a reporter."""
+    return compatible_contrasts(contrasts, {system: (asdict(window),) for system, window in windows.items()},
+                                "Displacement contrasts need both systems to cover one physical window", incompatible)
 
 
 def _cadence(times, replica):
@@ -268,20 +290,23 @@ def _histories(request, manifests, curves, group):
                       float(values[i]) if count else None, OBSERVED if count else unavailable, count)
 
 
-def _diffusion_records(request, manifests, curves, group, window, contrasts, interval):
+def _diffusion_records(request, manifests, curves, group, windows, contrasts, interval):
     supported = {r: int(np.count_nonzero(counts)) for r, (_, counts, _, _) in curves.items()}
     admissible = {r: dt for r, (_, _, dt, _) in curves.items() if _can_fit(supported[r], dt, interval)}
-    common = min((supported[r] for r in admissible), default=0)
+    # Each system fits its fit-capable replicas on the lags they all support; another system never shortens it.
+    common = defaultdict(lambda: 0)
+    for r in admissible:
+        common[r[0]] = min(common[r[0]], supported[r]) if r[0] in common else supported[r]
     common_dt = _common_cadence(admissible.values())
     records = []
     for r, (values, counts, dt, unavailable) in curves.items():
-        size = common if r in admissible else supported[r]
+        size = common[r[0]] if r in admissible else supported[r]
         cadence = common_dt if r in admissible else dt
         coords = np.arange(size, dtype=float)
         if cadence is not None:
             coords *= cadence
         fit = fit_diffusion(coords, values[:size], counts[:size], fit_window_ps=interval)
         state = OBSERVED if fit.coefficient is not None else INVALID if size else unavailable
-        records.append(_record(request, manifests[r], group, (), window, "nm²/ns", fit.coefficient, state,
+        records.append(_record(request, manifests[r], group, (), windows[r[0]], "nm²/ns", fit.coefficient, state,
                                fit.points, fit=fit, sampled=bool(len(values))))
     yield from _descriptive(records, contrasts)

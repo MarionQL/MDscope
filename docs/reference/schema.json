@@ -142,7 +142,7 @@
           "default": 2000
         },
         "window_ps": {
-          "description": "Common physical window [start, stop] in ps; null uses the shared coverage",
+          "description": "Physical window [start, stop] in ps; null uses each system's own shared coverage",
           "type": [
             "array",
             "null"
