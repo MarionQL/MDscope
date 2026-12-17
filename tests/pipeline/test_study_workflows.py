@@ -420,7 +420,7 @@ def test_oversized_manifest_is_refused_before_it_is_decoded(study, tmp_path, mon
     monkeypatch.setattr(evidence_io, "_load_manifest", guard)
     capsys.readouterr()
     assert run("statistics", study, "--output", tmp_path / "refused") == 2
-    assert "exceed the statistics metadata budget before they are read; run with more memory" in (
+    assert "saved evidence manifest needs" in (
         capsys.readouterr().err)
     assert not (tmp_path / "refused").exists()
 
@@ -557,7 +557,7 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
         return load(root)
 
     monkeypatch.setattr(evidence_io, "_load_manifest", record)
-    with pytest.raises(ValueError, match="metadata budget before they are read"):
+    with pytest.raises(ValueError, match="manifest needs .* bytes of memory before it is read"):
         saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum - 1)
     assert not decoded
     sources, remaining = saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum)
