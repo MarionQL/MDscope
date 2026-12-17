@@ -97,12 +97,13 @@ def child(root, step, memory, draws):
     argv = (["statistics", str(config), "--output", str(output)] if step == "statistics"
             else ["publish", str(config), "--statistics", str(root / f"statistics-shared-{draws}"),
                   "--output", str(output)])
+    allowance = Allowance.detect(memory).describe()  # as the command will detect it, before it runs
     base, start, errors = _resident(), time.perf_counter(), io.StringIO()
     with redirect_stderr(errors):
         status = cli.main(argv)
     wall = time.perf_counter() - start
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss << 10
-    result = {"step": step, "memory": memory, "allowance": Allowance.detect(memory).describe(),
+    result = {"step": step, "memory": memory, "allowance": allowance,
               "peak_rss_growth_mib": round(max(0, peak - base) / (1 << 20), 1),
               "peak_rss_mib": round(peak / (1 << 20), 1), "wall_s": round(wall, 2)}
     if status:  # a refusal is a result of the matrix, recorded with what it needed
