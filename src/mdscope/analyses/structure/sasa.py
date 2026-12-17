@@ -11,6 +11,10 @@ from ...core.periodic import PeriodicCell
 # Validated van der Waals radii from the historical surface model, in Å.
 ELEMENT_RADII_A = {"H": 1.20, "C": 1.70, "N": 1.55, "O": 1.52, "P": 1.80,
                    "S": 1.80, "F": 1.47, "CL": 1.75, "BR": 1.85, "I": 1.98}
+# One frame's scan, per occluder: the gathered occluder coordinates, one target's displacements with
+# their minimum-image temporaries (about 150 B measured, triclinic), distances and masks, and, when
+# every occluder overlaps the target, the coordinate and radius lists handed to FreeSASA (about 190 B).
+OCCLUDER_BYTES = 384
 
 
 def surface_areas(positions, radii, targets, parameters, cell=None):
@@ -59,7 +63,7 @@ class SASA:
 
     coordinate_role = "source"
 
-    def __init__(self, request, binding, bound, table):
+    def __init__(self, request, binding, bound, table, allowance):
         try:
             import freesasa
         except ImportError as exc:
@@ -70,6 +74,13 @@ class SASA:
         self.target_local = np.searchsorted(self.occluders, self.target)
         if np.setdiff1d(self.target, self.occluders).size:
             raise ValueError("Every SASA target atom must also be an occluder site")
+        # The occluder radii are kept for the stream; one frame's scan is one indivisible batch.
+        label = f"{request.key.run_id}: SASA"
+        remedy = "Run with more memory or narrow the occluder selection."
+        allowance.reserve(f"{label} radii of {len(self.occluders)} occluders",
+                          8 * len(self.occluders) + 8 * len(self.target), remedy)
+        allowance.require_batch(f"{label} scan of one frame over {len(self.occluders)} occluders",
+                                OCCLUDER_BYTES * len(self.occluders), remedy)
         options = {key: json.loads(value) for key, value in request.criterion_values}
         self.periodic = options["periodic"]
         model = {**ELEMENT_RADII_A, **options.get("element_radii_A", {})}
@@ -93,6 +104,8 @@ class SASA:
         # Declared lipid types without an eligible target molecule are absent populations.
         self.absent = np.array([not molecules for molecules in self.members], dtype=bool)
         self.rows = []
+        # One retained float per group per frame and its flushed copy (#411).
+        self.frame_bytes = 64 + 40 * len(self.groups)
 
     def update(self, frame):
         """Reduce supported surface areas for each exact biological group."""

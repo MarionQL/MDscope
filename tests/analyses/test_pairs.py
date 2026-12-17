@@ -364,21 +364,58 @@ def test_live_reductions_and_searches_reserve_from_one_allowance(tmp_path):
     run = {"estimator": "contact_count", "left": "all", "right": "all", "axis_kinds": ["residue", "residue"]}
     one = {"a": {**run, "cutoff_A": 3.}}
     reserved = 210 * pairs.GROUP_BYTES
-    # 100 kB keeps a quarter for one batch: 75 kB holds one reduction's groups, not two.
-    _run(tmp_path / "one", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(100_000)))
+    # 120 kB holds one reduction's groups beside the search and a frame of its rows, not two.
+    _run(tmp_path / "one", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(120_000)))
     # A second criterion on the same search is a second live reduction.
     two = {**one, "b": {**run, "cutoff_A": 4.}}
     with pytest.raises(MemoryLimitError, match=f"210 eligible pair groups.*{reserved / 1024:.1f} KiB already "
                                                "held by the other measurements"):
-        _run(tmp_path / "two", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(100_000)))
-    # So is a reduction of another search: the allowance is one bound for every live observer.
+        _run(tmp_path / "two", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(120_000)))
+    # So is a reduction of another search: the allowance is one bound for every live observer, its
+    # tables and the rows they retain together.
     other = {**one, "c": {**run, "left": "resid 1:19", "right": "resid 1:19", "cutoff_A": 3.}}
     with pytest.raises(MemoryLimitError, match="already held by the other measurements"):
         _run(tmp_path / "other", topo, frames, other, observers=lambda plan: build_observers(plan, Allowance(100_000)))
-    _run(tmp_path / "both", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(200_000)))
-    # One frame's per-atom search structures are one batch, refused before any frame is read.
+    with pytest.raises(MemoryLimitError, match="One frame of retained evidence for all live measurements"):
+        _run(tmp_path / "rows", topo, frames, other, observers=lambda plan: build_observers(plan, Allowance(120_000)))
+    _run(tmp_path / "both", topo, frames, two, observers=lambda plan: build_observers(plan, Allowance(250_000)))
+    # One frame's per-atom search structures (40 × 384 B) are one batch, refused before any frame is read.
     with pytest.raises(MemoryLimitError, match="contact search over 40 atoms"):
-        _run(tmp_path / "sites", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(40_000)))
+        _run(tmp_path / "sites", topo, frames, one, observers=lambda plan: build_observers(plan, Allowance(15_000)))
+
+
+def test_every_criterion_of_one_search_bounds_its_frame_tallies_together(tmp_path):
+    # Two criteria share one search: both frame tallies are live until the frame is counted. Each
+    # alone fits ``spare``; together they do not, and the frame is refused before it is counted.
+    from mdscope.core.coordinate_contracts import FrameView
+
+    topo = _topology(20, list(range(20)), chains=["A"] * 20)
+    positions = np.random.default_rng(1).uniform(0, 10, (20, 3))
+    run = {"estimator": "contact_count", "left": "all", "right": "all", "axis_kinds": ["residue", "residue"]}
+    runs = {"a": {**run, "cutoff_A": 3.}, "b": {**run, "cutoff_A": 3.5}}
+    plan = plan_replica(measurement_requests({"analyses": nested("contacts", runs)}), topo, tmp_path,
+                        replica=REPLICA, trajectory_id="pair-fixture")
+    allowance = Allowance(1 << 24)
+    search, = build_observers(plan, allowance)
+    assert len(search.reductions) == 2
+    view = FrameView(0, 0, 0., positions, triclinic_vectors([10, 10, 10, 90, 90, 90]), "source", True)
+    search.update(view)
+    sizes = []
+    for options, reduction, _, _ in search.reductions:
+        tally = reduction.tally()
+        for li, ri, d2 in search._hits(PeriodicCell(view.box), positions):
+            keep = search._qualifies(options, d2)
+            reduction.add(tally, li[keep], ri[keep])
+        sizes.append(reduction.tally_rows(tally) * pairs.ROW_BYTES)
+    assert min(sizes) > 0
+    # Hold rows so that spare fits either criterion's tally, not both; a larger batch claimed by another
+    # measurement leaves the search's own candidate chunks their room.
+    allowance.needed += 1 << 16
+    allowance.held = allowance.total - allowance.reserved - allowance.needed - 2 * (max(sizes) + min(sizes) // 2)
+    assert max(sizes) <= allowance.spare < sum(sizes)
+    with pytest.raises(MemoryLimitError, match="observed physical pair identities .*held by the search's other "
+                                               "criteria"):
+        search.update(view)
 
 
 def test_reported_membrane_search_of_33468_sites_runs_within_ample_memory(tmp_path):
@@ -550,3 +587,93 @@ def test_mixed_residue_and_type_axes_exclude_a_residue_from_its_own_molecule(tmp
     assert values["physical_pair_count"] == [1]
     (_, reduction, _, _), = build_observers(plan)[0].reductions
     assert reduction.groups == (("?::1", "LIP"),) and reduction.possible.tolist() == [2]
+
+
+def test_an_oversized_site_is_searched_alone_within_what_the_batch_leaves_now(monkeypatch):
+    # Site 0 has far more grid candidates than one packing share; the other sites have few. Site 0
+    # gets a chunk of its own, the others are still packed within the share, and the hits are exact.
+    rng = np.random.default_rng(4)
+    cell = PeriodicCell(np.eye(3) * 30)
+    positions = rng.uniform(0, 30, (400, 3))
+    positions[200:350] = positions[0] + rng.uniform(-1.5, 1.5, (150, 3))
+    left, right = np.arange(0, 100), np.arange(100, 400)
+    radius = 3. + pairs._guard(cell, positions, 3., (left, right))
+    bounds = pairs.candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
+    capacity = 4 * int(np.median(bounds))
+    assert bounds[0] > capacity
+    searched = []
+    grid = pairs.FastNS
+
+    class Recording:
+        def __init__(self, *args, **kwargs):
+            self.grid = grid(*args, **kwargs)
+
+        def search(self, query):
+            searched.append(len(query))
+            return self.grid.search(query)
+
+    monkeypatch.setattr(pairs, "FastNS", Recording)
+    limits = []
+
+    def limit():
+        limits.append(True)
+        return int(bounds.max()) * pairs.CANDIDATE_BYTES
+
+    hits = list(pairs.contact_pairs(cell, positions, left, right, cutoff=3., scratch_bytes=capacity
+                                    * pairs.CANDIDATE_BYTES, limit_bytes=limit))
+    found = {(int(left[i]), int(right[j])) for li, ri, _ in hits for i, j in zip(li, ri)}
+    tree = cKDTree(positions % 30, boxsize=30)
+    expected = {(int(a), int(b)) for a in left for b in tree.query_ball_point(positions[a] % 30, 3.)
+                if b in set(right.tolist())}
+    assert found == expected
+    starts = np.cumsum([0, *searched])
+    assert searched[0] == 1 and limits
+    for start, size in zip(starts[1:], searched[1:]):
+        assert size == 1 or bounds[start:start + size].sum() <= capacity
+    # What the batch leaves when that site is reached decides: less than its candidates is refused.
+    with pytest.raises(MemoryLimitError, match=f"has {int(bounds.max())} grid candidates"):
+        list(pairs.contact_pairs(cell, positions, left, right, cutoff=3., scratch_bytes=capacity
+                                 * pairs.CANDIDATE_BYTES, limit_bytes=lambda: int(bounds.max() - 1)
+                                 * pairs.CANDIDATE_BYTES))
+
+
+def test_an_oversized_site_reached_after_tallies_grow_is_refused_before_its_search():
+    # The oversized site is the last left atom: earlier chunks are searched first, and the caller's
+    # live tallies grow with their hits. The site's limit is read when it is reached, so it is refused
+    # there, after the earlier chunks, even though the same limit at the start of the frame would fit.
+    rng = np.random.default_rng(4)
+    cell = PeriodicCell(np.eye(3) * 30)
+    positions = rng.uniform(0, 30, (400, 3))
+    # The other left atoms keep well away from the crowd around the last one.
+    positions[99] = 15.
+    far = np.linalg.norm(cell.minimum_image(positions[:99] - positions[99]), axis=1) < 12
+    positions[:99][far] = (positions[:99][far] + 15.) % 30
+    positions[200:350] = positions[99] + rng.uniform(-1.5, 1.5, (150, 3))
+    left, right = np.arange(0, 100), np.arange(100, 400)
+    radius = 3. + pairs._guard(cell, positions, 3., (left, right))
+    bounds = pairs.candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
+    capacity = 4 * int(np.median(bounds))
+    assert int(np.argmax(bounds)) == 99 and bounds[99] > capacity
+    batch, live = (int(bounds[99]) + 10) * pairs.CANDIDATE_BYTES, [0]
+    assert batch // pairs.CANDIDATE_BYTES >= bounds[99]
+    seen = []
+    with pytest.raises(MemoryLimitError, match=f"has {int(bounds[99])} grid candidates"):
+        for li, _, _ in pairs.contact_pairs(cell, positions, left, right, cutoff=3.,
+                                            scratch_bytes=capacity * pairs.CANDIDATE_BYTES,
+                                            limit_bytes=lambda: batch - live[0]):
+            seen.extend(li.tolist())
+            live[0] += len(li) * pairs.ROW_BYTES
+    # Earlier chunks were searched and grew the tallies; the oversized site never was.
+    assert seen and live[0] > 10 * pairs.CANDIDATE_BYTES and 99 not in seen
+
+
+def test_a_contact_search_deducts_its_live_tallies_from_an_oversized_site():
+    topo = _topology(20, list(range(20)), chains=["A"] * 20)
+    run = {"estimator": "contact_count", "left": "all", "right": "all", "axis_kinds": ["residue", "residue"],
+           "cutoff_A": 3.}
+    plan = plan_replica(measurement_requests({"analyses": nested("contacts", {"a": run})}), topo,
+                        "/nonexistent-pairs", replica=REPLICA, trajectory_id="pair-fixture")
+    search, = build_observers(plan, Allowance(1 << 20))
+    before = search.candidate_limit()
+    search.live = 4096
+    assert search.candidate_limit() == before - 4096

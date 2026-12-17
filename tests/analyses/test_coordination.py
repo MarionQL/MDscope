@@ -308,19 +308,19 @@ def _crowd(tmp_path):
 
 
 def test_bridge_groups_and_joins_are_sized_within_the_allowance(tmp_path):
-    # 435 groups (111 kB) are reserved before they are built: a 128 kB allowance keeps a quarter
-    # for one batch, so they cannot fit.
+    # 435 groups (111 kB) are reserved before they are built: beside the search's batch a 120 kB
+    # allowance cannot hold them.
     plan, _ = _crowd(tmp_path / "groups")
     with pytest.raises(MemoryLimitError, match="435 eligible bridge groups"):
-        build_observers(plan, Allowance(1 << 17))
-    # At 400 kB the groups fit, but half a batch holds fewer than the frame's 900 joins (57.6 kB),
-    # so the expansion is refused before it is allocated.
+        build_observers(plan, Allowance(120_000))
+    # At 260 kB the groups, the search's batch and a frame of rows fit, but what the frame's tallies leave of
+    # its share holds fewer than its 900 joins (57.6 kB), so the expansion is refused before it is allocated.
     plan, reader = _crowd(tmp_path / "joins")
     with pytest.raises(MemoryLimitError, match="900 joins"):
-        streaming.run_replica(plan, build_observers(plan, Allowance(400_000)), reader, tmp_path / "joins",
+        streaming.run_replica(plan, build_observers(plan, Allowance(260_000)), reader, tmp_path / "joins",
                               chunk_frames=1, encoding="npy")
     plan, reader = _crowd(tmp_path / "fits")
-    manifest, = streaming.run_replica(plan, build_observers(plan, Allowance(1 << 20)), reader, tmp_path / "fits",
+    manifest, = streaming.run_replica(plan, build_observers(plan, Allowance(400_000)), reader, tmp_path / "fits",
                                       chunk_frames=1, encoding="npy").values()
     assert len(manifest.streams) == 435
 
@@ -424,8 +424,9 @@ def test_population_means_divide_per_target_evidence_by_eligible_targets(tmp_pat
 def test_unit_partner_reach_is_charged_before_it_is_allocated(tmp_path):
     # 4000 single-atom residues × 4000 waters: the eligibility pass keeps a 16 MB residue × water
     # reach until every class row is seen. It is one batch of the allowance: refused before
-    # allocation when a batch (a quarter of 40 MB) cannot hold it, and within reserved structures
-    # and one batch when it can.
+    # allocation when a 12 MB allowance cannot hold it, and within reserved structures and one batch
+    # when it can. Its row chunks are construction scratch: the batch minimum it leaves for the stream
+    # is the reach and one row, not the larger chunk, so retained rows are not squeezed after setup.
     import tracemalloc
 
     n = 4000
@@ -450,10 +451,21 @@ def test_unit_partner_reach_is_charged_before_it_is_allocated(tmp_path):
             tracemalloc.stop()
 
     with pytest.raises(MemoryLimitError, match="4000 target units × 4000 partner entities.*Run with more memory"):
-        build(Allowance(40_000_000))
+        build(Allowance(12_000_000))
     allowance = Allowance(1 << 28)
     _, peak = build(allowance)
-    assert peak <= allowance.reserved + allowance.batch
+    assert allowance.needed < peak <= allowance.reserved + allowance.batch
+    # The construction chunk is not claimed as a batch minimum: only the one row the pass cannot divide.
+    claims = []
+    claim = Allowance.require_batch
+    Allowance.require_batch = lambda self, what, needed, remedy: claims.append((what, needed)) or claim(
+        self, what, needed, remedy)
+    try:
+        build(Allowance(1 << 28))
+    finally:
+        Allowance.require_batch = claim
+    eligibility = [needed for what, needed in claims if what.startswith("Coordination exclusion eligibility")]
+    assert len(eligibility) == 1 and eligibility[0] < peak
 
 
 def _absent_category_peak(tmp_path, allowance, n=2000, absent=999):
@@ -504,7 +516,7 @@ def test_population_counts_with_absent_categories_fit_the_allowance_or_are_refus
     assert peak <= allowance.reserved + allowance.batch
     (_, reduction, _, rows), = observer.reductions
     # Chunked counts still give every unit its own result (the units span many count chunks).
-    assert reduction.count_units < 2000
+    assert reduction.count_units() < 2000
     partners, touched, occupied, fractions = rows[-1]
     near = int((np.linalg.norm(positions[:-1] - positions[-1], axis=1) <= 3.).sum())
     na = reduction.groups.index(("SOL", "NA"))

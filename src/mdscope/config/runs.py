@@ -204,11 +204,8 @@ def _geometry_requests(runs):
             axes = 2 if estimator == "signed_axis_crossing_angle" else 1
             if options.get("vector") == "principal" and "atom" in modes[:axes]:
                 raise ValueError(f"{name}: a principal axis weighs its sites as cog or com")
-        resources = {}
-        if estimator == "minimum_distance_proximity":
-            resources["budget_bytes"] = options.pop("budget_bytes", declared("geometry", estimator, "budget_bytes"))
-            if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 256:
-                raise ValueError(f"{name}: invalid nearest-distance scratch budget")
+        # An existing budget_bytes is accepted and unused: the search sizes its tiles from the process allowance.
+        options.pop("budget_bytes", None)
         if estimator == "relative_position":
             frame = options.setdefault("frame", declared("geometry", estimator, "frame"))
             try:
@@ -252,8 +249,7 @@ def _geometry_requests(runs):
         selections = tuple(SelectionInput(f"site_{index}", expr, "source",
                                          required=estimator != "minimum_distance_proximity")
                            for index, expr in enumerate(expressions))
-        yield _measurement_request(estimator, item.name, selections, options, definition.group_axes,
-                                   resources=resources)
+        yield _measurement_request(estimator, item.name, selections, options, definition.group_axes)
 
 
 # Version of the shared periodic leaflet rule (``analyses.membrane._periodic_bands``).
@@ -283,9 +279,6 @@ def _membrane_requests(runs):
                                        {"axis": options["axis"]}, ("leaflet",))
             continue
         options["leaflet_geometry"] = LEAFLET_GEOMETRY
-        resources = {"budget_bytes": run.get("budget_bytes", declared("membrane", estimator, "budget_bytes"))}
-        if type(resources["budget_bytes"]) is not int or resources["budget_bytes"] < 4096:
-            raise ValueError(f"{name}: membrane scratch budget must be at least 4096 bytes")
         roles = {"lipid_order": ("carbons",),
                  "signed_surface_distance": ("anchors", "target")}.get(estimator, ("anchors",))
         for role in roles:
@@ -319,7 +312,7 @@ def _membrane_requests(runs):
             options["reconstruction"] = RECONSTRUCTION
         if estimator in ("thickness", "signed_surface_distance"):
             options["face_spacing"] = FACE_SPACING  # heights and periods are multiples of the face spacing
-        yield _measurement_request(estimator, item.name, selections, options, grouping, resources=resources)
+        yield _measurement_request(estimator, item.name, selections, options, grouping)
 
 
 def _contact_requests(runs, family="contacts"):
@@ -745,7 +738,6 @@ def _distribution_requests(runs, grids=None, records=None):
         estimator, name, run = item.estimator, item.path, item.options
         rdf = estimator == "rdf"
         rank = _RANKS[estimator]
-        budget = run.get("budget_bytes", declared("distributions", estimator, "budget_bytes"))
 
         def selection(role, required=True):
             expression = run.get(role)
@@ -837,11 +829,8 @@ def _distribution_requests(runs, grids=None, records=None):
             shape = " × ".join(map(str, counts))
             if cells * 10 * roles > EVIDENCE_ROW_BYTES:
                 raise ValueError(f"{name}: distribution grid exceeds the fixed {EVIDENCE_ROW_BYTES >> 20} MiB limit "
-                                 f"of one evidence row ({shape} bins × {roles} values); budget_bytes does not "
+                                 f"of one evidence row ({shape} bins × {roles} values); memory does not "
                                  f"change it. {fewer}")
-            if cells * (10 if rank == 3 else 8) > budget // 4:
-                raise ValueError(f"{name}: distribution grid needs more profile scratch ({shape} bins) than a "
-                                 f"quarter of budget_bytes ({budget}). {fewer}, or raise budget_bytes")
             edges = [regular_edges(value, where) if kind == "regular" else value for kind, value, where in axes]
             if (any(type(x) not in (int, float) or not -1e12 < x < 1e12 for axis in edges for x in axis)
                     or any(left >= right for axis in edges for left, right in zip(axis, axis[1:]))):
@@ -853,8 +842,7 @@ def _distribution_requests(runs, grids=None, records=None):
                 records[item.path] = {"authored": spec, "edges_A": options["edges_A"],
                                       "widths_A": [float(np.diff(axis)[0]) for axis in options["edges_A"]],
                                       "limits": limits}
-        request = _measurement_request(estimator, item.name, selections, options, grouping,
-                                       resources={"budget_bytes": budget})
+        request = _measurement_request(estimator, item.name, selections, options, grouping)
         if limits is not None and records is not None:
             records[item.path]["scientific_id"] = request.key.scientific_id
         yield request

@@ -18,6 +18,8 @@ class RMSD:
         self.reference = fit.coordinates_for(self.atoms)
         self.fit_atoms = fit.atom_indices
         self.rows = []
+        # One retained float per frame and its flushed copy (sized with every observer's rows, #411).
+        self.frame_bytes = 64
 
     def update(self, frame):
         """Measure the declared sites using the shared fit."""

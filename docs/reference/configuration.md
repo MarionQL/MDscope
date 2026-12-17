@@ -109,7 +109,7 @@ Membrane geometry, order and area per lipid.
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `axis` | Membrane normal | `"z"` | `x`, `y`, `z` |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 | `anchors` | Membrane anchor atoms (one per lipid) | required | — |
 
 #### `bilayer_normal`
@@ -119,7 +119,7 @@ Membrane geometry, order and area per lipid.
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `axis` | Membrane normal | `"z"` | `x`, `y`, `z` |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 | `anchors` | Membrane anchor atoms (one per lipid) | required | — |
 | `radius_A` | Local plane radius in Å | `15.0` | — |
 | `min_neighbors` | Minimum anchors per local plane | `5` | — |
@@ -131,7 +131,7 @@ Dimensionless; saved inference: `membrane`; compositions: `category_estimates`, 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `axis` | Membrane normal | `"z"` | `x`, `y`, `z` |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 | `carbons` | Tail carbons with bonded hydrogens | required | — |
 | `leaflets` | Leaflet cohort policy | required | `dynamic`, `fixed` |
 
@@ -142,7 +142,7 @@ Dimensionless; saved inference: `membrane`; compositions: `category_estimates`, 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `axis` | Membrane normal | `"z"` | `x`, `y`, `z` |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 | `anchors` | Membrane anchor atoms (one per lipid) | required | — |
 | `target` | Atoms whose distance is measured | required | — |
 | `surface` | Reference surface | required | `lower`, `upper`, `midplane` |
@@ -242,7 +242,7 @@ Fraction; saved inference: `framewise`; compositions: `category_estimates`, `cat
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `sites` | Ordered site selections | required | — |
-| `budget_bytes` | Nearest-distance scratch bound in bytes (resources only) | `1048576` | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 ### `analyses.structure`
 
@@ -337,7 +337,7 @@ Lateral mean-squared displacement and diffusion.
 | `anchors` | One anchor atom per molecule | required | — |
 | `axis` | Membrane normal; displacement is lateral | `"z"` | `x`, `y`, `z` |
 | `grouping` | Whole leaflets or per molecular type | `"leaflet"` | `leaflet`, `molecular_type` |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance | `67108864` | — |
 
 #### `multi_origin_msd`
 
@@ -348,7 +348,7 @@ Lateral mean-squared displacement and diffusion.
 | `anchors` | One anchor atom per molecule | required | — |
 | `axis` | Membrane normal; displacement is lateral | `"z"` | `x`, `y`, `z` |
 | `grouping` | Whole leaflets or per molecular type | `"leaflet"` | `leaflet`, `molecular_type` |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance | `67108864` | — |
 
 #### `diffusion_coefficient`
 
@@ -359,7 +359,7 @@ nm²/ns; saved inference: `displacement`; compositions: `scalar_forest`, `catego
 | `anchors` | One anchor atom per molecule | required | — |
 | `axis` | Membrane normal; displacement is lateral | `"z"` | `x`, `y`, `z` |
 | `grouping` | Whole leaflets or per molecular type | `"leaflet"` | `leaflet`, `molecular_type` |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance | `67108864` | — |
 | `fit_window_ps` | Fit interval [start, stop] in ps | required | — |
 
 ### `analyses.distributions`
@@ -382,7 +382,7 @@ nm⁻³ or mass/nm³; saved inference: `distributions`; compositions: `ordered_p
 | `weighting` | Number or mass density | `"number"` | `number`, `mass` |
 | `grouping` | One selection or per molecular type | `"selection"` | `selection`, `molecular_type` |
 | `leaflets` | Split molecular types by leaflet | `false` | — |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `density_2d`
 
@@ -400,7 +400,7 @@ nm⁻² or mass/nm²; saved inference: `distributions`; compositions: `spatial_m
 | `weighting` | Number or mass density | `"number"` | `number`, `mass` |
 | `grouping` | One selection or per molecular type | `"selection"` | `selection`, `molecular_type` |
 | `leaflets` | Split molecular types by leaflet | `false` | — |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 | `domain_pair` | Two ordered domain selections defining the 2D frame | — | — |
 | `direction_xy` | Fixed in-plane direction [x, y] | — | — |
 
@@ -420,7 +420,7 @@ nm⁻³ or mass/nm³; saved inference: `distributions`; compositions: `spatial_m
 | `weighting` | Number or mass density | `"number"` | `number`, `mass` |
 | `grouping` | One selection or per molecular type | `"selection"` | `selection`, `molecular_type` |
 | `leaflets` | Split molecular types by leaflet | `false` | — |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `rdf`
 
@@ -437,7 +437,7 @@ Dimensionless; saved inference: `distributions`; compositions: `ordered_profile`
 | `membrane` | Membrane atoms for the aqueous reference | — | — |
 | `half_width_A` | Aqueous exclusion half-width in Å | — | — |
 | `axis` | Membrane normal for the aqueous reference | `"z"` | `x`, `y`, `z` |
-| `budget_bytes` | Per-run scratch bound in bytes (resources only) | `67108864` | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 ### `analyses.contacts`
 
@@ -457,7 +457,7 @@ Pairs; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `atom_pair_contact_count`
 
@@ -473,7 +473,7 @@ Atom pairs; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `contact_neighbors_per_entity`
 
@@ -489,7 +489,7 @@ Entities/entity; saved inference: `pairwise`; compositions: `category_estimates`
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `contact_pair_enrichment`
 
@@ -505,7 +505,7 @@ Fold; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `contact_occupancy`
 
@@ -521,7 +521,7 @@ Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `connected_partner_fraction`
 
@@ -537,7 +537,7 @@ Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `residue_occlusion`
 
@@ -553,7 +553,7 @@ Fraction; saved inference: `pairwise`; compositions: `sequence_profile`, `pair_a
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `coordination_count`
 
@@ -569,7 +569,7 @@ Entities; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `normalized_coordination_count`
 
@@ -585,7 +585,7 @@ Entities/site; saved inference: `pairwise`; compositions: `scalar_forest`, `cate
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `coordination_occupancy`
 
@@ -601,7 +601,7 @@ Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `shared_entity_bridge_occupancy`
 
@@ -617,7 +617,7 @@ Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `composition_enrichment`
 
@@ -633,7 +633,7 @@ Fold; saved inference: `composition`; compositions: `category_estimates`, `categ
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 | `reference` | Matched local reference region atoms | — | — |
 
 ### `analyses.hydrogen_bonds`
@@ -656,7 +656,7 @@ Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `hydrogen_bond_count`
 
@@ -674,7 +674,7 @@ Bonds; saved inference: `pairwise`; compositions: `scalar_forest`, `category_est
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `unique_hbonded_partner_count`
 
@@ -692,7 +692,7 @@ Entities; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `hbonds_per_reference_entity`
 
@@ -710,7 +710,7 @@ Bonds/entity; saved inference: `pairwise`; compositions: `scalar_forest`, `categ
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `hbonded_neighbors_per_entity`
 
@@ -728,7 +728,7 @@ Entities/entity; saved inference: `pairwise`; compositions: `scalar_forest`, `ca
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `connected_partner_fraction`
 
@@ -746,7 +746,7 @@ Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `shared_entity_bridge_occupancy`
 
@@ -764,7 +764,7 @@ Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
 | `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
 | `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
-| `budget_bytes` | Unused: contact and hydrogen-bond searches size their work from the top-level memory allowance; delete this key | — | — |
+| `budget_bytes` | Unused: frame measurements size their work from the top-level memory allowance; delete this key | — | — |
 
 ### `analyses.derived`
 

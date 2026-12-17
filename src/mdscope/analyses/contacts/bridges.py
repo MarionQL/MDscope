@@ -6,7 +6,7 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import _NARROW, ACCEPTOR, GROUP_BYTES, ROW_BYTES, _axis
+from .pairs import _NARROW, ACCEPTOR, GROUP_BYTES, _axis
 
 # Bytes per expanded join: three int64 identities, both row indices and the
 # sorting and deduplication copies.
@@ -93,8 +93,6 @@ class BridgeReduction:
             raise ValueError("Bridge identity codes exceed 64-bit integers")
         # A frame's accumulated contacts and its join expansion are live together within one batch.
         self.allowance = allowance
-        self.max_rows = max(1, allowance.batch // 2 // ROW_BYTES)
-        self.max_joins = max(1, allowance.batch // 2 // JOIN_BYTES)
 
     def tally(self):
         """Empty frame accumulator of distinct (target entity, partner entity) codes."""
@@ -111,15 +109,23 @@ class BridgeReduction:
             donates = arm >= 0
             code = code[donates] * self.span + arm[donates]
         tally[0] = np.unique(np.concatenate([tally[0], code]))
-        if len(tally[0]) > self.max_rows:
-            self.allowance.refuse(f"One frame's {len(tally[0])} observed bridge contacts", len(tally[0]) * ROW_BYTES,
-                                  _NARROW)
 
-    def counts(self, tally):
-        """Sorted group columns with a shared bridge partner in this frame."""
+    observed = "bridge contacts"
+
+    @staticmethod
+    def tally_rows(tally):
+        return len(tally[0])
+
+    def counts(self, tally, free):
+        """Sorted group columns with a shared bridge partner in this frame.
+
+        ``free`` is what the frame's live tallies leave of ``spare``: the join
+        expansion and its row columns are refused before allocation beyond it.
+        """
         code, arm = (np.divmod(tally[0], self.span) if self.arms else (tally[0], None))
         rows = np.column_stack([*np.divmod(code, self.span), *([] if arm is None else [arm])])
-        joined = bridge_presence(rows, max_joins=self.max_joins, arms=self.arms, allowance=self.allowance)
+        joined = bridge_presence(rows, max_joins=max(0, free - rows.nbytes) // JOIN_BYTES, arms=self.arms,
+                                 allowance=self.allowance)
         present = set()
         for a, b, entity in joined.tolist():
             pair = sorted((self.label[a], self.label[b]))

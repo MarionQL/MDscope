@@ -240,10 +240,9 @@ class Family:
 
 
 _ENABLED = Option("Set false to keep the entry without computing it", "boolean", True)
-_BUDGET = _count("Per-run scratch bound in bytes (resources only)", 64 * MiB, minimum=4096)
-# Accepted so that existing configurations still load; the search sizes its work from memory (#411).
-_UNUSED_BUDGET = _count("Unused: contact and hydrogen-bond searches size their work from the top-level memory "
-                        "allowance; delete this key", minimum=4096)
+# Accepted so that existing configurations still load; frame producers size their work from memory (#411).
+_UNUSED_BUDGET = _count("Unused: frame measurements size their work from the top-level memory allowance; delete "
+                        "this key", minimum=256)
 _SITES = _required("Ordered site selections", "list", items=Option("Site selection", "selection"))
 _ENDPOINTS = Option("Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for "
                     "torsions", "list", choices=("atom", "cog", "com"))
@@ -251,7 +250,7 @@ _AXIS_VECTOR = Option("Fixed source-frame axis [x, y, z]", "list", [0, 0, 1], it
 _VECTOR = Option("Molecular vector from two endpoints or one selection's principal axis", "choice", "endpoints",
                  ("endpoints", "principal"))
 _MEMBRANE_AXIS = Option("Membrane normal", "choice", "z", AXIS)
-_MEMBRANE_RUN = {"axis": _MEMBRANE_AXIS, "budget_bytes": _BUDGET}
+_MEMBRANE_RUN = {"axis": _MEMBRANE_AXIS, "budget_bytes": _UNUSED_BUDGET}
 _ANCHORS = _required("Membrane anchor atoms (one per lipid)")
 _SASA = {
     "target_selection": _required("Atoms whose surface is measured"),
@@ -302,7 +301,8 @@ _DISPLACEMENT = {
     "anchors": _required("One anchor atom per molecule"),
     "axis": Option("Membrane normal; displacement is lateral", "choice", "z", AXIS),
     "grouping": Option("Whole leaflets or per molecular type", "choice", "leaflet", ("leaflet", "molecular_type")),
-    "budget_bytes": _BUDGET,
+    "budget_bytes": _count("MSD inference scratch bound in bytes (resources only); recording the source rows "
+                           "sizes itself from the top-level memory allowance", 64 * MiB, minimum=4096),
 }
 # One regular axis {start, stop, width} in Å: stop - start is an exact whole
 # number of widths (``config.normalize.regular_edges``).
@@ -348,7 +348,7 @@ def _density(width):
         "grouping": Option("One selection or per molecular type", "choice", "selection",
                            ("selection", "molecular_type")),
         "leaflets": Option("Split molecular types by leaflet", "boolean", False),
-        "budget_bytes": _BUDGET,
+        "budget_bytes": _UNUSED_BUDGET,
     }
 
 
@@ -418,8 +418,7 @@ ANALYSES = {
         "conformational_categories": {"sites": _SITES, "endpoints": _ENDPOINTS,
                                       "bins": _required("Torsion bins [[name, low, high], …] partitioning "
                                                         "[-180, 180)", "list")},
-        "minimum_distance_proximity": {"sites": _SITES, "budget_bytes": _count(
-            "Nearest-distance scratch bound in bytes (resources only)", MiB, minimum=256)},
+        "minimum_distance_proximity": {"sites": _SITES, "budget_bytes": _UNUSED_BUDGET},
     }),
     "structure": Family("Protein structure, fluctuation, secondary structure and surface area", {
         "rmsd": {"selection": _STRUCTURE, "fit": _FIT_NAME},
@@ -459,7 +458,7 @@ ANALYSES = {
                 "membrane": Option("Membrane atoms for the aqueous reference", "selection"),
                 "half_width_A": _positive("Aqueous exclusion half-width in Å"),
                 "axis": Option("Membrane normal for the aqueous reference", "choice", "z", AXIS),
-                "budget_bytes": _BUDGET},
+                "budget_bytes": _UNUSED_BUDGET},
     }),
     "contacts": Family("Geometric contacts, coordination and enrichment", {
         **{name: _CONTACT for name in family_estimators("contacts") if name != _LOCAL_REFERENCE},

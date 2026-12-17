@@ -1,4 +1,4 @@
-"""Peak resident memory of contact execution under one process allowance (#411).
+"""Peak resident memory of frame measurements under one process allowance (#411).
 
 Each case runs ``streaming.run_replica`` over an in-memory synthetic
 trajectory in a fresh interpreter and prints one JSON line: the allowance
@@ -14,7 +14,10 @@ peak over the same span, and the wall time::
 criteria) under the detected allowance; ``wide`` is a residue × residue
 search whose dense rows (3,660 groups over 100-frame chunks, 35 MB unflushed)
 are flushed as often as the allowance requires; ``combined`` adds two more
-wide runs and a second search under the same allowances. Peak RSS also
+wide runs and a second search under the same allowances. ``families``
+streams, on the 33,468-atom lipid system, a 100 × 100 density, an RDF,
+membrane thickness and local normals, a nearest-distance geometry run and a
+contact search together, every one sized from the same allowance. Peak RSS also
 counts MDAnalysis' native grid buffers and allocator arenas, which no
 estimate traces. No wall-clock threshold is implied.
 """
@@ -31,6 +34,7 @@ CASES = {
     "membrane": (None, "512MiB"),
     "wide": ("160MiB", "200MiB", "1GiB"),
     "combined": ("160MiB", "200MiB", "1GiB"),
+    "families": (None, "512MiB", "320MiB", "200MiB"),
 }
 
 
@@ -63,6 +67,26 @@ def _membrane():
     runs = {"near": {**run, "cutoff_A": 3.5}, "far": {**run, "cutoff_A": 4.5}}
     edge = (n / 0.1) ** (1 / 3)  # liquid-like density, 0.1 atoms per Å³
     return topo, anchors, runs, frames, 10, edge
+
+
+def _families():
+    import numpy as np
+
+    topo, anchors, runs, _, _, edge = _membrane()
+    topo.atoms.names = ["P", "C"] * (topo.atoms.n_atoms // 2)  # the one-per-lipid markers are the P atoms
+    near = {name: spec for name, spec in runs.items() if name == "near"}
+    analyses = {
+        "contacts": _nest(near),
+        "distributions": {
+            "density_2d": {"lateral": {"population": "all", "axis": "z",
+                                       "edges_A": [np.linspace(0, edge, 101).tolist()] * 2}},
+            "rdf": {"lipid": {"target": "resname POPC", "partner": "resname CHOL", "reference": "bulk",
+                              "edges_A": [[round(.1 * i, 1) for i in range(101)]]}}},
+        "membrane": {"thickness": {"t": {"anchors": "name P"}},
+                     "bilayer_normal": {"n": {"anchors": "name P"}}},
+        "geometry": {"minimum_distance_proximity": {"gap": {"sites": ["resid 1:20", "resid 100:16734"]}}},
+    }
+    return topo, anchors, analyses, 10, 5, edge
 
 
 def _wide(extra):
@@ -98,7 +122,8 @@ def measure(case, memory):
     from mdscope.pipeline import streaming
     from mdscope.pipeline.observers import build_observers, plan_replica
 
-    topo, anchors, runs, n_frames, chunk, edge = _membrane() if case == "membrane" else _wide(case == "combined")
+    topo, anchors, runs, n_frames, chunk, edge = (_membrane() if case == "membrane" else _families()
+                                                  if case == "families" else _wide(case == "combined"))
     rng = np.random.default_rng(0)
     positions = rng.random((n_frames, topo.atoms.n_atoms, 3), dtype=np.float32) * np.float32(edge)
     dims = np.tile([edge, edge, edge, 90, 90, 90], (n_frames, 1))
@@ -106,7 +131,8 @@ def measure(case, memory):
     stage = streaming._stage
     streaming._stage = lambda *args: stages.append(args[2]) or stage(*args)
     with tempfile.TemporaryDirectory() as root:
-        plan = plan_replica(measurement_requests({"analyses": {"contacts": _nest(runs)}}), topo, Path(root),
+        analyses = runs if case == "families" else {"contacts": _nest(runs)}
+        plan = plan_replica(measurement_requests({"analyses": analyses}), topo, Path(root),
                             replica=("s", "r"), trajectory_id=case, species_anchors=anchors)
         base, start = _resident(), time.perf_counter()
         tracemalloc.start()

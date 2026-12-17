@@ -16,8 +16,8 @@ parts are consolidated into one published generation per measurement and
 ``stream/`` is removed. Ready measurements are never scheduled, read or
 rewritten, and the trajectory is opened only when frames remain.
 
-Observers that report ``frame_bytes`` (the contact and hydrogen-bond
-searches) are flushed within a chunk whenever the rows that all of them
+Observers that report ``frame_bytes`` (every frame producer that retains
+rows) are flushed within a chunk whenever the rows that all of them
 retain together would outgrow the process allowance
 (``core.resources.flush_frames``). Each such flush is written to staging as
 raw group-major rows (``core.evidence_io.stage_rows``); at the end of the
@@ -57,7 +57,7 @@ from ..core.evidence_io import (
 from ..core.molecules import topology_identity
 from ..core.periodic import PeriodicCell, SelectionImage
 from ..core.persistence import atomic_json
-from ..core.resources import flush_frames
+from ..core.resources import Allowance, flush_frames
 from ..core.sampling import check_sampled_frames, sampled_frames_check
 from .observers import FRAME_PHASES, evidence_root
 
@@ -65,7 +65,6 @@ if TYPE_CHECKING:
     import MDAnalysis as mda
 
     from ..contracts.outputs import EvidenceBatch, EvidenceManifest
-    from ..core.resources import Allowance
     from .observers import Observer, ReplicaPlan
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -78,6 +77,11 @@ _READ_BUDGET = 32 << 20
 
 # Version 2 keys replicas by (system, replica) (#406); other versions are refused before any write.
 CHECKPOINT_VERSION = 2
+# Per placed site of one fitted view, beside its whole-topology coordinate matrix: the gathered float64
+# path, its minimum-image bond temporaries, the selected sites, the transformed copy and the fit anchor.
+FITTED_NODE_BYTES = 256
+# Per fitted view regardless of size: the transform, the view object and NumPy's small temporaries.
+FITTED_VIEW_BYTES = 16 << 10
 
 
 def frame_box(ts):
@@ -188,6 +192,11 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
                     raise ValueError("Alternate MSD topology identity or atom order differs")
                 if len(msd.trajectory) != len(universe.trajectory):
                     raise ValueError("Alternate MSD trajectory has different frame coverage")
+            # Checked before any checkpoint is written, so lowering chunk_frames as directed starts afresh.
+            pending = (len(indices) if checkpoint is None else
+                       len(indices) - checkpoint["next_part"] * checkpoint["chunk_frames"])
+            _check_stripes(observers, min(chunk_frames if checkpoint is None else checkpoint["chunk_frames"],
+                                          pending))
             if checkpoint is None:
                 checkpoint = {**header, "keys": sorted([[k.estimator_id, k.run_id, k.scientific_id]
                                                         for k in plan.pending]),
@@ -227,6 +236,20 @@ def _check_observers(plan, observers):
             raise ValueError(f"{type(observer).__name__} must observe its measurements' coordinate phase")
 
 
+def _check_stripes(observers, frames):
+    """Refuse a pending part of ``frames`` frames that one stored evidence stripe of an observer cannot hold.
+
+    ``frames`` is the largest part still to be measured: a short selection or
+    a resumed tail is checked by its own length, not the configured chunk.
+    """
+    for observer in observers:
+        # The evidence format bounds the frames of one stored stripe, whatever the memory.
+        if getattr(observer, "stripe_frames", frames) < frames:
+            raise ValueError(f"{_label(observer.keys[0])}: one stored evidence stripe holds at most "
+                             f"{observer.stripe_frames} of its frames; lower trajectory.chunk_frames to at most "
+                             f"{observer.stripe_frames}")
+
+
 def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None, allowance=None):
     """Update observers frame by frame, then flush and commit each chunk.
 
@@ -240,8 +263,17 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None,
     last_time = checkpoint["last_time_ps"]
     sized = tuple(observer for observer in observers if hasattr(observer, "frame_bytes"))
     if allowance is None:
-        allowance = next((observer.allowance for observer in sized), None)
-    flush = chunk if allowance is None else flush_frames(allowance, sum(o.frame_bytes for o in sized), chunk)
+        # The observers' shared allowance (build_observers), or the process's own.
+        allowance = next((o.allowance for o in observers if getattr(o, "allowance", None) is not None),
+                         None) or Allowance.detect()
+    if images:
+        # One fitted view at a time: its whole-topology matrix and its placed sites, beside the fit anchor.
+        n_atoms = len(plan.table.atom_index)
+        allowance.require_batch(f"One fitted frame of {n_atoms} topology atoms", _fitted_bytes(n_atoms, images),
+                                "Run with more memory or narrow the fitted selections.")
+    # Rows are held for the largest part still to measure: a short selection or resumed tail holds fewer.
+    largest = min(chunk, len(indices) - checkpoint["next_part"] * chunk)
+    flush = flush_frames(allowance, sum(o.frame_bytes for o in sized), max(1, largest))
     for part in range(checkpoint["next_part"], checkpoint["n_parts"]):
         ordinals = np.arange(part * chunk, min(len(indices), (part + 1) * chunk), dtype=np.int64)
         sources = indices.start + ordinals * indices.step
@@ -372,6 +404,13 @@ def _fitted_images(plan, observers):
             shared[atoms.tobytes()] = image, np.searchsorted(image.atoms, fit), []
         shared[atoms.tobytes()][2].append(observer)
     return {fit_id: (image, tuple(shared.values())) for fit_id, (image, shared) in fits.items()}
+
+
+def _fitted_bytes(n_atoms, images):
+    """Working bytes of the largest fitted view: its full coordinate matrix and the sites placed for it."""
+    return FITTED_VIEW_BYTES + 24 * n_atoms + FITTED_NODE_BYTES * max(
+        len(fit_image.nodes) + max(len(image.nodes) for image, _, _ in groups)
+        for fit_image, groups in images.values())
 
 
 def _fitted_views(plan, images, view):

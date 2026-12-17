@@ -27,12 +27,15 @@ from analysis_runs import nested
 def test_exact_periodic_geometry_and_degeneracy():
     cell = PeriodicCell(np.eye(3) * 10)
     partners = np.array([[4.2, 5, 5], [.2, 5, 5]])
-    assert nearest_distance(cell, [[9.7, 5, 5], [8, 9, 5]], partners, budget_bytes=256) == pytest.approx(.5)
-    assert nearest_distance(cell, [[.2, 0, 5]], partners, budget_bytes=256) == pytest.approx(5.)
-    assert nearest_distance(cell, [], partners, budget_bytes=256) is None
-    assert nearest_distance(cell, [[.2, 0, 5]], [], budget_bytes=256) is None
+    assert nearest_distance(cell, [[9.7, 5, 5], [8, 9, 5]], partners, scratch_bytes=256) == pytest.approx(.5)
+    assert nearest_distance(cell, [[.2, 0, 5]], partners, scratch_bytes=256) == pytest.approx(5.)
+    assert nearest_distance(cell, [], partners, scratch_bytes=256) is None
+    assert nearest_distance(cell, [[.2, 0, 5]], [], scratch_bytes=256) is None
     delta = cell.minimum_image([-8, 3, 4])
     assert np.linalg.norm(delta) == pytest.approx(sqrt(29))
+    # Indexed sites gather coordinates one tile at a time from the frame, with the same minimum.
+    frame = np.vstack([[[9.7, 5, 5], [8, 9, 5]], partners])
+    assert nearest_distance(cell, [0, 1], [2, 3], scratch_bytes=256, positions=frame) == pytest.approx(.5)
     assert projected_displacement(delta, np.array([0, 0, 1.])) == pytest.approx(4)
     assert projected_displacement(delta, np.array([0, 0, -1.])) == pytest.approx(-4)
     assert projected_displacement(delta, np.array([0, 0, 1.]), planar=True) == pytest.approx(sqrt(13))
@@ -428,9 +431,8 @@ def test_resources_stay_outside_identity_and_groups_use_canonical_residues(tmp_p
 
     small, = request(256)
     large, = request(4096)
-    # A scratch budget bounds execution and never changes the scientific identity.
-    assert small.key == large.key and small.criterion_values == large.criterion_values
-    assert dict(small.resources) == {"budget_bytes": "256"} != dict(large.resources)
+    # A retired scratch budget is accepted and changes neither the request nor its identity.
+    assert small == large and small.resources == ()
     groups = []
     for prefix in (0, 3):
         plan = plan_replica((small,), _labelled_topology(prefix), tmp_path / str(prefix),
@@ -448,3 +450,21 @@ def test_resources_stay_outside_identity_and_groups_use_canonical_residues(tmp_p
                         trajectory_id="labels")
     with pytest.raises(ValueError, match="Residue identity A:RES:5 is not unique"):
         build_observers(plan)
+
+
+def test_nearest_distance_holds_one_partner_tile_not_the_whole_selection():
+    # 400,000 partner atoms (9.6 MB of coordinates): the frame is borrowed, and only one tile of
+    # partners is gathered at a time, so the traced peak is a few tiles, not a copy of the selection.
+    import tracemalloc
+
+    rng = np.random.default_rng(3)
+    positions = rng.uniform(0, 50, (400_001, 3))
+    cell = PeriodicCell(np.eye(3) * 50)
+    partner = np.arange(1, len(positions))
+    expected = np.sqrt(np.min(np.sum(cell.minimum_image(positions[1:] - positions[0]) ** 2, axis=1)))
+    tracemalloc.start()
+    found = nearest_distance(cell, np.array([0]), partner, scratch_bytes=1 << 16, positions=positions)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert found == pytest.approx(expected)
+    assert peak < 8 * (1 << 16) < positions[1:].nbytes

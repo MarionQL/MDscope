@@ -12,7 +12,7 @@ import numpy as np
 
 from ...contracts.measurements import estimator_definition
 from ...contracts.outputs import EvidenceBatch, ObservationState
-from .pairs import _ANY, _NARROW, FACING, GROUP_BYTES, ROW_BYTES, _axis, _require_salt_bridge, merge_codes, sequence_positions
+from .pairs import _ANY, _NARROW, FACING, GROUP_BYTES, _axis, _require_salt_bridge, merge_codes, sequence_positions
 
 REGION = "contact"
 # Bytes per class-pair element of the exclusion eligibility: the exclusion
@@ -113,20 +113,19 @@ class CoordinationReduction:
                           f"{len(units)} target units", n_targets * n_partners * GROUP_BYTES
                           + len(units) * n_partners * UNIT_BYTES, _NARROW)
         allowance.require_batch(f"One target unit's counts over {n_partners} partner groups",
-                                n_partners * COUNT_BYTES, _NARROW)
-        self.count_units = max(1, min(len(units), (allowance.batch // 4) // (n_partners * COUNT_BYTES)))
+                                n_partners * COUNT_BYTES * 4, _NARROW)
         self.span = int(table.atom_index.size) + 1
         if max(1, len(units) * n_partners) * self.span >= 1 << 62:
             raise ValueError("Coordination identity codes exceed 64-bit integers")
         (self.site_population, self.partner_population, self.target_population,
          self.unit_partners) = self._eligible(table, target, partner, population, allowance)
         self.eligible = (self.site_population > 0) & (self.partner_population > 0)
-        self.allowance, self.max_rows = allowance, max(1, allowance.batch // ROW_BYTES)
+        self.allowance = allowance
 
     def _eligible(self, table, target, partner, population, allowance):
         """Exact eligible sites, partners and target units of every group, and each unit's eligible partners.
 
-        Its scratch is one batch of ``allowance``. Exclusions depend only on each atom's unit,
+        Its scratch is claimed as one batch of ``allowance``. Exclusions depend only on each atom's unit,
         own entity, sequence position and role bits, so pairs are evaluated
         on those classes, in target row chunks whose scratch is sized before
         allocation after the class tables and the unit × partner-entity
@@ -137,7 +136,6 @@ class CoordinationReduction:
         if not len(target) or not len(partner):
             # An empty population has no eligible group: every group is published as absent.
             return empty, empty.copy(), empty.copy(), np.zeros((n_units, n_partners), dtype=np.int64)
-        scratch = allowance.batch
         classes = (len(target) + len(partner)) * CLASS_BYTES
         allowance.require_batch(f"Coordination eligibility classes for {len(target) + len(partner)} atoms", classes,
                                 _NARROW)
@@ -164,10 +162,12 @@ class CoordinationReduction:
         # Only present partner types are widened per class row; declared absent types stay zero.
         width = 3 * len(p_rows) + len(entity_start) + 4 * len(type_start)
         # Each target class row holds ``width`` booleans and their comparison temporaries.
-        capacity = (scratch - classes - reach) // ELIGIBILITY_BYTES
-        if width > capacity:
-            allowance.refuse(f"Coordination exclusion eligibility for {n_units} target units × {len(entity_start)} "
-                             "partner entities", classes + reach + width * ELIGIBILITY_BYTES, _NARROW)
+        what = f"Coordination exclusion eligibility for {n_units} target units × {len(entity_start)} partner entities"
+        allowance.require_batch(what, classes + reach + width * ELIGIBILITY_BYTES, _NARROW)
+        # Row chunks take a bounded share of what is free now, beside the classes and the reach. Only the
+        # one row claimed above stays a batch minimum: the chunks are construction scratch, freed before
+        # any row is retained.
+        capacity = max(width, allowance.scratch(classes + reach) // ELIGIBILITY_BYTES)
         reached = np.zeros((n_units, len(entity_start)), dtype=bool)
         sites = np.zeros((n_targets, n_partners), dtype=np.int64)
         chunk = max(1, capacity // width)
@@ -230,15 +230,22 @@ class CoordinationReduction:
         tally[0] = merge_codes(tally[0], code)
         del code
         tally[1] = merge_codes(tally[1], ti * len(self.partners) + self.partner_code[pi])
-        if sum(map(len, tally)) > self.max_rows:
-            self.allowance.refuse(f"One frame's {sum(map(len, tally))} observed coordination identities",
-                                  sum(map(len, tally)) * ROW_BYTES, _NARROW)
 
-    def counts(self, tally):
+    observed = "coordination identities"
+
+    @staticmethod
+    def tally_rows(tally):
+        return sum(map(len, tally))
+
+    def count_units(self):
+        """Target units whose counts one chunk reduces: a quarter of this frame's scratch (counts and three temporaries), at least one."""
+        return max(1, self.allowance.scratch() // 4 // (len(self.partners) * COUNT_BYTES))
+
+    def counts(self, tally, free=None):
         """Per group: summed distinct partners, occupied units, summed connected fractions and touched sites.
 
-        Units are reduced ``count_units`` at a time, so per-unit scratch never
-        exceeds the chunk charged at construction. Accumulated codes are
+        Units are reduced in chunks sized from what the retained rows leave
+        (at least the one unit charged at construction). Accumulated codes are
         sorted by unit, so each chunk's codes are one contiguous slice.
         """
         n_targets, n_partners = len(self.targets), len(self.partners)
@@ -246,8 +253,9 @@ class CoordinationReduction:
         occupied = np.zeros_like(partners)
         fractions = np.zeros((n_targets, n_partners))
         width = n_partners * self.span
-        for lo in range(0, len(self.unit_code), self.count_units):
-            hi = min(lo + self.count_units, len(self.unit_code))
+        step = self.count_units()
+        for lo in range(0, len(self.unit_code), step):
+            hi = min(lo + step, len(self.unit_code))
             first, last = np.searchsorted(tally[0], [lo * width, hi * width])
             # Distinct partners of each unit and partner group of the chunk in this frame.
             per_unit = np.bincount(tally[0][first:last] // self.span - lo * n_partners,

@@ -105,6 +105,8 @@ class DSSP:
         self.sites = np.concatenate([item[4] for item in complete]) if complete else np.empty(0, np.int64)
         self.image = SelectionImage(bonds, np.arange(len(self.sites)), len(self.sites))
         self.rows = []
+        # A retained {group: code} dictionary per frame and its flushed arrays (#411).
+        self.frame_bytes = 128 + 112 * len(self.groups)
 
     def update(self, frame):
         """Retain full assignments and missingness for every selected residue."""

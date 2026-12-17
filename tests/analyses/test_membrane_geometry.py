@@ -25,6 +25,7 @@ from mdscope.contracts.outputs import ObservationState
 from mdscope.core.coordinate_contracts import FrameView
 from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest
 from mdscope.core.periodic import PeriodicCell
+from mdscope.core.resources import Allowance, MemoryLimitError, flush_frames
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
 
@@ -484,7 +485,10 @@ def test_unsupported_membrane_configurations_are_refused_before_streaming(tmp_pa
             species_anchors=None, leaflet_cohort=None)
     refused(head("lipid_order") + "{carbons: 'name C1 P', leaflets: dynamic}}}}", "carbon atoms")
     refused(head("lipid_order") + "{carbons: 'name CA', leaflets: dynamic}}}}", "bound bonded lipids")
-    refused(head("thickness") + "{anchors: 'name P', budget_bytes: 8192}}}}", "Raise budget_bytes")
+    # A retired budget_bytes is accepted; a run whose frame cannot fit the process allowance is refused.
+    with pytest.raises(MemoryLimitError, match="construction needs .* Run with more memory"):
+        build_observers(plan(requests(head("thickness") + "{anchors: 'name P', budget_bytes: 8192}}}}"), tmp_path),
+                        Allowance(6_144))
     with pytest.raises(ValueError, match="needs the replica's fixed leaflet_cohort"):
         plan(requests(head("lipid_order") + "{carbons: 'name C1', leaflets: fixed}}}}"), tmp_path,
              leaflet_cohort=None)
@@ -507,31 +511,31 @@ def test_frame_scratch_stays_within_the_preflight_bound():
 
     xyz, dimensions = frames()
     planned = plan(requests(), "/nonexistent-membrane-root")
-    observer, = [o for o in build_observers(planned) if isinstance(o, membrane.MembraneGeometry)]
+    allowance = Allowance(192 << 20)
+    observer, = [o for o in build_observers(planned, allowance) if isinstance(o, membrane.MembraneGeometry)]
     box = mda.lib.mdamath.triclinic_vectors(dimensions[2]).astype(float)
     view = FrameView(0, 0, 0., xyz[2], box, "source", True)
     observer.update(view)  # warm caches outside the measurement
     for run_ in observer.runs:
         run_.retained()
-    declared = max(run_.budget * 3 // 4 for run_ in observer.runs)
+    declared = allowance.batch
     tracemalloc.start()
     observer.update(view)
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    # Every run fits its own scratch share; their sequential peak is far below one share.
+    # Every run's frame is one batch; their sequential peak is far below one batch.
     assert peak < declared
     tilt = next(r for r in observer.runs if r.key.run_id == "tilt")
-    assert tilt.block >= 36
-    small = replace(next(r for r in requests() if r.key.run_id == "tilt"),
-                    resources=(("budget_bytes", str(160_000)),))
-    tiny = plan((small,), "/nonexistent-membrane-root")
-    tilt, = build_observers(tiny)[0].runs
-    assert 1 <= tilt.block < 36  # blocked pair formation under a small budget
+    assert tilt.block() >= 36
+    tiny = plan([r for r in requests() if r.key.run_id == "tilt"], "/nonexistent-membrane-root")
+    small = Allowance(480_000)
+    tilt, = build_observers(tiny, small)[0].runs
+    assert 1 <= tilt.block() < 36  # blocked pair formation under a small allowance
     tracemalloc.start()
-    build_observers(tiny)[0].update(view)
+    build_observers(tiny, Allowance(480_000))[0].update(view)
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    assert peak < 160_000 * 3 // 4
+    assert peak < small.batch
 
 
 # ---------------------------------------------------------------------------
@@ -593,14 +597,14 @@ def mixed_targets():
     return np.stack(out).astype(np.float32), np.tile(BOX, (5, 1))
 
 
-def stream(requested, root, xyz, dimensions, chunk_frames=2, **options):
+def stream(requested, root, xyz, dimensions, chunk_frames=2, allowance=None, **options):
     planned = plan(requested, root, **options)
 
     def opened():
         return UNIVERSE.copy().load_new(xyz, format=MemoryReader, dimensions=dimensions, dt=5.)
 
-    return planned, streaming.run_replica(planned, build_observers(planned), opened, root,
-                                          chunk_frames=chunk_frames, encoding="npy")
+    return planned, streaming.run_replica(planned, build_observers(planned, allowance), opened, root,
+                                          chunk_frames=chunk_frames, encoding="npy", allowance=allowance)
 
 
 def test_each_target_is_supported_independently_and_matches_its_standalone_run(tmp_path):
@@ -733,25 +737,27 @@ BUDGETS = {"thick": 60_000, "tilt": 120_000, "order": 400_000, "depth_upper": 10
 
 
 @pytest.mark.parametrize("run_id", BUDGETS)
-def test_retained_frames_and_their_flush_stay_within_the_retained_quarter(run_id):
+def test_retained_frames_and_their_flush_stay_within_their_frame_bytes(run_id):
     import tracemalloc
 
     from mdscope.contracts.outputs import FrameGrid
 
-    request, = [replace(r, resources=(("budget_bytes", str(BUDGETS[run_id])),))
-                for r in requests() if r.key.run_id == run_id]
-    observer, = build_observers(plan((request,), "/nonexistent-membrane-root"))
+    request, = [r for r in requests() if r.key.run_id == run_id]
+    allowance = Allowance(4 * BUDGETS[run_id])
+    observer, = build_observers(plan((request,), "/nonexistent-membrane-root"), allowance)
     run_, = observer.runs
     xyz, dimensions = frames()
     view = FrameView(0, 0, 0., xyz[2], mda.lib.mdamath.triclinic_vectors(dimensions[2]).astype(float),
                      "source", True)
-    n = run_.max_frames
-    assert 16 <= n < 200
+    # The frames the stream retains between flushes under this allowance.
+    n = flush_frames(allowance, observer.frame_bytes, 10 ** 6)
+    assert n >= 64
+    n -= n % membrane.FRAME_BLOCK  # whole row blocks, so the rows are exactly the retained frames
     grid = FrameGrid(REPLICA, np.arange(n), np.arange(n), np.arange(n) * 5., np.ones(n, bool), "membrane-fixture",
                      "source", "trajectory")
     one = FrameGrid(REPLICA, np.arange(1), np.arange(1), np.zeros(1), np.ones(1, bool), "membrane-fixture",
                     "source", "trajectory")
-    for _ in range(2):  # warm every code path, flush included, then measure one full retained share
+    for _ in range(2):  # warm every code path, flush included, then measure one full retained span
         observer.update(view)
         observer.flush(one)
     tracemalloc.start()
@@ -760,39 +766,42 @@ def test_retained_frames_and_their_flush_stay_within_the_retained_quarter(run_id
     # Compact: the retained frames are exactly their cells, with no per-frame objects.
     rows = sum(block.nbytes for block in run_.blocks)
     assert rows == n * 8 * (len(run_.roles) + 1) * len(run_.groups)
-    # Each update's own scratch is charged to the other three quarters; allocator caches it leaves
-    # are the interpreter's, so the flush is measured from the memory live before it.
+    # Each update's own scratch is a batch; allocator caches it leaves are the interpreter's, so
+    # the flush is measured from the memory live before it.
     before, _ = tracemalloc.get_traced_memory()
     tracemalloc.reset_peak()
     batches = observer.flush(grid)
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    # Rows, joined rows and every role payload, held together, fit the quarter they are charged to.
-    assert rows + (peak - before) <= BUDGETS[run_id] // 4
+    # Rows, joined rows and every role payload, held together, fit what the frames are charged.
+    assert rows + (peak - before) <= n * run_.frame_bytes + membrane.FLUSH_OVERHEAD
+    assert rows + (peak - before) <= allowance.retained
     assert all(len(batch.grid.ordinals) == n for batch in batches)
-    for _ in range(n):
-        observer.update(view)
-    with pytest.raises(ValueError, match=f"lower chunk_frames to at most {n}"):
-        observer.update(view)
 
 
-def test_many_frame_scalar_stream_is_bounded_or_refused_before_publishing(tmp_path):
+def test_many_frame_scalar_stream_is_flushed_within_its_chunk_or_refused_before_streaming(tmp_path, monkeypatch):
     xyz, dimensions = frames()
-    many = np.repeat(xyz[:1], 120, axis=0)
-    thick, = [replace(r, resources=(("budget_bytes", "60000"),)) for r in requests() if r.key.run_id == "thick"]
-    limit = build_observers(plan((thick,), tmp_path))[0].runs[0].max_frames
-    assert limit == 24
-    _, done = stream((thick,), tmp_path / "bounded", many, np.tile(BOX, (120, 1)), chunk_frames=limit)
+    n = 600
+    many = np.repeat(xyz[:1], n, axis=0)
+    thick, = [r for r in requests() if r.key.run_id == "thick"]
+    staged = []
+    stage = streaming._stage
+    monkeypatch.setattr(streaming, "_stage", lambda *args: staged.append(args[2]) or stage(*args))
+    probe = Allowance(50_000)
+    flush = flush_frames(probe, build_observers(plan((thick,), tmp_path), probe)[0].frame_bytes, n)
+    assert 1 < flush < n
+    _, done = stream((thick,), tmp_path / "bounded", many, np.tile(BOX, (n, 1)), chunk_frames=n,
+                     allowance=Allowance(50_000))
+    # The rows are flushed within the one chunk as often as the allowance requires.
+    assert len(staged) == -(-n // flush) - 1
     _, separation, state = read(done[thick.key], evidence_root(tmp_path / "bounded", thick.key), "separation")
-    assert separation.shape == (120, 1) and (state == OBSERVED).all()
+    assert separation.shape == (n, 1) and (state == OBSERVED).all()
     np.testing.assert_allclose(separation, 40., atol=1e-4)
-    with pytest.raises(ValueError, match="lower chunk_frames to at most 24"):
-        stream((thick,), tmp_path / "oversized", many, np.tile(BOX, (120, 1)), chunk_frames=limit + 1)
-    assert not evidence_root(tmp_path / "oversized", thick.key).exists()
-    # A budget whose retained quarter cannot hold one frame is refused before streaming.
-    small = replace(thick, resources=(("budget_bytes", "16000"),))
-    with pytest.raises(ValueError, match="one retained frame needs .* raise budget_bytes"):
-        build_observers(plan((small,), tmp_path))
+    # An allowance that cannot hold the run is refused before any frame is read or anything published.
+    with pytest.raises(MemoryLimitError, match="Run with more memory"):
+        stream((thick,), tmp_path / "small", many, np.tile(BOX, (n, 1)), chunk_frames=n,
+               allowance=Allowance(6_250))
+    assert not evidence_root(tmp_path / "small", thick.key).exists()
 
 
 def test_order_and_target_setup_stay_within_their_selection(tmp_path, monkeypatch):
@@ -809,28 +818,26 @@ def test_order_and_target_setup_stay_within_their_selection(tmp_path, monkeypatc
     for name, universe in (("bilayer", UNIVERSE), ("solvated", solvated)):
         for run_id in ("order", "depth_upper"):
             request, = [r for r in requests() if r.key.run_id == run_id]
-            budget = 400_000 if run_id == "order" else 32 << 20
-            request = replace(request, resources=(("budget_bytes", str(budget)),))
+            batch = 300_000 if run_id == "order" else 24 << 20
             planned = plan_replica((request,), universe, tmp_path, replica=REPLICA, trajectory_id=name,
                                    species_anchors=SPECIES)
             entries = [(request, planned.bindings[request.key], planned.bound[request.key])]
-            membrane.MembraneGeometry(entries, planned.table)
+            membrane.MembraneGeometry(entries, planned.table, Allowance(4 * batch))
             tracemalloc.start()
-            observer = membrane.MembraneGeometry(entries, planned.table)
+            observer = membrane.MembraneGeometry(entries, planned.table, Allowance(4 * batch))
             _, peaks[name, run_id] = tracemalloc.get_traced_memory()
             tracemalloc.stop()
             run_, = observer.runs
-            assert peaks[name, run_id] <= budget * 3 // 4
+            assert peaks[name, run_id] <= batch
             if name == "solvated" and run_id == "depth_upper":
-                low = replace(request, resources=(("budget_bytes", "100000"),))
-                assert low.key == request.key
                 with monkeypatch.context() as patch:
                     def forbidden(*args, **kwargs):
                         pytest.fail("an oversized surface-distance run must refuse before allocating its graph")
 
                     patch.setattr(membrane, "coo_matrix", forbidden)
-                    with pytest.raises(ValueError, match="topology graph construction needs .* Raise budget_bytes"):
-                        membrane.MembraneGeometry([(low, *entries[0][1:])], planned.table)
+                    with pytest.raises(MemoryLimitError,
+                                       match="topology graph construction needs .* Run with more memory"):
+                        membrane.MembraneGeometry(entries, planned.table, Allowance(300_000))
             if run_id == "depth_upper":
                 # Images and every frame's gather hold only the targets' own bonded fragments.
                 assert len(run_.fragment_atoms) == 6
@@ -842,7 +849,6 @@ def test_order_and_target_setup_stay_within_their_selection(tmp_path, monkeypatc
 
 def test_oversized_bonded_partner_array_refuses_before_allocation(tmp_path, monkeypatch):
     request, = [r for r in requests() if r.key.run_id == "order"]
-    request = replace(request, resources=(("budget_bytes", "400000"),))
     planned = plan((request,), tmp_path)
     bound = planned.bound[request.key]
     carbons = bound.selections[0].atom_indices
@@ -861,8 +867,8 @@ def test_oversized_bonded_partner_array_refuses_before_allocation(tmp_path, monk
 
         patch.setattr(membrane.np, "empty", guarded_empty)
         table = replace(planned.table, bonds=bonds)
-        with pytest.raises(ValueError, match="bond scan construction needs .* Raise budget_bytes"):
-            membrane.MembraneGeometry([(request, planned.bindings[request.key], bound)], table)
+        with pytest.raises(MemoryLimitError, match="bond scan construction needs .* Run with more memory"):
+            membrane.MembraneGeometry([(request, planned.bindings[request.key], bound)], table, Allowance(300_000))
 
 
 def test_construction_refusal_preserves_ready_sibling_and_allows_missing_only_retry(tmp_path):
@@ -870,11 +876,10 @@ def test_construction_refusal_preserves_ready_sibling_and_allows_missing_only_re
     _, published = run((thick,), tmp_path)
     saved = evidence_root(tmp_path, thick.key) / "manifest.json"
     bytes_before = saved.read_bytes()
-    low = replace(depth, resources=(("budget_bytes", "84000"),))
-    planned = plan((thick, low), tmp_path)
+    planned = plan((thick, depth), tmp_path)
     assert planned.ready == frozenset(published) and planned.pending == {depth.key}
-    with pytest.raises(ValueError, match="topology graph construction needs .* Raise budget_bytes"):
-        build_observers(planned)
+    with pytest.raises(MemoryLimitError, match="topology graph construction needs .* Run with more memory"):
+        build_observers(planned, Allowance(63_000))
     assert saved.read_bytes() == bytes_before
     assert not evidence_root(tmp_path, depth.key).exists()
 

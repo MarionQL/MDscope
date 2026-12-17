@@ -139,6 +139,9 @@ class WholeLeafletAPL:
         self.eligible = np.isin(anchors, selected)
         self.rows = []
 
+    # One retained row (a small tuple) and its share of the flushed arrays.
+    frame_bytes = 256
+
     def update(self, frame):
         """Collect one row on the shared periodic source frame."""
         cell = frame.box
@@ -405,15 +408,15 @@ class _Frame:
 
 
 class _Run:
-    """Common binding, criterion, budget and retained rows of one configured run."""
+    """Common binding, criterion, allowance and retained rows of one configured run."""
 
     roles: tuple[tuple[str, str], ...] = ()
 
-    def __init__(self, request, binding, table):
+    def __init__(self, request, binding, table, allowance):
         self.key, self.binding = request.key, binding
         self.options = {name: json.loads(value) for name, value in request.criterion_values}
         self.axis = ("x", "y", "z").index(self.options["axis"])
-        self.budget = json.loads(dict(request.resources)["budget_bytes"])
+        self.allowance = allowance
         self.markers = table.anchor_indices
         if not binding.bonded_population_bound or not self.markers.size:
             raise ValueError(f"{self.label}: membrane runs need bound one-per-lipid markers (species_anchors)")
@@ -425,10 +428,8 @@ class _Run:
 
     def charge_setup(self, allocation, needed):
         """Check a construction phase before allocating its scratch and kept state."""
-        needed += _SETUP_OVERHEAD
-        if needed > self.budget * 3 // 4:
-            raise ValueError(f"{self.label}: {allocation} construction needs {needed} bytes; three quarters of "
-                             f"budget_bytes ({self.budget}) is available. Raise budget_bytes or narrow the selection")
+        self.allowance.require_batch(f"{self.label}: {allocation} construction", needed + _SETUP_OVERHEAD,
+                                     "Run with more memory or narrow the selection.")
 
     def eligible_markers(self, selected):
         """The comparable anchors as a mask over the bound markers."""
@@ -438,40 +439,31 @@ class _Run:
         return np.isin(self.markers, selected)
 
     def preflight(self, scratch, axes, kept=0):
-        """Refuse a run whose frame scratch, kept arrays and retained frames cannot fit its budget.
+        """Charge one frame's scratch as a batch, hold the run's kept arrays, and size its retained rows.
 
-        Three quarters of ``budget_bytes`` bounds the shared face and
-        partition, the run's per-frame ``scratch`` and the ``kept`` bytes of
-        arrays it holds for the whole stream. The last quarter bounds the
-        frames retained between flushes, each charged for its compact row and
-        for the flush payload built from it while every row is still held.
+        The shared face and partition and the run's per-frame ``scratch`` are
+        one transient batch; the ``kept`` arrays and one unfilled row block
+        are held for the whole stream. ``frame_bytes`` charges each retained
+        frame for its compact row and the flush payload built from it while
+        every row is still held.
         """
-        shared = MARKER_BYTES * len(self.markers) * axes
-        if shared + scratch + kept > self.budget * 3 // 4:
-            raise ValueError(f"{self.label}: one frame needs {shared + scratch + kept} bytes of scratch and kept "
-                             f"arrays; three quarters of budget_bytes ({self.budget}) is available. "
-                             "Raise budget_bytes")
+        self.allowance.require_batch(f"{self.label}: one frame's scratch",
+                                     MARKER_BYTES * len(self.markers) * axes + scratch,
+                                     "Run with more memory or narrow the selection.")
         roles, groups = len(self.roles), len(self.groups)
         cells = 8 * (roles + 1) * groups
+        self.allowance.reserve(f"{self.label}: kept arrays and a row block",
+                               kept + FLUSH_OVERHEAD + 2 * cells * (FRAME_BLOCK - 1),
+                               "Run with more memory or narrow the selection.")
         # Per frame: its retained row, its copy in the joined rows, and its role payloads, states and
-        # masks, all live together at flush. Fixed: an unfilled block, retained and joined, and the
-        # payload objects.
+        # masks, all live together at flush.
         self.frame_bytes = 2 * cells + 16 * roles * groups + 2 * groups
-        fixed = FLUSH_OVERHEAD + 2 * cells * (FRAME_BLOCK - 1)
-        self.max_frames = max(0, self.budget // 4 - fixed) // self.frame_bytes
-        if self.max_frames < 1:
-            raise ValueError(f"{self.label}: one retained frame needs {self.frame_bytes + fixed} bytes of the "
-                             f"retained quarter of budget_bytes ({self.budget}); raise budget_bytes")
 
     def retain(self, values, state):
         """Keep one frame as a ``[role + 1, group]`` block row; the last row holds the states."""
-        if self.count >= self.max_frames:
-            raise ValueError(f"{self.label}: retaining more than {self.max_frames} frames before a flush exceeds "
-                             f"its budget; lower chunk_frames to at most {self.max_frames} or raise budget_bytes")
         slot = self.count % FRAME_BLOCK
         if not slot:
-            size = min(FRAME_BLOCK, self.max_frames - self.count)
-            self.blocks.append(np.empty((size, len(self.roles) + 1, len(self.groups))))
+            self.blocks.append(np.empty((FRAME_BLOCK, len(self.roles) + 1, len(self.groups))))
         row = self.blocks[-1][slot]
         row[:-1] = values
         row[-1] = state
@@ -513,8 +505,8 @@ class _Thickness(_Run):
 
     roles = (("separation", "Å"), ("lower_anchor_count", "anchors"), ("upper_anchor_count", "anchors"))
 
-    def __init__(self, request, binding, bound, table, axes):
-        super().__init__(request, binding, table)
+    def __init__(self, request, binding, bound, table, allowance, axes):
+        super().__init__(request, binding, table, allowance)
         self.eligible = self.eligible_markers(bound.selections[0].atom_indices)
         self.groups = (("bilayer",),)
         self.preflight(32 * len(self.markers), axes, self.eligible.nbytes)
@@ -532,17 +524,21 @@ class _BilayerNormal(_Run):
 
     roles = (("normal_deviation", "°"), ("fitted_anchor_count", "anchors"), ("leaflet_anchor_count", "anchors"))
 
-    def __init__(self, request, binding, bound, table, axes):
-        super().__init__(request, binding, table)
+    def __init__(self, request, binding, bound, table, allowance, axes):
+        super().__init__(request, binding, table, allowance)
         self.eligible = self.eligible_markers(bound.selections[0].atom_indices)
         self.radius, self.min_neighbors = self.options["radius_A"], self.options["min_neighbors"]
         self.groups = tuple((leaflet,) for leaflet in LEAFLETS)
         n = int(self.eligible.sum())
         fixed = (24 + 9 * 8 + 16) * n
-        available = self.budget * 3 // 4 - MARKER_BYTES * len(self.markers) * axes - fixed - self.eligible.nbytes
-        self.block = available // (PAIR_BYTES * max(n, 1))
-        self.preflight(fixed + PAIR_BYTES * n * max(1, min(self.block, n)), axes, self.eligible.nbytes)
-        self.block = max(1, int(self.block))
+        # One marker's pairs is the indivisible unit; blocks are sized each frame from what is left.
+        self.preflight(fixed + PAIR_BYTES * n, axes, self.eligible.nbytes)
+        self.fixed = MARKER_BYTES * len(self.markers) * axes + fixed + self.eligible.nbytes
+        self.pair_row = PAIR_BYTES * max(n, 1)
+
+    def block(self):
+        """Markers whose neighbour pairs one block forms: a bounded share of what is free, at least one."""
+        return max(1, self.allowance.scratch(self.fixed) // self.pair_row)
 
     def update(self, shared):
         leaflets = shared.leaflets(self.axis)
@@ -557,7 +553,7 @@ class _BilayerNormal(_Run):
             members[side] = int(chosen.sum())
             if members[side]:
                 angle, _ = local_normal_deviation(face.cell, positions[chosen].astype(float), frame, self.radius,
-                                                  self.min_neighbors, self.block)
+                                                  self.min_neighbors, self.block())
                 valid = np.isfinite(angle)
                 fitted[side] = int(valid.sum())
                 means[side] = angle[valid].mean() if fitted[side] else 0.
@@ -588,8 +584,8 @@ def _bonded_partners(bonds, atoms, run, kept):
 
     def block_size(live):
         run.charge_setup("bond scan", live + _BOND_SCAN_BYTES)
-        available = run.budget * 3 // 4 - _SETUP_OVERHEAD - live
-        return min(BOND_BLOCK, available // _BOND_SCAN_BYTES)
+        available = run.allowance.scratch(_SETUP_OVERHEAD + live)
+        return max(1, min(BOND_BLOCK, available // _BOND_SCAN_BYTES))
 
     def matches(size):
         for start in range(0, len(bonds), size):
@@ -618,8 +614,8 @@ class _LipidOrder(_Run):
     roles = (("molecule_order_sum", "dimensionless"), ("ordered_molecule_count", "molecules"),
              ("ordered_site_count", "sites"))
 
-    def __init__(self, request, binding, bound, table, axes, cohort):
-        super().__init__(request, binding, table)
+    def __init__(self, request, binding, bound, table, allowance, axes, cohort):
+        super().__init__(request, binding, table, allowance)
         carbons = bound.selections[0].atom_indices
         label = self.label
         # Selection identities are borrowed. Reserve the per-site maps, per-marker
@@ -713,8 +709,8 @@ class _SurfaceDistance(_Run):
 
     roles = (("signed_surface_distance", "Å"), ("surface_anchor_count", "anchors"))
 
-    def __init__(self, request, binding, bound, table, axes):
-        super().__init__(request, binding, table)
+    def __init__(self, request, binding, bound, table, allowance, axes):
+        super().__init__(request, binding, table, allowance)
         anchors, target = (selection.atom_indices for selection in bound.selections)
         self.eligible = self.eligible_markers(anchors)
         # Caller-owned topology arrays are inputs. The new sparse graph, labels,
@@ -806,14 +802,15 @@ class MembraneGeometry:
 
     coordinate_role = "source"
 
-    def __init__(self, entries, table, cohort=None):
+    def __init__(self, entries, table, allowance, cohort=None):
         axes = len({json.loads(dict(request.criterion_values)["axis"]) for request, _, _ in entries})
         self.runs = []
         for request, binding, bound in entries:
             run = MEMBRANE_ESTIMATORS[request.key.estimator_id]
             extra = (cohort,) if run is _LipidOrder else ()
-            self.runs.append(run(request, binding, bound, table, axes, *extra))
+            self.runs.append(run(request, binding, bound, table, allowance, axes, *extra))
         self.keys = tuple(run.key for run in self.runs)
+        self.frame_bytes = sum(run.frame_bytes for run in self.runs)
         self.markers = table.anchor_indices
 
     def update(self, frame):

@@ -29,6 +29,8 @@ class Gyration:
         self.image = SelectionImage(table.bonds, self.atoms, len(table.atom_index)) if self.periodic else None
         self.anisotropy = request.key.estimator_id == "shape_anisotropy"
         self.rows = []
+        # One retained float per frame and its flushed copy (sized with every observer's rows, #411).
+        self.frame_bytes = 64
 
     def update(self, frame):
         """Reduce reconstructed periodic or explicitly nonperiodic coordinates."""
