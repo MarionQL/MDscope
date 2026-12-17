@@ -20,6 +20,7 @@ import json
 import numpy as np
 from scipy.stats import rankdata
 
+from ..errors import needs
 from ..analyses.derived import (REGULAR_RTOL, extract_episodes, paired_correlation, regular_cadence,
                                 restricted_mean, survival_curve)
 from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, SINGLE_ROLE_OBSERVABLES,
@@ -326,9 +327,10 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
         return total
 
     def admit():
-        if _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots,
-                           contrast_bytes=contrast_record_bytes(contrasts)) + pair_bytes() > available:
-            raise ValueError("Episode inference exceeds its byte budget; run with more memory, lower the draw "
+        charge = _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots,
+                                 contrast_bytes=contrast_record_bytes(contrasts)) + pair_bytes()
+        if charge > available:
+            raise ValueError(needs("Episode inference", charge, available) + "; run with more memory, lower the draw "
                              "count, shorten horizon_ps or coarsen duration_step_ps")
 
     admit()
@@ -735,11 +737,11 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     largest = max(sum(1 for r in manifests[0] if r[0] == system) for system in systems)
     # The rest retains each replica's matched rows (and occupancy) for the temporal
     # draws, two projected columns and their scratch, draw distributions and records.
-    if (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
-            + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2 + contrast_record_bytes(contrasts)
-            + KEY_BYTES * largest * largest
-            + metadata > available):
-        raise ValueError("Paired inference exceeds its byte budget; run with more memory, lower the draw count "
+    charge = (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
+              + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2 + contrast_record_bytes(contrasts)
+              + KEY_BYTES * largest * largest + metadata)
+    if charge > available:
+        raise ValueError(needs("Paired inference", charge, available) + "; run with more memory, lower the draw count "
                          "or narrow the inference window")
     # Each system's window is the coverage both parents of all its replicas share.
     windows = system_windows({(*r, i): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},

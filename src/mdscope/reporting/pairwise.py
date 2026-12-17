@@ -9,7 +9,7 @@ from itertools import product
 
 import numpy as np
 
-from ..errors import ResourceRefusal
+from ..errors import ResourceRefusal, needs
 from ..contracts.measurements import estimator_definition
 from ..contracts.reporting import SavedFigurePlan
 from .interpretation import Interpretation, group_label, quantity
@@ -155,13 +155,17 @@ def prepare_atlas(plan, inventory, load, systems, annotations, *, metadata_bytes
                 contexts.setdefault((axis, chain), {})[position] = identity
     charges = [sequence_annotation_charge(annotations, chain, positions)
                for (_, chain), positions in contexts.items()]
-    if 256 * sum(count for count, _ in charges) > metadata_bytes:
-        raise ResourceRefusal("Atlas annotation overlays exceed the metadata budget; reduce sequence annotations")
+    overlay_bytes = 256 * sum(count for count, _ in charges)
+    if overlay_bytes > metadata_bytes:
+        raise ResourceRefusal(needs("Atlas annotation overlays", overlay_bytes, metadata_bytes)
+                              + "; reduce sequence annotations or run with more memory")
     artists = boundaries + sum(charge for _, charge in charges)
     panel_count = min(ATLAS_PANELS, len(summary.panels))
-    if artists and panel_count and page_charge(*atlas_tile(1, 1, panel_count, style), artists * panel_count,
-                                               style) > budget_bytes:
-        raise ResourceRefusal("Atlas annotation artists exceed the presentation budget; reduce sequence annotations")
+    artist_bytes = (page_charge(*atlas_tile(1, 1, panel_count, style), artists * panel_count, style)
+                    if artists and panel_count else 0)
+    if artist_bytes > budget_bytes:
+        raise ResourceRefusal(needs("Atlas annotation artists", artist_bytes, budget_bytes)
+                              + "; reduce sequence annotations or run with more memory")
     overlays = tuple(
         (axis, positions[start], positions[end], annotation)
         for (axis, chain), positions in contexts.items()
@@ -202,8 +206,9 @@ def iter_atlas_pages(atlas, inventory, load, budget_bytes, style=DEFAULT_STYLE):
                 yield from tile(prefix, lookup, ys, xs[:middle], subset)
                 yield from tile(prefix, lookup, ys, xs[middle:], subset)
             else:
-                raise ResourceRefusal("One atlas cell exceeds the presentation budget; lower style.dpi or style.size_scale, "
-                                 "or run with more memory")
+                raise ResourceRefusal(needs("One atlas cell's page and records", charge + saved_row_charge(pair_by_key, inventory),
+                                            budget_bytes) + "; lower style.dpi or style.size_scale, "
+                                      "or run with more memory")
             return
         rows = load(tuple(pair_by_key), budget_bytes - charge)
         indexed = {(*pair_by_key[(r.measurement, r.group, r.metric_coordinate)], r.system, r.reference_system): r

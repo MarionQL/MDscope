@@ -8,7 +8,7 @@ from math import isfinite, prod
 
 import numpy as np
 
-from ..errors import ResourceRefusal
+from ..errors import ResourceRefusal, needs
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition, saved_geometries
@@ -371,7 +371,8 @@ def saved_rows(plan, keys, inventory, read, *, budget_bytes):
     """Admit receipt ranges plus object and indexing charges before decoding."""
     charge = saved_row_charge(keys, inventory)
     if charge > budget_bytes:
-        raise ResourceRefusal("Saved panel exceeds the numerical budget; select a smaller panel or run with more memory")
+        raise ResourceRefusal(needs("A saved panel's records", charge, budget_bytes)
+                              + "; select a smaller panel or run with more memory")
     return prepare_figure(replace(plan, record_keys=tuple(keys)), read(keys, budget_bytes))
 
 
@@ -432,7 +433,8 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
         count += 2 * sum(sequence_annotation_charge(annotations, facet[0], positions)[1]
                          for facet, positions in contexts.items())
     if count * 16_384 > budget_bytes:
-        raise ResourceRefusal("Saved rendering panel exceeds the presentation budget; narrow the selection or run with more memory")
+        raise ResourceRefusal(needs("A rendered panel's artists", count * 16_384, budget_bytes)
+                              + "; narrow the selection or run with more memory")
     n_groups = len({key[1] for key in plan.record_keys})
     if plan.geometry == "map":
         width, height = map_page(min(MAP_PANELS, n_groups * len(systems) ** 2), style)
@@ -442,8 +444,10 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
         width, height = line_page(min(LINE_ROWS, n_groups), True, style)
     charge = admit_page(width, height, count, budget_bytes, style)
     available = budget_bytes - charge
-    if saved_row_charge(plan.record_keys, inventory) > available:
-        raise ResourceRefusal("Saved panel exceeds the numerical budget; narrow the selection or run with more memory")
+    rows = saved_row_charge(plan.record_keys, inventory)
+    if rows > available:
+        raise ResourceRefusal(needs("A saved panel's records", rows, available)
+                              + " beside its page; narrow the selection or run with more memory")
     return available
 
 

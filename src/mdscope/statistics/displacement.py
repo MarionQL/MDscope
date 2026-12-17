@@ -7,6 +7,7 @@ import json
 
 import numpy as np
 
+from ..errors import needs
 from ..analyses.displacement import (
     SOURCE_ROLE, continuous_step, displacement_evidence, fit_diffusion, multi_origin_msd,
     positive_fit_lags, spans_fit_interval,
@@ -35,7 +36,8 @@ def _support(manifest, root, window, group, read_budget, scratch):
     # Reserve the time/state/period vectors and the worst case of one
     # Python block tuple per frame, plus two adjacent rows and image scratch.
     if 4096 + 192 * n + 224 * len(atoms) > scratch:
-        raise ValueError("Displacement support exceeds byte budget. Run with more memory or narrow the source window")
+        raise ValueError(needs("Displacement support", 4096 + 192 * n + 224 * len(atoms), scratch)
+                         + "; run with more memory or narrow the source window")
     times, state = np.empty(n), np.empty(n, dtype=np.uint8)
     periods = np.empty((n, 2))
     blocks, count, start, previous = [], 0, None, None
@@ -82,7 +84,8 @@ def _replica_curve(manifest, root, window, group, read_budget, scratch, *, singl
         bytes_per_particle = 16 * n + 1024 * longest
         tile = min(128, (scratch - fixed) // bytes_per_particle)
         if tile < 1:
-            raise ValueError("Displacement FFT exceeds byte budget for one particle. Run with more memory or narrow the window")
+            raise ValueError(needs("One particle's displacement FFT", fixed + bytes_per_particle, scratch)
+                             + "; run with more memory or narrow the window")
         for first in range(0, len(atoms), tile):
             width = min(tile, len(atoms) - first)
             wrapped = np.empty((n, width, 2))
@@ -168,7 +171,7 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
     for source in sources.values():
         metadata += profile_manifest_read_bytes(source.root)
         if metadata >= budget_bytes:
-            raise ValueError("Displacement manifest metadata exceeds byte budget before decoding")
+            raise ValueError(needs("Displacement manifest metadata", metadata, budget_bytes) + "; run with more memory")
     remaining = budget_bytes - metadata
     read_budget = remaining // 2
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)

@@ -6,7 +6,7 @@ from shutil import copyfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..errors import ResourceRefusal
+from ..errors import ResourceRefusal, needs
 from ..config.reporting import publication_plan, saved_presentation_charge, saved_sequence_annotations
 from ..config.runs import measurement_path
 from ..contracts.reporting import SavedFigurePlan, figure_style
@@ -158,7 +158,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                                 * ceil(len(atlas.panels) / ATLAS_PANELS)
                                 + bool(atlas.connections))
                             if metadata + 256 * len(atlas.overlays) > read_budget:
-                                raise ResourceRefusal("Atlas page receipts exceed the metadata budget; narrow the axes or run with more memory")
+                                raise ResourceRefusal(needs("Atlas page receipts", metadata + 256 * len(atlas.overlays),
+                                                            read_budget) + "; narrow the axes or run with more memory")
                             paths = render_atlas(atlas, iter_atlas_pages(atlas, inventory, load, read_budget, style), systems,
                                                  formats=formats, destination=stage, budget_bytes=read_budget, style=style)
                         if atlas.diagnostic_reason:
@@ -175,7 +176,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                             page_bound = ceil(count / LINE_ROWS)
                         metadata += 256 * len(formats) * page_bound
                         if metadata > read_budget:
-                            raise ResourceRefusal("Saved profile page receipts exceed the metadata budget; narrow the figure selection")
+                            raise ResourceRefusal(needs("Profile page receipts", metadata, read_budget)
+                                                  + "; narrow the figure selection or run with more memory")
                         available = profile_read_budget(plan, inventory, systems, read_budget, annotations, style)
                         common = None
                         if plan.geometry == "map":

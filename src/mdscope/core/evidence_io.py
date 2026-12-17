@@ -632,7 +632,7 @@ def _require_budget(grid, parts, budget_bytes, scope):
               + grid.nbytes + sum(p.nbytes for p in parts))
     if needed > budget_bytes:
         raise ValueError(f"{scope} exceeds byte budget: needs {needed} bytes, budget {budget_bytes}. "
-                         "Raise the budget or rewrite with smaller stripes (write_evidence max_part_bytes)")
+                         "Run with more memory or rewrite with smaller stripes (write_evidence max_part_bytes)")
 
 
 def manifest_read_bytes(root, *, bytes_per_file_byte, kind=""):
@@ -686,7 +686,7 @@ def _budget_after_metadata(budget_bytes, charge):
         raise ValueError("Invalid evidence byte budget")
     if charge and charge >= budget_bytes:
         raise ValueError(f"Evidence grid metadata exceeds byte budget: needs {charge} bytes "
-                         f"before opening evidence, budget {budget_bytes}. Raise the budget or use fewer bins")
+                         f"before opening evidence, budget {budget_bytes}. Run with more memory or use fewer bins")
     return budget_bytes - charge
 
 

@@ -7,7 +7,7 @@ together. The module is pure: it never imports a plotting library.
 """
 
 from ..contracts.reporting import FigureStyle
-from ..errors import ResourceRefusal
+from ..errors import ResourceRefusal, needs
 
 DEFAULT_STYLE = FigureStyle()
 
@@ -71,6 +71,6 @@ def page_charge(width, height, artists, style=DEFAULT_STYLE):
 def admit_page(width, height, artists, budget_bytes, style=DEFAULT_STYLE):
     charge = page_charge(width, height, artists, style)
     if charge > budget_bytes:
-        raise ResourceRefusal("Saved rendering page exceeds the presentation budget; lower style.dpi or "
-                         "style.size_scale, narrow the selection or run with more memory")
+        raise ResourceRefusal(needs("A rendered page's surfaces", charge, budget_bytes) + "; lower style.dpi or "
+                              "style.size_scale, narrow the selection or run with more memory")
     return charge

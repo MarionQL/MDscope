@@ -40,8 +40,8 @@ def test_an_over_budget_figure_is_skipped_beside_the_figures_that_fit(statistics
     status = {item["measurement"]["run_id"]: item for item in decisions}
     assert status["small_grid"]["status"] == "generated" and status["small_grid"]["artifacts"]
     assert status["large_grid"]["status"] == "skipped"
-    assert status["large_grid"]["reason"].startswith("Over its resource budget: Saved rendering panel exceeds the "
-                                                    "presentation budget")
+    assert status["large_grid"]["reason"].startswith("Over the memory allowance: A rendered panel's artists "
+                                                    "need ")
     # The exact numerical export is complete and the source statistics are untouched.
     assert (tmp_path / "first/records.jsonl").read_bytes() == (statistics / "records.jsonl").read_bytes()
     assert digests(statistics) == before
@@ -93,3 +93,11 @@ def test_any_other_refusal_publishes_nothing(statistics, tmp_path, monkeypatch, 
         publish_project(publication(), statistics, tmp_path / "out", budget_bytes=1 << 30)
     assert not isinstance(raised.value, ResourceRefusal)
     assert not (tmp_path / "out").exists() and not list(tmp_path.glob(".publication-*"))
+
+
+def test_skipped_figures_are_reported_on_the_command_line():
+    from mdscope.reporting.selection import describe_dispositions
+
+    (line,) = describe_dispositions([{"status": "generated", "path": "runs.a", "composition": "profile",
+                                      "artifacts": ["a.svg"], "skipped_figures": ["A page need 9 bytes"]}])
+    assert line.endswith("a.svg; skipped: A page need 9 bytes")

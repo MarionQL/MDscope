@@ -118,7 +118,7 @@ def test_held_contrast_records_are_charged_to_the_adapter_budget(tmp_path):
                 next(infer_pairwise(COUNT, sources, policy, contrasts=contrasts, budget_bytes=middle))
                 high = middle
             except ValueError as error:
-                assert "budget" in str(error), error
+                assert "bytes of memory" in str(error) or "budget" in str(error), error
                 low = middle
         return high
 

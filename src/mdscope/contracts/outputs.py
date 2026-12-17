@@ -385,7 +385,7 @@ def validate_profile_streams(request, streams, *, budget_bytes=None):
     if estimator_definition(request.key.estimator_id).family != "distributions":
         return
     if budget_bytes is not None and profile_criteria_bytes(request.criterion_values) >= budget_bytes:
-        raise ValueError("Distribution criterion metadata exceeds byte budget. Raise the budget or use fewer bins")
+        raise ValueError("Distribution criterion metadata exceeds byte budget. Run with more memory or use fewer bins")
     options = {key: json.loads(value) for key, value in request.criterion_values}
     axes = profile_axes(options["edges_A"])
     if any(stream.intrinsic_axes != axes for stream in streams):

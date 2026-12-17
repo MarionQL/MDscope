@@ -250,7 +250,7 @@ def test_fixed_atlas_annotation_admission_and_equivalent_deduplication(tmp_path,
         guard.setattr(spatial, "Figure", lambda *args, **kwargs: pytest.fail("constructed excessive artists"))
         (decision,) = publish_project(config(selection, annotations={"sequence": annotations}), stats,
                                       tmp_path / "refused", budget_bytes=36 << 20)
-    assert decision["status"] == "skipped" and "Atlas annotation artists exceed" in decision["reason"]
+    assert decision["status"] == "skipped" and "Atlas annotation artists need" in decision["reason"]
     assert not list(tmp_path.glob(".publication-*"))
     assert sorted(path.name for path in (tmp_path / "refused").iterdir()) == ["manifest.json", "records.jsonl"]
 

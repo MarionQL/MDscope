@@ -203,7 +203,7 @@ def _count_series(source):
 
 def test_budget_and_identity_refusals(tmp_path):
     sources = _sources(tmp_path)
-    with pytest.raises(ValueError, match="exceed the inference budget"):
+    with pytest.raises(ValueError, match="evidence and draws need"):
         list(infer_pairwise(COUNT, sources, replace(POLICY, draws=10 ** 6)))
     with pytest.raises(ValueError, match="independent systems"):
         list(infer_pairwise(COUNT, sources, POLICY, contrasts=((X, X),)))

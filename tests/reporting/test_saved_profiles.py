@@ -315,7 +315,7 @@ def test_large_spatial_is_skipped_before_decoding_and_never_overwrites(tmp_path,
     cfg = config(figure(key, "profile"))
     monkeypatch.setattr(saved_products, "_decode_record", lambda *args: pytest.fail("oversized projection decoded"))
     (decision,) = publish_project(cfg, stats, tmp_path / "skipped", budget_bytes=60 << 20)
-    assert decision["status"] == "skipped" and "presentation budget" in decision["reason"]
+    assert decision["status"] == "skipped" and "artists need" in decision["reason"]
     output.mkdir()
     protected = output / "existing"
     protected.write_bytes(b"previous generation")
@@ -440,7 +440,7 @@ def test_sequence_profile_skips_excessive_annotation_artists_before_read(tmp_pat
     monkeypatch.setattr(saved_products, "_decode_record", lambda *_: pytest.fail("decoded an unadmitted sequence panel"))
     (decision,) = publish_project(config(figure(key, "profile"), annotations={"sequence": config_items}), stats,
                                   output, budget_bytes=36 << 20)
-    assert decision["status"] == "skipped" and "presentation budget" in decision["reason"]
+    assert decision["status"] == "skipped" and "artists need" in decision["reason"]
     assert sorted(path.name for path in output.iterdir()) == ["manifest.json", "records.jsonl"]
 
 

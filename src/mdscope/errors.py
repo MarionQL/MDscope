@@ -18,6 +18,11 @@ class InputPathError(UserInputError, FileNotFoundError):
     """A configuration or configured input file does not exist."""
 
 
+def needs(what, charge, budget):
+    """Say what does not fit: ``charge`` bytes are needed and ``budget`` are available."""
+    return f"{what} need {charge:,} bytes of memory, but {budget:,} are available"
+
+
 class ResourceRefusal(ValueError):
     """One figure needs more bytes than its budget admits.
 

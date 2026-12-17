@@ -110,9 +110,10 @@ def admit_manifest_metadata(kind, sources, budget_bytes):
     reload = max((manifest_decode_bytes(source.root, source.binding.key) for source in sources), default=0)
     lease = max(budget_bytes // 2, reload)
     if persistent > budget_bytes - lease:
-        raise ValueError(f"{kind} inference exceeds its byte budget before its parent manifests are loaded "
-                         f"(needs {persistent} bytes of retained manifests beside a {lease}-byte decoder lease "
-                         f"that holds a {reload}-byte manifest reload, of {budget_bytes}); run with more memory")
+        raise ValueError(f"{kind} inference is refused before its parent manifests are loaded: its retained "
+                         f"manifests need {persistent:,} bytes of memory beside a {lease:,}-byte decoder lease "
+                         f"(which holds a {reload:,}-byte manifest reload), but {budget_bytes:,} are available "
+                         "in all; run with more memory")
     return lease, budget_bytes - lease, persistent
 
 
