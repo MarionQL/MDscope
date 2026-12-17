@@ -164,9 +164,10 @@ class CoordinationReduction:
         # Each target class row holds ``width`` booleans and their comparison temporaries.
         what = f"Coordination exclusion eligibility for {n_units} target units × {len(entity_start)} partner entities"
         allowance.require_batch(what, classes + reach + width * ELIGIBILITY_BYTES, _NARROW)
-        # Row chunks take a bounded share of what is free beside the classes and the reach.
+        # Row chunks take a bounded share of what is free now, beside the classes and the reach. Only the
+        # one row claimed above stays a batch minimum: the chunks are construction scratch, freed before
+        # any row is retained.
         capacity = max(width, allowance.scratch(classes + reach) // ELIGIBILITY_BYTES)
-        allowance.require_batch(what, classes + reach + capacity // width * width * ELIGIBILITY_BYTES, _NARROW)
         reached = np.zeros((n_units, len(entity_start)), dtype=bool)
         sites = np.zeros((n_targets, n_partners), dtype=np.int64)
         chunk = max(1, capacity // width)

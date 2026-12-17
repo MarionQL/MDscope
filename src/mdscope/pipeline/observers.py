@@ -426,6 +426,10 @@ def build_observers(plan: ReplicaPlan, allowance: Allowance | None = None) -> tu
         observers.append(MembraneGeometry(membrane, plan.table, allowance, plan.leaflet_cohort))
     observers.extend(ContactSearch(entries, plan.table, allowance) for entries in contacts.values())
     observers.extend(HydrogenBondSearch(entries, plan.table, allowance) for entries in hbonds.values())
+    for observer in observers:
+        # Every producer carries the one allowance it was sized from, so a stream started without an explicit
+        # allowance flushes against it rather than a fresh one.
+        observer.allowance = allowance
     unsized = sorted({type(observer).__name__ for observer in observers if not hasattr(observer, "frame_bytes")})
     if unsized:
         # Every producer's retained rows count toward the one allowance (#411).

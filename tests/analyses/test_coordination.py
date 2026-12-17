@@ -424,8 +424,9 @@ def test_population_means_divide_per_target_evidence_by_eligible_targets(tmp_pat
 def test_unit_partner_reach_is_charged_before_it_is_allocated(tmp_path):
     # 4000 single-atom residues × 4000 waters: the eligibility pass keeps a 16 MB residue × water
     # reach until every class row is seen. It is one batch of the allowance: refused before
-    # allocation when a 12 MB allowance cannot hold it, and within reserved structures and the
-    # largest claimed batch when it can.
+    # allocation when a 12 MB allowance cannot hold it, and within reserved structures and one batch
+    # when it can. Its row chunks are construction scratch: the batch minimum it leaves for the stream
+    # is the reach and one row, not the larger chunk, so retained rows are not squeezed after setup.
     import tracemalloc
 
     n = 4000
@@ -453,7 +454,18 @@ def test_unit_partner_reach_is_charged_before_it_is_allocated(tmp_path):
         build(Allowance(12_000_000))
     allowance = Allowance(1 << 28)
     _, peak = build(allowance)
-    assert peak <= allowance.reserved + allowance.needed
+    assert allowance.needed < peak <= allowance.reserved + allowance.batch
+    # The construction chunk is not claimed as a batch minimum: only the one row the pass cannot divide.
+    claims = []
+    claim = Allowance.require_batch
+    Allowance.require_batch = lambda self, what, needed, remedy: claims.append((what, needed)) or claim(
+        self, what, needed, remedy)
+    try:
+        build(Allowance(1 << 28))
+    finally:
+        Allowance.require_batch = claim
+    eligibility = [needed for what, needed in claims if what.startswith("Coordination exclusion eligibility")]
+    assert len(eligibility) == 1 and eligibility[0] < peak
 
 
 def _absent_category_peak(tmp_path, allowance, n=2000, absent=999):

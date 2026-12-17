@@ -635,3 +635,45 @@ def test_an_oversized_site_is_searched_alone_within_what_the_batch_leaves_now(mo
         list(pairs.contact_pairs(cell, positions, left, right, cutoff=3., scratch_bytes=capacity
                                  * pairs.CANDIDATE_BYTES, limit_bytes=lambda: int(bounds.max() - 1)
                                  * pairs.CANDIDATE_BYTES))
+
+
+def test_an_oversized_site_reached_after_tallies_grow_is_refused_before_its_search():
+    # The oversized site is the last left atom: earlier chunks are searched first, and the caller's
+    # live tallies grow with their hits. The site's limit is read when it is reached, so it is refused
+    # there, after the earlier chunks, even though the same limit at the start of the frame would fit.
+    rng = np.random.default_rng(4)
+    cell = PeriodicCell(np.eye(3) * 30)
+    positions = rng.uniform(0, 30, (400, 3))
+    # The other left atoms keep well away from the crowd around the last one.
+    positions[99] = 15.
+    far = np.linalg.norm(cell.minimum_image(positions[:99] - positions[99]), axis=1) < 12
+    positions[:99][far] = (positions[:99][far] + 15.) % 30
+    positions[200:350] = positions[99] + rng.uniform(-1.5, 1.5, (150, 3))
+    left, right = np.arange(0, 100), np.arange(100, 400)
+    radius = 3. + pairs._guard(cell, positions, 3., (left, right))
+    bounds = pairs.candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
+    capacity = 4 * int(np.median(bounds))
+    assert int(np.argmax(bounds)) == 99 and bounds[99] > capacity
+    batch, live = (int(bounds[99]) + 10) * pairs.CANDIDATE_BYTES, [0]
+    assert batch // pairs.CANDIDATE_BYTES >= bounds[99]
+    seen = []
+    with pytest.raises(MemoryLimitError, match=f"has {int(bounds[99])} grid candidates"):
+        for li, _, _ in pairs.contact_pairs(cell, positions, left, right, cutoff=3.,
+                                            scratch_bytes=capacity * pairs.CANDIDATE_BYTES,
+                                            limit_bytes=lambda: batch - live[0]):
+            seen.extend(li.tolist())
+            live[0] += len(li) * pairs.ROW_BYTES
+    # Earlier chunks were searched and grew the tallies; the oversized site never was.
+    assert seen and live[0] > 10 * pairs.CANDIDATE_BYTES and 99 not in seen
+
+
+def test_a_contact_search_deducts_its_live_tallies_from_an_oversized_site():
+    topo = _topology(20, list(range(20)), chains=["A"] * 20)
+    run = {"estimator": "contact_count", "left": "all", "right": "all", "axis_kinds": ["residue", "residue"],
+           "cutoff_A": 3.}
+    plan = plan_replica(measurement_requests({"analyses": nested("contacts", {"a": run})}), topo,
+                        "/nonexistent-pairs", replica=REPLICA, trajectory_id="pair-fixture")
+    search, = build_observers(plan, Allowance(1 << 20))
+    before = search.candidate_limit()
+    search.live = 4096
+    assert search.candidate_limit() == before - 4096

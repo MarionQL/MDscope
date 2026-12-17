@@ -231,3 +231,26 @@ def test_one_frame_scan_over_every_occluder_is_claimed_from_the_allowance(tmp_pa
     tracemalloc.stop()
     assert observer.rows[-1][0] is not None
     assert peak <= sasa.OCCLUDER_BYTES * n <= allowance.needed
+
+
+def test_a_stream_without_an_explicit_allowance_flushes_against_the_observers_own(tmp_path):
+    # SASA charges its scan to the allowance its observers were built from; a stream started without
+    # one must hold its rows within that same allowance, not a freshly detected one.
+    from mdscope.core.resources import Allowance
+
+    topology = mda.Universe.empty(2, n_residues=2, atom_resindex=[0, 1], trajectory=True)
+    for attribute, values in (("names", ["C1", "C2"]), ("elements", ["C", "C"]), ("chainIDs", ["A", "B"]),
+                              ("resnames", ["GLC", "GLC"]), ("resids", [1, 2])):
+        topology.add_TopologyAttr(attribute, values)
+    configured = {"analyses": {"structure": {"sasa": {"pair": {
+        "target_selection": "all", "occluder_selection": "all", "periodic": True, "n_points": 100}}}}}
+    request, = (r for r in measurement_requests(configured) if r.key.estimator_id == "sasa")
+    plan = plan_replica((request,), topology, tmp_path, replica=("case", "replica"), trajectory_id="own")
+    coords = np.array([[[1, 0, 0], [11, 0, 0]]] * 6, dtype=np.float32)
+    allowance = Allowance(1 << 20)
+    observers = build_observers(plan, allowance)
+    assert all(observer.allowance is allowance for observer in observers)
+    streaming.run_replica(plan, observers, lambda: topology.copy().load_new(
+        coords, format=MemoryReader, dimensions=np.tile([20, 20, 20, 90, 90, 90], (6, 1))), tmp_path,
+        chunk_frames=3, encoding="npy")
+    assert allowance.held == 3 * sum(observer.frame_bytes for observer in observers)
