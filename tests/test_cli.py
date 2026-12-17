@@ -351,7 +351,7 @@ def test_cached_receipts_are_charged_and_refused_once_removed(study):
     # A later call is charged for every projection the command still holds.
     _, second = runner.saved_sources(cfg, base, requests, (), budget_bytes=64 << 20, receipts=receipts)
     assert second == first == (64 << 20) - retained
-    with pytest.raises(ValueError, match="retained input receipts exceed"):
+    with pytest.raises(ValueError, match="retained input receipts need"):
         runner.saved_sources(cfg, base, requests, (), budget_bytes=retained - 1, receipts=receipts)
     # A receipt removed after it was cached is refused, not served from the cache.
     root = next(iter(receipts))

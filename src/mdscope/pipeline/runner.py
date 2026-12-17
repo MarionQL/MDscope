@@ -666,10 +666,11 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
     populations = population_anchors(cfg)
     fit_names = request_fits(cfg)
     sources, saved_censuses = {}, {}
-    remaining = budget_bytes - sum(entry[2] for entry in (receipts or {}).values())
+    held = sum(entry[2] for entry in (receipts or {}).values())
+    remaining = budget_bytes - held
     if remaining < 0:
-        raise ValueError("The retained input receipts exceed the statistics metadata budget; raise "
-                         "statistics.budget_bytes")
+        raise ValueError(f"The retained input receipts need {held:,} bytes of memory, but {budget_bytes:,} are "
+                         "available; run with more memory")
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)
         root = replica_root(cfg, base, *inputs.key)
