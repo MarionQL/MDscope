@@ -242,8 +242,10 @@ def read_receipt(root, *, budget_bytes=None):
     if not charge:
         return None
     if charge > allowance:
-        raise ValueError(f"{path} exceeds the metadata budget ({charge} bytes charged, {allowance} allowed)"
-                         + ("" if budget_bytes is None else "; run with more memory"))
+        if budget_bytes is None:
+            raise ValueError(f"{path} exceeds the metadata budget ({charge} bytes charged, {allowance} allowed)")
+        raise ValueError(f"{path} needs {charge:,} bytes of memory to be read, but {max(allowance, 0):,} are "
+                         "available; run with more memory")
     try:
         receipt = json.loads(path.read_text())
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:

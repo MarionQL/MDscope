@@ -8,7 +8,10 @@ tiles). ``prepare`` executes it once. ``measure`` runs one command in a fresh
 interpreter per allowance and prints one JSON line: the allowance, the growth
 of peak RSS over the resident set before the command, the wall time, and the
 SHA-256 of the saved records (statistics) or of the publication receipt's
-decisions (publish), so identical results across allowances are visible::
+decisions (publish), so identical results across allowances are visible. A
+refusal is recorded, with its message, and the matrix continues. Publication
+is measured alone: its statistics are inferred once, in a separate process
+under the detected allowance, and every publication allowance reads them::
 
     python scripts/statistics_memory_benchmark.py prepare /tmp/stats-memory --frames 100
     python scripts/statistics_memory_benchmark.py measure /tmp/stats-memory
@@ -31,7 +34,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-ALLOWANCES = (None, "3GiB", "1GiB")
+ALLOWANCES = (None, "3GiB", "1GiB", "512MiB")
 EDGES = [[round(i * 1.5, 1) for i in range(41)]] * 2  # 40 × 40 bins over the 60 Å box
 
 
@@ -60,43 +63,59 @@ def _resident():
         return int(statm.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
 
 
-def child(root, step, memory, draws):
-    import mdscope.cli as cli  # imported before the baseline, like the libraries a run loads anyway
-    import mdscope.reporting.production  # noqa: F401
-    import mdscope.statistics.dispatch  # noqa: F401
-
+def _config(root, memory, draws):
     cfg = yaml.safe_load((root / "study.yaml").read_text())
     cfg["statistics"]["draws"] = draws
     if memory is not None:
         cfg["memory"] = memory
-    tag = memory or "detected"
-    config = root / f"study-{tag}.yaml"
+    config = root / f"study-{memory or 'detected'}-{draws}.yaml"
     config.write_text(yaml.safe_dump(cfg, sort_keys=False))
-    statistics, published = root / f"statistics-{tag}", root / f"publication-{tag}"
-    if step == "publish" and not statistics.exists():
-        if cli.main(["statistics", str(config), "--output", str(statistics)]):
-            raise SystemExit("statistics failed")
-    base, start = _resident(), time.perf_counter()
-    argv = (["statistics", str(config), "--output", str(statistics)] if step == "statistics"
-            else ["publish", str(config), "--statistics", str(statistics), "--output", str(published)])
-    if cli.main(argv):
-        raise SystemExit(f"{step} failed")
-    wall = time.perf_counter() - start
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss << 10
-    if step == "statistics":
-        digest = hashlib.sha256((statistics / "records.jsonl").read_bytes()).hexdigest()
-        detail = {"records": sum(1 for _ in (statistics / "records.jsonl").open())}
-    else:
-        receipt = json.loads((published / "manifest.json").read_text())
-        digest = hashlib.sha256(json.dumps(receipt["decisions"], sort_keys=True).encode()).hexdigest()
-        detail = {"statuses": sorted({d["status"] for d in receipt["decisions"]}),
-                  "artifacts": len(receipt["artifacts"])}
+    return config
+
+
+def shared_statistics(root, draws):
+    """The statistics every publication is measured on: inferred once, in its own process, then reused."""
+    output = root / f"statistics-shared-{draws}"
+    if not output.exists():
+        subprocess.run([sys.executable, "-c", "import sys; from mdscope.cli import main; sys.exit(main(sys.argv[1:]))",
+                        "statistics", str(_config(root, None, draws)), "--output", str(output)], check=True)
+    return output
+
+
+def child(root, step, memory, draws):
+    import io
+    from contextlib import redirect_stderr
+
+    import mdscope.cli as cli  # imported before the baseline, like the libraries a run loads anyway
+    import mdscope.reporting.production  # noqa: F401
+    import mdscope.statistics.dispatch  # noqa: F401
     from mdscope.core.resources import Allowance
 
-    print(json.dumps({"step": step, "memory": memory, "allowance": Allowance.detect(memory).describe(),
-                      "peak_rss_growth_mib": round(max(0, peak - base) / (1 << 20), 1),
-                      "peak_rss_mib": round(peak / (1 << 20), 1), "wall_s": round(wall, 2),
-                      "sha256": digest[:16], **detail}))
+    config, tag = _config(root, memory, draws), f"{memory or 'detected'}-{draws}"
+    # Each measurement writes a new generation, so reruns never reuse an earlier one.
+    output = root / f"{'statistics' if step == 'statistics' else 'publication'}-{tag}-{time.time_ns()}"
+    argv = (["statistics", str(config), "--output", str(output)] if step == "statistics"
+            else ["publish", str(config), "--statistics", str(root / f"statistics-shared-{draws}"),
+                  "--output", str(output)])
+    base, start, errors = _resident(), time.perf_counter(), io.StringIO()
+    with redirect_stderr(errors):
+        status = cli.main(argv)
+    wall = time.perf_counter() - start
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss << 10
+    result = {"step": step, "memory": memory, "allowance": Allowance.detect(memory).describe(),
+              "peak_rss_growth_mib": round(max(0, peak - base) / (1 << 20), 1),
+              "peak_rss_mib": round(peak / (1 << 20), 1), "wall_s": round(wall, 2)}
+    if status:  # a refusal is a result of the matrix, recorded with what it needed
+        result["refused"] = errors.getvalue().strip().splitlines()[-1]
+    elif step == "statistics":
+        result["sha256"] = hashlib.sha256((output / "records.jsonl").read_bytes()).hexdigest()[:16]
+        result["records"] = sum(1 for _ in (output / "records.jsonl").open())
+    else:
+        receipt = json.loads((output / "manifest.json").read_text())
+        result["sha256"] = hashlib.sha256(json.dumps(receipt["decisions"], sort_keys=True).encode()).hexdigest()[:16]
+        result["statuses"] = sorted({d["status"] for d in receipt["decisions"]})
+        result["artifacts"] = len(receipt["artifacts"])
+    print(json.dumps(result), flush=True)
 
 
 def main():
@@ -118,9 +137,11 @@ def main():
         child(args.root, args.step, args.allowance, args.draws)
     else:
         for step in (args.step,) if args.step else ("statistics", "publish"):
+            if step == "publish":
+                shared_statistics(args.root, args.draws)
             for memory in (args.allowance,) if args.allowance else ALLOWANCES:
-                subprocess.run([sys.executable, __file__, "measure", str(args.root), "--step", step, "--child", "--draws", str(args.draws),
-                                *(("--allowance", memory) if memory else ())], check=True)
+                subprocess.run([sys.executable, __file__, "measure", str(args.root), "--step", step, "--child",
+                                "--draws", str(args.draws), *(("--allowance", memory) if memory else ())], check=True)
 
 
 if __name__ == "__main__":

@@ -102,13 +102,16 @@ def test_records_are_identical_whatever_the_allowance_and_tiling(executed, refer
     assert _digest(tmp_path / "small") == _digest(tmp_path / "finest") == _digest(output)
 
 
-def test_retired_budgets_are_accepted_and_change_nothing(executed, reference, tmp_path):
+def test_retired_budgets_are_accepted_and_change_nothing(executed, reference, tmp_path, capsys):
     original = executed.read_text()
     try:
         config = _with(executed, statistics__budget_bytes=4096, publication__budget_bytes=16)
         assert run("statistics", config, "--output", tmp_path / "statistics") == 0
         assert _digest(tmp_path / "statistics") == _digest(reference[0])
+        capsys.readouterr()
         assert run("publish", config, "--statistics", tmp_path / "statistics", "--output", tmp_path / "out") == 0
+        # Publication prints its allowance before the first read, then the dispositions.
+        assert capsys.readouterr().out.startswith("memory allowance ")
     finally:
         executed.write_text(original)
 

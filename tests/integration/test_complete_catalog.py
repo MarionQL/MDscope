@@ -446,7 +446,8 @@ def test_saved_only_statistics_and_publication_cover_every_estimator(study, tmp_
     # Temporal histories are supplementary and never a baseline figure.
     history = next(item for item in decisions if item["measurement"]["estimator_id"] == "single_origin_msd")
     assert history["status"] == "unsupported" and "supplementary" in history["reason"]
-    assert len(lines) == len(decisions) + 1
+    # The allowance line, one disposition per decision, then the output directory.
+    assert lines[0].startswith("memory allowance ") and len(lines) == len(decisions) + 2
 
 
 def test_fitted_rmsd_matches_an_independent_superposition(study):

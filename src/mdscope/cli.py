@@ -303,16 +303,17 @@ def statistics(cfg, base, requests, destination, *, log=print):
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(f"{destination} exists; a statistics generation is never replaced")
+    # Inference runs one measurement at a time within this process's one memory allowance (#411). It is
+    # detected first, so the receipts read for automatic grids are admitted within it too.
+    allowance = Allowance.detect(cfg.get("memory"))
+    log(f"memory allowance {allowance.describe()}")
     # Automatic grids are those every replica's receipt recorded at execution, recomputed from its supports.
-    requests, grids = saved_resolution(cfg, base, requests)
+    requests, grids = saved_resolution(cfg, base, requests, allowance_bytes=allowance.total)
     window = setting(cfg, "statistics", "window_ps")
     policy = InferencePolicy(**{key: setting(cfg, "statistics", key) for key in
                                 ("seed", "draws", "block_frames", "min_effective", "min_blocks")},
                              window_ps=tuple(window) if window else None)
     validate_policy(policy)
-    # Inference runs one measurement at a time within this process's one memory allowance (#411).
-    allowance = Allowance.detect(cfg.get("memory"))
-    log(f"memory allowance {allowance.describe()}")
     budget = allowance.total
     if grids is not None:
         # The resolution is held until it is written into the statistics manifest: it is charged to every inference.
@@ -416,7 +417,7 @@ def publication(cfg, requests, *, provisional=()):
     return resolved, budget
 
 
-def publish(cfg, requests, statistics_root, destination):
+def publish(cfg, requests, statistics_root, destination, *, log=print):
     """Publish one generation from saved statistics only.
 
     Automatic grids are the ones the generation records, recomputed from its
@@ -436,6 +437,7 @@ def publish(cfg, requests, statistics_root, destination):
                                 "run mdscope statistics first")
     # Publication reads and draws one figure at a time within this process's one memory allowance (#411).
     allowance = Allowance.detect(cfg.get("memory"))
+    log(f"memory allowance {allowance.describe()}")
     # Figures bind the measured identities of automatic grids, never their configured placeholders.
     measured = published_resolution(cfg, statistics_root, requests, budget_bytes=allowance.total)
     resolved, _ = publication(cfg, measured, provisional=requests)
