@@ -77,6 +77,11 @@ _READ_BUDGET = 32 << 20
 
 # Version 2 keys replicas by (system, replica) (#406); other versions are refused before any write.
 CHECKPOINT_VERSION = 2
+# Per placed site of one fitted view, beside its whole-topology coordinate matrix: the gathered float64
+# path, its minimum-image bond temporaries, the selected sites, the transformed copy and the fit anchor.
+FITTED_NODE_BYTES = 256
+# Per fitted view regardless of size: the transform, the view object and NumPy's small temporaries.
+FITTED_VIEW_BYTES = 16 << 10
 
 
 def frame_box(ts):
@@ -261,6 +266,11 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None,
         # The observers' shared allowance (build_observers), or the process's own.
         allowance = next((o.allowance for o in observers if getattr(o, "allowance", None) is not None),
                          None) or Allowance.detect()
+    if images:
+        # One fitted view at a time: its whole-topology matrix and its placed sites, beside the fit anchor.
+        n_atoms = len(plan.table.atom_index)
+        allowance.require_batch(f"One fitted frame of {n_atoms} topology atoms", _fitted_bytes(n_atoms, images),
+                                "Run with more memory or narrow the fitted selections.")
     # Rows are held for the largest part still to measure: a short selection or resumed tail holds fewer.
     largest = min(chunk, len(indices) - checkpoint["next_part"] * chunk)
     flush = flush_frames(allowance, sum(o.frame_bytes for o in sized), max(1, largest))
@@ -394,6 +404,13 @@ def _fitted_images(plan, observers):
             shared[atoms.tobytes()] = image, np.searchsorted(image.atoms, fit), []
         shared[atoms.tobytes()][2].append(observer)
     return {fit_id: (image, tuple(shared.values())) for fit_id, (image, shared) in fits.items()}
+
+
+def _fitted_bytes(n_atoms, images):
+    """Working bytes of the largest fitted view: its full coordinate matrix and the sites placed for it."""
+    return FITTED_VIEW_BYTES + 24 * n_atoms + FITTED_NODE_BYTES * max(
+        len(fit_image.nodes) + max(len(image.nodes) for image, _, _ in groups)
+        for fit_image, groups in images.values())
 
 
 def _fitted_views(plan, images, view):

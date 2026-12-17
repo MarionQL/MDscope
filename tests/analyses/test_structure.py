@@ -503,10 +503,17 @@ def test_fitted_and_source_rows_flushed_within_a_chunk_publish_identical_evidenc
 
     whole = measure(tmp_path / "whole", Allowance(1 << 30))
     assert not staged
+    from mdscope.pipeline import streaming
+
     probe = Allowance(1 << 30)
-    frame_bytes = sum(observer.frame_bytes for observer in build_observers(
-        plan_replica(requests, topology, tmp_path / "probe", replica=("s", "r"), trajectory_id="flushed", fits=fit),
-        probe))
+    planned = plan_replica(requests, topology, tmp_path / "probe", replica=("s", "r"), trajectory_id="flushed",
+                           fits=fit)
+    observers = build_observers(planned, probe)
+    frame_bytes = sum(observer.frame_bytes for observer in observers)
+    # The stream also claims one fitted frame's working set before it sizes the rows.
+    probe.needed = max(probe.needed, streaming._fitted_bytes(
+        len(planned.table.atom_index), streaming._fitted_images(planned, [o for o in observers
+                                                                         if o.coordinate_role == "fitted"])))
     # Retained rows are half of what the reserved tables and the claimed batch leave: one frame here.
     one = Allowance(2 * frame_bytes + probe.reserved + probe.needed + 1)
     assert flush_frames(Allowance(one.total, reserved=probe.reserved, needed=probe.needed), frame_bytes, 4) == 1
@@ -514,3 +521,50 @@ def test_fitted_and_source_rows_flushed_within_a_chunk_publish_identical_evidenc
     assert len(staged) == 3
     assert ({key: (m.scientific_id, m.physical_id) for key, m in flushed.items()}
             == {key: (m.scientific_id, m.physical_id) for key, m in whole.items()})
+
+
+@pytest.mark.parametrize("selection", ["name M", "name W"], ids=["two-sites", "whole-solvent"])
+def test_fitted_frame_working_set_is_claimed_before_rows_are_sized(tmp_path, selection):
+    # An RMSD of two sites on a 100,000-atom topology: each fitted view still builds one float64
+    # matrix for the whole topology (2.4 MB). It is claimed from the allowance before retained rows
+    # are sized, so a 1 MiB allowance is refused before any frame is read, and one fitted frame's
+    # traced peak stays within the claim, for a small and a topology-wide measured selection.
+    import tracemalloc
+
+    from mdscope.core.coordinate_contracts import FrameView
+    from mdscope.core.resources import Allowance, MemoryLimitError
+    from mdscope.pipeline import streaming
+
+    n = 100_000
+    topology = mda.Universe.empty(n, n_residues=n, atom_resindex=np.arange(n), trajectory=True)
+    topology.add_TopologyAttr("names", ["F", "F", "F", "M", "M"] + ["W"] * (n - 5))
+    topology.add_TopologyAttr("bonds", [(0, 1), (0, 2), (0, 3), (3, 4)])
+    request, = measurement_requests(fitted({"domain": {"selection": selection}}))
+    reference = np.zeros((n, 3))
+    reference[:5] = REFERENCE
+    fit = FitReference(np.arange(3), REFERENCE[:3], reference)
+    plan = plan_replica((request,), topology, tmp_path, replica=("s", "r"), trajectory_id="big", fits=fit)
+    xyz = np.zeros((2, n, 3), dtype=np.float32)
+    xyz[:, :5] = ROTATED
+    reader = _wrapped_reader(topology, xyz, 40)
+    with pytest.raises(MemoryLimitError, match="One fitted frame of 100000 topology atoms"):
+        allowance = Allowance(1 << 20)
+        run_replica(plan, build_observers(plan, allowance), reader, tmp_path, chunk_frames=2, encoding="npy",
+                    allowance=allowance)
+    assert not evidence_root(tmp_path, request.key).exists()
+    observers = build_observers(plan, Allowance(1 << 26))
+    images = streaming._fitted_images(plan, observers)
+    claim = streaming._fitted_bytes(n, images)
+    box = np.eye(3) * 40
+    positions = xyz[0].copy()
+    view = FrameView(0, 0, 0., positions, box, "source", True)
+    tracemalloc.start()
+    for fitted_view, _ in streaming._fitted_views(plan, images, view):
+        del fitted_view
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert 24 * n <= peak <= claim
+    manifests = run_replica(plan, observers, reader, tmp_path, chunk_frames=2, encoding="npy",
+                            allowance=Allowance(1 << 26))
+    values, states = _read(tmp_path, manifests[request.key], ("domain",))
+    assert (states == ObservationState.OBSERVED).all()
