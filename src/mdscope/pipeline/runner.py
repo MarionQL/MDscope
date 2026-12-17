@@ -741,9 +741,10 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                 raise ValueError(f"{where} has no evidence; run mdscope execute first")
             charge = manifest_retained_bytes(path)
             available = remaining - receipt_charge
-            if charge + manifest_decode_bytes(path, request.key) > available:
-                raise ValueError("Saved evidence manifests exceed the statistics metadata budget before they are "
-                                 "read; run with more memory or infer fewer runs")
+            needed = charge + manifest_decode_bytes(path, request.key)
+            if needed > available:
+                raise ValueError(f"{where}: its saved evidence manifest needs {needed:,} bytes of memory before it "
+                                 f"is read, but {available:,} are available; run with more memory or infer fewer runs")
             if request in burials:
                 manifest = check_burial(request, tuple(by_key[key] for key in request.dependencies), root,
                                         budget_bytes=available)

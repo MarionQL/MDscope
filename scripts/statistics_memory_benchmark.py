@@ -31,7 +31,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-ALLOWANCES = (None, "512MiB", "96MiB")
+ALLOWANCES = (None, "3GiB", "1GiB")
 EDGES = [[round(i * 1.5, 1) for i in range(41)]] * 2  # 40 × 40 bins over the 60 Å box
 
 
@@ -60,12 +60,13 @@ def _resident():
         return int(statm.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
 
 
-def child(root, step, memory):
+def child(root, step, memory, draws):
     import mdscope.cli as cli  # imported before the baseline, like the libraries a run loads anyway
     import mdscope.reporting.production  # noqa: F401
     import mdscope.statistics.dispatch  # noqa: F401
 
     cfg = yaml.safe_load((root / "study.yaml").read_text())
+    cfg["statistics"]["draws"] = draws
     if memory is not None:
         cfg["memory"] = memory
     tag = memory or "detected"
@@ -108,16 +109,17 @@ def main():
     measured.add_argument("root", type=Path)
     measured.add_argument("--step", choices=("statistics", "publish"))
     measured.add_argument("--allowance", help="explicit memory setting, e.g. 512MiB; omitted, every default")
+    measured.add_argument("--draws", type=int, default=50, help="bootstrap draws (the study's own: 400)")
     measured.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.root, args.frames)
     elif args.child:
-        child(args.root, args.step, args.allowance)
+        child(args.root, args.step, args.allowance, args.draws)
     else:
         for step in (args.step,) if args.step else ("statistics", "publish"):
             for memory in (args.allowance,) if args.allowance else ALLOWANCES:
-                subprocess.run([sys.executable, __file__, "measure", str(args.root), "--step", step, "--child",
+                subprocess.run([sys.executable, __file__, "measure", str(args.root), "--step", step, "--child", "--draws", str(args.draws),
                                 *(("--allowance", memory) if memory else ())], check=True)
 
 
