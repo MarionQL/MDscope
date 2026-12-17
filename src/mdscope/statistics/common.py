@@ -112,7 +112,7 @@ def admit_manifest_metadata(kind, sources, budget_bytes):
     if persistent > budget_bytes - lease:
         raise ValueError(f"{kind} inference exceeds its byte budget before its parent manifests are loaded "
                          f"(needs {persistent} bytes of retained manifests beside a {lease}-byte decoder lease "
-                         f"that holds a {reload}-byte manifest reload, of {budget_bytes}); raise budget_bytes")
+                         f"that holds a {reload}-byte manifest reload, of {budget_bytes}); run with more memory")
     return lease, budget_bytes - lease, persistent
 
 

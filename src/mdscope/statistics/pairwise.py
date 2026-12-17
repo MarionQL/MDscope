@@ -224,7 +224,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), 
              + 32 * policy.draws * (len(manifests) + len(systems) + 1)
              + RECORD_BYTES * (len(manifests) + len(systems)) + contrast_record_bytes(contrasts) + KEY_BYTES * largest * largest)
     if fixed + per_group > budget_bytes - read_budget:
-        raise ValueError("One pair group's evidence and draws exceed the inference budget; raise budget_bytes, "
+        raise ValueError("One pair group's evidence and draws exceed the inference budget; run with more memory, "
                          "lower the draw count or narrow the inference window")
     tile_groups = min(tile_groups, (budget_bytes - read_budget - fixed) // per_group)
     identity = (asdict(request.key), asdict(policy),

@@ -371,7 +371,7 @@ def saved_rows(plan, keys, inventory, read, *, budget_bytes):
     """Admit receipt ranges plus object and indexing charges before decoding."""
     charge = saved_row_charge(keys, inventory)
     if charge > budget_bytes:
-        raise ResourceRefusal("Saved panel exceeds the numerical budget; select a smaller panel or raise budget_bytes")
+        raise ResourceRefusal("Saved panel exceeds the numerical budget; select a smaller panel or run with more memory")
     return prepare_figure(replace(plan, record_keys=tuple(keys)), read(keys, budget_bytes))
 
 
@@ -432,7 +432,7 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
         count += 2 * sum(sequence_annotation_charge(annotations, facet[0], positions)[1]
                          for facet, positions in contexts.items())
     if count * 16_384 > budget_bytes:
-        raise ResourceRefusal("Saved rendering panel exceeds the presentation budget; narrow the selection or raise budget_bytes")
+        raise ResourceRefusal("Saved rendering panel exceeds the presentation budget; narrow the selection or run with more memory")
     n_groups = len({key[1] for key in plan.record_keys})
     if plan.geometry == "map":
         width, height = map_page(min(MAP_PANELS, n_groups * len(systems) ** 2), style)
@@ -443,7 +443,7 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
     charge = admit_page(width, height, count, budget_bytes, style)
     available = budget_bytes - charge
     if saved_row_charge(plan.record_keys, inventory) > available:
-        raise ResourceRefusal("Saved panel exceeds the numerical budget; narrow the selection or raise budget_bytes")
+        raise ResourceRefusal("Saved panel exceeds the numerical budget; narrow the selection or run with more memory")
     return available
 
 

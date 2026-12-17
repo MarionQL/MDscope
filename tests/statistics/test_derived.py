@@ -1331,7 +1331,7 @@ def _refused_before_loading(monkeypatch, run, budget):
 
     with monkeypatch.context() as patch:
         patch.setattr(common, "load_evidence_manifest", lambda *args, **kwargs: pytest.fail("loaded"))
-        with pytest.raises(ValueError, match="before its parent manifests are loaded .* raise budget_bytes"):
+        with pytest.raises(ValueError, match="before its parent manifests are loaded .* run with more memory"):
             next(run(budget))
 
 

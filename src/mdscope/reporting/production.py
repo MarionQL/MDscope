@@ -89,7 +89,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     category_plans = sum(counts.get(req.measurement, 0) for req in requests if req.family == "categorical")
     metadata += 384 * len(inventory) + 512 * references + 1536 * category_plans + 4096 * len(requests)
     if metadata > read_budget:
-        raise ValueError("Publication plans exceed the metadata budget; narrow figure selection or raise budget_bytes")
+        raise ValueError("Publication plans exceed the metadata budget; narrow figure selection or run with more memory")
     planned = []
     if compositions:
         # Named scalar groups keep members drawn as scalars; a member left out of
@@ -158,7 +158,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                                 * ceil(len(atlas.panels) / ATLAS_PANELS)
                                 + bool(atlas.connections))
                             if metadata + 256 * len(atlas.overlays) > read_budget:
-                                raise ResourceRefusal("Atlas page receipts exceed the metadata budget; narrow the axes or raise budget_bytes")
+                                raise ResourceRefusal("Atlas page receipts exceed the metadata budget; narrow the axes or run with more memory")
                             paths = render_atlas(atlas, iter_atlas_pages(atlas, inventory, load, read_budget, style), systems,
                                                  formats=formats, destination=stage, budget_bytes=read_budget, style=style)
                         if atlas.diagnostic_reason:

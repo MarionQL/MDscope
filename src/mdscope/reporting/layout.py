@@ -72,5 +72,5 @@ def admit_page(width, height, artists, budget_bytes, style=DEFAULT_STYLE):
     charge = page_charge(width, height, artists, style)
     if charge > budget_bytes:
         raise ResourceRefusal("Saved rendering page exceeds the presentation budget; lower style.dpi or "
-                         "style.size_scale, narrow the selection or raise budget_bytes")
+                         "style.size_scale, narrow the selection or run with more memory")
     return charge

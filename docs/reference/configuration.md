@@ -56,7 +56,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `min_effective` | Minimum effective samples for an interval | `20` | — |
 | `min_blocks` | Minimum blocks for an interval | `10` | — |
 | `contrasts` | Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none | — | — |
-| `budget_bytes` | Inference scratch bound per measurement (resources only) | `67108864` | — |
+| `budget_bytes` | Unused: inference sizes its work from the top-level memory allowance; delete this key | — | — |
 
 ### `systems.<name>`
 
@@ -337,7 +337,7 @@ Lateral mean-squared displacement and diffusion.
 | `anchors` | One anchor atom per molecule | required | — |
 | `axis` | Membrane normal; displacement is lateral | `"z"` | `x`, `y`, `z` |
 | `grouping` | Whole leaflets or per molecular type | `"leaflet"` | `leaflet`, `molecular_type` |
-| `budget_bytes` | MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance | `67108864` | — |
+| `budget_bytes` | Unused: recording and inference size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `multi_origin_msd`
 
@@ -348,7 +348,7 @@ Lateral mean-squared displacement and diffusion.
 | `anchors` | One anchor atom per molecule | required | — |
 | `axis` | Membrane normal; displacement is lateral | `"z"` | `x`, `y`, `z` |
 | `grouping` | Whole leaflets or per molecular type | `"leaflet"` | `leaflet`, `molecular_type` |
-| `budget_bytes` | MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance | `67108864` | — |
+| `budget_bytes` | Unused: recording and inference size their work from the top-level memory allowance; delete this key | — | — |
 
 #### `diffusion_coefficient`
 
@@ -359,7 +359,7 @@ nm²/ns; saved inference: `displacement`; compositions: `scalar_forest`, `catego
 | `anchors` | One anchor atom per molecule | required | — |
 | `axis` | Membrane normal; displacement is lateral | `"z"` | `x`, `y`, `z` |
 | `grouping` | Whole leaflets or per molecular type | `"leaflet"` | `leaflet`, `molecular_type` |
-| `budget_bytes` | MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance | `67108864` | — |
+| `budget_bytes` | Unused: recording and inference size their work from the top-level memory allowance; delete this key | — | — |
 | `fit_window_ps` | Fit interval [start, stop] in ps | required | — |
 
 ### `analyses.distributions`

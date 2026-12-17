@@ -194,7 +194,7 @@ def group_inventory(request, sources, *, budget_bytes):
     if reload > remaining:
         raise ValueError(f"Group inventory of {request.key.estimator_id}/{request.key.run_id} exceeds the "
                          f"byte budget before manifests are read: needs {retained + reload} bytes, "
-                         f"budget {budget_bytes}; raise statistics.budget_bytes or select fewer replicas")
+                         f"budget {budget_bytes}; run with more memory or select fewer replicas")
     inventories = {}
     for replica, source in sorted(sources.items()):
         manifest = load_evidence_manifest(source.root, key=request.key, budget_bytes=remaining)

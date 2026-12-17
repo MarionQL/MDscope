@@ -169,7 +169,8 @@ STATISTICS = {
     "min_blocks": _count("Minimum blocks for an interval", 10),
     "contrasts": Option("Named direct contrasts: name → [reference, target], two configured systems (target minus "
                         "reference); null or omitted for none", "mapping", nullable=True),
-    "budget_bytes": _count("Inference scratch bound per measurement (resources only)", 64 * MiB, minimum=4096),
+    "budget_bytes": _count("Unused: inference sizes its work from the top-level memory allowance; delete this key",
+                           nullable=True, minimum=4096),
 }
 _STYLE = {name: Option(f"Figure {name.replace('_', ' ')} from {lo:g} to {hi:g}",
                        "integer" if name == "dpi" else "number", getattr(FigureStyle(), name),
@@ -208,8 +209,8 @@ PUBLICATION = {
                             nullable=True, items=Option("A statistics.contrasts name", "text")),
         "formats": Option("Output formats", "list", ["pdf", "svg"], OUTPUT_FORMATS),
         "style": Option("Common figure aesthetics: " + ", ".join(_STYLE), "mapping", fields=_STYLE),
-        "budget_bytes": _count("Publication read and page bound (resources only); null uses 128 MiB", nullable=True,
-                               minimum=16),
+        "budget_bytes": _count("Unused: publication sizes its work from the top-level memory allowance; delete "
+                               "this key", nullable=True, minimum=16),
         "baseline": Option("Draw every configured measurement's baseline figure from its saved result shape; false "
                            "draws only the measurements named under figures", "boolean", True),
         "figures": Option("Per-measurement overrides: family.estimator.run → {enabled, composition | family, "
@@ -301,8 +302,8 @@ _DISPLACEMENT = {
     "anchors": _required("One anchor atom per molecule"),
     "axis": Option("Membrane normal; displacement is lateral", "choice", "z", AXIS),
     "grouping": Option("Whole leaflets or per molecular type", "choice", "leaflet", ("leaflet", "molecular_type")),
-    "budget_bytes": _count("MSD inference scratch bound in bytes (resources only); recording the source rows "
-                           "sizes itself from the top-level memory allowance", 64 * MiB, minimum=4096),
+    "budget_bytes": _count("Unused: recording and inference size their work from the top-level memory allowance; "
+                           "delete this key", nullable=True, minimum=4096),
 }
 # One regular axis {start, stop, width} in Å: stop - start is an exact whole
 # number of widths (``config.normalize.regular_edges``).

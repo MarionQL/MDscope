@@ -98,7 +98,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
     tile = (remaining - read_budget - engine) // (32 * frames)
     if tile < 1:
         raise ValueError("Distribution inference budget cannot hold one bin's temporal series and draws. "
-                         "Raise budget_bytes")
+                         "Run with more memory")
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     edges = options.pop("edges_A")

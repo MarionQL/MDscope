@@ -530,7 +530,7 @@ def _displacement_requests(runs):
         anchors = run.get("anchors")
         if not isinstance(anchors, str) or not anchors.strip():
             raise ValueError(f"{name}: displacement requires a bound anchors selection")
-        budget = run.get("budget_bytes", declared("displacement", estimator, "budget_bytes"))
+        # An existing budget_bytes is accepted and unused: inference sizes its work from the process allowance.
         options = {"axis": axis, "leaflets": "fixed"}
         if diffusion:
             from ..contracts.measurements import diffusion_fit_window
@@ -539,7 +539,7 @@ def _displacement_requests(runs):
         groups = ("leaflet",) if grouping == "leaflet" else ("molecular_type", "leaflet")
         yield _measurement_request(estimator, item.name,
                                    (SelectionInput("anchors", anchors, "validated_msd_source", False),),
-                                   options, groups, resources={"budget_bytes": budget})
+                                   options, groups)
 
 
 _RANKS = {"density_1d": 1, "density_2d": 2, "density_3d": 3, "rdf": 1}

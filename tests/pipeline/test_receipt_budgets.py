@@ -98,17 +98,26 @@ def test_the_reviewed_grid_size_is_refused_before_measurement(tmp_path, capsys):
         runner.RECEIPT_BYTES)
 
 
-def test_saved_inference_charges_the_held_resolution_to_its_budget(pristine, tmp_path, monkeypatch, capsys):
+def _allowance(monkeypatch, total):
+    """The process allowance that statistics and publish detect, fixed for the test."""
+    from mdscope.core.resources import Allowance
+
+    monkeypatch.setattr(Allowance, "detect", classmethod(lambda cls, *args, **kwargs: cls(total)))
+
+
+def test_saved_inference_charges_the_held_resolution_to_its_allowance(pristine, tmp_path, monkeypatch, capsys):
     config = copy_of(pristine, tmp_path)
     assert run("execute", config) == 0
     held = grids.resolution_bytes(receipt(config, "plain/r1")["grids"])
-    # A budget the resolution alone would take is refused before any evidence is read.
-    edit(config, lambda cfg: cfg["statistics"].update(budget_bytes=held))
+    # An allowance the resolution alone would take is refused before any evidence is read; a configured
+    # statistics.budget_bytes no longer changes it.
+    _allowance(monkeypatch, held)
+    edit(config, lambda cfg: cfg["statistics"].update(budget_bytes=1 << 30))
     _refused(capsys, ("statistics", config, "--output", tmp_path / "refused"),
-             f"is charged {held} bytes, which leaves nothing of statistics.budget_bytes ({held})", tmp_path / "refused")
-    # Otherwise every inference has the budget less the held resolution.
+             f"is charged {held} bytes, which leaves nothing of the memory allowance", tmp_path / "refused")
+    # Otherwise every inference has the allowance less the held resolution.
     budget = 64 << 20
-    edit(config, lambda cfg: cfg["statistics"].update(budget_bytes=budget + held))
+    _allowance(monkeypatch, budget + held)
     from mdscope.pipeline import runner as module
 
     sources, budgets = module.saved_sources, []

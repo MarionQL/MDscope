@@ -203,7 +203,7 @@ def iter_atlas_pages(atlas, inventory, load, budget_bytes, style=DEFAULT_STYLE):
                 yield from tile(prefix, lookup, ys, xs[middle:], subset)
             else:
                 raise ResourceRefusal("One atlas cell exceeds the presentation budget; lower style.dpi or style.size_scale, "
-                                 "or raise budget_bytes")
+                                 "or run with more memory")
             return
         rows = load(tuple(pair_by_key), budget_bytes - charge)
         indexed = {(*pair_by_key[(r.measurement, r.group, r.metric_coordinate)], r.system, r.reference_system): r

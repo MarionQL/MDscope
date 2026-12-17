@@ -328,7 +328,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     def admit():
         if _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots,
                            contrast_bytes=contrast_record_bytes(contrasts)) + pair_bytes() > available:
-            raise ValueError("Episode inference exceeds its byte budget; raise budget_bytes, lower the draw "
+            raise ValueError("Episode inference exceeds its byte budget; run with more memory, lower the draw "
                              "count, shorten horizon_ps or coarsen duration_step_ps")
 
     admit()
@@ -739,7 +739,7 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
             + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2 + contrast_record_bytes(contrasts)
             + KEY_BYTES * largest * largest
             + metadata > available):
-        raise ValueError("Paired inference exceeds its byte budget; raise budget_bytes, lower the draw count "
+        raise ValueError("Paired inference exceeds its byte budget; run with more memory, lower the draw count "
                          "or narrow the inference window")
     # Each system's window is the coverage both parents of all its replicas share.
     windows = system_windows({(*r, i): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},
