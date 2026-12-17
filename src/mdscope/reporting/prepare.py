@@ -14,7 +14,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition, saved_geometries
 from ..contracts.statistics import StatisticalRecord
 from .interpretation import Interpretation
-from .layout import (CATEGORIES_PER_PAGE, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
+from .layout import (ARTIST_BYTES, CATEGORIES_PER_PAGE, MAP_CELL_BYTES, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
                      category_page, line_page, map_page)
 
 # Pure display semantics shared by every composition. Renderers import these;
@@ -432,8 +432,9 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
             contexts[sequence_facet(key, group)].add(coordinate[0])
         count += 2 * sum(sequence_annotation_charge(annotations, facet[0], positions)[1]
                          for facet, positions in contexts.items())
-    if count * 16_384 > budget_bytes:
-        raise ResourceRefusal(needs("A rendered panel's artists", count * 16_384, budget_bytes)
+    per = MAP_CELL_BYTES if plan.geometry == "map" else ARTIST_BYTES
+    if count * per > budget_bytes:
+        raise ResourceRefusal(needs("A rendered panel's artists", count * per, budget_bytes)
                               + "; narrow the selection or run with more memory")
     n_groups = len({key[1] for key in plan.record_keys})
     if plan.geometry == "map":
@@ -442,7 +443,7 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
         width, height = category_page(2, min(CATEGORIES_PER_PAGE, n_groups), style)
     else:
         width, height = line_page(min(LINE_ROWS, n_groups), True, style)
-    charge = admit_page(width, height, count, budget_bytes, style)
+    charge = admit_page(width, height, count, budget_bytes, style, per)
     available = budget_bytes - charge
     rows = saved_row_charge(plan.record_keys, inventory)
     if rows > available:

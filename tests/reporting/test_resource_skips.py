@@ -34,7 +34,11 @@ def publication():
     return config(figure(SMALL, "profile"), figure(LARGE, "profile"))
 
 
-def test_an_over_budget_figure_is_skipped_beside_the_figures_that_fit(statistics, tmp_path):
+def test_an_over_budget_figure_is_skipped_beside_the_figures_that_fit(statistics, tmp_path, monkeypatch):
+    from mdscope.reporting import layout, prepare
+
+    # Charge map cells as artists, so the 30 × 30 grid is over the allowance that admits the 3 × 3 grid.
+    monkeypatch.setattr(prepare, "MAP_CELL_BYTES", layout.ARTIST_BYTES)
     before = digests(statistics)
     decisions = publish_project(publication(), statistics, tmp_path / "first", budget_bytes=BUDGET)
     status = {item["measurement"]["run_id"]: item for item in decisions}
