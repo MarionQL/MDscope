@@ -161,7 +161,7 @@ def main():
     measured.add_argument("root", type=Path)
     measured.add_argument("--step", choices=("statistics", "publish"))
     measured.add_argument("--allowance", nargs="+",
-                          help="memory settings, e.g. 512MiB, or managed:64MiB; omitted, every default")
+                          help="detected, memory settings such as 512MiB, or managed:64MiB; omitted, every default")
     measured.add_argument("--draws", type=int, default=50, help="bootstrap draws (the study's own: 400)")
     measured.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -173,7 +173,7 @@ def main():
         for step in (args.step,) if args.step else ("statistics", "publish"):
             if step == "publish":
                 shared_statistics(args.root, args.draws)
-            for memory in args.allowance or ALLOWANCES:
+            for memory in [None if item == "detected" else item for item in args.allowance or ()] or ALLOWANCES:
                 subprocess.run([sys.executable, __file__, "measure", str(args.root), "--step", step, "--child",
                                 "--draws", str(args.draws), *(("--allowance", memory) if memory else ())], check=True)
 
