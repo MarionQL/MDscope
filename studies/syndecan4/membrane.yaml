@@ -1,0 +1,273 @@
+# Syndecan-4 membrane study: lipid organization, order and lateral displacement.
+#
+# Design: 2 x 2 factorial, 3 independent replicas per system.
+#   protein:      Syndecan-4 dimer (sdc4_*) or protein-free bilayer (membrane_*)
+#   composition:  with glycolipids (GM1a + GalCer, *_gl) or without (*_nogl).
+# The systems without glycolipids are NOT sphingolipid-free: each glycolipid's ceramide is retained as free
+# ceramide (82 CER160 = 24 GM1a + 58 GalCer in the pinned Syndecan-4 topologies), and sphingomyelin (PSM) is
+# present in every system. "nogl" means without the glycan headgroups only.
+#
+# Protein-specific measurements are in protein.yaml (Syndecan-4 systems only).
+#
+# Inputs are the original production trajectories (no unwrapping, centering, fitting or no-jump processing).
+# Lateral displacement is reconstructed from every stored frame in its own periodic cell; see
+# docs/science/measurements.md#displacement and studies/syndecan4/README.md before running.
+#
+# Paths marked CONFIRM were inferred, not read; `mdscope validate --bind` and the README's checks must pass on
+# the cluster before execution.
+
+output: results-membrane
+
+systems:
+  sdc4_gl:
+    label: Syndecan-4 + GL
+    color: "#006971"
+    # The topology pinned in scripts/qualification/topology-pins.sha256 (carb-sdc4-step7_production.tpr).
+    topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep1/step7_production.tpr
+    # Every count read from the pinned topology (gmx dump; scripts/qualification/topology_audit.py).
+    composition: &sdc4_bilayer
+      POPC: 194
+      DPPC: 120
+      POPE: 170
+      POPI: 40
+      POPS: 80
+      PSM: 88
+      DOPC: 56
+      CHL1: 802
+      GM1a: 24
+      BGAL: 58
+      CER160: 0
+    replicas:
+      # CONFIRM: raw production output beside each replica's run input. The previous configuration read
+      # final_traj/system-whole-rep*.xtc, which are post-processed files.
+      rep1:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep1/step7_production.xtc
+      rep2:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep2/step7_production.xtc
+      rep3:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep3/step7_production.xtc
+
+  sdc4_nogl:
+    label: Syndecan-4 − GL (ceramide)
+    color: "#AA4B26"
+    # The topology pinned as nocarb-sdc4-step7_production.tpr.
+    topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/step7_production.tpr
+    composition:
+      <<: *sdc4_bilayer
+      GM1a: 0
+      BGAL: 0
+      CER160: 82
+    replicas:
+      # CONFIRM: the raw production trajectory of each replica. The previous configuration read
+      # synd4_new_final/final_traj/system-whole-rep*.xtc (post-processed); the pinned run input declares
+      # nsteps = 500000, so the production files were continued or extended and must be identified.
+      rep1:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep1/step7_production.xtc
+      rep2:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep2/step7_production.xtc
+      rep3:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep3/step7_production.xtc
+
+  membrane_gl:
+    label: Membrane + GL
+    color: "#3E9CA6"
+    # One run input for the three stitched replicas: confirm with `gmx check -s1` against each replica's own
+    # run input (README) that atom order and molecule types are identical.
+    topology: /projects/bevanlab/students/marionlopresti/leximembsims/production1.tpr
+    # Partial composition: only the defining absences are asserted. The other counts are not yet read from
+    # these topologies; add them after `mdscope validate --bind` prints the census.
+    # CONFIRM: no free ceramide (its ceramide is all glycolipid-bound, as in sdc4_gl).
+    composition:
+      CER160: 0
+    replicas:
+      rep1:
+        trajectory: /projects/bevanlab/students/marionlopresti/leximembsims/production1_stitched.xtc
+      rep2:
+        trajectory: /projects/bevanlab/students/marionlopresti/leximembsims/production2_stitched.xtc
+      rep3:
+        trajectory: /projects/bevanlab/students/marionlopresti/leximembsims/production3_stitched.xtc
+
+  membrane_nogl:
+    label: Membrane − GL (ceramide)
+    color: "#D0703F"
+    composition:
+      GM1a: 0
+      BGAL: 0
+    replicas:
+      # Each replica's own run input. CONFIRM the .tpr names beside the given trajectories.
+      rep1:
+        topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/nocarbmemb/MDrun/rep1/step7_production.tpr
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/nocarbmemb/MDrun/rep1/step7_production.xtc
+      rep2:
+        topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/nocarbmemb/MDrun/rep2/step7_production.tpr
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/nocarbmemb/MDrun/rep2/step7_production.xtc
+      rep3:
+        topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/nocarbmemb/MDrun/rep3/step7_production.tpr
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/nocarbmemb/MDrun/rep3/step7_production.xtc
+
+# Production window, on stored timestamps: from 100 ns (equilibration excluded, as in the previous analysis:
+# frame 1000 at 100 ps per stored frame), one sample per 1 ns (10 stored frames; nstxout-compressed = 50000
+# at dt = 2 fs). This selects the sampled frames and MSD origins only: displacement is accumulated through
+# every stored frame between samples. The trajectory window is not the diffusion fit window
+# (diffusion_coefficient.fit_window_ps, a range of lag times).
+frames:
+  unit: ns
+  start: 100
+  stride: 1
+
+# Leaflet membership for fixed-cohort grouping (displacement by leaflet), from the first sampled frame.
+# Every population anchor must lie in one of the two leaflet bands. Cholesterol can flip between leaflets
+# on the microsecond scale; a fixed cohort keeps its frame-0 assignment.
+leaflet_cohort:
+  frame: 0
+  axis: z
+
+# One anchor atom per molecule, verified against the pinned topologies (scripts/qualification/
+# topology-selectors.json): phosphorus for phospholipids and sphingomyelin, O3 for cholesterol, and the
+# ceramide amide nitrogen NF for GM1a, GalCer and free ceramide. The ceramide-based species share residue
+# name CER160 and GalCer's sugar residue name BGAL also occurs in GM1a and the protein's heparan sulfate,
+# so species are distinguished by chain (molecule type), never by residue name.
+populations:
+  POPC: resname POPC and name P
+  DPPC: resname DPPC and name P
+  POPE: resname POPE and name P
+  POPI: resname POPI and name P
+  POPS: resname POPS and name P
+  PSM: resname PSM and name P
+  DOPC: resname DOPC and name P
+  CHL1: resname CHL1 and name O3
+  GM1a: chainID GM1a and resname CER160 and name NF
+  BGAL: chainID BGAL and resname CER160 and name NF
+  CER160: chainID CER160 and resname CER160 and name NF
+
+selections:
+  # Every population anchor: one marker per lipid molecule, cholesterol included.
+  lipid_markers: >-
+    (resname POPC DPPC POPE POPI POPS PSM DOPC and name P) or (resname CHL1 and name O3)
+    or (chainID GM1a BGAL CER160 and resname CER160 and name NF)
+  # Headgroup anchors without cholesterol, as in the previous membrane analysis (area, thickness, normal).
+  headgroups: >-
+    (resname POPC DPPC POPE POPI POPS PSM DOPC and name P)
+    or (chainID GM1a BGAL CER160 and resname CER160 and name NF)
+  phosphorus: resname POPC DPPC POPE POPI POPS PSM DOPC and name P
+  # Hydrogen-bearing acyl and sphingoid carbons (carbonyl and glycerol carbons excluded).
+  tail_carbons: >-
+    (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not name C2 C3 C21 C31)
+    or (resname PSM and name C*S C*F and not name C1F C1S C2S C3S)
+  # The audited hydrophobic-core carbons, ceramides and cholesterol included.
+  hydrophobic: >-
+    (resname POPC DPPC POPE POPI POPS DOPC and name C2* C3* and not name C2 C3 C21 C31)
+    or (resname PSM CER160 and name C*S C*F and not name C1F C1S C2S C3S)
+    or (resname CHL1 and name C* and not name C3)
+  water_oxygen: resname TIP3 and name OH2
+
+analyses:
+  membrane:
+    defaults:
+      axis: z
+    area_per_lipid:
+      leaflets:
+        anchors: "@headgroups"
+    thickness:
+      phosphorus:
+        anchors: "@phosphorus"
+    bilayer_normal:
+      headgroups:
+        anchors: "@headgroups"
+    lipid_order:
+      # −S_CH per species and leaflet; leaflets assigned in every frame.
+      tails:
+        carbons: "@tail_carbons"
+        leaflets: dynamic
+
+  # Lateral (xy) displacement of every lipid marker. Each run differs only in grouping and reference frame:
+  #   grouping leaflet         one curve per leaflet (all species pooled, equal weight per molecule)
+  #   grouping molecular_type  one curve per species and leaflet
+  #   laboratory               the trajectory's own coordinates (includes any drift of the bilayer as a whole)
+  #   membrane                 after removing, over every interval, the mean displacement of all lipid markers
+  # A large laboratory-minus-membrane difference indicates collective bilayer motion (centre-of-mass drift
+  # relative to solvent), not lipid diffusion; report the membrane frame for diffusion.
+  displacement:
+    defaults:
+      anchors: "@lipid_markers"
+      axis: z
+    multi_origin_msd:
+      leaflet_laboratory:
+        grouping: leaflet
+        reference_frame: laboratory
+      leaflet_membrane:
+        grouping: leaflet
+        reference_frame: membrane
+      species_laboratory:
+        grouping: molecular_type
+        reference_frame: laboratory
+      species_membrane:
+        grouping: molecular_type
+        reference_frame: membrane
+    # Diagnostic only: displacement from the first sampled frame, with one origin per replica; its long lags
+    # are single realizations. Compare with the multi-origin curve; do not fit it.
+    single_origin_msd:
+      leaflet_membrane:
+        grouping: leaflet
+        reference_frame: membrane
+    # D = slope / 4 of the multi-origin MSD over fit_window_ps (nm^2/ns). DISABLED: no defensible fit window
+    # is established. Enable only after the qualification (README, "Diffusion qualification") shows, in every
+    # system and replica, a lag range where local alpha = dlog MSD / dlog t is consistent with 1, D is stable
+    # under shifts of the window, and enough origins remain at its upper lag. The window below is a
+    # placeholder, not a recommendation. A subdiffusive curve (alpha < 1) has no Fickian D.
+    diffusion_coefficient:
+      species_membrane:
+        enabled: false
+        grouping: molecular_type
+        reference_frame: membrane
+        fit_window_ps: [20000, 200000]
+      leaflet_membrane:
+        enabled: false
+        grouping: leaflet
+        reference_frame: membrane
+        fit_window_ps: [20000, 200000]
+
+  distributions:
+    defaults:
+      reference: membrane
+    density_1d:
+      # Number density along z about the bilayer midplane (located from the phosphorus atoms).
+      water:
+        population: "@water_oxygen"
+        membrane: "@phosphorus"
+      hydrophobic_core:
+        population: "@hydrophobic"
+        membrane: "@phosphorus"
+      # One profile per species and leaflet (the midplane from the configured populations).
+      lipid_markers:
+        population: "@lipid_markers"
+        grouping: molecular_type
+        leaflets: true
+
+  contacts:
+    # Lipid–lipid mixing: observed share of marker–marker contacts between species over the share expected
+    # from eligible pairs (1 = random mixing).
+    contact_pair_enrichment:
+      lipid_mixing:
+        left: "@lipid_markers"
+        right: "@lipid_markers"
+        cutoff_A: 10.0
+        axis_kinds: [molecular_type, molecular_type]
+
+statistics:
+  seed: 2026
+  # null: each system's own shared coverage of its replicas; a contrast uses the coverage both systems share.
+  window_ps: null
+  # Direct contrasts, target minus reference. The interaction
+  # (sdc4_gl − membrane_gl) − (sdc4_nogl − membrane_nogl) is not a direct contrast; the qualification script
+  # reports it from the saved per-system records (README).
+  contrasts:
+    syndecan4_with_gl: [membrane_gl, sdc4_gl]
+    syndecan4_without_gl: [membrane_nogl, sdc4_nogl]
+    glycolipids_with_syndecan4: [sdc4_nogl, sdc4_gl]
+    glycolipids_without_protein: [membrane_nogl, membrane_gl]
+
+publication:
+  study_label: Syndecan-4 and glycolipid membranes
+  systems: [sdc4_gl, sdc4_nogl, membrane_gl, membrane_nogl]
+  formats: [pdf, svg, png]

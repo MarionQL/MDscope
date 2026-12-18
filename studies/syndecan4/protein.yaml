@@ -1,0 +1,184 @@
+# Syndecan-4 protein study: structure, burial and membrane interactions of the transmembrane dimer, with and
+# without glycolipids. Only the two Syndecan-4 systems are configured; the protein-free membranes are
+# analysed in membrane.yaml, and no protein selection here is empty in any configured system.
+#
+# Systems, replicas, frames and populations repeat membrane.yaml exactly; keep them identical when editing
+# either file. The systems without glycolipids retain ceramide (free CER160) and sphingomyelin.
+
+output: results-protein
+
+systems:
+  sdc4_gl:
+    label: Syndecan-4 + GL
+    color: "#006971"
+    topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep1/step7_production.tpr
+    composition: &sdc4_bilayer
+      POPC: 194
+      DPPC: 120
+      POPE: 170
+      POPI: 40
+      POPS: 80
+      PSM: 88
+      DOPC: 56
+      CHL1: 802
+      GM1a: 24
+      BGAL: 58
+      CER160: 0
+    replicas:
+      # CONFIRM (membrane.yaml): raw production output beside each replica's run input.
+      rep1:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep1/step7_production.xtc
+      rep2:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep2/step7_production.xtc
+      rep3:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep3/step7_production.xtc
+  sdc4_nogl:
+    label: Syndecan-4 − GL (ceramide)
+    color: "#AA4B26"
+    topology: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/step7_production.tpr
+    composition:
+      <<: *sdc4_bilayer
+      GM1a: 0
+      BGAL: 0
+      CER160: 82
+    replicas:
+      # CONFIRM (membrane.yaml): each replica's raw production trajectory.
+      rep1:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep1/step7_production.xtc
+      rep2:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep2/step7_production.xtc
+      rep3:
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep3/step7_production.xtc
+
+# From 100 ns, one sample per 1 ns of stored time (membrane.yaml).
+frames:
+  unit: ns
+  start: 100
+  stride: 1
+
+leaflet_cohort:
+  frame: 0
+  axis: z
+
+# The verified one-anchor-per-molecule selections (membrane.yaml); species by chain, never residue name.
+populations:
+  POPC: resname POPC and name P
+  DPPC: resname DPPC and name P
+  POPE: resname POPE and name P
+  POPI: resname POPI and name P
+  POPS: resname POPS and name P
+  PSM: resname PSM and name P
+  DOPC: resname DOPC and name P
+  CHL1: resname CHL1 and name O3
+  GM1a: chainID GM1a and resname CER160 and name NF
+  BGAL: chainID BGAL and resname CER160 and name NF
+  CER160: chainID CER160 and resname CER160 and name NF
+
+# Selections audited on the pinned topologies (scripts/qualification/topology-selectors.json).
+selections:
+  protein: protein
+  protein_ca: protein and name CA
+  # Transmembrane helices: 21 CA atoms each, protomer A residues 150–170 and protomer B 420–440.
+  tm_a_ca: protein and chainID PROA and resid 150:170 and name CA
+  tm_b_ca: protein and chainID PROB and resid 420:440 and name CA
+  tm_ca: (protein and chainID PROA and resid 150:170 and name CA) or (protein and chainID PROB and resid 420:440 and name CA)
+  tm_a: protein and chainID PROA and resid 150:170
+  tm_b: protein and chainID PROB and resid 420:440
+  # Heparan sulfate chains attached to the protein (6 chains, residue names shared with GalCer's BGAL).
+  heparan_sulfate: resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB
+  lipid_markers: >-
+    (resname POPC DPPC POPE POPI POPS PSM DOPC and name P) or (resname CHL1 and name O3)
+    or (chainID GM1a BGAL CER160 and resname CER160 and name NF)
+  headgroups: >-
+    (resname POPC DPPC POPE POPI POPS PSM DOPC and name P)
+    or (chainID GM1a BGAL CER160 and resname CER160 and name NF)
+  phosphorus: resname POPC DPPC POPE POPI POPS PSM DOPC and name P
+  # The audited SASA environment: protein, every lipid and the heparan sulfate.
+  sasa_environment: >-
+    protein or resname POPC DPPC POPE POPI POPS PSM DOPC CHL1 or chainID GM1a BGAL CER160
+    or (resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB)
+
+# Structural alignments for RMSD and RMSF only; no other measurement sees aligned coordinates.
+fits:
+  # The previous analysis's alignment: protomer A's transmembrane CA atoms.
+  tm_a_ca:
+    selection: "@tm_a_ca"
+  tm_dimer_ca:
+    selection: "@tm_ca"
+
+analyses:
+  structure:
+    rmsd:
+      tm_dimer:
+        selection: "@tm_ca"
+        fit: tm_dimer_ca
+      protein_on_tm_a:
+        selection: "@protein_ca"
+        fit: tm_a_ca
+    rmsf:
+      protein:
+        selection: "@protein_ca"
+        fit: tm_dimer_ca
+    dssp:
+      protein:
+        selection: "@protein"
+    # The audited canonical SASA pair: the protein alone and within its environment; burial is their
+    # matched difference.
+    sasa:
+      isolated:
+        target_selection: "@protein"
+        occluder_selection: "@protein"
+      environment:
+        target_selection: "@protein"
+        occluder_selection: "@sasa_environment"
+    sasa_burial:
+      environment:
+        isolated: structure.sasa.isolated
+        environment: structure.sasa.environment
+
+  membrane:
+    # Signed CA distance to the bilayer midplane per residue (positive along +z).
+    signed_surface_distance:
+      protein_ca:
+        anchors: "@headgroups"
+        target: "@protein_ca"
+        surface: midplane
+        sign: axis
+
+  distributions:
+    density_1d:
+      protein_ca:
+        population: "@protein_ca"
+        reference: membrane
+        membrane: "@phosphorus"
+
+  contacts:
+    defaults:
+      cutoff_A: 4.5
+    # Helix–helix residue contacts of the dimer.
+    contact_occupancy:
+      tm_dimer:
+        left: "@tm_a"
+        right: "@tm_b"
+    # Lipid species around the transmembrane helices relative to the bilayer composition.
+    composition_enrichment:
+      tm_lipids:
+        left: "@tm_ca"
+        right: "@lipid_markers"
+        cutoff_A: 10.0
+
+  derived:
+    restricted_mean_episode_duration:
+      tm_dimer_contacts:
+        events: contacts.contact_occupancy.tm_dimer
+        horizon_ps: 10000
+
+statistics:
+  seed: 2026
+  window_ps: null
+  contrasts:
+    glycolipids_with_syndecan4: [sdc4_nogl, sdc4_gl]
+
+publication:
+  study_label: Syndecan-4 with and without glycolipids
+  formats: [pdf, svg, png]
