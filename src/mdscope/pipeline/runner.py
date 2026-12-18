@@ -84,7 +84,6 @@ class ReplicaInputs:
     key: tuple[str, str]
     topology: Path
     trajectory: Path
-    msd_trajectory: Path | None
     fit_references: dict[str, Path | None]
     source_declarations: dict[str, str | None]
 
@@ -110,7 +109,7 @@ def replicas(cfg, base, systems=None):
         spec = cfg["systems"][system]
         for replica, item in spec["replicas"].items():
             declared = {"topology": item.get("topology", spec.get("topology")),
-                        "trajectory": item["trajectory"], "msd_trajectory": item.get("msd_trajectory")}
+                        "trajectory": item["trajectory"]}
             declared = {name: str(Path(value)) if value is not None else None for name, value in declared.items()}
             own = item.get("fit_references") or {}
             references = {name: path(own.get(name, fit.get("reference"))) for name, fit in fits.items()}
@@ -242,8 +241,10 @@ def read_receipt(root, *, budget_bytes=None):
     if not charge:
         return None
     if charge > allowance:
-        raise ValueError(f"{path} exceeds the metadata budget ({charge} bytes charged, {allowance} allowed)"
-                         + ("" if budget_bytes is None else "; raise budget_bytes"))
+        if budget_bytes is None:
+            raise ValueError(f"{path} exceeds the metadata budget ({charge} bytes charged, {allowance} allowed)")
+        raise ValueError(f"{path} needs {charge:,} bytes of memory to be read, but {max(allowance, 0):,} are "
+                         "available; run with more memory")
     try:
         receipt = json.loads(path.read_text())
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -422,7 +423,7 @@ def burial_requests(requests):
 
 
 def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, grids=None, preflight=None):
-    """Attest, bind and plan one replica; returns ``(plan, topology, open_trajectory, open_msd, root, receipt)``.
+    """Attest, bind and plan one replica; returns ``(plan, topology, open_trajectory, root, receipt)``.
 
     Nothing is written. Every existing measurement of the replica must be
     valid for the attested inputs, or planning stops naming it. ``grids`` is
@@ -445,9 +446,7 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
     sources = previous.get("sources", {})
     preflight = preflight or {}
     attested = {"topology": attest_input(inputs.topology, sources.get("topology")),
-                "trajectory": attest_input(inputs.trajectory, preflight.get("trajectory") or sources.get("trajectory")),
-                "msd_trajectory": (attest_input(inputs.msd_trajectory, sources.get("msd_trajectory"))
-                                   if inputs.msd_trajectory else None)}
+                "trajectory": attest_input(inputs.trajectory, preflight.get("trajectory") or sources.get("trajectory"))}
 
     if preflight and attested["trajectory"]["identity"] != preflight["trajectory"]["identity"]:
         raise ValueError(f"{label}: the trajectory changed after the automatic grids were resolved; run again")
@@ -455,7 +454,6 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
     def open_trajectory():
         return _universe(inputs.topology, inputs.trajectory)
 
-    open_msd = (lambda: _universe(inputs.topology, inputs.msd_trajectory)) if inputs.msd_trajectory else None
     fitted = [request for request in measured if request.coordinate_role == "fitted"]
     cohort = cohort_receipt = None
     if any(map(_fixed, measured)):
@@ -479,9 +477,7 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
         frames=slice(*frames),
         fits={request.key: references[names[request.key.estimator_id, request.key.run_id]][0]
               for request in fitted},
-        species_anchors=anchors, leaflet_cohort=cohort,
-        msd_trajectory_id=attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else None,
-        sample_times=sample_times)
+        species_anchors=anchors, leaflet_cohort=cohort, sample_times=sample_times)
     for name, (_, file, file_receipt) in references.items():
         if file is not None and _filesystem_receipt(file) != file_receipt:
             raise ValueError(f"{file} changed while fits.{name} was resolved")
@@ -491,7 +487,6 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
         "sources": attested, "source_declarations": inputs.source_declarations,
         "populations": population_anchors(cfg), "grouping_id": plan.table.grouping_id, "census": census,
         "frames": list(plan.frames), "sampling": sampling, "source_id": plan.source_id,
-        "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
         "fits": {name: {**fit_definition(cfg, inputs.key, name), "fit_reference_id": fit_ids[name],
                         "file_receipt": file_receipt}
                  for name, (_, _, file_receipt) in references.items()},
@@ -501,7 +496,7 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
                            for request in measured if _fixed(request)},
         "grids": grids,
     }
-    return plan, topology, open_trajectory, open_msd, root, receipt
+    return plan, topology, open_trajectory, root, receipt
 
 
 def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
@@ -516,7 +511,7 @@ def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
     remaining = budget_bytes - retained
     if reload > remaining:
         raise ValueError(f"Burial metadata exceeds byte budget before manifests are read: "
-                         f"needs {retained + reload} bytes, budget {budget_bytes}; raise the byte budget")
+                         f"needs {retained + reload} bytes, budget {budget_bytes}; run with more memory")
     destination, *parent_paths = paths
     manifest = load_evidence_manifest(destination, key=burial.key, budget_bytes=remaining)
     found = tuple(load_evidence_manifest(path, key=parent.key, budget_bytes=remaining)
@@ -554,7 +549,7 @@ def execute(cfg, base, requests, *, systems=None, log=print):
     chunk, encoding = setting(cfg, "execution", "chunk_frames"), setting(cfg, "execution", "encoding")
     summary = []
     for inputs in replicas(cfg, base, systems):
-        plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(
+        plan, topology, open_trajectory, root, receipt = plan_study_replica(
             cfg, base, requests, inputs, censuses[inputs.key], grids=grids, preflight=preflight.get(inputs.key))
         root.mkdir(parents=True, exist_ok=True)
         if is_physical(receipt["sampling"]["request"]):
@@ -569,7 +564,7 @@ def execute(cfg, base, requests, *, systems=None, log=print):
             allowance = Allowance.detect(cfg.get("memory"))
             log(f"{'/'.join(inputs.key)}: memory allowance {allowance.describe()}")
             produced = run_replica(plan, build_observers(plan, allowance), open_trajectory, root, chunk_frames=chunk,
-                                   encoding=encoding, open_msd_trajectory=open_msd, admitted=write_receipt,
+                                   encoding=encoding, admitted=write_receipt,
                                    allowance=allowance)
         else:
             write_receipt()
@@ -624,11 +619,6 @@ def _file_status(path):
     return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
 
 
-def receipt_charge_of(projection):
-    """The retained charge of a cached receipt projection: its decoded objects, from its JSON size."""
-    return receipt_charge(written_bytes(projection))
-
-
 def _saved_projection(receipt):
     """The parts of an input receipt that saved-only admission reads, kept between its calls.
 
@@ -645,6 +635,11 @@ def _saved_projection(receipt):
 def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=None):
     """Return saved ReplicaSources and the budget remaining while their bindings are live.
 
+    Each manifest is decoded, checked and released in turn; only its binding
+    stays live in the returned source and stays charged
+    (``binding_retained_bytes``). Inference charges the whole manifests it
+    retains itself, when it loads them (``statistics.common.admit_inputs``).
+
     Relative source declarations travel with a relocated study directory.
     Changed declarations require execution to attest their content against
     the existing evidence. No original input is opened for saved inference.
@@ -656,7 +651,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
     """
     from ..contracts.statistics import ReplicaSource, SystemDefinition
     from ..core.census import check_census, system_census
-    from ..core.evidence_io import (load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes,
+    from ..core.evidence_io import (binding_retained_bytes, load_evidence_manifest, manifest_decode_bytes,
                                     verify_frame_grid)
 
     by_key = {request.key: request for request in requests}
@@ -666,20 +661,21 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
     populations = population_anchors(cfg)
     fit_names = request_fits(cfg)
     sources, saved_censuses = {}, {}
-    remaining = budget_bytes - sum(entry[2] for entry in (receipts or {}).values())
+    held = sum(entry[2] for entry in (receipts or {}).values())
+    remaining = budget_bytes - held
     if remaining < 0:
-        raise ValueError("The retained input receipts exceed the statistics metadata budget; raise "
-                         "statistics.budget_bytes")
+        raise ValueError(f"The retained input receipts need {held:,} bytes of memory, but {budget_bytes:,} are "
+                         "available; run with more memory")
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)
         root = replica_root(cfg, base, *inputs.key)
-        receipt_charge = receipt_read_bytes(root)
+        read_charge = receipt_read_bytes(root)
         status = _file_status(root / RECEIPT)
         cached = receipts.get(root) if receipts is not None else None
         if cached is not None and status is not None and cached[0] == status:
-            if receipt_charge > remaining:
-                raise ValueError(f"{root / RECEIPT} exceeds the metadata budget ({receipt_charge} bytes charged, "
-                                 f"{remaining} allowed); raise budget_bytes")
+            if read_charge > remaining:
+                raise ValueError(f"{root / RECEIPT} exceeds the metadata budget ({read_charge} bytes charged, "
+                                 f"{remaining} allowed); run with more memory")
             receipt = cached[1]
         else:
             receipt = read_receipt(root, budget_bytes=remaining)
@@ -687,7 +683,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                 receipts.pop(root, None)  # its charge stays deducted for this call: a conservative bound
                 if receipt is not None:
                     receipt = _saved_projection(receipt)
-                    retained = receipt_charge_of(receipt)
+                    retained = receipt_charge(written_bytes(receipt))  # decoded objects, from JSON size
                     receipts[root] = (status, receipt, retained)
                     remaining -= retained
         if receipt is None:
@@ -725,7 +721,6 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
         # Distinct attested frame grids of this replica already held to its resolution.
         held_grids = set()
         expected_source = source_identity(attested["trajectory"]["identity"], frames)
-        expected_msd = attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else expected_source
         if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:
             raise ValueError(f"{label} was executed with frames {receipt['frames']}, not the configured "
                              f"{list(frames)}; run mdscope execute to plan the configured sample")
@@ -738,16 +733,16 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
             path = evidence_root(root, request.key)
             if not path.exists():
                 raise ValueError(f"{where} has no evidence; run mdscope execute first")
-            charge = manifest_retained_bytes(path)
-            available = remaining - receipt_charge
-            if charge + manifest_decode_bytes(path, request.key) > available:
-                raise ValueError("Saved evidence manifests exceed the statistics metadata budget before they are "
-                                 "read; raise statistics.budget_bytes or infer fewer runs")
+            available = remaining - read_charge
+            needed = manifest_decode_bytes(path, request.key)
+            if needed > available:
+                raise ValueError(f"{where}: its saved evidence manifest needs {needed:,} bytes of memory before it "
+                                 f"is read, but {available:,} are available; run with more memory or infer fewer runs")
             if request in burials:
                 manifest = check_burial(request, tuple(by_key[key] for key in request.dependencies), root,
                                         budget_bytes=available)
             else:
-                manifest = load_evidence_manifest(path, key=request.key, budget_bytes=available - charge)
+                manifest = load_evidence_manifest(path, key=request.key, budget_bytes=available)
             if (manifest.binding.key != request.key or manifest.replica != inputs.key
                     or manifest.binding.topology_id != receipt["topology_id"]
                     or manifest.binding.grouping_id != receipt["grouping_id"]):
@@ -769,7 +764,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
             if sample_times is not None and manifest.grid_sha256 not in held_grids:
                 # Every saved sample's source frame and stored time, not only the window's ends.
                 verify_frame_grid(manifest, path, sampled_frames_check(frames, sample_times, f"{where} evidence"),
-                                  budget_bytes=available - charge)
+                                  budget_bytes=available)
                 held_grids.add(manifest.grid_sha256)
             if request.coordinate_role == "fitted":
                 name = fit_names[request.key.estimator_id, request.key.run_id]
@@ -781,9 +776,9 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                                      "mdscope execute")
                 _check_available_input(inputs.fit_references[name], saved.get("file_receipt"),
                                        f"{where} fits.{name} reference")
-            if request.coordinate_role == "validated_msd_source" and (
-                    receipt["msd_source_id"] != expected_msd or manifest.binding.displacement_source_id != expected_msd):
-                raise ValueError(f"{where} was measured on another MSD trajectory than the attested one")
+            if request.coordinate_role == "native_source" and manifest.binding.displacement_source_id != expected_source:
+                raise ValueError(f"{where} was reconstructed from another trajectory or frame selection than the "
+                                 "attested one; run mdscope execute")
             if _fixed(request):
                 basis = (receipt["leaflet_cohort"] or {}).get("basis", {})
                 expected = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
@@ -794,7 +789,10 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                 del basis, expected
             sources.setdefault(request.key, {})[inputs.key] = ReplicaSource(path, manifest.binding, system,
                                                                           manifest.fit_reference_id)
-            remaining -= charge
+            remaining -= binding_retained_bytes(manifest.binding)
+            if remaining < read_charge:
+                raise ValueError(f"{where}: the saved bindings kept for inference need more memory than the "
+                                 f"{budget_bytes:,} bytes available; run with more memory or infer fewer runs")
             del manifest
         # Release this call's references into the receipt before decoding the next (a cached
         # projection stays charged to the budget above).

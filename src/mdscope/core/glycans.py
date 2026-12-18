@@ -14,55 +14,6 @@ import numpy as np
 
 GLYCAN_DEFAULTS = {"glycan_selection": None, "attachment_selection": None,
                    "min_glycan_residues": 1, "expected_chains": None}
-# Hydration compartments with dedicated non-glycan meanings.
-RESERVED_GLYCAN_NAMES = ("protein", "membrane")
-
-
-
-def glycan_schema():
-    """Syntax and generic defaults; covalent membership requires topology bonds."""
-    return {'type': 'object', 'properties': {
-        key: {**({'type': 'string', 'minLength': 1} if key.endswith('_selection') else
-                  {'type': ['integer', 'null'] if value is None else 'integer', 'minimum': 1}),
-              'default': value}
-        for key, value in GLYCAN_DEFAULTS.items()},
-        'required': ['glycan_selection', 'attachment_selection'], 'additionalProperties': False}
-
-def _positive_int(value, minimum):
-    return type(value) is int and value >= minimum
-
-
-def validate_glycan_spec(spec, label, *, min_residues=1):
-    """Validate one discovery definition; ``label`` names it in errors."""
-    if not isinstance(spec, dict):
-        raise ValueError(f"{label} must be a mapping")
-    for key in ("glycan_selection", "attachment_selection"):
-        if not isinstance(spec.get(key), str) or not spec[key].strip():
-            raise ValueError(f"{label} requires a nonempty {key}")
-    if not _positive_int(spec.get("min_glycan_residues", min_residues), min_residues):
-        raise ValueError(f"{label}.min_glycan_residues must be an integer >= {min_residues}")
-    expected = spec.get("expected_chains")
-    if expected is not None and not _positive_int(expected, 1):
-        raise ValueError(f"{label}.expected_chains must be null or a positive integer")
-
-
-def validate_glycans(definitions):
-    if not isinstance(definitions, dict):
-        raise ValueError("selections.glycans must be a mapping ({} means no glycans)")
-    for name, spec in definitions.items():
-        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", name)
-                or name in RESERVED_GLYCAN_NAMES):
-            raise ValueError(
-                f"glycan {name!r}: names must be letters, digits, '_', '.' or '-' "
-                f"and not {', '.join(RESERVED_GLYCAN_NAMES)}")
-        validate_glycan_spec(spec, f"selections.glycans.{name}")
-
-
-def glycan_definition(definitions, name):
-    """Effective definition with generic defaults (no hardcoded chain count)."""
-    if name not in definitions:
-        raise ValueError(f"Unknown glycan definition {name!r}")
-    return {**GLYCAN_DEFAULTS, **definitions[name]}
 
 
 def _attachment_label(atom, chain):

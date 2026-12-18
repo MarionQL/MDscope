@@ -45,7 +45,7 @@ Omitting `contrasts` draws every saved contrast between the published systems. A
 
 By default, scalar figures combine up to three groups when they share the same measurement request, coordinate, units and saved panel windows. Named compositions retain their configured membership. Set `publication.mode` to `separate` for one scalar figure per group. When labels would collide, the figure assigns short identifiers in publication order and includes the full system names on that page. These identifiers can change when the system order changes.
 
-Category figures use fewer rows per page as the number of systems or contrasts grows. Large profile legends sit beside the curves. These choices use the existing presentation budget. Check the manifest for skipped figures when publishing large designs. You can republish compatible saved statistics with a narrower selection or a higher budget without rerunning trajectories.
+Category figures use fewer rows per page as the number of systems or contrasts grows, and wrap long system and group labels. Large profile legends sit beside the curves. Under a small memory allowance pages split further, never the grouping of a named composition (see [memory](#memory)).
 
 ## Override one measurement
 
@@ -74,15 +74,23 @@ Use the same scientific configuration that produced the statistics. Label, color
 - one final disposition per measurement, after rendering:
   - `generated`: its composition and the artifacts drawn for it;
   - `skipped`: not requested (`enabled: false`, or `baseline: false` without an override), or every figure that
-    would draw it was over its own presentation, read or page-receipt budget (`Over its resource budget: …`, with
-    the remedy), with the reason;
+    would draw it did not fit the memory allowance (`Over the memory allowance: …`, naming the bytes needed and
+    available, with the remedy), with the reason;
   - `unsupported`: no figure could be drawn (an unsupported result shape, a supplementary view not requested, or a
     selected figure whose plan was ineligible or drew no records), with the planner's or renderer's reason;
 - every rendered artifact with its file hash;
 - `not_drawn`: every disposition other than `generated`.
 
-`mdscope publish` prints the same dispositions, one line each, before the output directory.
+`mdscope publish` prints the same dispositions, one line each, before the output directory, including any figure skipped beside the ones drawn.
 
-A figure over its own budget never stops publication: its partial pages are removed, the other figures are drawn, and `generated` measurements with one such figure list it under `skipped_figures`. Lower `style.dpi` or `style.size_scale`, narrow the figure, or raise `budget_bytes` to draw it. Any other refusal (a record digest that differs from its receipt, statistics that change during publication, an incompatible measurement context, the publication-wide metadata budget) publishes nothing.
+## Memory
+
+Publication uses the process memory allowance of `execute` (see [execution](execution.md#memory)) and prints it before the first read. It keeps the statistics inventory and figure plans, then reads and draws one figure at a time from the rest. Layout adapts to that space; the numbers drawn do not:
+
+- A pair atlas is drawn in tiles of up to 24 × 24 cells and three panels; a tile whose page would not fit is split in half, again if needed.
+- A category figure keeps its rows per page under a small allowance, halving them until a page fits beside its records and artists.
+- An automatic scalar group that does not fit is drawn as one page per member (`…_p01`, `…_p02`). A named composition keeps exactly the grouping it was given.
+
+The cells, values, marks and colour scales drawn are the same whatever the split, but page boundaries, the number of pages, their file names and the artifact hashes in the receipt can differ between machines with different memory. The exact export (`records.jsonl`) and the dispositions do not. A figure that does not fit even at its smallest page never stops publication: its partial pages are removed, the other figures are drawn, and it is reported, either as a `skipped` measurement with its reason or under `skipped_figures` of a `generated` one. Lower `style.dpi` or `style.size_scale`, narrow the figure, or run with more memory to draw it. Any other refusal (a record digest that differs from its receipt, statistics that change during publication, an incompatible measurement context, publication metadata that does not fit) publishes nothing.
 
 The exported `records.jsonl` keeps every input record, even when a panel is ineligible or skipped. See [figure interpretation and gallery](../science/figures.md).

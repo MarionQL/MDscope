@@ -60,6 +60,31 @@ def test_skew_minimum_image_against_exhaustive_images():
                                cell.minimum_image(vectors), atol=1e-12)
 
 
+def test_skew_minimum_image_fast_path_and_wrap_match_exhaustive_images():
+    """Rounded images shorter than half the width are kept unsearched; longer ones are searched exactly."""
+    rng = np.random.default_rng(11)
+    for box in (np.array([[10, 0, 0], [9, 3, 0], [8, 2, 4.]]), np.array([[20, 0, 0], [10, 17.3, 0], [-6, 4, 19.]]),
+                np.array([[30, 0, 0], [-14, 26, 0], [3, -12, 22.]])):
+        cell = PeriodicCell(box)
+        shifts = np.array(list(product(range(-5, 6), repeat=3))) @ box
+        vectors = rng.uniform(-3, 3, (4000, 3)) @ box
+        found = cell.minimum_image(vectors)
+        exhaustive = vectors - (vectors @ np.linalg.inv(box)).round() @ box
+        exhaustive = exhaustive[:, None] - shifts[None]
+        nearest = np.sqrt(np.einsum("ijk,ijk->ij", exhaustive, exhaustive).min(axis=1))
+        np.testing.assert_allclose(np.linalg.norm(found, axis=1), nearest, rtol=1e-12, atol=1e-12)
+        # Every result differs from its vector by a whole lattice translation.
+        lattice = (vectors - found) @ np.linalg.inv(box)
+        np.testing.assert_allclose(lattice, lattice.round(), atol=1e-9)
+        # Wrapping is a lattice translation into the primary cell, the same for every image of a point.
+        points = rng.uniform(0, 1, (50, 3)) @ box
+        images = points + rng.integers(-4000, 4001, (50, 3)) @ box
+        wrapped = cell.wrap(images)
+        fractions = wrapped @ np.linalg.inv(box)
+        assert np.all(fractions > -1e-9) and np.all(fractions < 1 + 1e-9)
+        np.testing.assert_allclose(cell.minimum_image(wrapped - points), 0, atol=1e-7)
+
+
 def test_circular_scalar_canonical_draws_and_reversal():
     assert circular_mean(np.array([179., -179.])) == -180
     assert np.isnan(circular_mean(np.array([0., 180.])))
@@ -277,8 +302,7 @@ def test_geometry_producer_config_evidence_and_checkpoint(tmp_path, monkeypatch)
         "torsion": {"estimator": "dihedral_angle", "sites": [f"index {i}" for i in (3, 2, 4, 5)]},
         "state": {"estimator": "conformational_categories", "sites": [f"index {i}" for i in (3, 2, 4, 5)],
                   "bins": [["negative", -180, 0], ["positive", 0, 180]]},
-        "near": {"estimator": "minimum_distance_proximity", "sites": ["index 7 8", "index 9 10"],
-                 "budget_bytes": 256},
+        "near": {"estimator": "minimum_distance_proximity", "sites": ["index 7 8", "index 9 10"]},
         "absent": {"estimator": "minimum_distance_proximity", "sites": ["index 99", "index 9"]},
     }
     requests = measurement_requests({"analyses": nested("geometry", runs)})
@@ -424,14 +448,13 @@ def _labelled_topology(prefix):
 
 
 def test_resources_stay_outside_identity_and_groups_use_canonical_residues(tmp_path):
-    def request(budget):
-        return measurement_requests({"analyses": {"geometry": {"minimum_distance_proximity": {"near": {
-            "sites": ["resname RES and resid 5", "resname RES and resid 6"],
-            "budget_bytes": budget}}}}})
+    def request(memory):
+        return measurement_requests({"memory": memory, "analyses": {"geometry": {"minimum_distance_proximity": {"near": {
+            "sites": ["resname RES and resid 5", "resname RES and resid 6"]}}}}})
 
-    small, = request(256)
-    large, = request(4096)
-    # A retired scratch budget is accepted and changes neither the request nor its identity.
+    small, = request("1GiB")
+    large, = request("2GiB")
+    # The process allowance changes neither the request nor its identity.
     assert small == large and small.resources == ()
     groups = []
     for prefix in (0, 3):

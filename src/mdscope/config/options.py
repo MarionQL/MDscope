@@ -12,8 +12,7 @@ values are offered and what an omitted key means.
 
 Presentation keys (publication ``style``, ``formats``, ordering and
 annotations) never enter a measurement or inference request. Execution keys
-(``frames`` aside, which selects the scientific sample), ``memory`` and every
-``budget_bytes`` bound resources only.
+(``frames`` aside, which selects the scientific sample) and ``memory`` bound resources only.
 """
 from __future__ import annotations
 
@@ -86,6 +85,21 @@ REMOVED_SYSTEM_KEYS = {
     "condition": "the system name identifies the group; delete the key",
     "role": "set an optional quoted color \"#RRGGBB\", or omit it for the stable default palette",
 }
+# Keys no longer accepted wherever they appeared (runs, family defaults, replicas, statistics, publication), each
+# with the migration every refusal names; they are refused, never ignored.
+RETIRED_KEYS = {
+    # #411: one detected memory allowance replaced every per-stage budget.
+    "budget_bytes": "per-stage and per-measurement byte budgets were retired: every command sizes its work from "
+                    "the memory it detects; delete the key, and set the optional top-level memory (for example "
+                    "memory: 8GiB) only to impose a ceiling",
+    # Native-frame displacement reconstruction replaced the alternate MSD source.
+    "msd_trajectory": "displacement is reconstructed from the replica's own trajectory over every stored frame, so a "
+                      "separately unwrapped trajectory is neither needed nor read; delete the key",
+    # Periodicity follows each frame's recorded cell.
+    "periodic": "periodic images are derived from the trajectory: a frame that records a cell is measured with "
+                "its molecules reconstructed and its neighborhoods taken as minimum images in that cell, and one "
+                "without a cell as an isolated configuration; delete the key",
+}
 # Top-level scalar settings.
 SCALARS = {
     "output": Option("Results directory, relative to the YAML file", "path", DEFAULT_OUTPUT),
@@ -104,14 +118,13 @@ SYSTEM = {
     "label": Option("Display label in publications; defaults to the system name (presentation only)", "text"),
     "color": Option("Display color \"#RRGGBB\" (quoted in YAML); defaults to a stable palette color "
                     "(presentation only)", "text"),
-    "replicas": _required("Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}",
+    "replicas": _required("Independent replicas: name → {trajectory, topology, fit_references, label}",
                           "mapping"),
 }
 REPLICA = {
     "trajectory": _required("Trajectory file, relative to the YAML", "path"),
     "topology": Option("This replica's own topology (e.g. a different solvent count); defaults to "
                        "systems.<name>.topology", "path"),
-    "msd_trajectory": Option("Unwrapped trajectory for displacement runs; defaults to trajectory", "path"),
     "fit_references": Option("This replica's reference coordinates per named fit, fit name → file in its "
                              "topology's atom order; each overrides fits.<name>.reference for this replica",
                              "mapping"),
@@ -169,7 +182,6 @@ STATISTICS = {
     "min_blocks": _count("Minimum blocks for an interval", 10),
     "contrasts": Option("Named direct contrasts: name → [reference, target], two configured systems (target minus "
                         "reference); null or omitted for none", "mapping", nullable=True),
-    "budget_bytes": _count("Inference scratch bound per measurement (resources only)", 64 * MiB, minimum=4096),
 }
 _STYLE = {name: Option(f"Figure {name.replace('_', ' ')} from {lo:g} to {hi:g}",
                        "integer" if name == "dpi" else "number", getattr(FigureStyle(), name),
@@ -208,8 +220,6 @@ PUBLICATION = {
                             nullable=True, items=Option("A statistics.contrasts name", "text")),
         "formats": Option("Output formats", "list", ["pdf", "svg"], OUTPUT_FORMATS),
         "style": Option("Common figure aesthetics: " + ", ".join(_STYLE), "mapping", fields=_STYLE),
-        "budget_bytes": _count("Publication read and page bound (resources only); null uses 128 MiB", nullable=True,
-                               minimum=16),
         "baseline": Option("Draw every configured measurement's baseline figure from its saved result shape; false "
                            "draws only the measurements named under figures", "boolean", True),
         "figures": Option("Per-measurement overrides: family.estimator.run → {enabled, composition | family, "
@@ -240,9 +250,6 @@ class Family:
 
 
 _ENABLED = Option("Set false to keep the entry without computing it", "boolean", True)
-# Accepted so that existing configurations still load; frame producers size their work from memory (#411).
-_UNUSED_BUDGET = _count("Unused: frame measurements size their work from the top-level memory allowance; delete "
-                        "this key", minimum=256)
 _SITES = _required("Ordered site selections", "list", items=Option("Site selection", "selection"))
 _ENDPOINTS = Option("Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for "
                     "torsions", "list", choices=("atom", "cog", "com"))
@@ -250,13 +257,12 @@ _AXIS_VECTOR = Option("Fixed source-frame axis [x, y, z]", "list", [0, 0, 1], it
 _VECTOR = Option("Molecular vector from two endpoints or one selection's principal axis", "choice", "endpoints",
                  ("endpoints", "principal"))
 _MEMBRANE_AXIS = Option("Membrane normal", "choice", "z", AXIS)
-_MEMBRANE_RUN = {"axis": _MEMBRANE_AXIS, "budget_bytes": _UNUSED_BUDGET}
+_MEMBRANE_RUN = {"axis": _MEMBRANE_AXIS}
 _ANCHORS = _required("Membrane anchor atoms (one per lipid)")
 _SASA = {
     "target_selection": _required("Atoms whose surface is measured"),
     "occluder_selection": Option("Atoms that occlude the target; defaults to the target", "selection"),
     "algorithm": Option("Surface algorithm", "choice", "shrake_rupley", ("shrake_rupley", "lee_richards")),
-    "periodic": Option("Use periodic images", "boolean", False),
     "probe_radius_A": Option("Probe radius in Å", "number", 1.4, minimum=0),
     "element_radii_A": Option("Element radius overrides in Å, e.g. {C: 1.7}", "mapping"),
     "n_points": _count("Shrake–Rupley sphere points; null keeps the backend default", nullable=True),
@@ -281,7 +287,6 @@ _CONTACT = {
     "axis_kinds": _AXIS_KINDS,
     "axis_groups": _AXIS_GROUPS,
     "exclude_neighbors": _EXCLUDE,
-    "budget_bytes": _UNUSED_BUDGET,
 }
 _HBOND = {
     "left": _required("Donor-side reference atoms"),
@@ -295,14 +300,15 @@ _HBOND = {
     "axis_kinds": _AXIS_KINDS,
     "axis_groups": _AXIS_GROUPS,
     "exclude_neighbors": _EXCLUDE,
-    "budget_bytes": _UNUSED_BUDGET,
 }
 _DISPLACEMENT = {
     "anchors": _required("One anchor atom per molecule"),
     "axis": Option("Membrane normal; displacement is lateral", "choice", "z", AXIS),
     "grouping": Option("Whole leaflets or per molecular type", "choice", "leaflet", ("leaflet", "molecular_type")),
-    "budget_bytes": _count("MSD inference scratch bound in bytes (resources only); recording the source rows "
-                           "sizes itself from the top-level memory allowance", 64 * MiB, minimum=4096),
+    "reference_frame": Option("Lateral frame displacement is measured in: laboratory (the trajectory's own "
+                              "coordinates) or membrane (after removing, over every interval, the equal-weight mean "
+                              "displacement of every bound lipid marker of the configured populations)", "choice",
+                              "laboratory", ("laboratory", "membrane")),
 }
 # One regular axis {start, stop, width} in Å: stop - start is an exact whole
 # number of widths (``config.normalize.regular_edges``).
@@ -348,7 +354,6 @@ def _density(width):
         "grouping": Option("One selection or per molecular type", "choice", "selection",
                            ("selection", "molecular_type")),
         "leaflets": Option("Split molecular types by leaflet", "boolean", False),
-        "budget_bytes": _UNUSED_BUDGET,
     }
 
 
@@ -376,8 +381,7 @@ def _parent(help, fields):
 
 _HORIZON = _required("Common restriction horizon in ps", "number", minimum=0, exclusive=True)
 _GAP = Option("Largest merged gap in ps", "number", 0.0, minimum=0)
-_GYRATION = {"selection": _STRUCTURE, "weights": Option("Atom weights", "choice", "mass", ("mass", "equal")),
-             "periodic": Option("Reconstruct molecules across periodic boundaries", "boolean", True)}
+_GYRATION = {"selection": _STRUCTURE, "weights": Option("Atom weights", "choice", "mass", ("mass", "equal"))}
 _LOCAL_REFERENCE = "composition_enrichment"
 # Contact estimators also configured under hydrogen_bonds, where hydrogen-bond
 # triplets qualify the partners: one estimator contract, two chemistries.
@@ -418,7 +422,7 @@ ANALYSES = {
         "conformational_categories": {"sites": _SITES, "endpoints": _ENDPOINTS,
                                       "bins": _required("Torsion bins [[name, low, high], …] partitioning "
                                                         "[-180, 180)", "list")},
-        "minimum_distance_proximity": {"sites": _SITES, "budget_bytes": _UNUSED_BUDGET},
+        "minimum_distance_proximity": {"sites": _SITES},
     }),
     "structure": Family("Protein structure, fluctuation, secondary structure and surface area", {
         "rmsd": {"selection": _STRUCTURE, "fit": _FIT_NAME},
@@ -457,8 +461,7 @@ ANALYSES = {
                 "partner_name": Option("Scientific partner label", "text", "partner"),
                 "membrane": Option("Membrane atoms for the aqueous reference", "selection"),
                 "half_width_A": _positive("Aqueous exclusion half-width in Å"),
-                "axis": Option("Membrane normal for the aqueous reference", "choice", "z", AXIS),
-                "budget_bytes": _UNUSED_BUDGET},
+                "axis": Option("Membrane normal for the aqueous reference", "choice", "z", AXIS)},
     }),
     "contacts": Family("Geometric contacts, coordination and enrichment", {
         **{name: _CONTACT for name in family_estimators("contacts") if name != _LOCAL_REFERENCE},
@@ -527,10 +530,13 @@ TOP_LEVEL = (*SCALARS, *SECTIONS, *NAMED_SECTIONS, *PUBLICATION)
 
 
 def unknown(keys, allowed, where):
-    """Refuse keys outside ``allowed`` with the closest declared key as a hint."""
+    """Refuse keys outside ``allowed`` with the closest declared key as a hint, and retired keys with their migration."""
     extra = [key for key in keys if key not in allowed]
     if not extra:
         return
+    retired = [key for key in extra if key in RETIRED_KEYS]
+    if retired:
+        raise ValueError(f"{where}: {retired[0]} is no longer accepted; {RETIRED_KEYS[retired[0]]}")
     hints = []
     for key in extra:
         close = get_close_matches(str(key), [str(name) for name in allowed], n=1)

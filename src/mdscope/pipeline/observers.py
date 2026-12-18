@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from hashlib import sha256
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -28,7 +27,8 @@ from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import EvidenceBinding, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import DEFAULT_MAX_PART_BYTES, load_evidence_manifest
 from ..core.molecules import residue_keys
-from ..core.periodic import RECONSTRUCTION
+from ..core.periodic import DISPLACEMENT_RECONSTRUCTION, RECONSTRUCTION
+from ..core.provenance import json_digest
 from ..core.resources import Allowance
 from ..core.sampling import agrees, sampled_frames_check
 from .persisted_inputs import validate_saved_evidence
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from ..core.coordinate_contracts import FrameView
     from ..core.molecules import IdentityTable
 
-FRAME_PHASES = ("source", "fitted", "validated_msd_source")
+FRAME_PHASES = ("source", "fitted", "native_source")
 
 
 class Observer(Protocol):
@@ -55,15 +55,19 @@ class Observer(Protocol):
     the previous flush and returns one time-first ``EvidenceBatch`` per role
     for each key, then forgets those rows.
 
-    Observers write no files and keep no state across a flush: the pipeline
+    Observers write no files and keep no rows across a flush: the pipeline
     commits each chunk's batches, prunes uncommitted output and publishes the
     complete generation. A resumed stream therefore rebuilds fresh observers
     at the next uncommitted chunk and produces the same evidence as an
-    uninterrupted run.
+    uninterrupted run. A ``native_source`` observer (displacement) also
+    receives every stored frame between sampled frames (``advance``) and,
+    at the start of every chunk after the first, the previous sampled frame
+    (``seed``); the continuity it keeps between frames is rebuilt from that
+    seed, never carried across committed parts.
     """
 
     keys: tuple[MeasurementKey, ...]
-    coordinate_role: Literal["source", "fitted", "validated_msd_source"]
+    coordinate_role: Literal["source", "fitted", "native_source"]
 
     def update(self, frame: FrameView) -> None: ...
 
@@ -138,7 +142,6 @@ class ReplicaPlan:
     # Fixed leaflet membership as (axis, upper-leaflet mask over
     # ``table.anchor_indices``) when a fixed-cohort membrane run is configured.
     leaflet_cohort: tuple[str, NDArray[np.bool_]] | None = None
-    msd_trajectory_id: str | None = None
     # Physical-time sampling: (first_ps, interval_ps, storage) every sampled
     # frame's stored time must agree with (``core.sampling``); None for frame indices.
     sample_times: tuple[float, float, str] | None = None
@@ -166,16 +169,12 @@ def _fit_correspondence(table, atoms, positions) -> str:
     labels = [label for label, _ in sites]
     if any(not name for _, name in labels) or len(set(labels)) != len(labels):
         return ""
-    return _digest({"sites": sites, "reconstruction": RECONSTRUCTION})
-
-
-def _digest(identity) -> str:
-    return sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    return json_digest({"sites": sites, "reconstruction": RECONSTRUCTION})
 
 
 def source_identity(trajectory_id: str, frames: tuple[int, int | None, int]) -> str:
     """Identity of the sampled frames: the trajectory's attested identity and (start, stop, step)."""
-    return _digest({"trajectory": trajectory_id, "frames": list(frames)})
+    return json_digest({"trajectory": trajectory_id, "frames": list(frames)})
 
 
 def _frame_selection(frames: slice) -> tuple[int, int | None, int]:
@@ -192,12 +191,12 @@ def plan_replica(
     requests: tuple[MeasurementRequest, ...], topology: mda.Universe, repout: Path, *,
     replica: ReplicaKey, trajectory_id: str, frames: slice = slice(None),
     fits: FitReference | Mapping[MeasurementKey, FitReference] | None = None, species_anchors: Mapping[str, NDArray[np.int64]] | None = None,
-    leaflet_cohort: Mapping[str, object] | None = None, msd_trajectory_id: str | None = None,
+    leaflet_cohort: Mapping[str, object] | None = None,
     sample_times: tuple[float, float, str] | None = None,
 ) -> ReplicaPlan:
     """Bind frame measurements to ``topology`` and classify their published evidence.
 
-    Frame measurements include source, validated MSD source and fitted phases;
+    Frame measurements include source, native source (displacement) and fitted phases;
     measurements derived from saved evidence are not planned here. Required
     selections, bonded populations (``species_anchors``) and the fit
     reference are resolved without reading coordinates. Published evidence
@@ -250,7 +249,7 @@ def plan_replica(
             if len(fit.measurement_positions) != len(table.atom_index):
                 raise ValueError("Measurement reference must cover the ordered replica topology")
             fit_identity["measurement_positions"] = fit.measurement_positions.tolist()
-        fit_ids[request.key] = fit_id = _digest(fit_identity)
+        fit_ids[request.key] = fit_id = json_digest(fit_identity)
         distinct.setdefault(fit_id, fit)
         selected = _fit_correspondence(table, fit.atom_indices, fit.positions)
         if request.key.estimator_id == "rmsd":
@@ -258,11 +257,9 @@ def plan_replica(
             measurement = _fit_correspondence(table, atoms, fit.coordinates_for(atoms))
             union = np.union1d(fit.atom_indices, atoms)
             unambiguous = _fit_correspondence(table, union, fit.coordinates_for(union))
-            selected = (RMSD_CORRESPONDENCE_PREFIX + _digest((selected, measurement))
+            selected = (RMSD_CORRESPONDENCE_PREFIX + json_digest((selected, measurement))
                         if selected and measurement and unambiguous else "")
         bindings[request.key] = replace(bindings[request.key], fit_correspondence=selected)
-    if msd_trajectory_id is not None and (not isinstance(msd_trajectory_id, str) or not msd_trajectory_id.strip()):
-        raise ValueError("MSD trajectory identity must be nonempty")
     cohort = _leaflet_cohort(table, leaflet_cohort)
     for request in frame_requests:
         criteria = dict(request.criterion_values)
@@ -275,18 +272,19 @@ def plan_replica(
                 raise ValueError(f"{label} measures along {axis}, but the fixed leaflet_cohort was resolved "
                                  f"along {cohort[0]}")
             binding = bindings[request.key]
-            if request.coordinate_role == "validated_msd_source":
+            if request.coordinate_role == "native_source":
                 from ..analyses.displacement import bind_cohorts
 
                 members = bind_cohorts(request, table, bound[request.key].selections[0].atom_indices, cohort[1])
-                msd_source = msd_trajectory_id if msd_trajectory_id is not None else source_id
-                bindings[request.key] = replace(
-                    binding, displacement_cohorts=members, displacement_source_id=msd_source,
-                    bound_scientific_id=_digest({"bound": binding.bound_scientific_id, "cohorts": members,
-                                                "msd_source": msd_source}),
-                )
+                identity = {"bound": binding.bound_scientific_id, "cohorts": members, "source": source_id,
+                            "reconstruction": DISPLACEMENT_RECONSTRUCTION}
+                if json.loads(criteria.get("reference_frame", '"laboratory"')) == "membrane":
+                    identity["membrane_reference"] = table.anchor_indices.tolist()
+                bindings[request.key] = replace(binding, displacement_cohorts=members,
+                                                displacement_source_id=source_id,
+                                                bound_scientific_id=json_digest(identity))
                 continue
-            bindings[request.key] = replace(binding, bound_scientific_id=_digest({
+            bindings[request.key] = replace(binding, bound_scientific_id=json_digest({
                 "bound": binding.bound_scientific_id, "cohort_axis": axis,
                 "upper_markers": table.anchor_indices[cohort[1]].tolist()}))
     ready, invalid = set(), {}
@@ -329,7 +327,7 @@ def plan_replica(
     keys = frozenset(bindings)
     return ReplicaPlan(tuple(replica), {request.key: request for request in frame_requests}, table, bound,
                        bindings, selection, source_id, distinct, fit_ids, frozenset(ready), keys - ready, saved_grid,
-                       cohort, msd_trajectory_id, sample_times)
+                       cohort, sample_times)
 
 
 def _leaflet_cohort(table, cohort):
@@ -397,7 +395,7 @@ def build_observers(plan: ReplicaPlan, allowance: Allowance | None = None) -> tu
             observers.append(CartesianDensity(*args, plan.table, allowance, DEFAULT_MAX_PART_BYTES))
         elif family == "displacement":
             observers.append(DisplacementSource(plan.requests[key], plan.bindings[key], allowance,
-                                                DEFAULT_MAX_PART_BYTES))
+                                                DEFAULT_MAX_PART_BYTES, membrane=plan.table.anchor_indices))
         elif key.estimator_id == "sasa":
             observers.append(SASA(*args, plan.table, allowance))
         elif key.estimator_id == "rmsd":

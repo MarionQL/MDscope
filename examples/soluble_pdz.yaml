@@ -12,7 +12,7 @@ systems:
     label: Wild type
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: '#33658a'
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -27,7 +27,7 @@ systems:
     label: Variant
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: '#c45a3b'
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.

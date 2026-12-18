@@ -82,7 +82,6 @@ class SASA:
         allowance.require_batch(f"{label} scan of one frame over {len(self.occluders)} occluders",
                                 OCCLUDER_BYTES * len(self.occluders), remedy)
         options = {key: json.loads(value) for key, value in request.criterion_values}
-        self.periodic = options["periodic"]
         model = {**ELEMENT_RADII_A, **options.get("element_radii_A", {})}
         self.radii = np.array([model.get(_element(table.atom_element[i], table.atom_name[i]), np.nan)
                                for i in self.occluders])
@@ -110,9 +109,12 @@ class SASA:
     def update(self, frame):
         """Reduce supported surface areas for each exact biological group."""
         row = [None] * len(self.groups)
-        if frame.valid and (not self.periodic or frame.box is not None):
+        if frame.valid:
+            # Every neighborhood is the minimum image around its target atom in the recorded cell: molecules
+            # need no reconstruction, and occluders across a periodic face occlude. Without a cell the frame
+            # is an isolated, nonperiodic configuration.
             try:
-                cell = PeriodicCell(frame.box) if self.periodic else None
+                cell = PeriodicCell(frame.box) if frame.box is not None else None
             except (ValueError, np.linalg.LinAlgError):
                 self.rows.append(row)
                 return

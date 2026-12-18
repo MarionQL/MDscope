@@ -186,7 +186,7 @@ def test_several_fits_in_one_pass_match_closed_forms_and_isolate_an_ambiguous_vi
 
 
 def test_each_run_equals_its_standalone_single_fit_run_and_source_runs_are_unchanged(tmp_path):
-    gyration = {"radius_of_gyration": {"a": {"selection": "chainID A", "weights": "equal", "periodic": True}}}
+    gyration = {"radius_of_gyration": {"a": {"selection": "chainID A", "weights": "equal"}}}
     _, together = execute(tmp_path / "together", config(**gyration))
     for estimator, named in RUNS.items():
         for name, spec in named.items():

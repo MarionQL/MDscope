@@ -8,7 +8,7 @@ from MDAnalysis.coordinates.memory import MemoryReader
 import numpy as np
 import pytest
 
-from mdscope.analyses.structure.dssp import DSSP_STATES, dssp_fractions, parse_assignments
+from mdscope.analyses.structure.dssp import DSSP_STATES, parse_assignments
 from mdscope.analyses.structure.gyration import weighted_tensor
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
@@ -90,8 +90,6 @@ def test_full_dssp_states_and_chain_local_identity():
     identities = {("A", 8): 0, ("B", 8): 1}
     a, b = "HGT ", "EBS "
     out = np.zeros((4, 2), dtype=np.uint8)
-    valid = np.ones_like(out, dtype=bool)
-    valid[3, 0] = False
     for i, (left, right) in enumerate(zip(a, b)):
         records = ["  #  RESIDUE AA STRUCTURE", line("B", 8, right)]
         if i != 3:
@@ -104,7 +102,6 @@ def test_full_dssp_states_and_chain_local_identity():
     for code in "CXK":
         with pytest.raises(ValueError, match="Unknown or repeated DSSP residue/state"):
             parse_assignments(["  #  RESIDUE AA STRUCTURE", line("A", 8, code)], identities)
-    np.testing.assert_allclose(dssp_fractions(out, valid, {"helix": "HGI"})["helix"], [2/3, 0])
 
 
 def _backbone_bonds(chains):

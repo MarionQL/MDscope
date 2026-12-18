@@ -6,26 +6,16 @@ from math import prod
 
 import numpy as np
 
+from ..core.resources import available_bytes
+from ..core.resources import SCRATCH_CAP
+from ..errors import needs
 from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import covered_contrasts, admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import (covered_contrasts, admit_input, check_contrasts, system_windows, contrast_record_bytes,
+                     ratio_influence, ratio_of_sums, validate_policy)
 from .scalar import infer_scalar
-
-
-def rdf_from_counts(rows):
-    """Historical ordered-pair normalization with the shell exposure already retained."""
-    counts, exposure = np.sum(rows, axis=0)
-    return float(counts / exposure) if exposure > 0 else np.nan
-
-
-def _radial_influence(rows):
-    """Dependence diagnostic for a pooled count/exposure quotient."""
-    if not np.isfinite(rows).all():
-        return (np.full(len(rows), np.nan),)
-    value = rdf_from_counts(rows)
-    return ((rows[:, 0] - value * rows[:, 1]) / rows[:, 1].mean(),)
 
 
 def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
@@ -64,7 +54,7 @@ def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
     return times[:used], values[:used], state[:used]
 
 
-def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20,
+def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None,
                         incompatible=None):
     """Yield time-matched, pointwise records with physical bin centers in Å.
 
@@ -72,6 +62,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
     observed pair counts and expected pairs within each replica and repeats
     that quotient on the same matched frames in each bootstrap draw.
     """
+    budget_bytes = available_bytes(budget_bytes)
     rdf = request.key.estimator_id == "rdf"
     if not rdf and request.key.estimator_id not in {"density_1d", "density_2d", "density_3d"}:
         raise ValueError("Distribution inference needs an exact density or RDF request")
@@ -82,23 +73,26 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
     for source in sources.values():
         metadata += profile_manifest_read_bytes(source.root)
         if metadata >= budget_bytes:
-            raise ValueError("Distribution inference metadata exceeds byte budget. Raise the budget or use fewer bins")
+            raise ValueError(needs("Distribution inference metadata", metadata, budget_bytes)
+                             + "; run with more memory or use fewer bins")
     remaining = budget_bytes - metadata
     if remaining <= 0:
-        raise ValueError("Distribution inference metadata exceeds byte budget. Raise the budget or use fewer bins")
-    read_budget = remaining // 2
+        raise ValueError(needs("Distribution inference metadata", metadata, budget_bytes)
+                         + "; run with more memory or use fewer bins")
     options = {key: json.loads(value) for key, value in request.criterion_values}
-    manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
+    manifests, systems, read_budget, available = admit_input(request, sources, remaining, manifests_reserved=True)
     contrasts = check_contrasts(contrasts, systems)
     for manifest in manifests.values():
         validate_profile_streams(request, manifest.streams, budget_bytes=metadata)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     engine = (192 * frames + 64 * policy.draws * (len(systems) + 2) + 512 * len(manifests) ** 2 + 8192
               + contrast_record_bytes(contrasts))
-    tile = (remaining - read_budget - engine) // (32 * frames)
+    tile = (available - engine) // (32 * frames)
     if tile < 1:
-        raise ValueError("Distribution inference budget cannot hold one bin's temporal series and draws. "
-                         "Raise budget_bytes")
+        raise ValueError(needs("One bin's temporal series and draws", engine + 32 * frames, available)
+                         + "; run with more memory")
+    # Finer bin tiles cost nothing but read calls, so a large allowance does not widen them past SCRATCH_CAP.
+    tile = max(1, min(tile, SCRATCH_CAP // (32 * frames)))
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     edges = options.pop("edges_A")
@@ -133,6 +127,6 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
                         yield replica, times, reduced, state[:, column], m.grid_sha256, m.scientific_id
 
                 yield from infer_scalar(request.key, group, units, windows, series(), policy, identity, contrasts,
-                                        coordinate=coordinate, nonlinear=rdf_from_counts if rdf else None,
-                                        diagnostics=_radial_influence if rdf else None)
+                                        coordinate=coordinate, nonlinear=ratio_of_sums if rdf else None,
+                                        diagnostics=ratio_influence if rdf else None)
             del data, series

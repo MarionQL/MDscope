@@ -194,7 +194,8 @@ def test_style_change_propagates_across_figure_families(study, tmp_path, monkeyp
         assert styled[identifier][2] == pytest.approx(2 * width)
 
 
-def test_dimensions_and_dpi_enter_page_admission(study, tmp_path, capsys):
+def test_dimensions_and_dpi_enter_page_admission(study, tmp_path, capsys, monkeypatch):
+    from mdscope.core.resources import Allowance
     from mdscope.contracts.reporting import figure_style
     from mdscope.reporting.layout import admit_page, category_page, page_charge
 
@@ -207,7 +208,9 @@ def test_dimensions_and_dpi_enter_page_admission(study, tmp_path, capsys):
         admit_page(*category_page(2, 4, large), 10, 64 << 20, large)
     config, statistics = study
     capsys.readouterr()
-    # Every oversized figure is skipped with its remedy; the exact export is still published.
+    # Within a 128 MiB allowance every oversized figure is skipped with its remedy; the exact export is
+    # still published.
+    monkeypatch.setattr(Allowance, "detect", classmethod(lambda cls, *args, **kwargs: cls(128 << 20)))
     assert run("publish", configure(study, tmp_path, style={"dpi": 600, "size_scale": 3}),
                "--statistics", statistics, "--output", tmp_path / "large") == 0
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith(("generated", "skipped "))]
@@ -348,7 +351,7 @@ def test_cached_receipts_are_charged_and_refused_once_removed(study):
     # A later call is charged for every projection the command still holds.
     _, second = runner.saved_sources(cfg, base, requests, (), budget_bytes=64 << 20, receipts=receipts)
     assert second == first == (64 << 20) - retained
-    with pytest.raises(ValueError, match="retained input receipts exceed"):
+    with pytest.raises(ValueError, match="retained input receipts need"):
         runner.saved_sources(cfg, base, requests, (), budget_bytes=retained - 1, receipts=receipts)
     # A receipt removed after it was cached is refused, not served from the cache.
     root = next(iter(receipts))

@@ -18,12 +18,10 @@ def rebase(mapping, keys, source_base):
 
 
 def check_replica_inputs(inputs, *, verify_content=False):
-    """Check source and MSD files across replicas. Content reads require explicit authorization."""
+    """Check trajectory files across replicas. Content reads require explicit authorization."""
     paths, identities, digests = {}, {}, {}
     for replica in inputs:
-        for candidate in (replica.trajectory, replica.msd_trajectory):
-            if candidate is None:
-                continue
+        for candidate in (replica.trajectory,):
             path = candidate.resolve(strict=verify_content)
             owner = paths.setdefault(path, replica.key)
             if owner != replica.key:
@@ -52,7 +50,7 @@ def make_configs(approved, destination, replicas_by_system):
         spec["replicas"] = {name: spec["replicas"][name] for name in names}
         rebase(spec, ("topology",), approved.parent)
         for record in spec["replicas"].values():
-            rebase(record, ("topology", "trajectory", "msd_trajectory"), approved.parent)
+            rebase(record, ("topology", "trajectory"), approved.parent)
             rebase(record.get("fit_references") or {}, tuple(record.get("fit_references") or ()), approved.parent)
     for fit in (representative.get("fits") or {}).values():
         rebase(fit, ("reference",), approved.parent)
@@ -67,8 +65,6 @@ def make_configs(approved, destination, replicas_by_system):
     for system, spec in topology["systems"].items():
         for replica, record in spec["replicas"].items():
             record["trajectory"] = str(placeholders / f"{system}-{replica}-source.xtc")
-            if record.get("msd_trajectory") is not None:
-                record["msd_trajectory"] = str(placeholders / f"{system}-{replica}-msd.xtc")
     paths = []
     for filename, document in (("topology-only.yaml", topology), ("representative.yaml", representative)):
         path = destination / filename
@@ -84,8 +80,8 @@ def make_configs(approved, destination, replicas_by_system):
     for top, rep in zip(replicas(left, destination), replicas(right, destination), strict=True):
         if (top.key, top.topology, top.fit_references) != (rep.key, rep.topology, rep.fit_references):
             raise ValueError("Generated configurations disagree on replica identities or topology/fit paths")
-        for path in (top.trajectory, top.msd_trajectory):
-            if path is not None and (path.exists() or path.is_symlink() or path.parent != placeholders):
+        for path in (top.trajectory,):
+            if (path.exists() or path.is_symlink() or path.parent != placeholders):
                 raise ValueError(f"Topology-only path is not an unstaged placeholder: {path}")
     return tuple(paths)
 

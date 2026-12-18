@@ -13,18 +13,14 @@ systems:
     composition:
       DPPC: 64
       POPC: 64
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/r1.xtc
-        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
-        msd_trajectory: inputs/r1-unwrapped.xtc
       r2:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/r2.xtc
-        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
-        msd_trajectory: inputs/r2-unwrapped.xtc
 fits:
   chain_a_ca:
     # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.

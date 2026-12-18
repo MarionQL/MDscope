@@ -113,8 +113,8 @@ def _staged_root(repout: Path, key: MeasurementKey, part: int, index: int) -> Pa
 
 def run_replica(
     plan: ReplicaPlan, observers: tuple[Observer, ...], open_trajectory: Callable[[], mda.Universe],
-    repout: Path, *, chunk_frames: int, encoding: str, open_msd_trajectory: Callable[[], mda.Universe] | None = None,
-    admitted: Callable[[], None] | None = None, allowance: Allowance | None = None,
+    repout: Path, *, chunk_frames: int, encoding: str, admitted: Callable[[], None] | None = None,
+    allowance: Allowance | None = None,
 ) -> dict[MeasurementKey, EvidenceManifest]:
     """Produce and publish evidence for every pending measurement of ``plan``.
 
@@ -148,14 +148,12 @@ def run_replica(
         except OSError as exc:
             raise ValueError(f"The filesystem of {repout} cannot lock the replica for its single writer ({exc}); "
                              "execute this replica from one job at a time on a filesystem with flock support") from exc
-        return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory,
-                           admitted, allowance)
+        return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, admitted, allowance)
     finally:
         os.close(fd)
 
 
-def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, open_msd_trajectory, admitted,
-                allowance):
+def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, admitted, allowance):
     if any(evidence_root(repout, key).exists() != (key in plan.ready) for key in plan.requests):
         raise ValueError("Published evidence changed since planning; rebuild the replica plan")
     header = {"version": CHECKPOINT_VERSION, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
@@ -164,8 +162,6 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
                                                                                     key=lambda item: _label(item[0]))},
               "chunk_frames": chunk_frames, "encoding": encoding}
     root = repout / "stream"
-    if plan.msd_trajectory_id is not None:
-        header["msd_trajectory_id"] = plan.msd_trajectory_id
     checkpoint, committed = _restore(repout, header, plan)
     if admitted is not None:
         admitted()
@@ -173,9 +169,6 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
         return {}
     if checkpoint is None or checkpoint["next_part"] < checkpoint["n_parts"]:
         with ExitStack() as readers:
-            use_msd = any(o.coordinate_role == "validated_msd_source" for o in observers)
-            if use_msd and (open_msd_trajectory is None) != (plan.msd_trajectory_id is None):
-                raise ValueError("An alternate MSD reader requires its planned msd_trajectory_id and opener")
             universe = open_trajectory()
             readers.callback(universe.trajectory.close)
             topology_id, _ = topology_identity(universe)
@@ -184,14 +177,6 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
             indices = range(len(universe.trajectory))[slice(*plan.frames)]
             if not indices:
                 raise ValueError("The frame selection contains no frames")
-            msd = None
-            if use_msd and open_msd_trajectory is not None:
-                msd = open_msd_trajectory()
-                readers.callback(msd.trajectory.close)
-                if topology_identity(msd)[0] != topology_id:
-                    raise ValueError("Alternate MSD topology identity or atom order differs")
-                if len(msd.trajectory) != len(universe.trajectory):
-                    raise ValueError("Alternate MSD trajectory has different frame coverage")
             # Checked before any checkpoint is written, so lowering chunk_frames as directed starts afresh.
             pending = (len(indices) if checkpoint is None else
                        len(indices) - checkpoint["next_part"] * checkpoint["chunk_frames"])
@@ -207,8 +192,7 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
             elif checkpoint["n_frames"] != len(indices):
                 raise ValueError("The trajectory has a different number of sampled frames than its interrupted stream")
             _prune_parts(root, committed)
-            checkpoint = _stream(plan, observers, universe, indices, repout, checkpoint, msd=msd,
-                                 allowance=allowance)
+            checkpoint = _stream(plan, observers, universe, indices, repout, checkpoint, allowance=allowance)
     else:
         _prune_parts(root, committed)
     for key in plan.pending:
@@ -250,12 +234,14 @@ def _check_stripes(observers, frames):
                              f"{observer.stripe_frames}")
 
 
-def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None, allowance=None):
+def _stream(plan, observers, universe, indices, repout, checkpoint, *, allowance=None):
     """Update observers frame by frame, then flush and commit each chunk.
 
     Sized observers (``frame_bytes``) are also flushed to staging every
     ``flush`` frames within a chunk, when their retained rows together would
-    otherwise outgrow ``allowance``.
+    otherwise outgrow ``allowance``. Native-source observers (displacement)
+    also follow every stored frame between sampled frames (``_native``); no
+    other observer sees a frame that is not sampled.
     """
     phases = {phase: [o for o in observers if o.coordinate_role == phase] for phase in FRAME_PHASES}
     images = _fitted_images(plan, phases["fitted"]) if phases["fitted"] else None
@@ -274,20 +260,21 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None,
     # Rows are held for the largest part still to measure: a short selection or resumed tail holds fewer.
     largest = min(chunk, len(indices) - checkpoint["next_part"] * chunk)
     flush = flush_frames(allowance, sum(o.frame_bytes for o in sized), max(1, largest))
+    native = phases["native_source"]
     for part in range(checkpoint["next_part"], checkpoint["n_parts"]):
         ordinals = np.arange(part * chunk, min(len(indices), (part + 1) * chunk), dtype=np.int64)
         sources = indices.start + ordinals * indices.step
         times = np.empty(len(ordinals))
         valid = np.empty(len(ordinals), dtype=bool)
         read = held = staged = 0
-        source_frames = universe.trajectory[sources]
-        if msd is None:
-            frames = ((ts, None) for ts in source_frames)
+        if native:
+            frames = _native(universe, sources, indices.step, part, native)
         else:
-            from ..analyses.displacement import paired_source_frames
-
-            frames = paired_source_frames(source_frames, msd.trajectory[sources])
-        for row, (ts, raw) in enumerate(frames):
+            frames = ((ts, True) for ts in universe.trajectory[sources])
+        for ts, sampled in frames:
+            if not sampled:
+                continue
+            row = read
             if row >= len(sources) or ts.frame != sources[row]:
                 raise ValueError("The trajectory reader returned an unexpected source frame")
             read += 1
@@ -298,26 +285,14 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None,
                 check_sampled_frames(plan.frames, plan.sample_times, ordinals[row:row + 1], sources[row:row + 1],
                                      [time], f"Frame {sources[row]}")
             last_time = times[row] = time
-            positions = ts.positions.view()
-            positions.flags.writeable = False
-            valid[row] = np.isfinite(positions).all()
-            box = frame_box(ts)
-            if box is not None:
-                box.flags.writeable = False
-            view = FrameView(int(ordinals[row]), int(sources[row]), time, positions, box, "source", bool(valid[row]))
+            view = _view(ts, int(ordinals[row]))
+            valid[row] = view.valid
             for observer in phases["source"]:
                 observer.update(view)
-            if phases["validated_msd_source"]:
-                msd_view = replace(view, coordinate_role="validated_msd_source")
-                if raw is not None:
-                    raw_positions = raw.positions.view()
-                    raw_positions.flags.writeable = False
-                    raw_box = raw.triclinic_dimensions if np.isfinite(raw_positions).all() else None
-                    if raw_box is not None:
-                        raw_box.flags.writeable = False
-                    msd_view = replace(msd_view, positions=raw_positions, box=raw_box)
-                for observer in phases["validated_msd_source"]:
-                    observer.update(msd_view)
+            if native:
+                native_view = replace(view, coordinate_role="native_source")
+                for observer in native:
+                    observer.update(native_view)
             if phases["fitted"]:
                 for fitted, members in _fitted_views(plan, images, view):
                     for observer in members:
@@ -339,12 +314,61 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, msd=None,
     return checkpoint
 
 
+def _view(ts, ordinal, role="source"):
+    """The borrowed, read-only view of one decoded frame."""
+    positions = ts.positions.view()
+    positions.flags.writeable = False
+    box = frame_box(ts)
+    if box is not None:
+        box.flags.writeable = False
+    return FrameView(ordinal, int(ts.frame), float(ts.time), positions, box, role,
+                     bool(np.isfinite(positions).all()))
+
+
+def _native(universe, sources, step, part, observers):
+    """Every stored frame a chunk's native-source observers follow, as ``(timestep, sampled)``.
+
+    The chunk's frames run contiguously from its first sampled frame (after
+    the first chunk, from the previous chunk's last sampled frame, which
+    seeds the observers and is not sampled again) to its last sampled frame.
+    Frames between sampled frames reach only these observers. Displacement
+    continuity is defined only along increasing stored time: a frame whose
+    time does not strictly follow its predecessor (a duplicated or rewound
+    frame where restart segments were joined) breaks continuity there, as an
+    unreconstructable frame does, without stopping the replica's other
+    measurements. Sampled frame times are admitted with the frame grid.
+    """
+    first = int(sources[0]) - (step if part else 0)
+    wanted = set(sources.tolist())
+    previous = None
+    for ts in universe.trajectory[first:int(sources[-1]) + 1]:
+        time = float(ts.time)
+        if previous is not None and not (np.isfinite(time) and time > previous):
+            # The interval ending here has no physical duration: no step is summed across it.
+            broken = FrameView(-1, int(ts.frame), time, ts.positions.view(), None, "native_source", False)
+            for observer in observers:
+                observer.advance(broken)
+            del broken
+        if np.isfinite(time):
+            previous = time if previous is None else max(previous, time)
+        if ts.frame in wanted:
+            yield ts, True
+            continue
+        view = _view(ts, -1, "native_source")
+        for observer in observers:
+            if part and ts.frame == first:
+                observer.seed(view)
+            else:
+                observer.advance(view)
+        del view
+
+
 def _frame_grids(plan, ordinals, sources, times, valid):
     """The expected frame grid of every coordinate phase over these sampled frames."""
     # Immutable backing prevents an observer from rewriting its own expected grid.
     rows = tuple(np.frombuffer(array.tobytes(), dtype=array.dtype) for array in (ordinals, sources, times, valid))
     return {"source": FrameGrid(plan.replica, *rows, plan.source_id, "source", "trajectory"),
-            "validated_msd_source": FrameGrid(plan.replica, *rows, plan.source_id, "validated_msd_source",
+            "native_source": FrameGrid(plan.replica, *rows, plan.source_id, "native_source",
                                               "trajectory"),
             **{("fitted", fit_id): FrameGrid(plan.replica, *rows, plan.source_id, "fitted", "none", fit_id)
                for fit_id in plan.fits}}
@@ -420,18 +444,24 @@ def _fitted_views(plan, images, view):
     reconstruction policy, onto its reference. Each image's sites are placed
     with the fit sites and translated so that those fit sites coincide with
     the fit's own image. A frame whose fit image is ambiguous is unsupported
-    for every observer of that fit, never for another fit's; one whose
+    for every observer of that fit, never for another fit's, and one whose
+    recorded cell is degenerate is unsupported for every fit; one whose
     observer image is ambiguous, or places the fit sites differently, only
     for that image. Every view starts from the frame's source coordinates,
     so no fit sees another's result. Views are built one at a time: the
     caller releases each before the next.
     """
-    cell = PeriodicCell(view.box) if view.valid and view.box is not None else None
+    cell, supported = None, view.valid
+    if supported and view.box is not None:
+        try:
+            cell = PeriodicCell(view.box)
+        except (ValueError, np.linalg.LinAlgError):
+            supported = False  # a recorded but degenerate cell places no image
     for fit_id, (fit_image, groups) in images.items():
         fit = plan.fits[fit_id]
         anchor = (_place(fit_image, cell, view.positions) if cell is not None
                   else view.positions[fit.atom_indices].astype(np.float64))
-        transform = fit_transform(anchor, fit.positions) if view.valid and anchor is not None else None
+        transform = fit_transform(anchor, fit.positions) if supported and anchor is not None else None
         for image, fit_rows, members in groups:
             yield _fitted_view(view, image, fit_rows, anchor, cell, transform), members
 

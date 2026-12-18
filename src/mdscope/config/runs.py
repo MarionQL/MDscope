@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
-from hashlib import sha256
 import json
 
 import numpy as np
@@ -24,6 +23,7 @@ from ..contracts.measurements import (
 )
 from ..core.grids import POLICY as GRID_POLICY, aligned, covered_bins, in_plane_rotation
 from ..core.periodic import RECONSTRUCTION
+from ..core.provenance import json_digest
 from .normalize import analysis_runs, fit_library, parse_path, regular_axis, regular_edges
 from .options import ANALYSES, RDF_AUTOMATIC_STOP_A, SHARED_ESTIMATORS, declared
 
@@ -102,7 +102,7 @@ class MeasurementRequest:
     def scientific_fingerprint(self) -> str:
         """Derive the configured scientific identity from this request's inputs."""
         definition = estimator_definition(self.key.estimator_id)
-        return _scientific_digest({
+        return json_digest({
             "estimator": definition.id, "units": definition.units,
             "reduction": definition.reduction, "support": definition.support_policy,
             "evidence": definition.required_evidence_roles, "role": self.coordinate_role,
@@ -161,10 +161,6 @@ def _measurement_request(estimator_id, run_id, selections, criterion, grouping, 
     return replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
 
 
-def _scientific_digest(identity) -> str:
-    return sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
-
-
 # A molecular axis is the minimum-image vector between two ordered endpoint
 # centers; a reference is an explicit source-frame ``axis``; each request
 # measures one declared component. Options: config.options.ANALYSES["geometry"].
@@ -204,8 +200,6 @@ def _geometry_requests(runs):
             axes = 2 if estimator == "signed_axis_crossing_angle" else 1
             if options.get("vector") == "principal" and "atom" in modes[:axes]:
                 raise ValueError(f"{name}: a principal axis weighs its sites as cog or com")
-        # An existing budget_bytes is accepted and unused: the search sizes its tiles from the process allowance.
-        options.pop("budget_bytes", None)
         if estimator == "relative_position":
             frame = options.setdefault("frame", declared("geometry", estimator, "frame"))
             try:
@@ -269,7 +263,7 @@ def _membrane_requests(runs):
     """
     for item in runs:
         estimator, name, run = item.estimator, item.path, item.options
-        options = {key: value for key, value in run.items() if key != "budget_bytes"}
+        options = dict(run)
         options["axis"] = options.get("axis", declared("membrane", estimator, "axis"))
         if options["axis"] not in {"x", "y", "z"}:
             raise ValueError(f"{name}: axis must be x, y or z")
@@ -346,8 +340,6 @@ def _contact_requests(runs, family="contacts"):
             raise ValueError(f"{name}: contact detection requires a positive finite cutoff in Å")
         if type(options.setdefault("inclusive", declared(family, estimator, "inclusive"))) is not bool:
             raise ValueError(f"{name}: inclusive must be boolean")
-        # An existing budget_bytes is accepted and unused: searches size their work from the process allowance.
-        options.pop("budget_bytes", None)
         if options.setdefault("chemistry", "hydrogen_bond" if hbonds
                               else declared(family, estimator, "chemistry")) not in (
                 {"hydrogen_bond"} if hbonds else {"geometric", "salt_bridge"}):
@@ -530,16 +522,18 @@ def _displacement_requests(runs):
         anchors = run.get("anchors")
         if not isinstance(anchors, str) or not anchors.strip():
             raise ValueError(f"{name}: displacement requires a bound anchors selection")
-        budget = run.get("budget_bytes", declared("displacement", estimator, "budget_bytes"))
-        options = {"axis": axis, "leaflets": "fixed"}
+        frame = run.get("reference_frame", declared("displacement", estimator, "reference_frame"))
+        if frame not in ("laboratory", "membrane"):
+            raise ValueError(f"{name}: reference_frame must be laboratory or membrane")
+        options = {"axis": axis, "leaflets": "fixed", "reference_frame": frame}
         if diffusion:
             from ..contracts.measurements import diffusion_fit_window
 
             options["fit_window_ps"] = diffusion_fit_window(run.get("fit_window_ps"))
         groups = ("leaflet",) if grouping == "leaflet" else ("molecular_type", "leaflet")
         yield _measurement_request(estimator, item.name,
-                                   (SelectionInput("anchors", anchors, "validated_msd_source", False),),
-                                   options, groups, resources={"budget_bytes": budget})
+                                   (SelectionInput("anchors", anchors, "native_source", False),),
+                                   options, groups)
 
 
 _RANKS = {"density_1d": 1, "density_2d": 2, "density_3d": 3, "rdf": 1}
@@ -807,7 +801,7 @@ def _distribution_requests(runs, grids=None, records=None):
                     raise ValueError(f"{name}: direction_xy requires a nonzero finite vector and a 2D grid")
                 options["direction_xy"] = [float(x) for x in direction]
                 allowed.add("direction_xy")
-        unused = set(run) - allowed - {"edges_A", "bins", "reference", "budget_bytes"}
+        unused = set(run) - allowed - {"edges_A", "bins", "reference"}
         if unused:
             raise ValueError(f"{name}: {estimator} with reference {mode!r} does not use {sorted(unused)}")
         axes = _grid_axes(estimator, name, run, rank)
@@ -855,7 +849,7 @@ def _structure_requests(runs, index, fits):
     selection: the alignment's exact expression is part of the scientific
     identity, while the fit's name is not.
     """
-    from ..contracts.sasa import ELIGIBLE_ATOMS, sasa_algorithm
+    from ..contracts.sasa import ELIGIBLE_ATOMS, SASA_GEOMETRY, sasa_algorithm
 
     for item in runs:
         estimator, name, spec = item.estimator, item.path, item.options
@@ -866,10 +860,7 @@ def _structure_requests(runs, index, fits):
         if estimator in {"radius_of_gyration", "shape_anisotropy"}:
             if criteria.setdefault("weights", declared("structure", estimator, "weights")) not in {"mass", "equal"}:
                 raise ValueError(f"{name}: gyration weights must be mass or equal")
-            if type(criteria.setdefault("periodic", declared("structure", estimator, "periodic"))) is not bool:
-                raise ValueError(f"{name}: gyration periodic flag must be boolean")
-            if criteria["periodic"]:
-                criteria["reconstruction"] = RECONSTRUCTION
+            criteria["reconstruction"] = RECONSTRUCTION
         elif estimator == "rmsf" and criteria.setdefault("sites", declared("structure", estimator, "sites")) not in {
                 "ca", "selected"}:
             raise ValueError(f"{name}: RMSF sites must be ca or selected")
@@ -901,9 +892,10 @@ def _structure_requests(runs, index, fits):
         occluder = spec.get("occluder_selection") or target
         selectors = (SelectionInput("target", target, "source"),
                      SelectionInput("occluder", occluder, "source"))
-        criterion = {**{key: declared("structure", "sasa", key) for key in ("algorithm", "periodic", "probe_radius_A")},
+        criterion = {**{key: declared("structure", "sasa", key) for key in ("algorithm", "probe_radius_A")},
+                     "geometry": SASA_GEOMETRY,
                      **{key: spec[key] for key in (
-            "algorithm", "periodic", "probe_radius_A", "element_radii_A",
+            "algorithm", "probe_radius_A", "element_radii_A",
             "n_points", "n_slices", "atom_sasa_expected_matches",
         ) if spec.get(key) is not None}}
         criterion["algorithm"] = sasa_algorithm(criterion["algorithm"])
@@ -1020,7 +1012,7 @@ def bind_measurement_selections(universe, requests, *, species_anchors=None):
     for selection, atoms in selected.items():
         atoms.flags.writeable = False
         bound[selection] = ResolvedSelection(
-            selection, table.topology_id, atoms, _scientific_digest({
+            selection, table.topology_id, atoms, json_digest({
                 "topology": table.topology_id, "selection": asdict(selection), "atoms": atoms.tolist(),
             }),
         )
@@ -1029,7 +1021,7 @@ def bind_measurement_selections(universe, requests, *, species_anchors=None):
     by_key = {}
     for request in requests:
         selection_receipt = selections_by_key[request.key]
-        by_key[request.key] = BoundMeasurement(selection_receipt, _scientific_digest({
+        by_key[request.key] = BoundMeasurement(selection_receipt, json_digest({
             "request": asdict(request.key), "grouping": table.grouping_id,
             "selections": [item.fingerprint for item in selection_receipt],
             "dependency_selections": [[item.fingerprint for item in selections_by_key[dependency]]

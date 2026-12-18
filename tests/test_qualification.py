@@ -22,7 +22,7 @@ def test_arc_configs_preserve_science_and_resolve_overrides(tmp_path):
                          "window_ps": [40, 180], "contrasts": {"enrichment": ["plain", "enriched"]}}
     cfg["fits"]["peptide"]["reference"] = "./reference.pdb"
     cfg["systems"]["plain"]["replicas"]["r2"].update(
-        topology="plain.pdb", fit_references={"peptide": "reference.pdb"}, msd_trajectory="plain_r2.xtc")
+        topology="plain.pdb", fit_references={"peptide": "reference.pdb"})
     source.write_text(yaml.safe_dump(cfg, sort_keys=False))
     selection = {name: ["r1", "r2"] for name in cfg["systems"]}
     destination = tmp_path / "review"
@@ -44,9 +44,6 @@ def test_arc_configs_preserve_science_and_resolve_overrides(tmp_path):
         if right_item.key == ("plain", "r2"):
             assert right_item.topology == source.parent / "plain.pdb"
             assert right_item.fit_references == {"peptide": source.parent / "reference.pdb"}
-            assert right_item.msd_trajectory == source.parent / "plain_r2.xtc"
-            assert left_item.msd_trajectory.parent == destination / "unstaged"
-            assert not left_item.msd_trajectory.exists()
     assert not (destination / left["output"]).exists()
     assert not (destination / right["output"]).exists()
     assert cli.main(["plan", str(topology), "--bind"]) == 0
@@ -121,9 +118,9 @@ def test_replica_preflight_rejects_only_cross_replica_inputs(tmp_path, monkeypat
         source2.write_bytes(source1.read_bytes())
     shared = tmp_path / "shared.tpr"
     inputs = [SimpleNamespace(key=("study", "system", "r1"), topology=shared,
-                              trajectory=source1, msd_trajectory=source1),
+                              trajectory=source1),
               SimpleNamespace(key=("study", "system", "r2"), topology=shared,
-                              trajectory=source2, msd_trajectory=None)]
+                              trajectory=source2)]
     with monkeypatch.context() as patch:
         def reject_reads(*_):
             pytest.fail("path-only preflight read trajectory contents")

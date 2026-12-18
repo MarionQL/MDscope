@@ -10,7 +10,7 @@ systems:
   control:
     # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
     topology: inputs/control.pdb
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -49,7 +49,6 @@ analyses:
     #   whole_chain:
     #     selection: chainID A
     #     weights: mass
-    #     periodic: true
 
 # Inference defaults: 2,000 bootstrap draws, common physical window,
 # automatic block size, at least 20 effective samples and 10 temporal blocks.

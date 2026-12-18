@@ -5,8 +5,6 @@ import json
 import numpy as np
 import pytest
 
-from mdscope.analyses.structure.dssp import dssp_fractions
-from mdscope.contracts.measurements import DSSP_STATES
 from mdscope.contracts.statistics import ReplicaSource
 from mdscope.pipeline.observers import evidence_root
 from mdscope.reporting.production import publish_project
@@ -54,10 +52,10 @@ def test_actual_derived_and_pair_publication(tmp_path_factory):
     areas = {(X, "1"): np.arange(8.), (Y, "1"): np.arange(8.) + 5}
     conditional, parents, sources = _dssp_sasa(root / "dssp-source", labels, areas)
     conditioned = list(infer_paired(conditional, parents, sources, POLICY, contrasts=((X, Y),)))
-    fractions = dssp_fractions(np.array([[DSSP_STATES.index(c)] for c in labels[(X, "1")]]),
-                               np.ones((8, 1), bool), {"helix": "HG"})
+    # Independent reference: the fraction of X's assigned frames in a helix state.
+    helix = np.mean([code in "HG" for code in labels[(X, "1")]])
     assert next(r.value for r in conditioned if r.record_kind == "system" and r.system == X
-                and r.metric_coordinate == ("state_occupancy",)) == fractions["helix"][0]
+                and r.metric_coordinate == ("state_occupancy",)) == helix
     assert next(r.value for r in conditioned if r.record_kind == "system" and r.system == Y
                 and r.metric_coordinate == ("state_occupancy",)) == 0.
 

@@ -11,7 +11,8 @@ from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid,
 from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import write_evidence
 from tests.system_definitions import census_definition
-from mdscope.statistics.membrane import infer_membrane, order_influence, order_quotient
+from mdscope.statistics.common import ratio_influence, ratio_of_sums
+from mdscope.statistics.membrane import infer_membrane
 
 OBSERVED, MISSING = ObservationState.OBSERVED, ObservationState.MISSING_OBSERVATION
 SYSTEMS = ("apo", "holo")
@@ -106,13 +107,14 @@ def test_order_pools_molecules_not_frame_means_and_keeps_paired_draws(tmp_path):
 
 
 def test_order_quotient_is_undefined_without_molecules():
+    """Order is the ratio of summed molecule order to summed ordered molecules."""
     rows = np.array([[-2., 4.], [3., 2.]])
-    assert order_quotient(rows) == pytest.approx(1 / 6)
-    assert np.isnan(order_quotient(np.array([[0., 0.]])))
-    influence, = order_influence(rows)
+    assert ratio_of_sums(rows) == pytest.approx(1 / 6)
+    assert np.isnan(ratio_of_sums(np.array([[0., 0.]])))
+    influence, = ratio_influence(rows)
     # The linearization sums to zero and reproduces the quotient's first-order response.
     assert influence.sum() == pytest.approx(0, abs=1e-12)
-    assert np.isnan(order_influence(np.array([[1., np.nan]]))[0]).all()
+    assert np.isnan(ratio_influence(np.array([[1., np.nan]]))[0]).all()
 
 
 def test_scalar_membrane_estimates_average_observed_frames(tmp_path):

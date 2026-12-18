@@ -10,18 +10,14 @@ systems:
     composition:
       DPPC: 64
       POPC: 64
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/r1.xtc
-        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
-        msd_trajectory: inputs/r1-unwrapped.xtc
       r2:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/r2.xtc
-        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
-        msd_trajectory: inputs/r2-unwrapped.xtc
 populations:
   DPPC: resname DPPC and name P
   POPC: resname POPC and name P
@@ -205,16 +201,12 @@ analyses:
         selection: chainID A and name CA
         # @option Atom weights. Default: "mass". Choices: mass, equal.
         weights: mass
-        # @option Reconstruct molecules across periodic boundaries. Default: true.
-        periodic: true
     shape_anisotropy:
       shape_anisotropy:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
         # @option Atom weights. Default: "mass". Choices: mass, equal.
         weights: mass
-        # @option Reconstruct molecules across periodic boundaries. Default: true.
-        periodic: true
     dssp:
       dssp:
         # @option Atoms measured. Required.
@@ -227,8 +219,6 @@ analyses:
         target_selection: chainID A
         # @option Surface algorithm. Default: "shrake_rupley". Choices: shrake_rupley, lee_richards.
         algorithm: shrake_rupley
-        # @option Use periodic images. Default: false.
-        periodic: false
         # @option Probe radius in Å. Default: 1.4.
         probe_radius_A: 1.4
         # @option Shrake–Rupley sphere points; null keeps the backend default.
@@ -248,8 +238,6 @@ analyses:
         occluder_selection: protein or resname DPPC POPC
         # @option Surface algorithm. Default: "shrake_rupley". Choices: shrake_rupley, lee_richards.
         algorithm: shrake_rupley
-        # @option Use periodic images. Default: false.
-        periodic: false
         # @option Probe radius in Å. Default: 1.4.
         probe_radius_A: 1.4
         # @option Shrake–Rupley sphere points; null keeps the backend default.
@@ -277,8 +265,8 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
-        # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
-        budget_bytes: 67108864
+        # @option Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations). Default: "laboratory". Choices: laboratory, membrane.
+        reference_frame: laboratory
     multi_origin_msd:
       multi_origin_msd:
         # @option One anchor atom per molecule. Required.
@@ -287,8 +275,8 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
-        # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
-        budget_bytes: 67108864
+        # @option Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations). Default: "laboratory". Choices: laboratory, membrane.
+        reference_frame: laboratory
     diffusion_coefficient:
       diffusion_coefficient:
         # @option One anchor atom per molecule. Required.
@@ -301,8 +289,8 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
-        # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
-        budget_bytes: 67108864
+        # @option Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations). Default: "laboratory". Choices: laboratory, membrane.
+        reference_frame: laboratory
   distributions:
     density_1d:
       density_1d:
@@ -767,8 +755,6 @@ statistics:
   min_blocks: 10
   # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
   contrasts: null
-  # @option Inference scratch bound per measurement (resources only). Default: 67108864.
-  budget_bytes: 67108864
 leaflet_cohort:
   # @option Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every configured population's anchors, so each must lie in one of two leaflet bands. Default: 0.
   frame: 0

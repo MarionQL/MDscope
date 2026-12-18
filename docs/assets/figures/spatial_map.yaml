@@ -108,4 +108,3 @@ publication:
     distributions.density_2d.peptide_xy:
       composition: spatial_map
   study_label: Synthetic lattice bilayer
-  budget_bytes: 268435456

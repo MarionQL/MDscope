@@ -99,7 +99,7 @@ def test_oversized_pages_are_skipped_before_any_figure_is_allocated(family, tmp_
         original(self, *args, **kwargs)
 
     monkeypatch.setattr(matplotlib.figure.Figure, "__init__", track)
-    decisions = publish_project(cfg(OVERSIZED), tmp_path / "statistics", tmp_path / "large")
+    decisions = publish_project(cfg(OVERSIZED), tmp_path / "statistics", tmp_path / "large", budget_bytes=128 << 20)
     # The oversized page is skipped before any figure is allocated; the exact export is still published.
     assert not allocated and decisions and {item["status"] for item in decisions} == {"skipped"}
     assert all("lower style.dpi or style.size_scale" in item["reason"] for item in decisions)

@@ -1,5 +1,4 @@
 """Issue #28: historical imports and crash-safe output contracts."""
-import hashlib
 import json
 
 import pytest
@@ -14,10 +13,9 @@ def test_persistence_helpers_are_owned_by_core(name):
     assert callable(getattr(persistence, name))
 
 
-@pytest.mark.parametrize("name", ["config_hash", "environment_metadata"])
-def test_provenance_helpers_are_owned_by_core(name):
-    assert not hasattr(config, name)
-    assert callable(getattr(provenance, name))
+def test_provenance_helpers_are_owned_by_core():
+    assert not hasattr(config, "file_digest")
+    assert callable(provenance.file_digest)
 
 
 def test_atomic_json_roundtrip_and_replace(tmp_path):
@@ -70,10 +68,3 @@ def test_created_directories_are_flushed_into_their_parents(tmp_path, monkeypatc
     assert synced == [tmp_path, tmp_path / "evidence", tmp_path / "evidence" / "estimator"]
     synced.clear()
     assert persistence.ensure_dir(target) == target and synced == []
-
-
-def test_config_hash_matches_previous_deterministic_contract():
-    obj = {"b": [2, 3], "a": {"value": 1}}
-    expected = hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:16]
-    assert provenance.config_hash(obj) == expected
-    assert provenance.config_hash({"a": {"value": 1}, "b": [2, 3]}) == expected

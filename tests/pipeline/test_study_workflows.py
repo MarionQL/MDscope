@@ -261,9 +261,7 @@ def test_replica_specific_solvent_counts_are_admitted_only_where_no_measurement_
 def test_a_study_contrast_leaves_single_origin_msd_per_replica(tmp_path):
     """The configured contrast compares systems; a single-origin MSD history is inferred per replica beside it."""
     config = edit(write_study(tmp_path), lambda cfg: (
-        cfg["analyses"].update(displacement={"single_origin_msd": {"heads": {"anchors": "@heads"}}}),
-        [replica.update(msd_trajectory=replica["trajectory"])
-         for system in cfg["systems"].values() for replica in system["replicas"].values()]))
+        cfg["analyses"].update(displacement={"single_origin_msd": {"heads": {"anchors": "@heads"}}})))
     assert run("execute", config) == 0 and run("statistics", config) == 0
     records = [json.loads(line) for line in (tmp_path / "results/statistics/records.jsonl").read_text().splitlines()]
     msd = [row for row in records if row["measurement"]["estimator_id"] == "single_origin_msd"]
@@ -408,7 +406,9 @@ def test_oversized_manifest_is_refused_before_it_is_decoded(study, tmp_path, mon
     manifest = next(path for path in (study.parent / "results/replicas").rglob("manifest.json")
                     if "thickness" in str(path))
     manifest.write_bytes(manifest.read_bytes() + b" " * (8 << 20))  # valid JSON, adversarially large
-    edit(study, lambda cfg: cfg["statistics"].update(budget_bytes=16 << 20))
+    from mdscope.core.resources import Allowance
+
+    monkeypatch.setattr(Allowance, "detect", classmethod(lambda cls, *args, **kwargs: cls(16 << 20)))
     load = evidence_io._load_manifest
 
     def guard(root):
@@ -418,7 +418,7 @@ def test_oversized_manifest_is_refused_before_it_is_decoded(study, tmp_path, mon
     monkeypatch.setattr(evidence_io, "_load_manifest", guard)
     capsys.readouterr()
     assert run("statistics", study, "--output", tmp_path / "refused") == 2
-    assert "exceed the statistics metadata budget before they are read; raise statistics.budget_bytes" in (
+    assert "saved evidence manifest needs" in (
         capsys.readouterr().err)
     assert not (tmp_path / "refused").exists()
 
@@ -438,7 +438,7 @@ def test_saved_generation_checks_source_and_population_declarations_after_reloca
     assert run("statistics", config, "--output", first) == 0
     before = digests(relocated)
 
-    for key, value in (("topology", "other.pdb"), ("trajectory", "other.xtc"), ("msd_trajectory", "unwrapped.xtc")):
+    for key, value in (("topology", "other.pdb"), ("trajectory", "other.xtc")):
         config.write_text(original)
         edit(config, lambda cfg: cfg["systems"]["plain"]["replicas"]["r1"].update({key: value}))
         capsys.readouterr()
@@ -546,8 +546,8 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
     request = next(item for item in requests if item.key.estimator_id == "thickness")
     replica = replica_root(cfg, base, "plain", "r1")
     path = evidence_root(replica, request.key)
-    retained = evidence_io.manifest_retained_bytes(path)
-    minimum = receipt_read_bytes(replica) + retained + evidence_io.manifest_decode_bytes(path, request.key)
+    # Reading needs the live receipt and one whole decode; only the binding is kept, and stays charged.
+    minimum = receipt_read_bytes(replica) + evidence_io.manifest_decode_bytes(path, request.key)
     load, decoded = evidence_io._load_manifest, []
 
     def record(root):
@@ -555,13 +555,15 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
         return load(root)
 
     monkeypatch.setattr(evidence_io, "_load_manifest", record)
-    with pytest.raises(ValueError, match="metadata budget before they are read"):
+    with pytest.raises(ValueError, match="manifest needs .* bytes of memory before it is read"):
         saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum - 1)
     assert not decoded
     sources, remaining = saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum)
     assert decoded == [path]
     assert sources[request.key]["plain", "r1"].root == path
-    assert remaining == minimum - retained
+    binding = sources[request.key]["plain", "r1"].binding
+    assert remaining == minimum - evidence_io.binding_retained_bytes(binding)
+    assert evidence_io.binding_retained_bytes(binding) < evidence_io.manifest_retained_bytes(path)
 
 
 def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path, monkeypatch, capsys):

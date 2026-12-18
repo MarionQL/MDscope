@@ -13,7 +13,7 @@ def diffusion_fit_window(window):
     return tuple(map(float, window))
 
 
-CoordinateRole = Literal["source", "fitted", "validated_msd_source", "saved"]
+CoordinateRole = Literal["source", "fitted", "native_source", "saved"]
 
 
 @dataclass(frozen=True)
@@ -155,19 +155,19 @@ _DEFINITIONS = (
     ),
     EstimatorDefinition(
         'diffusion_coefficient', 'displacement', ('molecular_type', 'leaflet'), (),
-        'nm²/ns', 'validated_msd_source', 'configured',
+        'nm²/ns', 'native_source', 'configured',
         'Per-replica lateral MSD slope over configured fit interval, then system aggregation.',
         ('displacement_source',), 'valid_eligible_observations', ('scalar', 'categorical'),
     ),
     EstimatorDefinition(
         'single_origin_msd', 'displacement', ('molecular_type', 'leaflet'), ('lag_ps',),
-        'Å²', 'validated_msd_source', 'configured',
+        'Å²', 'native_source', 'configured',
         'Mean squared lateral displacement from fixed initial origin; trajectory diagnostic.',
         ('displacement_source',), 'valid_eligible_observations', ('profile',),
     ),
     EstimatorDefinition(
         'multi_origin_msd', 'displacement', ('molecular_type', 'leaflet'), ('lag_ps',),
-        'Å²', 'validated_msd_source', 'configured',
+        'Å²', 'native_source', 'configured',
         'Mean squared lateral displacement over valid origins within each replica.',
         ('displacement_source',), 'valid_eligible_observations', ('profile',),
     ),
@@ -428,7 +428,7 @@ _BY_ID = {definition.id: definition for definition in _DEFINITIONS}
 # by their producers; until then committed evidence for them is rejected.
 _DISTANCE_VECTOR = EvidenceRoleContract("Å", "f", "real")
 _EVIDENCE_ROLES = {
-    'displacement_source': EvidenceRoleContract('Å', 'f', 'nonnegative', intrinsic_rank=2),
+    'displacement_source': EvidenceRoleContract('Å', 'f', 'real', intrinsic_rank=2),
     'projected_area': EvidenceRoleContract('Å²', 'f', 'positive'),
     'eligible_lipid_count': EvidenceRoleContract('lipids', 'iu', 'positive'),
     'pair_presence': EvidenceRoleContract('indicator', 'biu', 'binary', omitted_zero=True),

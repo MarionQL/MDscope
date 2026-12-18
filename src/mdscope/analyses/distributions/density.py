@@ -223,9 +223,6 @@ class CartesianDensity(ProfileBuffer):
             projected = projected @ rotation
         return projected, lengths[:self.rank], self.measure, partition, rotation, None
 
-    def _covered(self, lengths, rotation):
-        return covered_bins(self.edges, lengths, rotation)
-
     def update(self, frame):
         row = self.reserve_row()
         row[-1] = ObservationState.MISSING_OBSERVATION
@@ -243,7 +240,7 @@ class CartesianDensity(ProfileBuffer):
         if result is None:
             return
         projected, lengths, measure, partition, rotation, cross_section = result
-        covered = self._covered(lengths, rotation)
+        covered = covered_bins(self.edges, lengths, rotation)
         if self.leaflets:
             upper = partition.upper[self.marker_rows]
         for i, members in enumerate(self.members):

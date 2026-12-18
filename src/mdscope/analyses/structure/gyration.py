@@ -25,20 +25,19 @@ class Gyration:
         self.weights = table.atom_mass[self.atoms] if options["weights"] == "mass" else np.ones(len(self.atoms))
         if np.any(self.weights <= 0) or not np.isfinite(self.weights).all():
             raise ValueError("A mass-weighted tensor requires positive topology masses")
-        self.periodic = options["periodic"]
-        self.image = SelectionImage(table.bonds, self.atoms, len(table.atom_index)) if self.periodic else None
+        self.image = SelectionImage(table.bonds, self.atoms, len(table.atom_index))
         self.anisotropy = request.key.estimator_id == "shape_anisotropy"
         self.rows = []
         # One retained float per frame and its flushed copy (sized with every observer's rows, #411).
         self.frame_bytes = 64
 
     def update(self, frame):
-        """Reduce reconstructed periodic or explicitly nonperiodic coordinates."""
+        """Reduce the selection reconstructed in the frame's recorded cell, or as stored without one."""
         value = np.nan
-        if frame.valid and (not self.periodic or frame.box is not None):
+        if frame.valid:
             points = frame.positions[self.atoms].astype(float)
             try:
-                if self.periodic:
+                if frame.box is not None:
                     points = self.image.place(PeriodicCell(frame.box), frame.positions)
             except (ValueError, np.linalg.LinAlgError):
                 points = None

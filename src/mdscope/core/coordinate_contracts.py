@@ -29,5 +29,5 @@ class FrameView:
     time_ps: float
     positions: NDArray
     box: NDArray | None
-    coordinate_role: Literal["source", "fitted", "validated_msd_source"]
+    coordinate_role: Literal["source", "fitted", "native_source"]
     valid: bool

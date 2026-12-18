@@ -33,7 +33,7 @@ def test_publication_subsets_and_orders_keep_each_system_color_and_label():
     cfg = study("glyc", "noglyc", "mutant", glyc={"label": "With glycolipids"})
     full = system_presentation(cfg)
     for chosen in (["noglyc", "glyc"], ["mutant", "glyc"], ["glyc", "noglyc", "mutant"]):
-        published, _ = publication_config({**cfg, "publication": {"systems": chosen}}, ())
+        published = publication_config({**cfg, "publication": {"systems": chosen}}, ())
         systems, *_ = publication_plan(published)
         assert list(systems) == chosen
         assert all(systems[name] == full[name] for name in chosen)

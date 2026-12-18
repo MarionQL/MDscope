@@ -260,7 +260,7 @@ def test_every_streamed_frame_is_checked_against_the_resolved_grid(tmp_path):
     config = sampled(write_study(tmp_path), {"unit": "ps", "stride": 20})
     cfg = load_config(config)
     inputs = next(iter(runner.replicas(cfg, config.parent)))
-    plan, _, open_trajectory, _, root, receipt = runner.plan_study_replica(cfg, config.parent, resolve_config(cfg),
+    plan, _, open_trajectory, root, receipt = runner.plan_study_replica(cfg, config.parent, resolve_config(cfg),
                                                                           inputs)
     assert plan.frames == (0, None, 2) and receipt["sampling"]["sample_times"] == [0., 20., "float32"]
     assert plan.sample_times == (0., 20., "float32")
@@ -278,24 +278,29 @@ def _retimed(source, destination, shift):
             writer.write(universe.atoms)
 
 
-@pytest.mark.parametrize("shift,accepted", [(0., True), (5., False)])
-def test_unwrapped_msd_frames_must_carry_the_sampled_times(tmp_path, capsys, shift, accepted):
+def test_physical_displacement_follows_native_frames_and_refuses_a_separate_msd_trajectory(tmp_path, capsys):
+    """Displacement sampled every 20 ps is reconstructed from every stored frame; msd_trajectory is retired."""
     config = write_study(tmp_path)
 
     def change(cfg):
         cfg["frames"] = {"unit": "ps", "start": 20, "stride": 20}
         cfg["analyses"]["displacement"] = {"multi_origin_msd": {"msd": {"anchors": "@heads"}}}
-        for system, spec in cfg["systems"].items():
-            for replica, item in spec["replicas"].items():
-                item["msd_trajectory"] = f"{system}_{replica}_unwrapped.xtc"
-                _retimed(tmp_path / item["trajectory"], tmp_path / item["msd_trajectory"], shift)
 
     edit(config, change)
+    assert run("execute", config) == 0
+    assert list((tmp_path / "results").rglob("evidence/multi_origin_msd/msd"))
+    retired = tmp_path / "retired.yaml"
+    retired.write_text(config.read_text())
+
+    def unwrapped(cfg):
+        for system, spec in cfg["systems"].items():
+            for replica, item in spec["replicas"].items():
+                item["msd_trajectory"] = item["trajectory"]
+
+    edit(retired, unwrapped)
     capsys.readouterr()
-    assert run("execute", config) == (0 if accepted else 2)
-    if not accepted:
-        assert "Alternate MSD source physical sampling times differ" in capsys.readouterr().err
-        assert not list((tmp_path / "results").rglob("evidence/multi_origin_msd/*"))
+    assert run("validate", retired) == 2
+    assert "msd_trajectory is no longer accepted; displacement is reconstructed" in capsys.readouterr().err
 
 
 def test_an_interrupted_physical_stream_resumes_to_the_evidence_of_its_equivalent_frame_slice(
@@ -924,7 +929,7 @@ def test_committed_checkpoint_parts_are_held_to_the_resolution_before_anything_i
     config = _interrupted(tmp_path, monkeypatch, {"unit": "ps", "start": 15, "stride": 20})
     cfg = load_config(config)
     inputs = next(iter(runner.replicas(cfg, config.parent)))
-    plan, _, open_trajectory, _, root, receipt = runner.plan_study_replica(cfg, config.parent, resolve_config(cfg),
+    plan, _, open_trajectory, root, receipt = runner.plan_study_replica(cfg, config.parent, resolve_config(cfg),
                                                                           inputs)
     assert plan.sample_times == (20., 20., "float32") and (root / "stream" / "checkpoint.json").exists()
     before = digests(tmp_path)

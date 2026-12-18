@@ -32,9 +32,6 @@ if TYPE_CHECKING:
     from .outputs import GroupKey
 
 
-# The renderer route of each composition: the scalar forest, the structural sequence panels, or the saved
-# record planner (categories, profiles, maps and atlases). Routes are internal; one publication section draws all.
-ROUTES = ("scalar", "structural", "saved")
 OUTPUT_FORMATS = ("pdf", "svg", "png")
 
 
@@ -106,11 +103,6 @@ def default_composition(route, geometry):
     raise ValueError(f"No composition draws {geometry!r} results")
 
 
-def compatible_compositions(families):
-    """Compositions able to draw an estimator's allowed figure families."""
-    return tuple(item for item in COMPOSITIONS.values() if item.family in families)
-
-
 def saved_geometries(estimator_id):
     """Saved result shapes an estimator's records can resolve to, from its contract alone.
 
@@ -151,12 +143,6 @@ def draws(composition, estimator_id):
     return (item.family in estimator_definition(estimator_id).allowed_figure_families
             and (not item.estimators or estimator_id in item.estimators)
             and bool(saved_geometries(estimator_id) & set(item.geometries)))
-
-
-def route_draws(route, estimator_id):
-    """Compositions of one renderer route that can draw an estimator."""
-    return tuple(item.id for item in COMPOSITIONS.values()
-                 if item.route == route and draws(item, estimator_id))
 
 
 @dataclass(frozen=True)

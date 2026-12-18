@@ -45,12 +45,11 @@ def guard_band(cutoff, scale):
     return cutoff * 1e-6 + 1e-3 + 1e-5 * scale
 
 
-def _guard(cell, positions, cutoff, atoms):
-    # Grid candidates are computed in float32. The band exceeds that rounding
-    # at the searched atoms' coordinate and cell scale; it widens candidates,
-    # never hits. Only the searched atoms are read, never the whole frame.
-    scale = max(*(float(np.abs(positions[a]).max(initial=0.)) for a in atoms), float(np.abs(cell.box).max()))
-    return guard_band(cutoff, scale)
+def _guard(cell, cutoff):
+    # Grid candidates are computed in float32 from primary-cell coordinates
+    # (``PeriodicCell.wrap``), so the band exceeds that rounding at the cell's
+    # own scale whatever the stored image; it widens candidates, never hits.
+    return guard_band(cutoff, float(np.abs(cell.box).sum(axis=0).max()))
 
 
 # Bytes held per grid candidate: FastNS pair indices and distance, the exact
@@ -127,7 +126,7 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, limit_
     """
     if not len(left) or not len(right):
         return
-    radius = cutoff + _guard(cell, positions, cutoff, (left, right))
+    radius = cutoff + _guard(cell, cutoff)
     if radius >= _widths(cell.box).min() / 2:
         raise ValueError(f"A {cutoff} Å contact cutoff needs a periodic cell wider than {2 * radius:.3f} Å")
     dimensions = triclinic_box(*cell.box)
@@ -147,7 +146,10 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, limit_
 
     if int(bounds.max()) > capacity:
         alone(int(bounds.max()))
-    grid = FastNS(radius, positions[right].astype(np.float32), dimensions.astype(np.float32), pbc=True)
+    # Every searched coordinate enters the float32 grid in the primary cell: equivalent images (wrapped,
+    # whole, lattice-translated or far unwrapped) give the same candidates. Hits are re-measured below from
+    # the stored float64 differences.
+    grid = FastNS(radius, cell.wrap(positions[right]).astype(np.float32), dimensions.astype(np.float32), pbc=True)
     square = cutoff ** 2
     start, total = 0, np.cumsum(bounds)
     while start < len(left):
@@ -156,7 +158,7 @@ def contact_pairs(cell, positions, left, right, *, cutoff, scratch_bytes, limit_
             # This site alone exceeds the packing share: it is searched by itself.
             alone(int(bounds[start]))
             stop = start + 1
-        pairs = grid.search(positions[left[start:stop]].astype(np.float32)).get_pairs()
+        pairs = grid.search(cell.wrap(positions[left[start:stop]]).astype(np.float32)).get_pairs()
         li = pairs[:, 0].astype(np.int64) + start
         ri = pairs[:, 1].astype(np.int64)
         del pairs

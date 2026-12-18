@@ -104,7 +104,7 @@ def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = Fal
             if "label" in item and (not isinstance(item["label"], str) or not item["label"].strip()):
                 raise ValueError(f"{where}.label must be nonempty text")
             if check_paths:
-                for key in ("topology", "trajectory", "msd_trajectory"):
+                for key in ("topology", "trajectory"):
                     value = item.get(key, spec.get(key) if key == "topology" else None)
                     if value is not None and not (Path(base) / value).exists():
                         raise InputPathError(f"{where}: {key} does not exist: {value}")

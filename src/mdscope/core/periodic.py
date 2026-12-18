@@ -20,6 +20,11 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import breadth_first_order, connected_components
 
 RECONSTRUCTION = "bonded-whole-fragments/compact-assembly"
+# Displacement continuity (``analyses.displacement``): every step between consecutive stored frames is the
+# minimum image, in the destination frame's cell, of the change in source coordinates, summed over all stored
+# frames between sampled frames; a step whose image is not unique (at or beyond half the narrowest cell
+# width) starts a new continuity block.
+DISPLACEMENT_RECONSTRUCTION = "native-frame-minimum-image-steps/destination-cell"
 
 
 def orthorhombic_lengths(box):
@@ -47,15 +52,33 @@ class PeriodicCell:
         self.width = float(np.linalg.det(self.box)
                            / np.linalg.norm(np.cross(self.box[[1, 2, 0]], self.box[[2, 0, 1]]), axis=1).max())
 
+    def wrap(self, positions):
+        """Positions translated by whole lattice vectors into the primary cell, in float64.
+
+        Equivalent periodic images map to the same primary-cell coordinates
+        (up to roundoff at the faces), so quantities computed from them are
+        bounded by the cell's own scale, never by how far a trajectory was
+        unwrapped.
+        """
+        positions = np.asarray(positions, dtype=float)
+        return positions - np.floor(positions @ self.inverse) @ self.box
+
     def minimum_image(self, vectors):
-        """Use exact bounded lattice enumeration when fractional rounding differs."""
+        """Use exact bounded lattice enumeration when fractional rounding differs.
+
+        In a skew cell the rounded fractional image is already the nearest
+        when it is shorter than half the narrowest width: every nonzero
+        lattice vector is at least that width long, so any other image is
+        farther. Only longer vectors are searched.
+        """
         vectors = np.asarray(vectors, dtype=float)
         fractions = vectors @ self.inverse
         reduced = vectors - np.rint(fractions) @ self.box
         if self.orthogonal:
             return reduced
-        for row in reduced.reshape(-1, 3):
-            row[:] = self._nearest(row)
+        rows = reduced.reshape(-1, 3)
+        for index in np.flatnonzero(np.einsum("ij,ij->i", rows, rows) >= (self.width / 2) ** 2).tolist():
+            rows[index] = self._nearest(rows[index])
         return reduced
 
     def _nearest(self, vector):

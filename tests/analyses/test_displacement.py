@@ -38,16 +38,18 @@ def topology():
 
 def trajectory(speed=1., *, n=8, dt=1., damage=None):
     # Starts just before the periodic face. The z coordinates swap sides
-    # halfway through the trace without changing the original cohorts.
+    # halfway through the trace (a 7 Å step, which keeps every 3D step
+    # below half the 20 Å cell up to 6 Å lateral speed)
+    # without changing the original cohorts.
     i = np.arange(n)[:, None]
     positions = np.zeros((n, 8, 3), dtype=np.float32)
     positions[:, :, 0] = (19 + i * speed * np.tile([1, 2, 0, 1], 2)) % 20
-    positions[:, :, 2] = np.where(i < 4, [5, 15, 5, 15] * 2, [15, 5, 15, 5] * 2)
+    positions[:, :, 2] = np.where(i < 4, [5, 12, 5, 12] * 2, [12, 5, 12, 5] * 2)
     boxes = np.repeat([BOX], n, axis=0)
     if damage == "position":
         positions[3, 0, 0] = np.nan
     elif damage == "cell":
-        boxes[3, 3] = 80
+        boxes[3, :3] = 0
     u = topology().load_new(positions, format=MemoryReader, dimensions=boxes, dt=dt)
     if damage == "topology":
         u.atoms.names = ["C"] * 4 + ["P"] * 4
@@ -62,18 +64,17 @@ def request(estimator, *, name="motion", **options):
     })})[0]
 
 
-def plan(reqs, root, *, replica=REPLICA, source=None, frames=slice(None)):
+def plan(reqs, root, *, replica=REPLICA, frames=slice(None)):
     return plan_replica(reqs, topology(), root, replica=replica, trajectory_id="primary", frames=frames,
                         species_anchors={k: np.asarray(v, dtype=np.int64) for k, v in SPECIES.items()},
-                        leaflet_cohort=COHORT, msd_trajectory_id=source)
+                        leaflet_cohort=COHORT)
 
 
-def run(reqs, root, *, replica=REPLICA, opener=trajectory, alternate=None, chunk=2, encoding="npy",
-        allowance=None):
-    planned = plan(reqs, root, replica=replica, source="alternate" if alternate else None)
+def run(reqs, root, *, replica=REPLICA, opener=trajectory, chunk=2, encoding="npy", allowance=None,
+        frames=slice(None)):
+    planned = plan(reqs, root, replica=replica, frames=frames)
     manifests = streaming.run_replica(planned, build_observers(planned, allowance), opener, root,
-                                     chunk_frames=chunk, encoding=encoding, open_msd_trajectory=alternate,
-                                     allowance=allowance)
+                                     chunk_frames=chunk, encoding=encoding, allowance=allowance)
     return planned, manifests
 
 
@@ -132,30 +133,6 @@ def test_only_original_continuous_blocks_contribute(tmp_path, damage, counts):
         assert row.confidence_interval is None
 
 
-@pytest.mark.parametrize(("make", "reason"), [
-    (lambda: trajectory(damage="topology"), "topology identity"),
-    (lambda: trajectory(n=7), "different frame coverage"),
-    (lambda: trajectory(dt=2), "physical sampling times"),
-])
-def test_alternate_source_refuses_incompatible_reader(tmp_path, make, reason):
-    req = request("multi_origin_msd")
-    with pytest.raises(ValueError, match=reason):
-        run((req,), tmp_path, alternate=make)
-    assert not evidence_root(tmp_path, req.key).exists()
-
-
-def test_validated_alternate_source_identity_and_fitted_refusal(tmp_path):
-    req = request("multi_origin_msd")
-    planned, _ = run((req,), tmp_path, opener=lambda: trajectory(speed=0), alternate=trajectory)
-    curve = points(infer_displacement(req, saved(tmp_path, req, planned)), ("alpha", "lower"))
-    assert planned.bindings[req.key].displacement_source_id == "alternate"
-    assert curve[-1].value == pytest.approx(49)
-    with pytest.raises(ValueError, match="binding"):
-        plan((req,), tmp_path)
-    with pytest.raises(ValueError, match="coordinate role"):
-        plan((replace(req, coordinate_role="fitted"),), tmp_path / "fitted")
-
-
 def test_physical_fit_oracle_and_fit_failures():
     lag = np.arange(6.)
     counts = np.arange(6, 0, -1)
@@ -198,7 +175,7 @@ def test_descriptive_diffusion_equal_replicas_and_saved_round_trip(tmp_path):
                                          budget_bytes=8 << 20)) == rows
 
 
-@pytest.mark.parametrize("failure", ["group", "period", "population"])
+@pytest.mark.parametrize("failure", ["group", "link", "population"])
 def test_forged_displacement_receipt_is_refused(tmp_path, failure):
     req = request("multi_origin_msd")
     _, manifests = run((req,), tmp_path)
@@ -211,14 +188,14 @@ def test_forged_displacement_receipt_is_refused(tmp_path, failure):
         reason = "cohort groups"
     else:
         def mutate(rows):
-            if failure == "period":
-                rows["value"][..., 2:] *= 2
+            if failure == "link":
+                rows["value"][..., 2] = .5
             else:
                 rows["state"] = ObservationState.ABSENT_POPULATION
                 rows["eligible"] = False
 
         forged = _forge(root, m, role, group, 0, mutate)
-        reason = "cell periods" if failure == "period" else "cannot be absent"
+        reason = "one link state" if failure == "link" else "cannot be absent"
     with pytest.raises(ValueError, match=reason):
         evidence_io.verify_evidence(forged, root)
 
@@ -257,28 +234,26 @@ def test_resource_refusal_before_manifest_or_coordinate_allocation(tmp_path, mon
         pytest.fail("decoded the manifest before enforcing the byte budget")
 
     monkeypatch.setattr(evidence_io, "_load_manifest", prohibited)
-    with pytest.raises(ValueError, match="metadata exceeds byte budget"):
+    with pytest.raises(ValueError, match="metadata need"):
         next(infer_displacement(req, saved(tmp_path, req, planned), budget_bytes=4096))
     # Recording the source rows sizes itself from the process allowance, not from budget_bytes.
     with pytest.raises(MemoryLimitError, match="displacement cohorts .*needs .*Run with more memory"):
         build_observers(plan((req,), tmp_path / "low"), Allowance(4096))
 
 
-@pytest.mark.parametrize("alternate", [False, True], ids=["primary", "alternate-source"])
-def test_source_rows_flushed_within_a_chunk_publish_identical_evidence(tmp_path, monkeypatch, alternate):
+def test_source_rows_flushed_within_a_chunk_publish_identical_evidence(tmp_path, monkeypatch):
     staged = []
     stage = streaming._stage
     monkeypatch.setattr(streaming, "_stage", lambda *args: staged.append(args[2]) or stage(*args))
     req = request("multi_origin_msd")
-    opened = (lambda: trajectory(speed=2.)) if alternate else None
-    _, unflushed = run((req,), tmp_path / "whole", chunk=8, alternate=opened)
+    _, unflushed = run((req,), tmp_path / "whole", chunk=8)
     assert not staged
     probe = Allowance(1 << 30)
     frame_bytes, = (o.frame_bytes for o in build_observers(plan((req,), tmp_path / "probe"), probe))
     # Retained rows for three frames (half of what the cohorts and the claimed batch leave): each
     # 8-frame chunk is flushed twice before it is committed.
     allowance = Allowance(6 * frame_bytes + probe.reserved + probe.needed + 1)
-    planned, flushed = run((req,), tmp_path / "flushed", chunk=8, alternate=opened, allowance=allowance)
+    planned, flushed = run((req,), tmp_path / "flushed", chunk=8, allowance=allowance)
     assert len(staged) == 2
     assert ((flushed[req.key].scientific_id, flushed[req.key].physical_id)
             == (unflushed[req.key].scientific_id, unflushed[req.key].physical_id))
@@ -302,13 +277,6 @@ def test_irregular_samples_keep_elapsed_history_but_refuse_fft(tmp_path, monkeyp
     assert history[2].value == 4.
     with pytest.raises(ValueError, match="regularly sampled"):
         next(infer_displacement(multi, saved(tmp_path, multi, planned)))
-
-
-def test_alternate_frame_number_mismatch():
-    from mdscope.analyses.displacement import paired_source_frames
-
-    with pytest.raises(ValueError, match="frame identity"):
-        list(paired_source_frames([SimpleNamespace(frame=0, time=0.)], [SimpleNamespace(frame=1, time=0.)]))
 
 
 def test_ambiguous_half_period_breaks_continuity(tmp_path):
@@ -348,7 +316,7 @@ def wide_source(root, *, n=192, count=96, segmented=False, replica=REPLICA, esti
     boxes = np.repeat([BOX], n, axis=0).astype(float)
     if segmented:
         boxes[:, :2] += .01 * (frames % 7)[:, None]
-        boxes[15::16, 3] = 80
+        boxes[15::16, :3] = 0
         xyz[:, :, 0] = 3. + (frames % 16)[:, None] * speeds
     else:
         xyz[:, :, 0] = (19. + frames[:, None] * speeds) % 20.
@@ -580,6 +548,6 @@ def test_contrast_records_are_charged_to_the_displacement_budget(tmp_path, monke
     assert [r for r in forward if r.record_kind != "contrast"] == plain
     # A contrast record the working allowance cannot hold is refused before any lag is computed.
     monkeypatch.setattr(common, "RECORD_BYTES", none)
-    with pytest.raises(ValueError, match="exceeds byte budget"):
+    with pytest.raises(ValueError, match="Displacement support need"):
         list(infer_displacement(req, sources, contrasts=(pair,), budget_bytes=budget))
     assert list(infer_displacement(req, sources, budget_bytes=budget)) == plain

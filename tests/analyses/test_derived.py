@@ -6,7 +6,7 @@ import pytest
 
 from mdscope.analyses.derived import (
     EpisodeTable, GapPolicy, canonical_durations, extract_episodes, paired_correlation, regular_cadence,
-    restricted_mean, state_conditioned_mean, survival_curve,
+    restricted_mean, survival_curve,
 )
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
@@ -208,20 +208,6 @@ def test_historical_stride_and_irregular_interval_oracles():
     # Irregular spacing 3, 4, 5 ps: spans are exact (no median-interval extrapolation).
     assert _episodes(_table([1, 1, 0, 1], 0, times=[0., 3., 7., 12.])) == [
         (0, 1, 3., False, False), (3, 3, 0., True, True)]
-
-
-def test_state_conditioned_mean_keeps_occupancy_and_absent_state_separate():
-    assert state_conditioned_mean(np.array([0, 1, 1]), np.array([1., 2., 4.]), np.ones(3, bool), 1) == (3., 2 / 3)
-    # An unvisited state has occupancy zero and no conditional mean (not zero).
-    assert state_conditioned_mean(np.array([0, 0]), np.array([1., 2.]), np.ones(2, bool), 1) == (None, 0.)
-    # Occupancy uses every valid label; the mean needs a jointly valid outcome.
-    valid = np.array([[True, True], [True, False], [True, True], [False, True]])
-    assert state_conditioned_mean(np.array([1, 1, 0, 1]), np.array([5., np.nan, 1., 9.]), valid, 1) == (5., 2 / 3)
-    assert state_conditioned_mean(np.array([1]), np.array([1.]), np.zeros(1, bool), 1) == (None, None)
-    with pytest.raises(ValueError, match="finite"):
-        state_conditioned_mean(np.array([1]), np.array([np.nan]), np.ones(1, bool), 1)
-    with pytest.raises(ValueError, match="aligned"):
-        state_conditioned_mean(np.array([1.5]), np.array([1.]), np.ones(1, bool), 1)
 
 
 def test_pearson_and_average_rank_spearman_coefficients():

@@ -17,7 +17,7 @@ systems:
     label: SDC4 + GM3
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: "#006971"
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
@@ -36,7 +36,7 @@ systems:
     label: SDC4
     # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
     color: "#AA4B26"
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.

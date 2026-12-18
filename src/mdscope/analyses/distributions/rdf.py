@@ -40,18 +40,12 @@ def supported_radius(cell):
 
     A frame is searched only while ``cutoff + guard < width / 2``: below half
     the narrowest cell width, with the candidate band (``guard_band``) at the
-    scale of the largest coordinate of the cell's primary image. Searched
-    coordinates farther out (unwrapped) widen the band and can leave a frame
-    unsupported, as for any explicit cutoff.
+    scale of the largest coordinate of the cell's primary image, where the
+    search places every coordinate whatever image the trajectory stores.
     """
     scale = float(np.abs(cell.box).sum(axis=0).max())
     offset = guard_band(0., scale)
     return (cell.width / 2 - offset) / (1 + guard_band(1., scale) - offset) * (1 - RADIUS_MARGIN)
-
-
-def radial_exposure(edges_A, reference_density_A3, eligible_target_count):
-    """Expected ordered pairs from full spherical shells in the configured reference."""
-    return radial_shell_volumes(edges_A) * (reference_density_A3 * eligible_target_count)
 
 
 def aqueous_slab_density(positions, membrane, lengths, half_width_A, axis):
@@ -134,7 +128,7 @@ class RadialDistribution(ProfileBuffer):
         cell = rdf_cell(frame.box)
         if cell is None:
             return
-        guard = _guard(cell, frame.positions, self.radius, (self.target, self.partner))
+        guard = _guard(cell, self.radius)
         if self.radius + guard >= cell.width / 2:
             return
         if self.aqueous:

@@ -4,15 +4,17 @@ from dataclasses import asdict
 
 import numpy as np
 
+from ..core.resources import available_bytes
+from ..errors import needs
 from ..analyses.structure.burial import burial_difference
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import covered_contrasts, admit_replicas, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_input, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
-def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrasts=(), budget_bytes=64 << 20,
+def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrasts=(), budget_bytes=None,
                   incompatible=None):
     """Yield canonical-group records from immutable SASA or matched burial roles.
 
@@ -25,13 +27,13 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
     chemistry; another is passed to ``incompatible(pair, reason)`` or, with
     no reporter, refused (``common.compatible_contrasts``).
     """
+    budget_bytes = available_bytes(budget_bytes)
     burial = request.key.estimator_id == "sasa_burial"
     if request.key.estimator_id not in {"sasa", "sasa_burial"} or len(group) not in (1, 2):
         raise ValueError("Surface inference requires an exact SASA or burial request and canonical group")
     validate_policy(policy)
     roles = ("isolated_sasa", "environment_sasa") if burial else ("residue_or_lipid_area",)
-    read_budget = budget_bytes // 2
-    manifests, definitions = admit_replicas(request, sources, budget_bytes=read_budget)
+    manifests, definitions, read_budget, available = admit_input(request, sources, budget_bytes)
     chemistry = {}
     for replica, manifest in manifests.items():
         if not all(any(stream.group == group and stream.role == role for stream in manifest.streams)
@@ -45,9 +47,10 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
     contrasts = compatible_contrasts(
         check_contrasts(contrasts, definitions), {system: frozenset(sites) for system, sites in chemistry.items()},
         "Surface groups need exact compatible residue or site chemistry", incompatible)
-    if (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
-            + 32 * policy.draws * (len(definitions) + 1) + contrast_record_bytes(contrasts) > read_budget):
-        raise ValueError("Structural inference exceeds its record and scratch budget")
+    charge = (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
+              + 32 * policy.draws * (len(definitions) + 1) + contrast_record_bytes(contrasts))
+    if charge > available:
+        raise ValueError(needs("Structural inference records and scratch", charge, available) + "; run with more memory")
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     coordinate = (residue_number(group[1]),) if len(group) == 2 else ()

@@ -82,6 +82,31 @@ def test_cutoff_equality_and_cell_width_limits():
         list(pairs.contact_pairs(cell, coords, atoms, atoms, cutoff=5, scratch_bytes=1 << 12))
 
 
+@pytest.mark.reference
+@pytest.mark.parametrize("angles", [(90, 90, 90), (70, 80, 110)])
+def test_far_unwrapped_coordinates_find_the_same_pairs_at_the_supported_cutoff(angles):
+    """The candidate band depends on the cell, not on how far coordinates are unwrapped.
+
+    A cutoff just below half the narrowest width is supported in the primary cell; the same
+    physical frame translated by up to 1e5 Å of whole lattice vectors gives identical hits.
+    """
+    rng = np.random.default_rng(3)
+    box = triclinic_vectors(np.r_[20., 21., 22., angles]).astype(float)
+    cell = PeriodicCell(box)
+    cutoff = .95 * cell.width / 2
+    positions = rng.uniform(0, 1, (60, 3)) @ box
+    left, right = np.arange(0, 60, 2), np.arange(1, 60, 2)
+    expected = _oracle(box, positions, left, right, cutoff, False)
+    assert expected
+    for scale in (1, 50, 5000):
+        far = positions + rng.integers(-scale, scale + 1, (60, 3)) @ box
+        assert scale < 5000 or np.abs(far).max() > 5e4
+        found = _hits(cell, far, left, right, cutoff, False)
+        assert found.keys() == expected.keys()
+        np.testing.assert_allclose([found[k] for k in expected], list(expected.values()), rtol=1e-9)
+    assert pairs._guard(cell, cutoff) < 1e-2
+
+
 def _topology(n, residues, bonds=(), names=None, resnames=None, chains=None, resids=None):
     topo = mda.Universe.empty(n, n_residues=max(residues) + 1, atom_resindex=residues, trajectory=True)
     topo.add_TopologyAttr("resids", np.arange(1, max(residues) + 2) if resids is None else resids)
@@ -421,7 +446,7 @@ def test_every_criterion_of_one_search_bounds_its_frame_tallies_together(tmp_pat
 def test_reported_membrane_search_of_33468_sites_runs_within_ample_memory(tmp_path):
     # The reported refusal: 33,468 searched atoms × 384 B exceeded the fixed eighth (8 MiB) of a
     # 64 MiB per-run budget before any frame was read. The search's per-atom structures now take
-    # one batch of the process allowance, and a still-configured budget_bytes is accepted unused.
+    # one batch of the process allowance.
     n = 33_468
     # Two-atom bonded lipids of two species, alternating.
     topo = _topology(n, (np.arange(n) // 2).tolist(), bonds=[(i, i + 1) for i in range(0, n, 2)],
@@ -430,7 +455,7 @@ def test_reported_membrane_search_of_33468_sites_runs_within_ample_memory(tmp_pa
     rng = np.random.default_rng(11)
     frames = rng.uniform(0, 70, (2, n, 3))
     runs = {"lipids": {"estimator": "atom_pair_contact_count", "left": "all", "right": "all", "cutoff_A": 4.,
-                       "axis_kinds": ["molecular_type", "molecular_type"], "budget_bytes": 64 << 20}}
+                       "axis_kinds": ["molecular_type", "molecular_type"]}}
     allowance = Allowance(256 << 20)
     plan, manifests = _run(tmp_path, topo, frames, runs, anchors=anchors,
                            boxes=np.tile([70, 70, 70, 90, 90, 90], (2, 1)),
@@ -539,10 +564,10 @@ def test_dense_chunk_transients_stay_within_one_batch(tmp_path):
     assert peak <= allowance.batch
 
 
-def test_a_configured_contact_budget_is_accepted_and_unused():
-    plain, *budgeted = (measurement_requests({"analyses": {"contacts": {"contact_count": {"pair": {
-        "left": "all", "right": "all", "cutoff_A": 4., **extra}}}}})[0]
-        for extra in ({}, {"budget_bytes": 1 << 12}, {"budget_bytes": 1 << 30}))
+def test_memory_does_not_change_contact_identity():
+    plain, *budgeted = (measurement_requests({**extra, "analyses": {"contacts": {"contact_count": {"pair": {
+        "left": "all", "right": "all", "cutoff_A": 4.}}}}})[0]
+        for extra in ({}, {"memory": "1GiB"}, {"memory": "2GiB"}))
     assert all(request == plain for request in budgeted) and plain.resources == ()
 
 
@@ -597,7 +622,7 @@ def test_an_oversized_site_is_searched_alone_within_what_the_batch_leaves_now(mo
     positions = rng.uniform(0, 30, (400, 3))
     positions[200:350] = positions[0] + rng.uniform(-1.5, 1.5, (150, 3))
     left, right = np.arange(0, 100), np.arange(100, 400)
-    radius = 3. + pairs._guard(cell, positions, 3., (left, right))
+    radius = 3. + pairs._guard(cell, 3.)
     bounds = pairs.candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
     capacity = 4 * int(np.median(bounds))
     assert bounds[0] > capacity
@@ -650,7 +675,7 @@ def test_an_oversized_site_reached_after_tallies_grow_is_refused_before_its_sear
     positions[:99][far] = (positions[:99][far] + 15.) % 30
     positions[200:350] = positions[99] + rng.uniform(-1.5, 1.5, (150, 3))
     left, right = np.arange(0, 100), np.arange(100, 400)
-    radius = 3. + pairs._guard(cell, positions, 3., (left, right))
+    radius = 3. + pairs._guard(cell, 3.)
     bounds = pairs.candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
     capacity = 4 * int(np.median(bounds))
     assert int(np.argmax(bounds)) == 99 and bounds[99] > capacity

@@ -36,7 +36,7 @@ from ..contracts.outputs import (
     validate_profile_streams,
 )
 from .persistence import atomic_json, durable_bytes, ensure_dir, sync_directory
-from .provenance import file_digest
+from .provenance import file_digest, json_digest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -51,10 +51,6 @@ DEFAULT_ADMISSION_BYTES = 16 << 20
 _READ_OVERHEAD = 2 << 20
 # Parquet pages are capped at this size; the decoder may hold one per part.
 _PAGE_BYTES = 65536
-
-
-def _digest(data):
-    return sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def _bytes(rows):
@@ -82,8 +78,8 @@ def _ids(manifest):
     logical = _manifest_data(manifest)
     parts = logical.pop("parts")
     del logical["scientific_id"], logical["physical_id"]
-    scientific_id = _digest(logical)
-    return scientific_id, _digest({"logical": scientific_id, "parts": parts})
+    scientific_id = json_digest(logical)
+    return scientific_id, json_digest({"logical": scientific_id, "parts": parts})
 
 
 def _encode(rows, encoding):
@@ -168,14 +164,14 @@ def _support(rows, axes):
 
 
 def _require_displacement_grid(supports, start, rows, axes):
-    """All populated cohorts use the same lateral periods on the source grid."""
+    """All populated cohorts share one native-frame continuity on the source grid: the same linked rows."""
     if axes[0] == ("absent",):
         return
     observed = rows["state"][:, 0, 0] == ObservationState.OBSERVED
-    periods = np.where(observed[:, None], rows["value"][:, 0, 2:], 0.)
-    digest = sha256(periods.tobytes()).digest()
+    linked = np.where(observed, rows["value"][:, 0, 2], -1.)
+    digest = sha256(linked.tobytes()).digest()
     if supports.setdefault((start, ()), digest) != digest:
-        raise ValueError("Displacement cohorts disagree on supported lateral cell periods")
+        raise ValueError("Displacement cohorts disagree on their native-frame continuity")
 
 
 def _require_aligned(supports, start, group, support):
@@ -624,15 +620,30 @@ def _inventory(manifest):
     return streams, grid, inventory
 
 
-def _require_budget(grid, parts, budget_bytes, scope):
+def _stripe_bytes(grid, parts):
     # Allow for integrity streams, compressed pages, decoding, validation
     # masks, intrinsic-axis rows and bounded returned leases together.
-    needed = (_READ_OVERHEAD + _PAGE_BYTES * len(parts)
-              + 6 * (grid.decoded_bytes + sum(p.decoded_bytes for p in parts))
-              + grid.nbytes + sum(p.nbytes for p in parts))
+    return (_READ_OVERHEAD + _PAGE_BYTES * len(parts)
+            + 6 * (grid.decoded_bytes + sum(p.decoded_bytes for p in parts))
+            + grid.nbytes + sum(p.nbytes for p in parts))
+
+
+def projected_read_bytes(manifest, root):
+    """Largest single role and grid read, including the preceding manifest reload."""
+    grid = {p.frames.start: p for p in manifest.parts if p.role is None}
+    stripe = max((_stripe_bytes(grid[p.frames.start], (p,)) for p in manifest.parts if p.role is not None),
+                 default=0)
+    key = manifest.binding.key
+    if estimator_definition(key.estimator_id).family in {"distributions", "displacement"}:
+        stripe += profile_metadata_bytes(manifest) + profile_manifest_read_bytes(root)
+    return max(stripe, manifest_decode_bytes(root, key))
+
+
+def _require_budget(grid, parts, budget_bytes, scope):
+    needed = _stripe_bytes(grid, parts)
     if needed > budget_bytes:
         raise ValueError(f"{scope} exceeds byte budget: needs {needed} bytes, budget {budget_bytes}. "
-                         "Raise the budget or rewrite with smaller stripes (write_evidence max_part_bytes)")
+                         "Run with more memory or rewrite with smaller stripes (write_evidence max_part_bytes)")
 
 
 def manifest_read_bytes(root, *, bytes_per_file_byte, kind=""):
@@ -654,6 +665,15 @@ MANIFEST_RELOAD_BYTES_PER_FILE_BYTE = 10
 def manifest_retained_bytes(root):
     """Conservative charge for a retained manifest or its binding/inventory projection."""
     return manifest_read_bytes(root, bytes_per_file_byte=MANIFEST_BYTES_PER_FILE_BYTE)
+
+
+def binding_retained_bytes(binding):
+    """Charge for one retained binding, the projection of its manifest a saved source keeps.
+
+    Charged like the manifest bytes it is decoded from (``MANIFEST_BYTES_PER_FILE_BYTE``
+    per byte of its JSON), so a wide population or cohort costs what it holds.
+    """
+    return 4096 + MANIFEST_BYTES_PER_FILE_BYTE * len(json.dumps(asdict(binding), separators=(",", ":")))
 
 
 def manifest_decode_bytes(root, key):
@@ -686,7 +706,7 @@ def _budget_after_metadata(budget_bytes, charge):
         raise ValueError("Invalid evidence byte budget")
     if charge and charge >= budget_bytes:
         raise ValueError(f"Evidence grid metadata exceeds byte budget: needs {charge} bytes "
-                         f"before opening evidence, budget {budget_bytes}. Raise the budget or use fewer bins")
+                         f"before opening evidence, budget {budget_bytes}. Run with more memory or use fewer bins")
     return budget_bytes - charge
 
 
@@ -1085,21 +1105,3 @@ def verify_frame_grid(manifest: EvidenceManifest, root: Path, grid_check: Callab
         del grid
     if digest.hexdigest() != manifest.grid_sha256:
         raise ValueError("Inconsistent logical evidence manifest")
-
-
-def convert_evidence(source: Path, destination: Path, request: EvidenceRequest, *,
-                     encoding: str, budget_bytes: int) -> EvidenceManifest:
-    """Re-encode verified logical rows into a new immutable generation."""
-    manifest = load_evidence_manifest(source, key=request.key, budget_bytes=budget_bytes)
-    batches = iter_evidence(
-        manifest, source, replica=manifest.replica, key=request.key, window=manifest.window,
-        groups=tuple(sorted({stream.group for stream in manifest.streams})),
-        roles=tuple(sorted({stream.role for stream in manifest.streams})), budget_bytes=budget_bytes,
-    )
-    write_budget = None
-    if estimator_definition(request.key.estimator_id).family in {"distributions", "displacement"}:
-        write_budget = _budget_after_metadata(budget_bytes, profile_metadata_bytes(manifest))
-    return write_evidence(
-        destination, batches, request, encoding=encoding, dependencies=manifest.dependencies,
-        expected_scientific_id=manifest.scientific_id, admission_budget_bytes=write_budget,
-    )

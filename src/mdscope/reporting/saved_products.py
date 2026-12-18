@@ -8,7 +8,7 @@ from pathlib import Path
 from ..contracts.measurements import MeasurementKey
 from ..contracts.outputs import ObservationState, PhysicalWindow, valid_replica
 from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION, StatisticalRecord
-from ..errors import ResourceRefusal
+from ..errors import ResourceRefusal, needs
 
 
 def _panel_windows(windows):
@@ -50,7 +50,7 @@ def read_statistics_inventory(root, *, budget_bytes, named_contrasts=False):
     with (root / "manifest.json").open("rb") as stream:
         raw = stream.read(budget_bytes // 8 + 1)
     if not raw or len(raw) > budget_bytes // 8:
-        raise ValueError("Statistics inventory exceeds the metadata budget")
+        raise ValueError("Statistics inventory exceeds the metadata budget; run with more memory")
     receipt = json.loads(raw)
     version = receipt.get("version")
     if type(version) is int and version != STATISTICS_VERSION:
@@ -150,8 +150,10 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes, selection=N
     admitted rows are yielded. The read bound is the whole range's.
     """
     size = sum(inventory[key]["bytes"] for key in plan.record_keys)
-    if size > budget_bytes // 8:
-        raise ResourceRefusal("Scalar plan exceeds the numerical record budget")
+    # Decoded rows and their objects take about eight times their JSON bytes (``prepare.saved_row_charge``).
+    if 8 * size > budget_bytes:
+        raise ResourceRefusal(needs("A scalar figure's saved records", 8 * size, budget_bytes)
+                              + "; narrow the selection or run with more memory")
     with (Path(root) / "records.jsonl").open("rb") as stream:
         for key in plan.record_keys:
             item = inventory[key]
@@ -190,7 +192,8 @@ def verify_range_systems(root, inventory, keys, *, budget_bytes):
             for _ in range(item["rows"]):
                 line = stream.readline(budget_bytes + 1)
                 if len(line) > budget_bytes:
-                    raise ResourceRefusal("A saved statistical row exceeds the metadata budget")
+                    raise ResourceRefusal(f"A saved statistical row is longer than the {budget_bytes:,} bytes it may "
+                                          "use; run with more memory")
                 digest.update(line)
                 row = json.loads(line)
                 held.update(dict.fromkeys(row[name] for name in ("reference_system", "system") if row.get(name)))

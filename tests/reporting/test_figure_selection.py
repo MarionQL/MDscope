@@ -146,7 +146,7 @@ BASE = yaml.safe_load(CONFIG.format(style="{}", composition="category_estimates"
 def resolved(figures, **spec):
     cfg = copy.deepcopy(BASE)
     cfg["publication"] = {"formats": ["svg"], "figures": figures, **spec}
-    return publication_config(cfg, resolve_config(cfg))[0]["publication"]
+    return publication_config(cfg, resolve_config(cfg))["publication"]
 
 
 def test_family_options_imply_their_family_and_lists_draw_distinct_figures():

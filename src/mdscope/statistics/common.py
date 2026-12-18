@@ -13,7 +13,7 @@ import json
 import numpy as np
 
 from ..contracts.outputs import PhysicalWindow
-from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes, verify_evidence
+from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes, projected_read_bytes, verify_evidence
 
 
 def check_contrasts(contrasts, systems):
@@ -96,24 +96,34 @@ def validate_policy(policy):
 # - transient: one whole decode (admit_replicas' load or iter_evidence's per-column staleness
 #   reload, with its own inventory and digest scratch), measured at most 0.81 of 16 KiB + 10
 #   bytes per file byte (Python 3.11; 0.47 on 3.12 and 3.13). It overlaps no decoded stripe.
-def admit_manifest_metadata(kind, sources, budget_bytes):
-    """Split the budget and charge saved manifests from their file sizes before any is loaded.
+def admit_inputs(kind, inputs, budget_bytes, *, manifests_reserved=False):
+    """Reserve retained manifests, then reuse verification space for projection and numerical work.
 
-    The decoder lease is half the budget, or the largest manifest's reload allowance if that is
-    larger: every whole decode of a manifest runs in the idle lease, before any stripe of its
-    column. The rest must hold every retained manifest (its persistent charge) before the
-    numerical working set is charged. Uses the evidence preflight from file size
-    (``manifest_retained_bytes``), so an inadmissible manifest set is refused before
-    ``admit_replicas`` decodes any of it. Returns the lease, the rest and the persistent charge.
+    All parents coexist, but only one reload or projected stripe is live at once.
+    The retained manifest estimate also covers inventories used while projecting.
     """
-    persistent = sum(manifest_retained_bytes(source.root) for source in sources)
+    sources = [source for _, group in inputs for source in group.values()]
+    persistent = 0 if manifests_reserved else sum(manifest_retained_bytes(source.root) for source in sources)
     reload = max((manifest_decode_bytes(source.root, source.binding.key) for source in sources), default=0)
-    lease = max(budget_bytes // 2, reload)
-    if persistent > budget_bytes - lease:
-        raise ValueError(f"{kind} inference exceeds its byte budget before its parent manifests are loaded "
-                         f"(needs {persistent} bytes of retained manifests beside a {lease}-byte decoder lease "
-                         f"that holds a {reload}-byte manifest reload, of {budget_bytes}); raise budget_bytes")
-    return lease, budget_bytes - lease, persistent
+    remaining = budget_bytes - persistent
+    if remaining < reload:
+        raise ValueError(f"{kind} inference is refused before its parent manifests are loaded: its retained "
+                         f"manifests need {persistent:,} bytes of memory beside a {reload:,}-byte decoder lease "
+                         f"but {budget_bytes:,} are available in all; run with more memory")
+    admitted = {parent.key: admit_replicas(parent, group, budget_bytes=remaining) for parent, group in inputs}
+    lease = max(projected_read_bytes(manifest, group[replica].root)
+                for parent, group in inputs for replica, manifest in admitted[parent.key][0].items())
+    if lease > remaining:
+        raise ValueError(f"{kind} projection needs {lease:,} bytes of memory beside the retained manifests, "
+                         f"but only {remaining:,} are available; run with more memory")
+    return admitted, lease, remaining - lease
+
+
+def admit_input(request, sources, budget_bytes, *, manifests_reserved=False):
+    """Return verified replicas, definitions, reader capacity and remaining numerical space."""
+    admitted, lease, available = admit_inputs(request.key.estimator_id, [(request, sources)], budget_bytes,
+                                              manifests_reserved=manifests_reserved)
+    return *admitted[request.key], lease, available
 
 
 def admit_replicas(request, sources, *, budget_bytes):
@@ -308,6 +318,18 @@ def ratio_of_sums(values):
 def ratio_linearization(values):
     """The ratio of sums' linearization ``a − r·b``, whose autocorrelation sets the block length."""
     return (values[:, 0] - np.nan_to_num(ratio_of_sums(values[np.isfinite(values).all(axis=1)])) * values[:, 1],)
+
+
+def ratio_influence(values):
+    """Per-row linearization ``(a_t − r b_t)/b̄`` of the ratio of sums, its dependence diagnostic.
+
+    NaN for every row unless every row is finite and the ratio is defined.
+    """
+    values = np.asarray(values, dtype=float)
+    ratio = ratio_of_sums(values) if np.isfinite(values).all() else np.nan
+    if not np.isfinite(ratio):
+        return (np.full(len(values), np.nan),)
+    return ((values[:, 0] - ratio * values[:, 1]) / values[:, 1].mean(),)
 
 
 def interval(draws):
