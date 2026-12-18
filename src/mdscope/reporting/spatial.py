@@ -21,11 +21,12 @@ import numpy as np
 from ..contracts.reporting import COMPOSITIONS, NEUTRAL_INTERVAL_COLOR, replica_label
 from .interpretation import (POINTWISE_KEY, biological_label, figure_key, group_label, interval_note, panel_label,
                              quantity_axis, unavailable_reason)
-from .layout import (CATEGORIES_PER_PAGE, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page, category_page,
+from .layout import (DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page, category_capacity,
+                     category_heights, category_page,
                      connection_page, line_page, map_page)
 from .prepare import pages, visible
 from .profiles import _profile_panel, category_estimate
-from .render import cell_palette, display_scales, draw_cell_marks, interval_color, save_figure
+from .render import cell_palette, display_scales, draw_cell_marks, interval_color, panel_legend, save_figure, text_wrapper
 
 def _runs(flags):
     good = np.flatnonzero(flags)
@@ -70,8 +71,7 @@ def _ordered_panel(ax, series, systems, *, step, contrast, style):
             if not bounds:
                 edge = color
             ax.scatter(xs[i], ys[i], edgecolors=edge, facecolors=fill, s=19 * style.marker_scale, zorder=3)
-    if ax.get_legend_handles_labels()[0]:
-        ax.legend(frameon=False, fontsize=style.small_font_size)
+    panel_legend(ax, style)
 
 
 def _line_pages(data, systems, annotations, style):
@@ -81,8 +81,9 @@ def _line_pages(data, systems, annotations, style):
     if plan.geometry == "step":
         supported = tuple((key, rows) for key, rows in facets if any(visible(row) for row in rows))
         facets = supported or facets[:1]
+    series = max(len(systems), sum(bool(ref) for _, ref in data.summary.panels))
     for group_page in pages(facets, LINE_ROWS):
-        fig = Figure(figsize=line_page(len(group_page), contrast, style), layout="constrained")
+        fig = Figure(figsize=line_page(len(group_page), contrast, style, series=series), layout="constrained")
         FigureCanvasAgg(fig)
         axes = fig.subplots(len(group_page), 1 + contrast, squeeze=False, sharey="col")
         for i, (key, group) in enumerate(group_page):
@@ -131,16 +132,20 @@ def _categorical_pages(data, systems, style, *, contrasts_only=False):
     columns = tuple((contrast, column) for contrast, column in columns if column)
     if not columns:
         return
-    for start in range(0, len(data.categories), CATEGORIES_PER_PAGE):
-        stop = min(start + CATEGORIES_PER_PAGE, len(data.categories))
+    series = max(len(column) for _, column in columns)
+    capacity = category_capacity(series)
+    wrap = text_wrapper(style.font_size, 1.8 * style.size_scale)
+    for start in range(0, len(data.categories), capacity):
+        stop = min(start + capacity, len(data.categories))
         labels = [data.interpretation.population or group_label(data.plan.measurement, group)
                   for group in data.categories[start:stop]]
-        compact = len(labels) > 4
+        labels = [wrap(label) for label in labels]
+        compact = len(labels) > 4 or series > 3
         keys = {}
-        fig = Figure(figsize=category_page(len(columns), len(labels), style), layout="constrained")
+        fig = Figure(figsize=category_page(len(columns), len(labels), style, series=series), layout="constrained")
         FigureCanvasAgg(fig)
         axes, legend_axes = fig.subplots(2, len(columns), squeeze=False,
-                                        height_ratios=(max(2., .45 * len(labels)), .28))
+                                        height_ratios=category_heights(len(labels), series))
         for j, (ax, (contrast, column)) in enumerate(zip(axes, columns, strict=True)):
             available = any(point.reason is None for _, points in column for point in points[start:stop])
             if available and (contrast or data.summary.units.casefold() == "fold"):
@@ -176,10 +181,8 @@ def _categorical_pages(data, systems, style, *, contrasts_only=False):
             if not available:
                 ax.xaxis.set_visible(False)
                 ax.set_title("No supported direct contrasts" if contrast else "No supported system estimates")
-            handles, legend_labels = ax.get_legend_handles_labels()
             legend_axes[j].set_axis_off()
-            legend_axes[j].legend(handles, legend_labels, frameon=False, fontsize=style.small_font_size,
-                                  loc="center", ncol=3)
+            panel_legend(legend_axes[j], style, source=ax, width=5.)
         support_key = " · ".join(f"{mark} {' / '.join(sorted(reasons))}" for mark, reasons in keys.items())
         fig.supxlabel("\n".join(filter(None, (figure_key(data.interpretation, data.summary),
                        interval_note(data.summary) + " · Hollow: interval unavailable",
@@ -271,6 +274,15 @@ def _draw_atlas_page(atlas, page, systems, style=DEFAULT_STYLE):
             ax.set_xticks(range(len(page.xaxis)), [biological_label(key) for key in page.xaxis], rotation=48, ha="right",
                           fontsize=small)
             ax.set_yticks(range(len(page.yaxis)), [biological_label(key) for key in page.yaxis], fontsize=small)
+        # Long biological feature names need the full cell pitch.
+        if len(page.xaxis) > 1:
+            slot = ax.get_window_extent().width / len(page.xaxis)
+            for tick in ax.get_xticklabels():
+                if tick.get_window_extent().width > slot:
+                    for label in ax.get_xticklabels():
+                        label.set_rotation(90)
+                        label.set_ha("center")
+                    break
         for direction, sequence in enumerate(atlas.plan.pair_sequence):
             axis = page.yaxis if direction == 0 else page.xaxis
             chains = {identity: chain for identity, chain, _ in sequence}

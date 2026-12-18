@@ -41,6 +41,12 @@ publication:
 
 Omitting `contrasts` draws every saved contrast between the published systems. An unknown name, or a name whose systems are not both published, is refused. Names that label the same ordered pair draw it once. The exact numerical export always keeps every saved record, and the publication receipt lists the drawn contrasts by name. Systems may publish different residues, as oligomers of different sizes do: a figure plans only the residues and groups its published systems hold, so a compatible subset publishes normally. Residues are never matched by sequence position. If the published systems hold different residues at one position, such as GLY 2 in some and ALA 2 in others, the profile names both and is not drawn. Its baseline figure is marked unsupported, while a profile you explicitly selected stops the publication. Publish the systems that share the residue instead.
 
+## Compare groups across systems
+
+By default, scalar figures combine up to three groups when they share the same measurement request, coordinate, units and saved panel windows. Named compositions retain their configured membership. Set `publication.mode` to `separate` for one scalar figure per group. When labels would collide, the figure assigns short identifiers in publication order and includes the full system names on that page. These identifiers can change when the system order changes.
+
+Category figures use fewer rows per page as the number of systems or contrasts grows. Large profile legends sit beside the curves. These choices use the existing presentation budget. Check the manifest for skipped figures when publishing large designs. You can republish compatible saved statistics with a narrower selection or a higher budget without rerunning trajectories.
+
 ## Override one measurement
 
 Overrides are keyed by the measurement path `family.estimator.run`. Every other measurement keeps its baseline figure.

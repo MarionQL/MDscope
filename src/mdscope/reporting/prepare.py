@@ -14,7 +14,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition, saved_geometries
 from ..contracts.statistics import StatisticalRecord
 from .interpretation import Interpretation
-from .layout import (ARTIST_BYTES, CATEGORIES_PER_PAGE, MAP_CELL_BYTES, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
+from .layout import (ARTIST_BYTES, MAP_CELL_BYTES, category_capacity, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
                      category_page, line_page, map_page)
 
 # Pure display semantics shared by every composition. Renderers import these;
@@ -96,12 +96,20 @@ def plan_figures(inventory, systems, compositions, mode):
             assigned.add(candidates[0])
             keys.append(candidates[0])
         ordered.append((name, tuple(keys)))
-    ordered.extend((None, (key,)) for key in sorted(inventory.keys() - assigned, key=repr))
+    # Only batch unassigned groups from the same exact request and panel windows.
+    batches = defaultdict(list)
+    for key in sorted(inventory.keys() - assigned, key=repr):
+        item = inventory[key]
+        windows = tuple(sorted(item["windows"].items(), key=lambda pair: repr(pair[0])))
+        batches[key[0], key[2], item["units"], windows].append(key)
+    for batch in batches.values():
+        ordered.extend((None, chunk) for chunk in pages(batch, 3))
     for name, keys in ordered:
-        groups = [keys] if mode == "combined" and name else [(key,) for key in keys]
+        groups = [keys] if mode == "combined" else [(key,) for key in keys]
         for members in groups:
+            identity = members[0] if len(members) == 1 else members
             figure_id = (f"combined_{name}" if mode == "combined" and name else
-                         "scalar_" + sha256(repr(members[0]).encode()).hexdigest()[:16])
+                         "scalar_" + sha256(repr(identity).encode()).hexdigest()[:16])
             yield FigurePlan(figure_id, "scalar", members, tuple(systems), ("system", "contrast"),
                              True, None, scalar_composition=name, composition="scalar_forest")
 
@@ -415,10 +423,20 @@ def sequence_annotation_charge(annotations, chain, positions):
     return count, artists
 
 
+def panel_series_bound(plan, inventory, systems):
+    """All published systems plus the possible saved pair panels, in separate columns."""
+    pairs = {(a, b) for key in plan.record_keys for a, b in inventory[key]["windows"]
+             if a in systems and b in systems}
+    return max(len(systems), len(pairs))
+
+
 def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), style=DEFAULT_STYLE):
     """Admit one entire profile panel and the largest page its composition draws."""
     count = sum(inventory[key]["rows"] for key in plan.record_keys)
     panel_bound = len(systems)**2
+    if plan.geometry == "categories":
+        # Only recorded pairs can appear, plus slots for all selected systems.
+        panel_bound = len(systems) + panel_series_bound(plan, inventory, systems)
     if plan.geometry in {"map", "ordered", "step", "categories"}:
         count = max(count, panel_bound * len(plan.record_keys))
     if plan.geometry == "sequence" and plan.measurement.estimator_id == "dssp":
@@ -440,9 +458,14 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
     if plan.geometry == "map":
         width, height = map_page(min(MAP_PANELS, n_groups * len(systems) ** 2), style)
     elif plan.geometry == "categories":
-        width, height = category_page(2, min(CATEGORIES_PER_PAGE, n_groups), style)
+        series = panel_series_bound(plan, inventory, systems)
+        # A selected subset of contrasts may allow more rows on each page.
+        # Charge the tallest legal page, including capacity changes at small counts.
+        width, height = max((category_page(2, min(category_capacity(n), n_groups + len(plan.category_order)),
+                                           style, series=n) for n in range(1, series + 1)), key=lambda size: size[1])
     else:
-        width, height = line_page(min(LINE_ROWS, n_groups), True, style)
+        series = panel_series_bound(plan, inventory, systems)
+        width, height = line_page(min(LINE_ROWS, n_groups), True, style, series=series)
     charge = admit_page(width, height, count, budget_bytes, style, per)
     available = budget_bytes - charge
     rows = saved_row_charge(plan.record_keys, inventory)
