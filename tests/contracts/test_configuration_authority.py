@@ -120,6 +120,24 @@ def test_generated_schema_and_runtime_validation_agree(change, accepted):
     assert schema_ok == runtime_ok == accepted
 
 
+@pytest.mark.parametrize("path", [
+    ("statistics", "budget_bytes"),
+    ("publication", "budget_bytes"),
+    ("analyses", "membrane", "thickness", "thick", "budget_bytes"),
+    ("analyses", "membrane", "defaults", "budget_bytes"),
+    ("analyses", "distributions", "density_1d", "heads", "budget_bytes"),
+])
+def test_retired_budget_keys_name_their_migration(path):
+    """Every place a #411-retired per-stage budget appeared is refused with the one migration, not a near-miss hint."""
+    document = copy.deepcopy(BASE)
+    _set(path, 64 << 20)(document)
+    with pytest.raises((ConfigError, ValueError)) as refused:
+        resolve_config(document)
+    message = str(refused.value)
+    assert "budget_bytes is no longer accepted" in message and "memory: 8GiB" in message
+    assert "did you mean" not in message
+
+
 def test_omitted_defaults_equal_the_declared_defaults():
     """Stating every declared default explicitly changes no scientific identity."""
     explicit = copy.deepcopy(BASE)

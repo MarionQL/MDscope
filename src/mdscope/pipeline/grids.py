@@ -529,7 +529,7 @@ def published_resolution(cfg, statistics_root, requests, *, budget_bytes):
     with (statistics_root / "manifest.json").open("rb") as stream:
         raw = stream.read(budget_bytes // 8 + 1)
     if not raw or len(raw) > budget_bytes // 8:
-        raise ValueError("Statistics inventory exceeds the metadata budget")
+        raise ValueError("Statistics inventory exceeds the metadata budget; run with more memory")
     record = json.loads(raw).get("grids")
     if record is None:
         raise ValueError(f"{statistics_root} records no automatic grid resolution; run mdscope statistics")

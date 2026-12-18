@@ -261,7 +261,7 @@ def publication_config(cfg, requests, *, provisional=()):
     of them; each resolves to the exact key of the configured, enabled run, so
     a stale scientific identity cannot be published, and is checked against
     the composition authority before any record is read. Returns
-    ``({"publication": spec}, None)``.
+    ``{"publication": spec}``.
 
     A run with automatic grid boundaries is identified by its resolved grid
     once measured: ``requests`` are then the resolved requests and
@@ -357,4 +357,4 @@ def publication_config(cfg, requests, *, provisional=()):
         figures.extend(resolved)
     spec["systems"] = systems
     spec["figures"] = figures
-    return {"publication": spec}, None
+    return {"publication": spec}

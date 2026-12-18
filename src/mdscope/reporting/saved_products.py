@@ -50,7 +50,7 @@ def read_statistics_inventory(root, *, budget_bytes, named_contrasts=False):
     with (root / "manifest.json").open("rb") as stream:
         raw = stream.read(budget_bytes // 8 + 1)
     if not raw or len(raw) > budget_bytes // 8:
-        raise ValueError("Statistics inventory exceeds the metadata budget")
+        raise ValueError("Statistics inventory exceeds the metadata budget; run with more memory")
     receipt = json.loads(raw)
     version = receipt.get("version")
     if type(version) is int and version != STATISTICS_VERSION:
@@ -150,8 +150,9 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes, selection=N
     admitted rows are yielded. The read bound is the whole range's.
     """
     size = sum(inventory[key]["bytes"] for key in plan.record_keys)
-    if size > budget_bytes // 8:
-        raise ResourceRefusal(needs("A scalar figure's saved records", size, budget_bytes // 8)
+    # Decoded rows and their objects take about eight times their JSON bytes (``prepare.saved_row_charge``).
+    if 8 * size > budget_bytes:
+        raise ResourceRefusal(needs("A scalar figure's saved records", 8 * size, budget_bytes)
                               + "; narrow the selection or run with more memory")
     with (Path(root) / "records.jsonl").open("rb") as stream:
         for key in plan.record_keys:

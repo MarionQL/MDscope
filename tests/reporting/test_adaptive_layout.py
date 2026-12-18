@@ -110,6 +110,39 @@ def test_dense_contrasts_split_without_losing_observations(tmp_path, monkeypatch
         observed.clear()
 
 
+def test_named_scalar_composition_is_skipped_not_split_under_memory_pressure(tmp_path, monkeypatch):
+    """The 64 MiB allowance that splits the automatic group above cannot regroup a named composition."""
+    from dataclasses import asdict
+
+    from mdscope.core.resources import Allowance
+
+    key = MeasurementKey("normalized_coordination_count", "oligomer_lipid", "synthetic")
+    systems = [dict(system=str(i), color=SYSTEM_PALETTE[i]) for i in range(6)]
+    rows = []
+    for lipid in ("CHL1", "GM1", "POPC"):
+        group = ("union", lipid)
+        rows.extend(record(key, group, (), i + 1., system=str(i)) for i in range(6))
+        rows.extend(record(key, group, (), float(j - i), system=str(j), reference=str(i))
+                    for i, j in combinations(range(6), 2))
+    stats = tmp_path / "statistics"
+    write_statistics(stats, rows)
+    members = [{"measurement": asdict(key), "group": ["union", lipid], "coordinate": []}
+               for lipid in ("CHL1", "GM1", "POPC")]
+    cfg = {"publication": {"systems": systems, "formats": ["svg"], "compositions": {"lipids": members}}}
+    for mib, drawn in [(256, True), (64, False)]:
+        monkeypatch.setattr(Allowance, "detect", lambda: Allowance(mib << 20))
+        output = tmp_path / str(mib)
+        decision, = publish_project(cfg, stats, output)
+        names = sorted(path.name for path in output.rglob("*.svg"))
+        if drawn:
+            assert decision["status"] == "generated" and names == ["combined_lipids.svg"]
+        else:
+            # Reported, never regrouped into pages the composition did not name.
+            assert decision["status"] == "skipped" and "memory allowance" in decision["reason"]
+            assert names == []
+        assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+
+
 def test_category_pages_shrink_to_fit_the_remaining_memory(tmp_path, monkeypatch):
     key = MeasurementKey("composition_enrichment", "shell", "synthetic")
     systems = [dict(system=str(i), color=SYSTEM_PALETTE[i]) for i in range(3)]

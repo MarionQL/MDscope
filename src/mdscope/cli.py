@@ -409,12 +409,12 @@ def publication(cfg, requests, *, provisional=()):
     from .config.reporting import publication_config
     from .statistics.dispatch import inference_availability
 
-    resolved, budget = publication_config(cfg, requests, provisional=provisional)
+    resolved = publication_config(cfg, requests, provisional=provisional)
     for figure in resolved["publication"]["figures"]:
         adapter, reason = inference_availability(figure["measurement"]["estimator_id"])
         if adapter is None and figure.get("enabled", True):
             raise ValueError(f"publication.figures.{figure['path']} cannot be published: {reason}")
-    return resolved, budget
+    return resolved
 
 
 def publish(cfg, requests, statistics_root, destination, *, log=print):
@@ -440,7 +440,7 @@ def publish(cfg, requests, statistics_root, destination, *, log=print):
     log(f"memory allowance {allowance.describe()}")
     # Figures bind the measured identities of automatic grids, never their configured placeholders.
     measured = published_resolution(cfg, statistics_root, requests, budget_bytes=allowance.total)
-    resolved, _ = publication(cfg, measured, provisional=requests)
+    resolved = publication(cfg, measured, provisional=requests)
     return publish_project(resolved, statistics_root, destination, budget_bytes=allowance.total,
                            measurement_context=measured)
 

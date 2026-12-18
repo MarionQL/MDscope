@@ -85,6 +85,13 @@ REMOVED_SYSTEM_KEYS = {
     "condition": "the system name identifies the group; delete the key",
     "role": "set an optional quoted color \"#RRGGBB\", or omit it for the stable default palette",
 }
+# Keys retired by #411 wherever they appeared (runs, family defaults, statistics, publication), with the migration
+# every refusal names.
+RETIRED_KEYS = {
+    "budget_bytes": "per-stage and per-measurement byte budgets were retired: every command sizes its work from "
+                    "the memory it detects; delete the key, and set the optional top-level memory (for example "
+                    "memory: 8GiB) only to impose a ceiling",
+}
 # Top-level scalar settings.
 SCALARS = {
     "output": Option("Results directory, relative to the YAML file", "path", DEFAULT_OUTPUT),
@@ -236,7 +243,6 @@ class Family:
 
 
 _ENABLED = Option("Set false to keep the entry without computing it", "boolean", True)
-# Accepted so that existing configurations still load; frame producers size their work from memory (#411).
 _SITES = _required("Ordered site selections", "list", items=Option("Site selection", "selection"))
 _ENDPOINTS = Option("Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for "
                     "torsions", "list", choices=("atom", "cog", "com"))
@@ -519,6 +525,9 @@ def unknown(keys, allowed, where):
     extra = [key for key in keys if key not in allowed]
     if not extra:
         return
+    retired = [key for key in extra if key in RETIRED_KEYS]
+    if retired:
+        raise ValueError(f"{where}: {retired[0]} is no longer accepted; {RETIRED_KEYS[retired[0]]}")
     hints = []
     for key in extra:
         close = get_close_matches(str(key), [str(name) for name in allowed], n=1)

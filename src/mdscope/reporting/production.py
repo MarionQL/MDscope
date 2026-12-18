@@ -141,7 +141,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                              request_context_verified=plan.measurement in context)
             if not plan.eligible:
                 continue
-            # A figure over its own budget is skipped: its partial pages are removed and its receipt charge
+            # A figure over the memory allowance is skipped: its partial pages are removed and its receipt charge
             # returned. Any other refusal (integrity, compatibility) stops the whole publication.
             charged, written, recorded = metadata, set(stage.rglob("*")), dict(entry)
             try:
@@ -249,8 +249,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
             "version": 3, "complete": True, "statistics_manifest_sha256": manifest_digest,
             "statistics_records_sha256": statistics_digest,
             # Version 3: one publication section; every saved measurement has a final figure disposition,
-            # generated, skipped or unsupported, with its artifacts or reason (#406). A figure over its own
-            # budget is skipped with its skipped_reason; the exact export is complete either way.
+            # generated, skipped or unsupported, with its artifacts or reason (#406). A figure over the memory
+            # allowance is skipped with its skipped_reason; the exact export is complete either way.
             "mode": mode, "style": asdict(style), "figures": figures, "decisions": list(decisions),
             "not_drawn": [decision for decision in decisions if decision["status"] != "generated"],
             "sequence_annotations": annotations,
