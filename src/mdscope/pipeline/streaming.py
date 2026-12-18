@@ -331,9 +331,12 @@ def _native(universe, sources, step, part, observers):
     The chunk's frames run contiguously from its first sampled frame (after
     the first chunk, from the previous chunk's last sampled frame, which
     seeds the observers and is not sampled again) to its last sampled frame.
-    Frames between sampled frames reach only these observers. Stored times
-    must increase strictly: displacement continuity is defined only along
-    the trajectory's own order.
+    Frames between sampled frames reach only these observers. Displacement
+    continuity is defined only along increasing stored time: a frame whose
+    time does not strictly follow its predecessor (a duplicated or rewound
+    frame where restart segments were joined) breaks continuity there, as an
+    unreconstructable frame does, without stopping the replica's other
+    measurements. Sampled frame times are admitted with the frame grid.
     """
     first = int(sources[0]) - (step if part else 0)
     wanted = set(sources.tolist())
@@ -341,9 +344,13 @@ def _native(universe, sources, step, part, observers):
     for ts in universe.trajectory[first:int(sources[-1]) + 1]:
         time = float(ts.time)
         if previous is not None and not (np.isfinite(time) and time > previous):
-            raise ValueError(f"Stored frame {ts.frame} time {time} ps does not follow {previous} ps; displacement "
-                             "needs the trajectory's native frames in increasing time")
-        previous = time
+            # The interval ending here has no physical duration: no step is summed across it.
+            broken = FrameView(-1, int(ts.frame), time, ts.positions.view(), None, "native_source", False)
+            for observer in observers:
+                observer.advance(broken)
+            del broken
+        if np.isfinite(time):
+            previous = time if previous is None else max(previous, time)
         if ts.frame in wanted:
             yield ts, True
             continue

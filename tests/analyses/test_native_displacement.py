@@ -399,16 +399,6 @@ def test_native_frames_are_read_only_for_displacement_and_reach_no_other_observe
     assert seen["both"][1] == sampled
 
 
-def test_stored_frames_out_of_time_order_are_refused(tmp_path):
-    paths = crossing_paths()[:9]
-    boxes = [L, L, L, 90., 90., 90.]
-    times = np.arange(9.)
-    times[5] = 3.5                                      # an unsampled native frame goes back in time
-    with pytest.raises(ValueError, match="native frames in increasing time"):
-        measure(request("multi_origin_msd"), lambda: universe(paths, boxes, times=times), 4, tmp_path,
-                frames=slice(0, None, 4))
-
-
 def test_irregular_native_intervals_between_regular_samples_are_followed(tmp_path):
     """Native frames need not be evenly spaced; only the sampled frames define the lag grid."""
     paths = crossing_paths()[:17]
@@ -423,9 +413,10 @@ def test_irregular_native_intervals_between_regular_samples_are_followed(tmp_pat
     np.testing.assert_allclose(values, multi_reference(paths[::4, :2]), atol=1e-4)
 
 
-@pytest.mark.parametrize("damage", ["position", "cell", "jump"])
+@pytest.mark.parametrize("damage", ["position", "cell", "jump", "rewound", "duplicated"])
 def test_unreconstructable_native_step_starts_a_new_block(tmp_path, damage):
-    """A native frame without finite coordinates or a cell, or a step of half a cell, breaks continuity there."""
+    """A native frame without finite coordinates or a cell, a step of half a cell, or a stored time that does not
+    follow its predecessor (segments joined with an overlap) breaks continuity there and nowhere else."""
     paths = crossing_paths()[:13, :, :]
     stored = wrapped(paths, np.full((13, 3), L))
     boxes = np.repeat([[L, L, L, 90., 90., 90.]], 13, axis=0)
@@ -433,10 +424,15 @@ def test_unreconstructable_native_step_starts_a_new_block(tmp_path, damage):
         stored[5, 0, 0] = np.nan
     elif damage == "cell":
         boxes[5, :3] = 0
-    else:
+    elif damage == "jump":
         stored[5:, 3, 0] += 10.                         # one lipid jumps exactly half a cell
+    times = np.arange(13.)
+    if damage == "rewound":
+        times[5] = 3.5                                  # an unsampled frame goes back in time
+    elif damage == "duplicated":
+        times[5] = times[4]                             # the first frame of a joined segment repeats a time
     req = request("multi_origin_msd")
-    sources, _ = measure(req, lambda: universe(stored, boxes), 4, tmp_path, frames=slice(0, None, 4))
+    sources, _ = measure(req, lambda: universe(stored, boxes, times=times), 4, tmp_path, frames=slice(0, None, 4))
     rows = [r for r in infer_displacement(req, sources) if r.group == ("lower",) and r.record_kind == "replica"]
     # Samples 0, 4, 8, 12: the interval 4 → 8 holds frame 5, so blocks are [0, 4] and [8, 12]: two origins
     # of each block at lag 0, one at lag 4 ps (undamaged: 4, 3, 2, 1).

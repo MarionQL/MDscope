@@ -41,7 +41,7 @@ A new option, default or estimator is declared once in `config/options.py`. Sche
 | `fitted` | Sampled | One view per fit and site set, built from the source frame: sites made whole (`core/periodic.py::RECONSTRUCTION`), then superposed by its fit's transform, computed once per fit and frame from the source frame. No view starts from another's result |
 | `native_source` | Every stored frame from the first sampled frame to the last | The source frame, for displacement only (`analyses/displacement.py`); steps are minimum images in the destination cell (`DISPLACEMENT_RECONSTRUCTION`) and sampled frames receive the summed increments |
 
-Only when a `native_source` observer exists does `_native` iterate the stored frames; otherwise the reader is indexed at the sampled frames. A resumed stream seeds the displacement source at the previous sampled frame, so checkpoints hold no floating-point state. Periodic geometry has one owner, `core/periodic.py::PeriodicCell` (`wrap`, `minimum_image`, the narrowest width); kernels derive periodicity from the recorded cell and never from a configuration switch.
+Only when a `native_source` observer exists does `_native` iterate the stored frames; otherwise the reader is indexed at the sampled frames. A resumed stream seeds the displacement source at the previous sampled frame, so checkpoints hold no floating-point state; a stored time that does not strictly increase breaks displacement continuity instead of stopping the stream. Periodic geometry has one owner, `core/periodic.py::PeriodicCell` (`wrap`, `minimum_image`, the narrowest width); kernels derive periodicity from the recorded cell and never from a configuration switch.
 
 ## Working memory
 
