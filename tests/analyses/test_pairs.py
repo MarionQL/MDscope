@@ -82,6 +82,31 @@ def test_cutoff_equality_and_cell_width_limits():
         list(pairs.contact_pairs(cell, coords, atoms, atoms, cutoff=5, scratch_bytes=1 << 12))
 
 
+@pytest.mark.reference
+@pytest.mark.parametrize("angles", [(90, 90, 90), (70, 80, 110)])
+def test_far_unwrapped_coordinates_find_the_same_pairs_at_the_supported_cutoff(angles):
+    """The candidate band depends on the cell, not on how far coordinates are unwrapped.
+
+    A cutoff just below half the narrowest width is supported in the primary cell; the same
+    physical frame translated by up to 1e5 Å of whole lattice vectors gives identical hits.
+    """
+    rng = np.random.default_rng(3)
+    box = triclinic_vectors(np.r_[20., 21., 22., angles]).astype(float)
+    cell = PeriodicCell(box)
+    cutoff = .95 * cell.width / 2
+    positions = rng.uniform(0, 1, (60, 3)) @ box
+    left, right = np.arange(0, 60, 2), np.arange(1, 60, 2)
+    expected = _oracle(box, positions, left, right, cutoff, False)
+    assert expected
+    for scale in (1, 50, 5000):
+        far = positions + rng.integers(-scale, scale + 1, (60, 3)) @ box
+        assert scale < 5000 or np.abs(far).max() > 5e4
+        found = _hits(cell, far, left, right, cutoff, False)
+        assert found.keys() == expected.keys()
+        np.testing.assert_allclose([found[k] for k in expected], list(expected.values()), rtol=1e-9)
+    assert pairs._guard(cell, cutoff) < 1e-2
+
+
 def _topology(n, residues, bonds=(), names=None, resnames=None, chains=None, resids=None):
     topo = mda.Universe.empty(n, n_residues=max(residues) + 1, atom_resindex=residues, trajectory=True)
     topo.add_TopologyAttr("resids", np.arange(1, max(residues) + 2) if resids is None else resids)
@@ -597,7 +622,7 @@ def test_an_oversized_site_is_searched_alone_within_what_the_batch_leaves_now(mo
     positions = rng.uniform(0, 30, (400, 3))
     positions[200:350] = positions[0] + rng.uniform(-1.5, 1.5, (150, 3))
     left, right = np.arange(0, 100), np.arange(100, 400)
-    radius = 3. + pairs._guard(cell, positions, 3., (left, right))
+    radius = 3. + pairs._guard(cell, 3.)
     bounds = pairs.candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
     capacity = 4 * int(np.median(bounds))
     assert bounds[0] > capacity
@@ -650,7 +675,7 @@ def test_an_oversized_site_reached_after_tallies_grow_is_refused_before_its_sear
     positions[:99][far] = (positions[:99][far] + 15.) % 30
     positions[200:350] = positions[99] + rng.uniform(-1.5, 1.5, (150, 3))
     left, right = np.arange(0, 100), np.arange(100, 400)
-    radius = 3. + pairs._guard(cell, positions, 3., (left, right))
+    radius = 3. + pairs._guard(cell, 3.)
     bounds = pairs.candidate_bounds(cell, positions, left, right, radius * (1 + 1e-4) + 1e-3)
     capacity = 4 * int(np.median(bounds))
     assert int(np.argmax(bounds)) == 99 and bounds[99] > capacity

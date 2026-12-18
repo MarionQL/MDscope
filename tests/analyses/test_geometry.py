@@ -60,6 +60,31 @@ def test_skew_minimum_image_against_exhaustive_images():
                                cell.minimum_image(vectors), atol=1e-12)
 
 
+def test_skew_minimum_image_fast_path_and_wrap_match_exhaustive_images():
+    """Rounded images shorter than half the width are kept unsearched; longer ones are searched exactly."""
+    rng = np.random.default_rng(11)
+    for box in (np.array([[10, 0, 0], [9, 3, 0], [8, 2, 4.]]), np.array([[20, 0, 0], [10, 17.3, 0], [-6, 4, 19.]]),
+                np.array([[30, 0, 0], [-14, 26, 0], [3, -12, 22.]])):
+        cell = PeriodicCell(box)
+        shifts = np.array(list(product(range(-5, 6), repeat=3))) @ box
+        vectors = rng.uniform(-3, 3, (4000, 3)) @ box
+        found = cell.minimum_image(vectors)
+        exhaustive = vectors - (vectors @ np.linalg.inv(box)).round() @ box
+        exhaustive = exhaustive[:, None] - shifts[None]
+        nearest = np.sqrt(np.einsum("ijk,ijk->ij", exhaustive, exhaustive).min(axis=1))
+        np.testing.assert_allclose(np.linalg.norm(found, axis=1), nearest, rtol=1e-12, atol=1e-12)
+        # Every result differs from its vector by a whole lattice translation.
+        lattice = (vectors - found) @ np.linalg.inv(box)
+        np.testing.assert_allclose(lattice, lattice.round(), atol=1e-9)
+        # Wrapping is a lattice translation into the primary cell, the same for every image of a point.
+        points = rng.uniform(0, 1, (50, 3)) @ box
+        images = points + rng.integers(-4000, 4001, (50, 3)) @ box
+        wrapped = cell.wrap(images)
+        fractions = wrapped @ np.linalg.inv(box)
+        assert np.all(fractions > -1e-9) and np.all(fractions < 1 + 1e-9)
+        np.testing.assert_allclose(cell.minimum_image(wrapped - points), 0, atol=1e-7)
+
+
 def test_circular_scalar_canonical_draws_and_reversal():
     assert circular_mean(np.array([179., -179.])) == -180
     assert np.isnan(circular_mean(np.array([0., 180.])))

@@ -115,7 +115,7 @@ Accumulate number or mass in volume bins on three axes. Publication renders comp
 
 ### rdf
 
-Divide radial pair counts by compatible shell-volume exposures and the configured reference number density. Bulk and aqueous reference densities answer different questions. Interpret peaks and the reference level with the selected normalization. An automatic cutoff stops at 15 Å or below the radius the periodic pair search admits in every sampled cell (just under half the narrowest cell width), whichever is smaller; an aqueous RDF considers only the orthorhombic cells its slab is measured in. The normalization itself is unchanged. Pair searches over unwrapped coordinates far outside the primary cell need a wider guard band and can leave individual frames unsupported, as with any explicit cutoff.
+Divide radial pair counts by compatible shell-volume exposures and the configured reference number density. Bulk and aqueous reference densities answer different questions. Interpret peaks and the reference level with the selected normalization. An automatic cutoff stops at 15 Å or below the radius the periodic pair search admits in every sampled cell (just under half the narrowest cell width), whichever is smaller; an aqueous RDF considers only the orthorhombic cells its slab is measured in. The normalization itself is unchanged. Pair searches wrap coordinates into the primary cell before their single-precision grid search, so the guard band depends only on the cell size, and coordinates unwrapped far outside the cell are searched exactly as their wrapped images.
 
 ## Contacts and coordination
 
