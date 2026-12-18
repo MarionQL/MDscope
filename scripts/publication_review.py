@@ -42,9 +42,7 @@ def build_review(root, generations, *, index="publication-review-index"):
                 figure_files = plan.get("eligibility_reason") or entry["unavailable_reason"]
             sources = f"[Numbers]({path}/records.jsonl) · [Receipt]({path}/manifest.json)"
             blocks.append(f"| {title} | {identifier} | {sources} | {figure_files} |")
-            for file in entry["artifacts"]:
-                if file.endswith(".png"):
-                    thumbnails.append((title, bundle / file))
+            thumbnails.extend((title, bundle / file) for file in entry["artifacts"] if file.endswith(".png"))
         blocks.append("")
     blocks.extend(("## Contact sheets", ""))
     for start in range(0, len(thumbnails), 12):
