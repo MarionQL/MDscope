@@ -306,16 +306,21 @@ def test_slices_with_unequal_values_share_norm_and_mark_omitted_cells(tmp_path, 
 
 
 def test_large_spatial_is_skipped_before_decoding_and_never_overwrites(tmp_path, monkeypatch):
-    from mdscope.reporting import saved_products
+    from mdscope.reporting import layout, prepare, saved_products
 
     key = MeasurementKey("density_2d", "large_grid", "grid")
     stats, output = tmp_path / "stats", tmp_path / "out"
     write_statistics(stats, (record(key, ("water",), (float(i), float(j)), 1., system=system, units="nm⁻²")
                              for i in range(30) for j in range(30) for system in (A, B)))
     cfg = config(figure(key, "profile"))
+    # Its 3,600 map cells are charged 2 KiB each (rendering costs about 0.5 KiB a cell), so it is drawn
+    # within 240 MiB; charged as artists, 16 KiB each, it is skipped at 60 MiB before any record is decoded.
+    (drawn,) = publish_project(cfg, stats, tmp_path / "drawn", budget_bytes=240 << 20)
+    assert drawn["status"] == "generated" and drawn["artifacts"]
+    monkeypatch.setattr(prepare, "MAP_CELL_BYTES", layout.ARTIST_BYTES)
     monkeypatch.setattr(saved_products, "_decode_record", lambda *args: pytest.fail("oversized projection decoded"))
     (decision,) = publish_project(cfg, stats, tmp_path / "skipped", budget_bytes=60 << 20)
-    assert decision["status"] == "skipped" and "presentation budget" in decision["reason"]
+    assert decision["status"] == "skipped" and "artists need" in decision["reason"]
     output.mkdir()
     protected = output / "existing"
     protected.write_bytes(b"previous generation")
@@ -440,7 +445,7 @@ def test_sequence_profile_skips_excessive_annotation_artists_before_read(tmp_pat
     monkeypatch.setattr(saved_products, "_decode_record", lambda *_: pytest.fail("decoded an unadmitted sequence panel"))
     (decision,) = publish_project(config(figure(key, "profile"), annotations={"sequence": config_items}), stats,
                                   output, budget_bytes=36 << 20)
-    assert decision["status"] == "skipped" and "presentation budget" in decision["reason"]
+    assert decision["status"] == "skipped" and "artists need" in decision["reason"]
     assert sorted(path.name for path in output.iterdir()) == ["manifest.json", "records.jsonl"]
 
 

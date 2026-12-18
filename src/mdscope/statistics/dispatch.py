@@ -4,6 +4,7 @@ from dataclasses import asdict
 
 import numpy as np
 
+from ..errors import needs
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
@@ -72,9 +73,11 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     read_budget = budget_bytes // 2
     manifests, definitions = _admit(request, saved, read_budget)
     n_frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    if (192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1)
-            + contrast_record_bytes(contrasts) > read_budget):
-        raise ValueError("Scalar inference exceeds byte budget")
+    charge = (192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1)
+              + contrast_record_bytes(contrasts))
+    if charge > read_budget:
+        raise ValueError(needs("Scalar inference series and draws", charge, read_budget)
+                         + "; run with more memory, lower the draw count or narrow the inference window")
     contrasts = check_contrasts(contrasts, definitions)
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
@@ -194,7 +197,7 @@ def group_inventory(request, sources, *, budget_bytes):
     if reload > remaining:
         raise ValueError(f"Group inventory of {request.key.estimator_id}/{request.key.run_id} exceeds the "
                          f"byte budget before manifests are read: needs {retained + reload} bytes, "
-                         f"budget {budget_bytes}; raise statistics.budget_bytes or select fewer replicas")
+                         f"budget {budget_bytes}; run with more memory or select fewer replicas")
     inventories = {}
     for replica, source in sorted(sources.items()):
         manifest = load_evidence_manifest(source.root, key=request.key, budget_bytes=remaining)

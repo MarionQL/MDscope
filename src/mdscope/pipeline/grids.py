@@ -38,6 +38,8 @@ import numpy as np
 
 from ..config.runs import automatic_grid, measurement_requests
 from ..core.grids import POLICY, GridSupport, valid_support
+from ..core.resources import MemoryLimitError
+from ..errors import needs
 
 # The record's resolution keys; ``attested`` holds per-replica reuse receipts that do not define the grid.
 RECORD = ("policy", "replicas", "runs")
@@ -228,20 +230,28 @@ class Admission:
     supports of one trajectory's frames. A record of another policy is
     stale and not admitted; a malformed one is refused (``checked_entry``).
     The kept metadata is charged like decoded receipts against
-    ``budget_bytes``.
+    ``budget_bytes``. With a process memory ``allowance_bytes`` (saved-only
+    statistics), the kept metadata and the receipt being decoded are bounded
+    together by it as well: each receipt is admitted against what the kept
+    metadata leaves, before it is decoded.
     """
 
-    def __init__(self, cfg, base, keys, *, budget_bytes=ADMISSION_BYTES, receipt_bytes=None):
-        from .runner import RECEIPT, RECEIPT_BYTES_PER_FILE_BYTE, read_receipt, replica_root
+    def __init__(self, cfg, base, keys, *, budget_bytes=ADMISSION_BYTES, receipt_bytes=None, allowance_bytes=None):
+        from .runner import RECEIPT, RECEIPT_BYTES, RECEIPT_BYTES_PER_FILE_BYTE, read_receipt, replica_root
 
         self.own, self.resolutions, self.charged = {}, {}, 0
         self.attestations, self.samplings, self.supports = {}, {}, {}
-        self._budget, self._per_byte = budget_bytes, RECEIPT_BYTES_PER_FILE_BYTE
+        self._per_byte = RECEIPT_BYTES_PER_FILE_BYTE
+        self._budget = budget_bytes if allowance_bytes is None else min(budget_bytes, allowance_bytes)
+        self._allowance = allowance_bytes
         for key in keys:
             label = "/".join(key)
             root = replica_root(cfg, base, *key)
             where = str(root / RECEIPT)
-            receipt = read_receipt(root, budget_bytes=receipt_bytes)
+            limit = receipt_bytes
+            if allowance_bytes is not None:
+                limit = min(RECEIPT_BYTES if receipt_bytes is None else receipt_bytes, allowance_bytes - self.charged)
+            receipt = read_receipt(root, budget_bytes=limit)
             if receipt is None:
                 self.own[label] = None
                 continue
@@ -265,6 +275,10 @@ class Admission:
     def _add(self, charge):
         self.charged += charge
         if self.charged > self._budget:
+            if self._allowance is not None and self._budget == self._allowance:
+                raise MemoryLimitError(needs("The input receipts' distinct grid metadata", self.charged, self._budget)
+                                       + "; run with more memory, give the distribution runs explicit grids or "
+                                       "split the study")
             raise ValueError(f"The input receipts' distinct grid metadata exceeds its {self._budget}-byte "
                              "admission allowance; give the distribution runs explicit grids or split the study")
 
@@ -462,13 +476,14 @@ def resolved_from(cfg, record, where):
     return requests
 
 
-def saved_resolution(cfg, base, requests, *, budget_bytes=None):
+def saved_resolution(cfg, base, requests, *, budget_bytes=None, allowance_bytes=None):
     """``(requests, record)`` of a study's automatic grids from its replicas' input receipts alone.
 
     The receipts are admitted as for execution (``Admission``): every
     configured replica must have been executed on one resolution, recorded
     alike in every receipt, each naming that replica's attested trajectory
-    and frames. No trajectory is read.
+    and frames. No trajectory is read. ``allowance_bytes`` bounds the
+    receipts kept and decoded together (``Admission``).
     """
     from .runner import replicas
 
@@ -476,7 +491,7 @@ def saved_resolution(cfg, base, requests, *, budget_bytes=None):
         return requests, None
     keys = [inputs.key for inputs in replicas(cfg, base)]
     keys_order = ["/".join(key) for key in keys]
-    admission = Admission(cfg, base, keys, receipt_bytes=budget_bytes)
+    admission = Admission(cfg, base, keys, receipt_bytes=budget_bytes, allowance_bytes=allowance_bytes)
     for key in keys:
         label = "/".join(key)
         own = admission.own[label]

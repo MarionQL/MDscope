@@ -4,6 +4,7 @@ from dataclasses import asdict
 
 import numpy as np
 
+from ..errors import needs
 from ..analyses.structure.burial import burial_difference
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
@@ -45,9 +46,10 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
     contrasts = compatible_contrasts(
         check_contrasts(contrasts, definitions), {system: frozenset(sites) for system, sites in chemistry.items()},
         "Surface groups need exact compatible residue or site chemistry", incompatible)
-    if (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
-            + 32 * policy.draws * (len(definitions) + 1) + contrast_record_bytes(contrasts) > read_budget):
-        raise ValueError("Structural inference exceeds its record and scratch budget")
+    charge = (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
+              + 32 * policy.draws * (len(definitions) + 1) + contrast_record_bytes(contrasts))
+    if charge > read_budget:
+        raise ValueError(needs("Structural inference records and scratch", charge, read_budget) + "; run with more memory")
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     coordinate = (residue_number(group[1]),) if len(group) == 2 else ()

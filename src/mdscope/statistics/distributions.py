@@ -6,6 +6,8 @@ from math import prod
 
 import numpy as np
 
+from ..core.resources import SCRATCH_CAP
+from ..errors import needs
 from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
@@ -82,10 +84,12 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
     for source in sources.values():
         metadata += profile_manifest_read_bytes(source.root)
         if metadata >= budget_bytes:
-            raise ValueError("Distribution inference metadata exceeds byte budget. Raise the budget or use fewer bins")
+            raise ValueError(needs("Distribution inference metadata", metadata, budget_bytes)
+                             + "; run with more memory or use fewer bins")
     remaining = budget_bytes - metadata
     if remaining <= 0:
-        raise ValueError("Distribution inference metadata exceeds byte budget. Raise the budget or use fewer bins")
+        raise ValueError(needs("Distribution inference metadata", metadata, budget_bytes)
+                         + "; run with more memory or use fewer bins")
     read_budget = remaining // 2
     options = {key: json.loads(value) for key, value in request.criterion_values}
     manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
@@ -97,8 +101,10 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
               + contrast_record_bytes(contrasts))
     tile = (remaining - read_budget - engine) // (32 * frames)
     if tile < 1:
-        raise ValueError("Distribution inference budget cannot hold one bin's temporal series and draws. "
-                         "Raise budget_bytes")
+        raise ValueError(needs("One bin's temporal series and draws", engine + 32 * frames, remaining - read_budget)
+                         + "; run with more memory")
+    # Finer bin tiles cost nothing but read calls, so a large allowance does not widen them past SCRATCH_CAP.
+    tile = max(1, min(tile, SCRATCH_CAP // (32 * frames)))
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     edges = options.pop("edges_A")

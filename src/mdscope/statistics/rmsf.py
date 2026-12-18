@@ -5,6 +5,7 @@ import json
 
 import numpy as np
 
+from ..errors import needs
 from ..analyses.structure.rmsf import residue_rmsf
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
@@ -61,9 +62,10 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
     contrasts = compatible_contrasts(check_contrasts(contrasts, definitions), signatures,
                                      "Incompatible scientific RMSF fit correspondence or site population", incompatible)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    if (frames * (64 + 256 * largest) + 32 * policy.draws * (len(definitions) + 1)
-            + contrast_record_bytes(contrasts) > read_budget):
-        raise ValueError("RMSF aligned residue evidence exceeds the scalar scratch budget")
+    charge = (frames * (64 + 256 * largest) + 32 * policy.draws * (len(definitions) + 1)
+              + contrast_record_bytes(contrasts))
+    if charge > read_budget:
+        raise ValueError(needs("RMSF aligned residue evidence and draws", charge, read_budget) + "; run with more memory")
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), group, asdict(policy), fit_definition,

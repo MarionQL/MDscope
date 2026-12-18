@@ -293,6 +293,7 @@ def statistics(cfg, base, requests, destination, *, log=print):
     from .config import named_contrasts
     from .config.options import setting
     from .contracts.statistics import InferencePolicy
+    from .core.resources import Allowance, MemoryLimitError
     from .pipeline.grids import resolution_bytes, saved_resolution
     from .pipeline.runner import burial_requests, frame_requests, saved_sources
     from .statistics.common import validate_policy
@@ -302,21 +303,25 @@ def statistics(cfg, base, requests, destination, *, log=print):
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(f"{destination} exists; a statistics generation is never replaced")
+    # Inference runs one measurement at a time within this process's one memory allowance (#411). It is
+    # detected first, so the receipts read for automatic grids are admitted within it too.
+    allowance = Allowance.detect(cfg.get("memory"))
+    log(f"memory allowance {allowance.describe()}")
     # Automatic grids are those every replica's receipt recorded at execution, recomputed from its supports.
-    requests, grids = saved_resolution(cfg, base, requests)
+    requests, grids = saved_resolution(cfg, base, requests, allowance_bytes=allowance.total)
     window = setting(cfg, "statistics", "window_ps")
     policy = InferencePolicy(**{key: setting(cfg, "statistics", key) for key in
                                 ("seed", "draws", "block_frames", "min_effective", "min_blocks")},
                              window_ps=tuple(window) if window else None)
     validate_policy(policy)
-    budget = setting(cfg, "statistics", "budget_bytes")
+    budget = allowance.total
     if grids is not None:
         # The resolution is held until it is written into the statistics manifest: it is charged to every inference.
         held = resolution_bytes(grids)
         if held >= budget:
-            raise ValueError(f"The automatic grid resolution held for inference is charged {held} bytes, which leaves "
-                             f"nothing of statistics.budget_bytes ({budget}); raise statistics.budget_bytes or give "
-                             "the distribution runs explicit grids")
+            raise MemoryLimitError(f"The automatic grid resolution held for inference is charged {held} bytes, which "
+                                   f"leaves nothing of the memory allowance of {allowance.describe()}; run with more "
+                                   "memory or give the distribution runs explicit grids")
         budget -= held
     by_key = {request.key: request for request in requests}
     supported, unavailable = [], []
@@ -412,7 +417,7 @@ def publication(cfg, requests, *, provisional=()):
     return resolved, budget
 
 
-def publish(cfg, requests, statistics_root, destination):
+def publish(cfg, requests, statistics_root, destination, *, log=print):
     """Publish one generation from saved statistics only.
 
     Automatic grids are the ones the generation records, recomputed from its
@@ -420,6 +425,7 @@ def publish(cfg, requests, statistics_root, destination):
     validated against those measured (resolved) requests, so a pinned
     ``scientific_id`` names the exact measured grid.
     """
+    from .core.resources import Allowance
     from .pipeline.grids import published_resolution
     from .reporting.production import publish_project
 
@@ -429,11 +435,13 @@ def publish(cfg, requests, statistics_root, destination):
     if not (statistics_root / "manifest.json").is_file():
         raise FileNotFoundError(f"{statistics_root} is not a statistics generation (no manifest.json); "
                                 "run mdscope statistics first")
-    budget = (cfg.get("publication") or {}).get("budget_bytes")
+    # Publication reads and draws one figure at a time within this process's one memory allowance (#411).
+    allowance = Allowance.detect(cfg.get("memory"))
+    log(f"memory allowance {allowance.describe()}")
     # Figures bind the measured identities of automatic grids, never their configured placeholders.
-    measured = published_resolution(cfg, statistics_root, requests, budget_bytes=budget or 128 << 20)
-    resolved, budget = publication(cfg, measured, provisional=requests)
-    return publish_project(resolved, statistics_root, destination, budget_bytes=budget,
+    measured = published_resolution(cfg, statistics_root, requests, budget_bytes=allowance.total)
+    resolved, _ = publication(cfg, measured, provisional=requests)
+    return publish_project(resolved, statistics_root, destination, budget_bytes=allowance.total,
                            measurement_context=measured)
 
 

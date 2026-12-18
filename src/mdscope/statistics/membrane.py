@@ -16,6 +16,7 @@ from dataclasses import asdict
 
 import numpy as np
 
+from ..errors import needs
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
@@ -87,9 +88,10 @@ def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     contrasts = check_contrasts(contrasts, systems)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # One group's times, states, role columns and frame values in every replica, plus the draw distributions.
-    if (frames * 64 * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
-            + contrast_record_bytes(contrasts) > read_budget):
-        raise ValueError("Membrane inference series and draws exceed the inference budget")
+    charge = (frames * 64 * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
+              + contrast_record_bytes(contrasts))
+    if charge > read_budget:
+        raise ValueError(needs("Membrane inference series and draws", charge, read_budget) + "; run with more memory")
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), asdict(policy),

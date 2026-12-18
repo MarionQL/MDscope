@@ -203,10 +203,12 @@
           }
         },
         "budget_bytes": {
-          "description": "Inference scratch bound per measurement (resources only)",
-          "type": "integer",
-          "minimum": 4096,
-          "default": 67108864
+          "description": "Unused: inference sizes its work from the top-level memory allowance; delete this key",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 4096
         }
       }
     },
@@ -1851,10 +1853,12 @@
                   "default": "leaflet"
                 },
                 "budget_bytes": {
-                  "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
-                  "type": "integer",
-                  "minimum": 4096,
-                  "default": 67108864
+                  "description": "Unused: recording and inference size their work from the top-level memory allowance; delete this key",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 4096
                 },
                 "fit_window_ps": {
                   "description": "Fit interval [start, stop] in ps",
@@ -1906,10 +1910,12 @@
                     "default": "leaflet"
                   },
                   "budget_bytes": {
-                    "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
-                    "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "description": "Unused: recording and inference size their work from the top-level memory allowance; delete this key",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -1959,10 +1965,12 @@
                     "default": "leaflet"
                   },
                   "budget_bytes": {
-                    "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
-                    "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "description": "Unused: recording and inference size their work from the top-level memory allowance; delete this key",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 4096
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -2012,10 +2020,12 @@
                     "default": "leaflet"
                   },
                   "budget_bytes": {
-                    "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
-                    "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
+                    "description": "Unused: recording and inference size their work from the top-level memory allowance; delete this key",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 4096
                   },
                   "fit_window_ps": {
                     "description": "Fit interval [start, stop] in ps",
@@ -5400,7 +5410,7 @@
           }
         },
         "budget_bytes": {
-          "description": "Publication read and page bound (resources only); null uses 128 MiB",
+          "description": "Unused: publication sizes its work from the top-level memory allowance; delete this key",
           "type": [
             "integer",
             "null"

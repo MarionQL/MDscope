@@ -19,6 +19,7 @@ from dataclasses import asdict
 
 import numpy as np
 
+from ..errors import needs
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
@@ -98,9 +99,10 @@ def infer_composition(request, sources, policy=InferencePolicy(), *, contrasts=(
     contrasts = check_contrasts(contrasts, systems)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # Paired counts, times and states of every replica for one type, plus the draw distributions.
-    if (frames * (8 * len(ROLES) + 9) * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
-            + contrast_record_bytes(contrasts) > read_budget):
-        raise ValueError("Composition counts and draws exceed the inference budget")
+    charge = (frames * (8 * len(ROLES) + 9) * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
+              + contrast_record_bytes(contrasts))
+    if charge > read_budget:
+        raise ValueError(needs("Composition counts and draws", charge, read_budget) + "; run with more memory")
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), asdict(policy),

@@ -8,13 +8,13 @@ from math import isfinite, prod
 
 import numpy as np
 
-from ..errors import ResourceRefusal
+from ..errors import ResourceRefusal, needs
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition, saved_geometries
 from ..contracts.statistics import StatisticalRecord
 from .interpretation import Interpretation
-from .layout import (category_capacity, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
+from .layout import (ARTIST_BYTES, category_capacity, MAP_CELL_BYTES, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
                      category_page, line_page, map_page)
 
 # Pure display semantics shared by every composition. Renderers import these;
@@ -379,7 +379,8 @@ def saved_rows(plan, keys, inventory, read, *, budget_bytes):
     """Admit receipt ranges plus object and indexing charges before decoding."""
     charge = saved_row_charge(keys, inventory)
     if charge > budget_bytes:
-        raise ResourceRefusal("Saved panel exceeds the numerical budget; select a smaller panel or raise budget_bytes")
+        raise ResourceRefusal(needs("A saved panel's records", charge, budget_bytes)
+                              + "; select a smaller panel or run with more memory")
     return prepare_figure(replace(plan, record_keys=tuple(keys)), read(keys, budget_bytes))
 
 
@@ -449,8 +450,10 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
             contexts[sequence_facet(key, group)].add(coordinate[0])
         count += 2 * sum(sequence_annotation_charge(annotations, facet[0], positions)[1]
                          for facet, positions in contexts.items())
-    if count * 16_384 > budget_bytes:
-        raise ResourceRefusal("Saved rendering panel exceeds the presentation budget; narrow the selection or raise budget_bytes")
+    per = MAP_CELL_BYTES if plan.geometry == "map" else ARTIST_BYTES
+    if count * per > budget_bytes:
+        raise ResourceRefusal(needs("A rendered panel's artists", count * per, budget_bytes)
+                              + "; narrow the selection or run with more memory")
     n_groups = len({key[1] for key in plan.record_keys})
     if plan.geometry == "map":
         width, height = map_page(min(MAP_PANELS, n_groups * len(systems) ** 2), style)
@@ -463,10 +466,12 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
     else:
         series = panel_series_bound(plan, inventory, systems)
         width, height = line_page(min(LINE_ROWS, n_groups), True, style, series=series)
-    charge = admit_page(width, height, count, budget_bytes, style)
+    charge = admit_page(width, height, count, budget_bytes, style, per)
     available = budget_bytes - charge
-    if saved_row_charge(plan.record_keys, inventory) > available:
-        raise ResourceRefusal("Saved panel exceeds the numerical budget; narrow the selection or raise budget_bytes")
+    rows = saved_row_charge(plan.record_keys, inventory)
+    if rows > available:
+        raise ResourceRefusal(needs("A saved panel's records", rows, available)
+                              + " beside its page; narrow the selection or run with more memory")
     return available
 
 

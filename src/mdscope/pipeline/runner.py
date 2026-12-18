@@ -242,8 +242,10 @@ def read_receipt(root, *, budget_bytes=None):
     if not charge:
         return None
     if charge > allowance:
-        raise ValueError(f"{path} exceeds the metadata budget ({charge} bytes charged, {allowance} allowed)"
-                         + ("" if budget_bytes is None else "; raise budget_bytes"))
+        if budget_bytes is None:
+            raise ValueError(f"{path} exceeds the metadata budget ({charge} bytes charged, {allowance} allowed)")
+        raise ValueError(f"{path} needs {charge:,} bytes of memory to be read, but {max(allowance, 0):,} are "
+                         "available; run with more memory")
     try:
         receipt = json.loads(path.read_text())
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -516,7 +518,7 @@ def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
     remaining = budget_bytes - retained
     if reload > remaining:
         raise ValueError(f"Burial metadata exceeds byte budget before manifests are read: "
-                         f"needs {retained + reload} bytes, budget {budget_bytes}; raise the byte budget")
+                         f"needs {retained + reload} bytes, budget {budget_bytes}; run with more memory")
     destination, *parent_paths = paths
     manifest = load_evidence_manifest(destination, key=burial.key, budget_bytes=remaining)
     found = tuple(load_evidence_manifest(path, key=parent.key, budget_bytes=remaining)
@@ -666,10 +668,11 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
     populations = population_anchors(cfg)
     fit_names = request_fits(cfg)
     sources, saved_censuses = {}, {}
-    remaining = budget_bytes - sum(entry[2] for entry in (receipts or {}).values())
+    held = sum(entry[2] for entry in (receipts or {}).values())
+    remaining = budget_bytes - held
     if remaining < 0:
-        raise ValueError("The retained input receipts exceed the statistics metadata budget; raise "
-                         "statistics.budget_bytes")
+        raise ValueError(f"The retained input receipts need {held:,} bytes of memory, but {budget_bytes:,} are "
+                         "available; run with more memory")
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)
         root = replica_root(cfg, base, *inputs.key)
@@ -679,7 +682,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
         if cached is not None and status is not None and cached[0] == status:
             if receipt_charge > remaining:
                 raise ValueError(f"{root / RECEIPT} exceeds the metadata budget ({receipt_charge} bytes charged, "
-                                 f"{remaining} allowed); raise budget_bytes")
+                                 f"{remaining} allowed); run with more memory")
             receipt = cached[1]
         else:
             receipt = read_receipt(root, budget_bytes=remaining)
@@ -740,9 +743,10 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                 raise ValueError(f"{where} has no evidence; run mdscope execute first")
             charge = manifest_retained_bytes(path)
             available = remaining - receipt_charge
-            if charge + manifest_decode_bytes(path, request.key) > available:
-                raise ValueError("Saved evidence manifests exceed the statistics metadata budget before they are "
-                                 "read; raise statistics.budget_bytes or infer fewer runs")
+            needed = charge + manifest_decode_bytes(path, request.key)
+            if needed > available:
+                raise ValueError(f"{where}: its saved evidence manifest needs {needed:,} bytes of memory before it "
+                                 f"is read, but {available:,} are available; run with more memory or infer fewer runs")
             if request in burials:
                 manifest = check_burial(request, tuple(by_key[key] for key in request.dependencies), root,
                                         budget_bytes=available)

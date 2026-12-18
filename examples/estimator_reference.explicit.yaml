@@ -277,8 +277,8 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
-        # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
-        budget_bytes: 67108864
+        # @option Unused: recording and inference size their work from the top-level memory allowance; delete this key.
+        budget_bytes: null
     multi_origin_msd:
       multi_origin_msd:
         # @option One anchor atom per molecule. Required.
@@ -287,8 +287,8 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
-        # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
-        budget_bytes: 67108864
+        # @option Unused: recording and inference size their work from the top-level memory allowance; delete this key.
+        budget_bytes: null
     diffusion_coefficient:
       diffusion_coefficient:
         # @option One anchor atom per molecule. Required.
@@ -301,8 +301,8 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
-        # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
-        budget_bytes: 67108864
+        # @option Unused: recording and inference size their work from the top-level memory allowance; delete this key.
+        budget_bytes: null
   distributions:
     density_1d:
       density_1d:
@@ -767,8 +767,8 @@ statistics:
   min_blocks: 10
   # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
   contrasts: null
-  # @option Inference scratch bound per measurement (resources only). Default: 67108864.
-  budget_bytes: 67108864
+  # @option Unused: inference sizes its work from the top-level memory allowance; delete this key.
+  budget_bytes: null
 leaflet_cohort:
   # @option Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every configured population's anchors, so each must lie in one of two leaflet bands. Default: 0.
   frame: 0

@@ -7,7 +7,7 @@ together. The module is pure: it never imports a plotting library.
 """
 
 from ..contracts.reporting import FigureStyle
-from ..errors import ResourceRefusal
+from ..errors import ResourceRefusal, needs
 
 DEFAULT_STYLE = FigureStyle()
 
@@ -15,6 +15,11 @@ DEFAULT_STYLE = FigureStyle()
 LINE_ROWS = 3
 CATEGORIES_PER_PAGE = 24
 MAP_PANELS = 6
+# Bytes charged per drawn artist. A spatial map's cells are points of one scatter collection per panel, not
+# artists: rendering added about 0.4–0.6 KiB per cell (SVG) and 0.25 KiB (PNG) beyond the page raster, measured
+# for 9,600 to 153,600 cells on one page (#411), so a cell is charged 2 KiB.
+ARTIST_BYTES = 16_384
+MAP_CELL_BYTES = 2_048
 ATLAS_TILE = 24
 ATLAS_PANELS = 3
 
@@ -73,19 +78,19 @@ def structural_page(contrast, chains, style=DEFAULT_STYLE, *, series=1):
     return _scaled(style, 5.6 * (1 + contrast), max(3.2, 2.8 * chains))
 
 
-def page_charge(width, height, artists, style=DEFAULT_STYLE):
+def page_charge(width, height, artists, style=DEFAULT_STYLE, artist_bytes=ARTIST_BYTES):
     """Bytes one page may hold while it is drawn and encoded.
 
     Three RGBA surfaces at ``style.dpi`` cover drawing, encoding and
     transient copies; Python artists and layout metadata are charged
     separately from raster storage.
     """
-    return int(3 * 4 * style.dpi ** 2 * width * height) + 16_384 * artists + (1 << 20)
+    return int(3 * 4 * style.dpi ** 2 * width * height) + artist_bytes * artists + (1 << 20)
 
 
-def admit_page(width, height, artists, budget_bytes, style=DEFAULT_STYLE):
-    charge = page_charge(width, height, artists, style)
+def admit_page(width, height, artists, budget_bytes, style=DEFAULT_STYLE, artist_bytes=ARTIST_BYTES):
+    charge = page_charge(width, height, artists, style, artist_bytes)
     if charge > budget_bytes:
-        raise ResourceRefusal("Saved rendering page exceeds the presentation budget; lower style.dpi or "
-                         "style.size_scale, narrow the selection or raise budget_bytes")
+        raise ResourceRefusal(needs("A rendered page's surfaces", charge, budget_bytes) + "; lower style.dpi or "
+                              "style.size_scale, narrow the selection or run with more memory")
     return charge

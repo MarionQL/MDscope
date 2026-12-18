@@ -81,7 +81,7 @@ def test_canonical_apl_workflow(tmp_path, monkeypatch):
     combined_plan, = plan_figures(inventory, systems_cfg, compositions, "combined")
     parts = tuple(plan_figures(inventory, systems_cfg, compositions, "separate"))
     budget = max(item["bytes"] for item in inventory.values()) * 8
-    with pytest.raises(ValueError, match="plan exceeds"):
+    with pytest.raises(ValueError, match="saved records need"):
         list(iter_statistical_records(statistics_root, inventory, combined_plan, budget_bytes=budget))
     part_rows = list(iter_statistical_records(statistics_root, inventory, parts[0], budget_bytes=budget))
     assert {row.group for row in part_rows} == {("lower",)}

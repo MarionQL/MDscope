@@ -5,6 +5,7 @@ import json
 
 import numpy as np
 
+from ..errors import needs
 from ..contracts.measurements import DSSP_STATES, estimator_definition
 from ..contracts.outputs import ObservationState, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import iter_evidence
@@ -149,7 +150,7 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrasts=(), inc
     elif role == "eligible_state":
         scratch += 64 * frames * streams
     if scratch > available - retained:
-        raise ValueError(f"{definition.id} framewise inference exceeds the byte budget")
+        raise ValueError(needs(f"{definition.id} framewise inference", scratch, available - retained) + "; run with more memory")
     contrasts = check_contrasts(contrasts, systems)
     units, inventories, references = {}, {}, {}
     for replica, manifest in manifests.items():

@@ -60,6 +60,7 @@ flowchart TD
     pipeline --> config
     reporting --> config
     statistics --> analyses
+    statistics --> errors
 ```
 
 <!-- END GENERATED package dependencies -->

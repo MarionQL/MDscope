@@ -307,5 +307,5 @@ def test_episode_cluster_tables_are_shared_and_pair_units_are_charged(tmp_path, 
     # Contrast units that cannot fit are refused before any column is decoded.
     monkeypatch.setattr(derived, "_pair_charge", lambda *a: 1 << 40)
     monkeypatch.setattr(derived, "_column", lambda *a: pytest.fail("decoded before admission"))
-    with pytest.raises(ValueError, match="exceeds its byte budget"):
+    with pytest.raises(ValueError, match="Episode inference need"):
         _episodes(tmp_path / "refused", frames, contrasts=(("X", "Y"),))

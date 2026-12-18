@@ -230,7 +230,7 @@ def test_framewise_indicator_working_set_budget(tmp_path_factory, monkeypatch, f
 
     with monkeypatch.context() as rejected:
         rejected.setattr(framewise, "_conformational_categories", no_indicators)
-        with pytest.raises(ValueError, match="framewise inference exceeds the byte budget"):
+        with pytest.raises(ValueError, match="framewise inference need"):
             for _ in infer_configured(request, {request.key: sources}, policy, budget_bytes=required - 1):
                 pass
 
@@ -437,7 +437,7 @@ def test_framewise_group_metadata_is_resolved_per_group_and_charged(tmp_path, mo
                 list(framewise.infer_framewise(request, sources, many, budget_bytes=budget, contrasts=contrasts,
                                                incompatible=lambda *_: None))
             if outcome is ValueError:
-                assert "framewise inference exceeds the byte budget" in str(raised.value)
+                assert "framewise inference need" in str(raised.value)
 
     class Pairs(list):
         """The compatible contrasts of one group, observable by weak reference."""

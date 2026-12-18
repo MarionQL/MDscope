@@ -658,7 +658,7 @@ def test_large_grid_metadata_refused_before_observer_or_saved_decode(tmp_path, m
     sources = {REPLICA: ReplicaSource(root, done[high.key].binding, census_definition((("fixture", 1),)))}
     with monkeypatch.context() as patch:
         patch.setattr(common, "load_evidence_manifest", forbidden)
-        with pytest.raises(ValueError, match="inference metadata exceeds"):
+        with pytest.raises(ValueError, match="inference metadata need"):
             next(infer_distributions(high, sources, budget_bytes=160_000))
     with pytest.raises(ValueError, match="exceeds byte budget"):
         next(infer_distributions(high, sources, InferencePolicy(draws=7), budget_bytes=9 << 20))
