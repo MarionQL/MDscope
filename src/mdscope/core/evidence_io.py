@@ -624,15 +624,30 @@ def _inventory(manifest):
     return streams, grid, inventory
 
 
-def _require_budget(grid, parts, budget_bytes, scope):
+def _stripe_bytes(grid, parts):
     # Allow for integrity streams, compressed pages, decoding, validation
     # masks, intrinsic-axis rows and bounded returned leases together.
-    needed = (_READ_OVERHEAD + _PAGE_BYTES * len(parts)
-              + 6 * (grid.decoded_bytes + sum(p.decoded_bytes for p in parts))
-              + grid.nbytes + sum(p.nbytes for p in parts))
+    return (_READ_OVERHEAD + _PAGE_BYTES * len(parts)
+            + 6 * (grid.decoded_bytes + sum(p.decoded_bytes for p in parts))
+            + grid.nbytes + sum(p.nbytes for p in parts))
+
+
+def projected_read_bytes(manifest, root):
+    """Largest single role and grid read, including the preceding manifest reload."""
+    grid = {p.frames.start: p for p in manifest.parts if p.role is None}
+    stripe = max((_stripe_bytes(grid[p.frames.start], (p,)) for p in manifest.parts if p.role is not None),
+                 default=0)
+    key = manifest.binding.key
+    if estimator_definition(key.estimator_id).family in {"distributions", "displacement"}:
+        stripe += profile_metadata_bytes(manifest) + profile_manifest_read_bytes(root)
+    return max(stripe, manifest_decode_bytes(root, key))
+
+
+def _require_budget(grid, parts, budget_bytes, scope):
+    needed = _stripe_bytes(grid, parts)
     if needed > budget_bytes:
         raise ValueError(f"{scope} exceeds byte budget: needs {needed} bytes, budget {budget_bytes}. "
-                         "Raise the budget or rewrite with smaller stripes (write_evidence max_part_bytes)")
+                         "Run with more memory or rewrite with smaller stripes (write_evidence max_part_bytes)")
 
 
 def manifest_read_bytes(root, *, bytes_per_file_byte, kind=""):
@@ -654,6 +669,15 @@ MANIFEST_RELOAD_BYTES_PER_FILE_BYTE = 10
 def manifest_retained_bytes(root):
     """Conservative charge for a retained manifest or its binding/inventory projection."""
     return manifest_read_bytes(root, bytes_per_file_byte=MANIFEST_BYTES_PER_FILE_BYTE)
+
+
+def binding_retained_bytes(binding):
+    """Charge for one retained binding, the projection of its manifest a saved source keeps.
+
+    Charged like the manifest bytes it is decoded from (``MANIFEST_BYTES_PER_FILE_BYTE``
+    per byte of its JSON), so a wide population or cohort costs what it holds.
+    """
+    return 4096 + MANIFEST_BYTES_PER_FILE_BYTE * len(json.dumps(asdict(binding), separators=(",", ":")))
 
 
 def manifest_decode_bytes(root, key):
@@ -686,7 +710,7 @@ def _budget_after_metadata(budget_bytes, charge):
         raise ValueError("Invalid evidence byte budget")
     if charge and charge >= budget_bytes:
         raise ValueError(f"Evidence grid metadata exceeds byte budget: needs {charge} bytes "
-                         f"before opening evidence, budget {budget_bytes}. Raise the budget or use fewer bins")
+                         f"before opening evidence, budget {budget_bytes}. Run with more memory or use fewer bins")
     return budget_bytes - charge
 
 

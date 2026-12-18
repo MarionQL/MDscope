@@ -16,11 +16,13 @@ from dataclasses import asdict
 
 import numpy as np
 
+from ..core.resources import available_bytes
+from ..errors import needs
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import covered_contrasts, admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_input, check_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 # The framewise value role and the record units of each scalar estimator.
@@ -68,7 +70,7 @@ def _series(manifest, root, replica, key, window, group, roles, budget):
     return times[:stop], columns[:stop], state[:stop]
 
 
-def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20,
+def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None,
                    incompatible=None):
     """Yield every group's replica, equal-replica system and optional direct contrast records.
 
@@ -77,19 +79,20 @@ def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     published groups (residues by canonical key); a replica without a group
     has an absent population there. ``contrasts`` holds ordered pairs of configured systems.
     """
+    budget_bytes = available_bytes(budget_bytes)
     estimator = request.key.estimator_id
     if estimator not in _SCALARS and estimator != "lipid_order":
         raise ValueError("Membrane inference requires an exact thickness, bilayer-normal, "
                          "signed-surface-distance or lipid-order request")
     validate_policy(policy)
-    read_budget = budget_bytes // 2
-    manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
+    manifests, systems, read_budget, available = admit_input(request, sources, budget_bytes)
     contrasts = check_contrasts(contrasts, systems)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # One group's times, states, role columns and frame values in every replica, plus the draw distributions.
-    if (frames * 64 * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
-            + contrast_record_bytes(contrasts) > read_budget):
-        raise ValueError("Membrane inference series and draws exceed the inference budget")
+    charge = (frames * 64 * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
+              + contrast_record_bytes(contrasts))
+    if charge > available:
+        raise ValueError(needs("Membrane inference series and draws", charge, available) + "; run with more memory")
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), asdict(policy),

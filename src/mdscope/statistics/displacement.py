@@ -7,13 +7,15 @@ import json
 
 import numpy as np
 
+from ..core.resources import available_bytes
+from ..errors import needs
 from ..analyses.displacement import (
     SOURCE_ROLE, continuous_positions, fit_diffusion, multi_origin_msd, positive_fit_lags, spans_fit_interval,
 )
 from ..contracts.outputs import ObservationState, PhysicalWindow, displacement_groups
 from ..contracts.statistics import InferencePolicy, StatisticalRecord
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import (admit_replicas, check_contrasts, common_window, contrast_record_bytes, covered_contrasts,
+from .common import (admit_input, check_contrasts, common_window, contrast_record_bytes, covered_contrasts,
                      system_windows, validate_policy)
 from .scalar import _aggregate, direct_contrasts, pair_window
 
@@ -33,7 +35,8 @@ def _support(manifest, root, window, group, read_budget, scratch):
     atoms = dict(manifest.binding.displacement_cohorts)[group]
     # Reserve the time/state vectors and the worst case of one Python block tuple per frame.
     if 4096 + 176 * n + 224 * len(atoms) > scratch:
-        raise ValueError("Displacement support exceeds byte budget. Raise budget_bytes or narrow the source window")
+        raise ValueError(needs("Displacement support", 4096 + 176 * n + 224 * len(atoms), scratch)
+                         + "; run with more memory or narrow the source window")
     times, state = np.empty(n), np.empty(n, dtype=np.uint8)
     blocks, count, start = [], 0, None
     for batch in _project(manifest, root, window, group, read_budget):
@@ -77,7 +80,8 @@ def _replica_curve(manifest, root, window, group, read_budget, scratch, *, singl
         bytes_per_particle = 16 * n + 1024 * longest
         tile = min(128, (scratch - fixed) // bytes_per_particle)
         if tile < 1:
-            raise ValueError("Displacement FFT exceeds byte budget for one particle. Raise budget_bytes or narrow the window")
+            raise ValueError(needs("One particle's displacement FFT", fixed + bytes_per_particle, scratch)
+                             + "; run with more memory or narrow the window")
         for first in range(0, len(atoms), tile):
             width = min(tile, len(atoms) - first)
             increments = np.empty((n, width, 2))
@@ -145,6 +149,7 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
     coverage, or an MSD pair sampled at different lag intervals, is passed
     to ``incompatible(pair, reason)``, or refused without a reporter.
     """
+    budget_bytes = available_bytes(budget_bytes)
     estimator = request.key.estimator_id
     single, diffusion = estimator == "single_origin_msd", estimator == "diffusion_coefficient"
     if not (single or diffusion or estimator == "multi_origin_msd"):
@@ -152,23 +157,19 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
     validate_policy(policy)
     if single and (contrasts or policy.window_ps is not None):
         raise ValueError("Single-origin MSD is a per-replica diagnostic from the original initial sample")
-    if budget_bytes is None:
-        budget_bytes = json.loads(dict(request.resources)["budget_bytes"])
     if type(budget_bytes) is not int or budget_bytes < 4096:
         raise ValueError("Invalid displacement inference byte budget")
     metadata = 4096
     for source in sources.values():
         metadata += profile_manifest_read_bytes(source.root)
         if metadata >= budget_bytes:
-            raise ValueError("Displacement manifest metadata exceeds byte budget before decoding")
+            raise ValueError(needs("Displacement manifest metadata", metadata, budget_bytes) + "; run with more memory")
     remaining = budget_bytes - metadata
-    read_budget = remaining // 2
-    manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
+    manifests, systems, read_budget, available = admit_input(request, sources, remaining, manifests_reserved=True)
     contrasts = check_contrasts(contrasts, systems)
     # All replicas' lag values and counts (plus elapsed times for histories)
-    # coexist for a group, with the contrast records held at once. Leave a
-    # separate half for the projected reader.
-    scratch = (remaining - read_budget - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())
+    # coexist for a group, with the contrast records held at once. The reader is already reserved.
+    scratch = (available - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())
                - contrast_record_bytes(contrasts))
     interval = json.loads(dict(request.criterion_values)["fit_window_ps"]) if diffusion else None
     members = defaultdict(dict)

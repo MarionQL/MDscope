@@ -446,7 +446,7 @@ def test_every_criterion_of_one_search_bounds_its_frame_tallies_together(tmp_pat
 def test_reported_membrane_search_of_33468_sites_runs_within_ample_memory(tmp_path):
     # The reported refusal: 33,468 searched atoms × 384 B exceeded the fixed eighth (8 MiB) of a
     # 64 MiB per-run budget before any frame was read. The search's per-atom structures now take
-    # one batch of the process allowance, and a still-configured budget_bytes is accepted unused.
+    # one batch of the process allowance.
     n = 33_468
     # Two-atom bonded lipids of two species, alternating.
     topo = _topology(n, (np.arange(n) // 2).tolist(), bonds=[(i, i + 1) for i in range(0, n, 2)],
@@ -455,7 +455,7 @@ def test_reported_membrane_search_of_33468_sites_runs_within_ample_memory(tmp_pa
     rng = np.random.default_rng(11)
     frames = rng.uniform(0, 70, (2, n, 3))
     runs = {"lipids": {"estimator": "atom_pair_contact_count", "left": "all", "right": "all", "cutoff_A": 4.,
-                       "axis_kinds": ["molecular_type", "molecular_type"], "budget_bytes": 64 << 20}}
+                       "axis_kinds": ["molecular_type", "molecular_type"]}}
     allowance = Allowance(256 << 20)
     plan, manifests = _run(tmp_path, topo, frames, runs, anchors=anchors,
                            boxes=np.tile([70, 70, 70, 90, 90, 90], (2, 1)),
@@ -564,10 +564,10 @@ def test_dense_chunk_transients_stay_within_one_batch(tmp_path):
     assert peak <= allowance.batch
 
 
-def test_a_configured_contact_budget_is_accepted_and_unused():
-    plain, *budgeted = (measurement_requests({"analyses": {"contacts": {"contact_count": {"pair": {
-        "left": "all", "right": "all", "cutoff_A": 4., **extra}}}}})[0]
-        for extra in ({}, {"budget_bytes": 1 << 12}, {"budget_bytes": 1 << 30}))
+def test_memory_does_not_change_contact_identity():
+    plain, *budgeted = (measurement_requests({**extra, "analyses": {"contacts": {"contact_count": {"pair": {
+        "left": "all", "right": "all", "cutoff_A": 4.}}}}})[0]
+        for extra in ({}, {"memory": "1GiB"}, {"memory": "2GiB"}))
     assert all(request == plain for request in budgeted) and plain.resources == ()
 
 

@@ -3,6 +3,7 @@
 from dataclasses import asdict, replace
 import hashlib
 import json
+import re
 
 import numpy as np
 import pandas as pd
@@ -690,12 +691,12 @@ def test_exact_parents_identity_and_budget_refusals(tmp_path):
     monkey = pytest.MonkeyPatch()
     monkey.setattr(derived, "_column", lambda *args: pytest.fail("decoded before the budget check"))
     try:
-        with pytest.raises(ValueError, match="exceeds its byte budget"):
+        with pytest.raises(ValueError, match="Episode inference need"):
             list(infer_episodes(request, parent, _sources(built, "pairs"), replace(POLICY, draws=10 ** 7),
                                 budget_bytes=8 << 20))
         request = REQUESTS["correlation"]
         coordination = built[(X, "1")]["coordination"][0]
-        with pytest.raises(ValueError, match="exceeds its byte budget"):
+        with pytest.raises(ValueError, match="Paired inference need"):
             list(infer_paired(request, (coordination,), {coordination.key: _sources(built, "coordination")},
                               replace(POLICY, draws=10 ** 7), budget_bytes=8 << 20))
     finally:
@@ -744,7 +745,7 @@ def _smallest_budget(run, whole=False):
                 pass
             high = middle
         except ValueError as error:
-            assert "byte budget" in str(error), error
+            assert re.search("byte budget|bytes of memory", str(error)), error
             low = middle
     return high
 
@@ -1139,7 +1140,7 @@ def test_oversized_survival_grid_is_refused_before_any_grid_or_column_is_built(t
         patch.setattr(derived, "_column", never)
         patch.setattr(derived, "_durations", never)
         patch.setattr(np, "arange", never)
-        with pytest.raises(ValueError, match="byte budget.*coarsen duration_step_ps"):
+        with pytest.raises(ValueError, match="bytes of memory.*coarsen duration_step_ps"):
             next(infer_episodes(requests["oversized"], CONTACTS, sources, POLICY, budget_bytes=1 << 30))
     # The same horizon on a five-point grid is admitted at the default budget.
     assert list(infer_episodes(requests["coarse"], CONTACTS, sources, POLICY))
@@ -1188,7 +1189,7 @@ def test_many_canonical_durations_and_replica_curves_are_admitted_before_any_dec
         # Just below the least budget, the refusal precedes every column decode.
         with monkeypatch.context() as patch:
             patch.setattr(derived, "_column", lambda *args: pytest.fail("decoded before admission"))
-            with pytest.raises(ValueError, match="byte budget"):
+            with pytest.raises(ValueError, match="byte budget|bytes of memory"):
                 next(run(budget - (1 << 16)))
 
 
@@ -1216,7 +1217,7 @@ def test_knot_bound_is_corrected_from_the_validated_cadence_before_a_curve_is_bu
     budget = _smallest_budget(lambda b: infer_episodes(request, CONTACTS, sources, policy, budget_bytes=b))
     curves.clear()
     charged.clear()
-    with pytest.raises(ValueError, match="byte budget"):
+    with pytest.raises(ValueError, match="byte budget|bytes of memory"):
         list(infer_episodes(request, CONTACTS, sources, policy, budget_bytes=budget - (1 << 16)))
     # The first replica's corrected bound was admitted before its curve; the second replica's
     # correction is refused before its curve is built.
@@ -1243,9 +1244,9 @@ def test_parent_manifests_are_charged_from_file_sizes_before_they_are_loaded(tmp
     for run in (episodes, paired):
         with monkeypatch.context() as patch:
             patch.setattr(common, "load_evidence_manifest", lambda *args, **kwargs: pytest.fail("loaded"))
-            # Half the budget is the decoder lease; the other half must cover the manifests first.
+            # Even the retained manifests alone cannot fit.
             with pytest.raises(ValueError, match="before its parent manifests are loaded"):
-                run(2 * charge - 2)
+                run(charge - 1)
         assert run(64 << 20)
 
 
@@ -1292,11 +1293,11 @@ def _manifest_split(sources, budget):
     """The decoder lease, the rest, the persistent charge and the reload allowance, from file sizes alone.
 
     Each retained manifest is charged 16 KiB + 5 bytes per file byte and one whole decode 16 KiB + 10
-    bytes per file byte; the lease is half the budget or the largest reload allowance.
+    bytes per file byte; these fixtures have larger reloads than individual stripes.
     """
     sizes = [(source.root / "manifest.json").stat().st_size for source in sources.values()]
     persistent, reload = sum(16384 + 5 * size for size in sizes), max(16384 + 10 * size for size in sizes)
-    lease = max(budget // 2, reload)
+    lease = reload
     return lease, budget - lease, persistent, reload
 
 
@@ -1315,7 +1316,7 @@ def _least_accepted(run, low, high, resolution):
             for _ in run(budget):
                 pass
         except ValueError as error:
-            assert "byte budget" in str(error), error
+            assert re.search("byte budget|bytes of memory", str(error)), error
             return False
         return True
 
@@ -1331,7 +1332,7 @@ def _refused_before_loading(monkeypatch, run, budget):
 
     with monkeypatch.context() as patch:
         patch.setattr(common, "load_evidence_manifest", lambda *args, **kwargs: pytest.fail("loaded"))
-        with pytest.raises(ValueError, match="before its parent manifests are loaded .* raise budget_bytes"):
+        with pytest.raises(ValueError, match="before its parent manifests are loaded.* run with more memory"):
             next(run(budget))
 
 
@@ -1390,18 +1391,16 @@ def _traced_reloads(monkeypatch, run, budget):
 
 
 @pytest.mark.parametrize("kind", ["episodes", "paired"])
-def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lease(tmp_path, monkeypatch, kind):
-    # Four replicas of six pair identities in 4-frame stripes: 300 parts per replica manifest, whose
-    # persistent charge (not the decoded columns) decides the least accepted budget. Their lease
-    # (half the budget) already holds the reload allowance, so the budget is not raised for it.
+def test_metadata_heavy_parents_share_the_largest_reload_lease(tmp_path, monkeypatch, kind):
+    # Four replicas retain all their manifests but reload only one at a time.
     sources = _identity_sources(tmp_path, ["B", "C", "R00", "R01", "R02", "R03"], 100, 4)
     run = _identity_run(kind, sources)
-    persistent = _manifest_split(sources, 0)[2]
-    _refused_before_loading(monkeypatch, run, 2 * persistent - 2)
+    _, _, persistent, reload = _manifest_split(sources, 0)
+    _refused_before_loading(monkeypatch, run, persistent + reload - 1)
     pinned = _pinned(tmp_path)
-    budget = _least_accepted(run, 2 * persistent - 2, 2 * persistent + (1 << 20), 1 << 16)
+    budget = _least_accepted(run, persistent + reload - 1, 2 * persistent + (1 << 20), 1 << 16)
     lease, available, _, reload = _manifest_split(sources, budget)
-    assert lease == budget // 2 > reload
+    assert lease == reload < budget // 2
     peak, _, reloads = _traced_reloads(monkeypatch, run, budget)
     assert pinned and len(reloads) == len(sources)  # one stale-evidence check per manifest
     # Run-owned peak, after the search runs warmed imports, caches and interned evidence paths.
@@ -1426,7 +1425,7 @@ def test_a_single_metadata_bound_replica_holds_its_reload_at_the_exact_least_bud
     budget = _least_accepted(run, persistent + reload - 1, persistent + reload + (1 << 18), 1)
     lease, available, _, _ = _manifest_split(sources, budget)
     assert lease == reload > budget // 2
-    with pytest.raises(ValueError, match="byte budget"):
+    with pytest.raises(ValueError, match="byte budget|bytes of memory"):
         next(run(budget - 1))
     peak, _, reloads = _traced_reloads(monkeypatch, run, budget)
     assert pinned and len(reloads) == 1

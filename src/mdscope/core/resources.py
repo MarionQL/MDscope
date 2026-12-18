@@ -297,3 +297,8 @@ def flush_frames(allowance, frame_bytes, chunk_frames, what="One frame of retain
     # The rows the stream will hold: per-frame work checked from now on fits beside them.
     allowance.held = frames * frame_bytes
     return frames
+
+
+def available_bytes(remaining):
+    """Detect once at a standalone entry point, or honor the caller's remaining allowance."""
+    return Allowance.detect().total if remaining is None else remaining

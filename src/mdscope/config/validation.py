@@ -60,9 +60,6 @@ def validate_measurement_requests(requests: tuple[MeasurementRequest, ...]) -> N
                                  "reference frame and fixed leaflet grouping")
             if fit:
                 diffusion_fit_window(json.loads(criterion["fit_window_ps"]))
-            budget = json.loads(dict(request.resources).get("budget_bytes", "null"))
-            if type(budget) is not int or budget < 4096:
-                raise ValueError(f"{slot}: displacement budget_bytes must be an integer of at least 4096")
         if len(set(request.dependencies)) != len(request.dependencies) or any(
             dependency not in by_key or dependency == key for dependency in request.dependencies
         ):

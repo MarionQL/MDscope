@@ -209,7 +209,7 @@ def dispositions(decisions, figures):
             final.append({**decision, "status": "generated", "artifacts": artifacts,
                           **({"skipped_figures": over} if over else {})})
         elif over:
-            final.append({**decision, "status": "skipped", "reason": "Over its resource budget: " + "; ".join(over)})
+            final.append({**decision, "status": "skipped", "reason": "Over the memory allowance: " + "; ".join(over)})
         else:
             reasons = sorted({figure[3] for figure in mine if figure[3]})
             final.append({**decision, "status": "unsupported", "reason": "; ".join(reasons) or
@@ -222,6 +222,8 @@ def describe_dispositions(decisions):
     lines = []
     for item in decisions:
         detail = ", ".join(item.get("artifacts", ())) or item.get("reason") or ""
+        if item.get("skipped_figures"):  # a figure left out over the allowance is reported, never silent
+            detail += "; skipped: " + "; ".join(item["skipped_figures"])
         lines.append(f"{item['status']:<11} {item['path']}  {item.get('composition') or '-'}  {detail}")
     return lines
 

@@ -92,7 +92,7 @@ def admitted_context(requests, budget_bytes):
             + sum(len(item.expression) for item in request.selections)
         )
         if charge > budget_bytes:
-            raise ValueError("Publication measurement context exceeds the metadata budget")
+            raise ValueError("Publication measurement context exceeds the metadata budget; run with more memory")
         if request.key.scientific_id != request.scientific_fingerprint():
             raise ValueError("Publication context scientific fingerprint does not match its measurement")
         context[request.key] = request

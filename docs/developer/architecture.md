@@ -43,6 +43,10 @@ A new option, default or estimator is declared once in `config/options.py`. Sche
 
 Only when a `native_source` observer exists does `_native` iterate the stored frames; otherwise the reader is indexed at the sampled frames. A resumed stream seeds the displacement source at the previous sampled frame, so checkpoints hold no floating-point state. Periodic geometry has one owner, `core/periodic.py::PeriodicCell` (`wrap`, `minimum_image`, the narrowest width); kernels derive periodicity from the recorded cell and never from a configuration switch.
 
+## Working memory
+
+`core/resources.py` is the only memory authority: `Allowance.detect` resolves the process allowance once per command (`execute` per replica) from the detected limits and the optional top-level `memory`, and `MemoryLimitError` names an indivisible unit that cannot fit. Standalone inference and publication calls use the same detector when their caller supplies no remaining allowance (`available_bytes`). Each persistent structure is charged once, by the code that keeps it: `pipeline.runner.saved_sources` charges the bindings its sources keep (`binding_retained_bytes`), and `statistics.common.admit_inputs` the whole manifests inference keeps, then the largest projected stripe or manifest reload, which every read reuses in turn. The remainder sets the numerical tile size, capped where wider tiles buy nothing. A publication holds its inventory and receipts across figures; each figure uses the remaining space for records, artists and one page. Only a resource refusal permits a smaller page or, for an automatic scalar group, one page per member; integrity failures still abort the generation. Retired configuration keys and their migration are declared once (`config.options.RETIRED_KEYS`).
+
 ## Figure layout
 
 `reporting/prepare.py` batches compatible scalar identities and bounds the number of panels from saved windows. `reporting/layout.py` defines page dimensions and category capacity for both resource admission and drawing. `reporting/render.py` measures text, fits legends and prepares shared headings for export. Display aliases never replace saved identities. The geometry regressions in `tests/reporting/test_adaptive_layout.py` check tick and legend bounds alongside numerical export integrity.
@@ -72,6 +76,7 @@ flowchart TD
     pipeline --> config
     reporting --> config
     statistics --> analyses
+    statistics --> errors
 ```
 
 <!-- END GENERATED package dependencies -->

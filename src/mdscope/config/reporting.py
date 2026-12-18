@@ -261,7 +261,7 @@ def publication_config(cfg, requests, *, provisional=()):
     of them; each resolves to the exact key of the configured, enabled run, so
     a stale scientific identity cannot be published, and is checked against
     the composition authority before any record is read. Returns
-    ``({"publication": spec}, budget_bytes or None)``.
+    ``{"publication": spec}``.
 
     A run with automatic grid boundaries is identified by its resolved grid
     once measured: ``requests`` are then the resolved requests and
@@ -355,7 +355,6 @@ def publication_config(cfg, requests, *, provisional=()):
         if sum(item.get("enabled", True) is False for item in resolved) and len(resolved) > 1:
             raise ValueError(f"{where}: enabled: false omits the measurement's figures; give it alone")
         figures.extend(resolved)
-    budget = spec.pop("budget_bytes", None)
     spec["systems"] = systems
     spec["figures"] = figures
-    return {"publication": spec}, budget
+    return {"publication": spec}

@@ -44,14 +44,14 @@ CASES = [
     (_set(("frames", "unit"), "ns"), True),
     (lambda cfg: cfg.update(frames={"unit": "ns", "start": 0.5, "stride": 0.02}), True),
     (_set(("execution", "chunk_frames"), 0), False),
-    (_set(("statistics", "budget_bytes"), 100), False),
+    (_set(("statistics", "budget_bytes"), 65536), False),
     (_set(("statistics", "window_ps"), None), True),
     (_set(("statistics", "draws"), 2.5), False),
     (_set(("publication", "style"), {"dpi": 200}), True),
     (_set(("publication", "style"), {"dpi": 160.5}), False),   # DPI is an integer
     (_set(("publication", "style"), {"dpi": 100_000}), False),  # within its range
     (_set(("publication", "style"), {"line_scale": "wide"}), False),
-    (_set(("publication", "budget_bytes"), None), True),
+    (_set(("publication", "budget_bytes"), None), False),
     (_set(("analyses", "membrane", "lipid_order", "order", "enabled"), False), True),   # disabled run
     (_set(("analyses", "membrane", "enabled"), False), True),   # disabled family
     (_set(("analyses", "membrane", "lipid_order", "order"), True), False),
@@ -118,6 +118,24 @@ def test_generated_schema_and_runtime_validation_agree(change, accepted):
     except (ConfigError, ValueError):
         runtime_ok = False
     assert schema_ok == runtime_ok == accepted
+
+
+@pytest.mark.parametrize("path", [
+    ("statistics", "budget_bytes"),
+    ("publication", "budget_bytes"),
+    ("analyses", "membrane", "thickness", "thick", "budget_bytes"),
+    ("analyses", "membrane", "defaults", "budget_bytes"),
+    ("analyses", "distributions", "density_1d", "heads", "budget_bytes"),
+])
+def test_retired_budget_keys_name_their_migration(path):
+    """Every place a #411-retired per-stage budget appeared is refused with the one migration, not a near-miss hint."""
+    document = copy.deepcopy(BASE)
+    _set(path, 64 << 20)(document)
+    with pytest.raises((ConfigError, ValueError)) as refused:
+        resolve_config(document)
+    message = str(refused.value)
+    assert "budget_bytes is no longer accepted" in message and "memory: 8GiB" in message
+    assert "did you mean" not in message
 
 
 def test_omitted_defaults_equal_the_declared_defaults():

@@ -234,7 +234,7 @@ def test_resource_refusal_before_manifest_or_coordinate_allocation(tmp_path, mon
         pytest.fail("decoded the manifest before enforcing the byte budget")
 
     monkeypatch.setattr(evidence_io, "_load_manifest", prohibited)
-    with pytest.raises(ValueError, match="metadata exceeds byte budget"):
+    with pytest.raises(ValueError, match="metadata need"):
         next(infer_displacement(req, saved(tmp_path, req, planned), budget_bytes=4096))
     # Recording the source rows sizes itself from the process allowance, not from budget_bytes.
     with pytest.raises(MemoryLimitError, match="displacement cohorts .*needs .*Run with more memory"):
@@ -548,6 +548,6 @@ def test_contrast_records_are_charged_to_the_displacement_budget(tmp_path, monke
     assert [r for r in forward if r.record_kind != "contrast"] == plain
     # A contrast record the working allowance cannot hold is refused before any lag is computed.
     monkeypatch.setattr(common, "RECORD_BYTES", none)
-    with pytest.raises(ValueError, match="exceeds byte budget"):
+    with pytest.raises(ValueError, match="Displacement support need"):
         list(infer_displacement(req, sources, contrasts=(pair,), budget_bytes=budget))
     assert list(infer_displacement(req, sources, budget_bytes=budget)) == plain

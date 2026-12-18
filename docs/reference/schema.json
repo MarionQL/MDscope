@@ -201,12 +201,6 @@
               "pattern": "\\S"
             }
           }
-        },
-        "budget_bytes": {
-          "description": "Inference scratch bound per measurement (resources only)",
-          "type": "integer",
-          "minimum": 4096,
-          "default": 67108864
         }
       }
     },
@@ -369,11 +363,6 @@
                   ],
                   "default": "z"
                 },
-                "budget_bytes": {
-                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                  "type": "integer",
-                  "minimum": 256
-                },
                 "radius_A": {
                   "description": "Local plane radius in Å",
                   "type": "number",
@@ -493,11 +482,6 @@
                     ],
                     "default": "z"
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "anchors": {
                     "description": "Membrane anchor atoms (one per lipid)",
                     "type": "string",
@@ -536,11 +520,6 @@
                       "z"
                     ],
                     "default": "z"
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "anchors": {
                     "description": "Membrane anchor atoms (one per lipid)",
@@ -593,11 +572,6 @@
                     ],
                     "default": "z"
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "carbons": {
                     "description": "Tail carbons with bonded hydrogens",
                     "type": "string",
@@ -643,11 +617,6 @@
                       "z"
                     ],
                     "default": "z"
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "anchors": {
                     "description": "Membrane anchor atoms (one per lipid)",
@@ -810,11 +779,6 @@
                 "bins": {
                   "description": "Torsion bins [[name, low, high], …] partitioning [-180, 180)",
                   "type": "array"
-                },
-                "budget_bytes": {
-                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                  "type": "integer",
-                  "minimum": 256
                 }
               }
             },
@@ -1310,11 +1274,6 @@
                       "type": "string",
                       "pattern": "\\S"
                     }
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -1824,12 +1783,6 @@
                   ],
                   "default": "laboratory"
                 },
-                "budget_bytes": {
-                  "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
-                  "type": "integer",
-                  "minimum": 4096,
-                  "default": 67108864
-                },
                 "fit_window_ps": {
                   "description": "Fit interval [start, stop] in ps",
                   "type": "array",
@@ -1887,12 +1840,6 @@
                     ],
                     "default": "laboratory"
                   },
-                  "budget_bytes": {
-                    "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
-                    "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -1948,12 +1895,6 @@
                     ],
                     "default": "laboratory"
                   },
-                  "budget_bytes": {
-                    "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
-                    "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -2008,12 +1949,6 @@
                       "membrane"
                     ],
                     "default": "laboratory"
-                  },
-                  "budget_bytes": {
-                    "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
-                    "type": "integer",
-                    "minimum": 4096,
-                    "default": 67108864
                   },
                   "fit_window_ps": {
                     "description": "Fit interval [start, stop] in ps",
@@ -2357,11 +2292,6 @@
                   "type": "boolean",
                   "default": false
                 },
-                "budget_bytes": {
-                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                  "type": "integer",
-                  "minimum": 256
-                },
                 "domain_pair": {
                   "description": "Two ordered domain selections defining the 2D frame",
                   "type": "array",
@@ -2575,11 +2505,6 @@
                     "type": "boolean",
                     "default": false
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -2766,11 +2691,6 @@
                     "description": "Split molecular types by leaflet",
                     "type": "boolean",
                     "default": false
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "domain_pair": {
                     "description": "Two ordered domain selections defining the 2D frame",
@@ -2976,11 +2896,6 @@
                     "type": "boolean",
                     "default": false
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -3085,11 +3000,6 @@
                     ],
                     "default": "z"
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -3172,11 +3082,6 @@
                   ],
                   "minimum": 0
                 },
-                "budget_bytes": {
-                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                  "type": "integer",
-                  "minimum": 256
-                },
                 "reference": {
                   "description": "Matched local reference region atoms",
                   "type": "string",
@@ -3251,11 +3156,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3333,11 +3233,6 @@
                     ],
                     "minimum": 0
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -3413,11 +3308,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3495,11 +3385,6 @@
                     ],
                     "minimum": 0
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -3575,11 +3460,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3657,11 +3537,6 @@
                     ],
                     "minimum": 0
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -3737,11 +3612,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3819,11 +3689,6 @@
                     ],
                     "minimum": 0
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -3899,11 +3764,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -3981,11 +3841,6 @@
                     ],
                     "minimum": 0
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -4062,11 +3917,6 @@
                     ],
                     "minimum": 0
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -4142,11 +3992,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "reference": {
                     "description": "Matched local reference region atoms",
@@ -4238,11 +4083,6 @@
                     "null"
                   ],
                   "minimum": 0
-                },
-                "budget_bytes": {
-                  "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                  "type": "integer",
-                  "minimum": 256
                 }
               }
             },
@@ -4323,11 +4163,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4415,11 +4250,6 @@
                     ],
                     "minimum": 0
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -4505,11 +4335,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4597,11 +4422,6 @@
                     ],
                     "minimum": 0
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -4687,11 +4507,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -4779,11 +4594,6 @@
                     ],
                     "minimum": 0
                   },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -4869,11 +4679,6 @@
                       "null"
                     ],
                     "minimum": 0
-                  },
-                  "budget_bytes": {
-                    "description": "Unused: frame measurements size their work from the top-level memory allowance; delete this key",
-                    "type": "integer",
-                    "minimum": 256
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -5396,14 +5201,6 @@
               "default": 1.0
             }
           }
-        },
-        "budget_bytes": {
-          "description": "Publication read and page bound (resources only); null uses 128 MiB",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 16
         },
         "baseline": {
           "description": "Draw every configured measurement's baseline figure from its saved result shape; false draws only the measurements named under figures",

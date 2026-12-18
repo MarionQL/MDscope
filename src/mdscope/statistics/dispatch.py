@@ -4,17 +4,19 @@ from dataclasses import asdict
 
 import numpy as np
 
+from ..core.resources import available_bytes
+from ..errors import needs
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.membrane import leaflet_apl
-from .common import (covered_contrasts, admit_replicas, check_contrasts, system_windows, compatible_contrasts,
+from .common import (covered_contrasts, admit_input, check_contrasts, system_windows, compatible_contrasts,
                      contrast_record_bytes, validate_policy)
 from .scalar import infer_scalar
 
 
 def _admit(request, saved, budget_bytes):
-    manifests, systems = admit_replicas(request, saved, budget_bytes=budget_bytes)
+    manifests, systems, read_budget, available = admit_input(request, saved, budget_bytes)
     for replica, manifest in manifests.items():
         binding = manifest.binding
         if (binding.grouping_axes != ("leaflet",)
@@ -22,7 +24,7 @@ def _admit(request, saved, budget_bytes):
             raise ValueError(f"Incompatible saved APL identity for {replica}")
         if not binding.marker_population or not binding.eligible_population:
             raise ValueError(f"APL inference requires bound molecular populations for {replica}")
-    return manifests, systems
+    return manifests, systems, read_budget, available
 
 
 def _replica_series(replica, manifest, root, window, group, budget_bytes):
@@ -48,7 +50,7 @@ def _replica_series(replica, manifest, root, window, group, budget_bytes):
     return replica, times[:used], ratios[:used], states[:used], manifest.grid_sha256, manifest.scientific_id
 
 
-def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=64 << 20, contrasts=(),
+def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=None, contrasts=(),
                       incompatible=None):
     """Yield exact replica, equal-system and optional direct contrast records.
 
@@ -57,6 +59,7 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     intersection of physical coverage. Each replica keeps its original sample
     times and ordering.
     """
+    budget_bytes = available_bytes(budget_bytes)
     if request.key.estimator_id in {"diffusion_coefficient", "single_origin_msd", "multi_origin_msd"}:
         from .displacement import infer_displacement
 
@@ -68,13 +71,13 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
     validate_policy(policy)
     if type(budget_bytes) is not int:
         raise ValueError("Invalid inference byte budget")
-    # Keep the projected reader and all scalar scratch within separate halves.
-    read_budget = budget_bytes // 2
-    manifests, definitions = _admit(request, saved, read_budget)
+    manifests, definitions, read_budget, available = _admit(request, saved, budget_bytes)
     n_frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    if (192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1)
-            + contrast_record_bytes(contrasts) > read_budget):
-        raise ValueError("Scalar inference exceeds byte budget")
+    charge = (192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1)
+              + contrast_record_bytes(contrasts))
+    if charge > available:
+        raise ValueError(needs("Scalar inference series and draws", charge, available)
+                         + "; run with more memory, lower the draw count or narrow the inference window")
     contrasts = check_contrasts(contrasts, definitions)
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
@@ -116,7 +119,7 @@ def inference_availability(estimator):
 
 
 def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), contrasts=(),
-                     budget_bytes=64 << 20, fit_definition=None, incompatible=None):
+                     budget_bytes=None, fit_definition=None, incompatible=None):
     """Route one configured request to its saved inference adapter.
 
     ``sources`` maps each measurement key (the request's own, or for a derived
@@ -128,6 +131,7 @@ def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), 
     system pair; ``incompatible(pair, reason)`` receives each unsupported
     one, which is otherwise refused. No trajectory is opened.
     """
+    budget_bytes = available_bytes(budget_bytes)
     adapter, reason = inference_availability(request.key.estimator_id)
     if adapter is None:
         raise ValueError(f"{request.key.estimator_id}/{request.key.run_id}: {reason}")
@@ -194,7 +198,7 @@ def group_inventory(request, sources, *, budget_bytes):
     if reload > remaining:
         raise ValueError(f"Group inventory of {request.key.estimator_id}/{request.key.run_id} exceeds the "
                          f"byte budget before manifests are read: needs {retained + reload} bytes, "
-                         f"budget {budget_bytes}; raise statistics.budget_bytes or select fewer replicas")
+                         f"budget {budget_bytes}; run with more memory or select fewer replicas")
     inventories = {}
     for replica, source in sorted(sources.items()):
         manifest = load_evidence_manifest(source.root, key=request.key, budget_bytes=remaining)

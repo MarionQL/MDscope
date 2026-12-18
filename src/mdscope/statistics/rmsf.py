@@ -5,17 +5,19 @@ import json
 
 import numpy as np
 
+from ..core.resources import available_bytes
+from ..errors import needs
 from ..analyses.structure.rmsf import residue_rmsf
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import covered_contrasts, admit_replicas, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_input, check_contrasts, compatible_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
 def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definition, contrasts=(),
-               budget_bytes=64 << 20, incompatible=None):
+               budget_bytes=None, incompatible=None):
     """Infer one canonical chain/residue profile position with bounded site scratch.
 
     ``sources`` map replicas to ``ReplicaSource`` and pass the shared
@@ -32,13 +34,13 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
     A frame missing any site is a missing observation: the point estimate
     uses the supported frames and the replica has no temporal interval.
     """
+    budget_bytes = available_bytes(budget_bytes)
     if request.key.estimator_id != "rmsf" or len(group) != 2:
         raise ValueError("RMSF requires an exact request and canonical chain/residue identity")
     if type(fit_definition) is not str or not fit_definition.strip():
         raise ValueError("RMSF requires the configured fit definition")
     validate_policy(policy)
-    read_budget = budget_bytes // 2
-    manifests, definitions = admit_replicas(request, sources, budget_bytes=read_budget)
+    manifests, definitions, read_budget, available = admit_input(request, sources, budget_bytes)
     mode = json.loads(dict(request.criterion_values)["sites"])
     fits, signatures = {}, {}
     for replica, manifest in manifests.items():
@@ -61,9 +63,10 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
     contrasts = compatible_contrasts(check_contrasts(contrasts, definitions), signatures,
                                      "Incompatible scientific RMSF fit correspondence or site population", incompatible)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    if (frames * (64 + 256 * largest) + 32 * policy.draws * (len(definitions) + 1)
-            + contrast_record_bytes(contrasts) > read_budget):
-        raise ValueError("RMSF aligned residue evidence exceeds the scalar scratch budget")
+    charge = (frames * (64 + 256 * largest) + 32 * policy.draws * (len(definitions) + 1)
+              + contrast_record_bytes(contrasts))
+    if charge > available:
+        raise ValueError(needs("RMSF aligned residue evidence and draws", charge, available) + "; run with more memory")
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     identity = (asdict(request.key), group, asdict(policy), fit_definition,

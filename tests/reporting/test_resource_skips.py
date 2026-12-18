@@ -13,7 +13,7 @@ from tests.reporting.test_saved_profiles import A, B, config, figure, record
 
 SMALL = MeasurementKey("density_2d", "small_grid", "grid")
 LARGE = MeasurementKey("density_2d", "large_grid", "grid")
-BUDGET = 100 << 20  # Admits the 3 × 3 grid's page, not the 30 × 30 grid's.
+BUDGET = 50 << 20  # Admits the 3 × 3 grid's page, not the 30 × 30 grid's.
 
 
 @pytest.fixture
@@ -34,14 +34,18 @@ def publication():
     return config(figure(SMALL, "profile"), figure(LARGE, "profile"))
 
 
-def test_an_over_budget_figure_is_skipped_beside_the_figures_that_fit(statistics, tmp_path):
+def test_an_over_budget_figure_is_skipped_beside_the_figures_that_fit(statistics, tmp_path, monkeypatch):
+    from mdscope.reporting import layout, prepare
+
+    # Charge map cells as artists, so the 30 × 30 grid is over the allowance that admits the 3 × 3 grid.
+    monkeypatch.setattr(prepare, "MAP_CELL_BYTES", layout.ARTIST_BYTES)
     before = digests(statistics)
     decisions = publish_project(publication(), statistics, tmp_path / "first", budget_bytes=BUDGET)
     status = {item["measurement"]["run_id"]: item for item in decisions}
     assert status["small_grid"]["status"] == "generated" and status["small_grid"]["artifacts"]
     assert status["large_grid"]["status"] == "skipped"
-    assert status["large_grid"]["reason"].startswith("Over its resource budget: Saved rendering panel exceeds the "
-                                                    "presentation budget")
+    assert status["large_grid"]["reason"].startswith("Over the memory allowance: A rendered panel's artists "
+                                                    "need ")
     # The exact numerical export is complete and the source statistics are untouched.
     assert (tmp_path / "first/records.jsonl").read_bytes() == (statistics / "records.jsonl").read_bytes()
     assert digests(statistics) == before
@@ -93,3 +97,11 @@ def test_any_other_refusal_publishes_nothing(statistics, tmp_path, monkeypatch, 
         publish_project(publication(), statistics, tmp_path / "out", budget_bytes=1 << 30)
     assert not isinstance(raised.value, ResourceRefusal)
     assert not (tmp_path / "out").exists() and not list(tmp_path.glob(".publication-*"))
+
+
+def test_skipped_figures_are_reported_on_the_command_line():
+    from mdscope.reporting.selection import describe_dispositions
+
+    (line,) = describe_dispositions([{"status": "generated", "path": "runs.a", "composition": "profile",
+                                      "artifacts": ["a.svg"], "skipped_figures": ["A page need 9 bytes"]}])
+    assert line.endswith("a.svg; skipped: A page need 9 bytes")

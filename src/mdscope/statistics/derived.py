@@ -20,6 +20,8 @@ import json
 import numpy as np
 from scipy.stats import rankdata
 
+from ..core.resources import available_bytes
+from ..errors import needs
 from ..analyses.derived import (REGULAR_RTOL, extract_episodes, paired_correlation, regular_cadence,
                                 restricted_mean, survival_curve)
 from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_ROLES, SINGLE_ROLE_OBSERVABLES,
@@ -29,7 +31,7 @@ from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
 from ..core.evidence_io import iter_evidence
-from .common import (covered_contrasts, admit_manifest_metadata, admit_replicas, check_contrasts, compatible_contrasts,
+from .common import (covered_contrasts, admit_input, admit_inputs, check_contrasts, compatible_contrasts,
                      contrast_record_bytes,
                      draw_key, draw_rng,
                      interval, ratio_linearization, ratio_of_sums, system_identity, system_windows,
@@ -81,7 +83,7 @@ def _manifest_knot_bound(manifest, horizon):
     return _knot_bound(samples, horizon, spacing)
 
 
-def _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots, *, contrast_bytes=0):
+def _episode_charge(manifests, systems, policy, grid_points, survival, knots, *, contrast_bytes=0):
     """Bytes beyond the decoder lease, from dimensions alone: no grid or array is built first.
 
     One identity is live at a time: its replica curves, their evaluation at
@@ -101,7 +103,7 @@ def _episode_charge(manifests, metadata, systems, policy, grid_points, survival,
             # Cluster index tables, and one coordinate's resampled values, every system's means
             # (shared by all contrasts) and one contrast's draws.
             + 8 * policy.draws * (replicas + 2 * largest + 6 + len(systems))
-            + RECORD_BYTES * (replicas + len(systems)) + contrast_bytes + metadata)
+            + RECORD_BYTES * (replicas + len(systems)) + contrast_bytes)
 
 
 def _criterion(request):
@@ -265,7 +267,7 @@ def _mean_steps(curves, horizon):
 
 
 def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contrasts=(),
-                   threshold=SCREEN_THRESHOLD, budget_bytes=64 << 20, incompatible=None):
+                   threshold=SCREEN_THRESHOLD, budget_bytes=None, incompatible=None):
     """Yield replica, equal-replica system and direct contrast RMST or survival records per event identity.
 
     ``parent`` is the exact configured event producer the request depends
@@ -287,6 +289,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     the exact 20% occupancy union screen, over every compared system, to the
     draws only; every point is kept.
     """
+    budget_bytes = available_bytes(budget_bytes)
     _exact(request, (parent,), EPISODE_ESTIMATORS)
     # The admitted parent's fingerprinted criterion must define one physical pair per group.
     refusal = residence_refusal(parent.key.estimator_id, json.loads(_criterion_text(parent, "axis_kinds")))
@@ -299,8 +302,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     survival = request.key.estimator_id == "event_survival_function"
     step = criterion.get("duration_step_ps") if survival else None
     role = EVENT_ROLES[parent.key.estimator_id]
-    read_budget, available, metadata = admit_manifest_metadata("Episode", sources.values(), budget_bytes)
-    manifests, systems = admit_replicas(parent, sources, budget_bytes=read_budget)
+    manifests, systems, read_budget, available = admit_input(parent, sources, budget_bytes)
     contrasts = check_contrasts(contrasts, systems)
     # The rest holds the parent manifests, one replica's history and episode scratch, one
     # identity's replica curves restricted to the horizon and evaluated at every coordinate, the
@@ -326,9 +328,10 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
         return total
 
     def admit():
-        if _episode_charge(manifests, metadata, systems, policy, grid_points, survival, knots,
-                           contrast_bytes=contrast_record_bytes(contrasts)) + pair_bytes() > available:
-            raise ValueError("Episode inference exceeds its byte budget; raise budget_bytes, lower the draw "
+        charge = _episode_charge(manifests, systems, policy, grid_points, survival, knots,
+                                 contrast_bytes=contrast_record_bytes(contrasts)) + pair_bytes()
+        if charge > available:
+            raise ValueError(needs("Episode inference", charge, available) + "; run with more memory, lower the draw "
                              "count, shorten horizon_ps or coarsen duration_step_ps")
 
     admit()
@@ -673,7 +676,7 @@ def _matched_columns(features, manifests, sources, windows, read_budget):
         del columns, grids
 
 
-def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20,
+def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None,
                  incompatible=None):
     """Yield state-conditioned mean and occupancy, or paired correlation, records from matched saved evidence.
 
@@ -688,6 +691,7 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     systems with different chemistry is passed to ``incompatible(pair,
     reason)`` or, with no reporter, refused.
     """
+    budget_bytes = available_bytes(budget_bytes)
     _exact(request, parents, PAIRED_ESTIMATORS)
     validate_policy(policy)
     criterion = _criterion(request)
@@ -703,10 +707,8 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     else:
         features = tuple((parent, tuple(criterion[name]), tuple(dict.fromkeys(sum(_observable_roles(parent), ()))))
                          for parent, name in ((first, "x_group"), (second, "y_group")))
-    read_budget, available, metadata = admit_manifest_metadata(
-        "Paired", [source for parent in parents for source in sources[parent.key].values()], budget_bytes)
-    admitted = {parent.key: admit_replicas(parent, sources[parent.key], budget_bytes=read_budget)
-                for parent in parents}
+    admitted, read_budget, available = admit_inputs(
+        "Paired", [(parent, sources[parent.key]) for parent in parents], budget_bytes)
     manifests = tuple(admitted[parent.key][0] for parent, _, _ in features)
     systems = admitted[first.key][1]
     if any(set(m) != set(manifests[0]) or admitted[p.key][1] != systems
@@ -735,11 +737,11 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     largest = max(sum(1 for r in manifests[0] if r[0] == system) for system in systems)
     # The rest retains each replica's matched rows (and occupancy) for the temporal
     # draws, two projected columns and their scratch, draw distributions and records.
-    if (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
-            + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2 + contrast_record_bytes(contrasts)
-            + KEY_BYTES * largest * largest
-            + metadata > available):
-        raise ValueError("Paired inference exceeds its byte budget; raise budget_bytes, lower the draw count "
+    charge = (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
+              + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2 + contrast_record_bytes(contrasts)
+              + KEY_BYTES * largest * largest)
+    if charge > available:
+        raise ValueError(needs("Paired inference", charge, available) + "; run with more memory, lower the draw count "
                          "or narrow the inference window")
     # Each system's window is the coverage both parents of all its replicas share.
     windows = system_windows({(*r, i): m for i, admitted_ in enumerate(manifests) for r, m in admitted_.items()},

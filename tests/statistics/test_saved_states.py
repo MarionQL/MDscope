@@ -202,7 +202,7 @@ def test_framewise_indicator_working_set_budget(tmp_path_factory, monkeypatch, f
     import json
     import tracemalloc
 
-    from mdscope.core.evidence_io import manifest_decode_bytes, manifest_retained_bytes
+    from mdscope.core.evidence_io import projected_read_bytes, load_evidence_manifest, manifest_retained_bytes
     from mdscope.statistics import framewise
 
     root = tmp_path_factory.mktemp("framewise-budget")
@@ -219,18 +219,18 @@ def test_framewise_indicator_working_set_budget(tmp_path_factory, monkeypatch, f
         sources[replica] = saved_states(root, request, "eligible_state", "indicator", replica, groups, values, True)
     policy = InferencePolicy(draws=4, block_frames=2, min_effective=2, min_blocks=2)
     retained = sum(manifest_retained_bytes(source.root) for source in sources.values())
-    decoder = max(manifest_decode_bytes(source.root, request.key) for source in sources.values())
+    decoder = max(projected_read_bytes(load_evidence_manifest(s.root), s.root) for s in sources.values())
     working = (512 * frames * replicas + 128 * policy.draws * (len(SYSTEMS) + 2)
                + 512 * replicas**2 + 64 * frames * replicas * indicators
                + 256 * (indicators * (len(SYSTEMS) + 2) + replicas + len(SYSTEMS)))
-    required = max(2 * (retained + working) - 1, retained + working + decoder)
+    required = retained + working + decoder
 
     def no_indicators(*args, **kwargs):
         pytest.fail("Indicator working set allocated before admission")
 
     with monkeypatch.context() as rejected:
         rejected.setattr(framewise, "_conformational_categories", no_indicators)
-        with pytest.raises(ValueError, match="framewise inference exceeds the byte budget"):
+        with pytest.raises(ValueError, match="framewise inference need"):
             for _ in infer_configured(request, {request.key: sources}, policy, budget_bytes=required - 1):
                 pass
 
@@ -399,7 +399,7 @@ def test_framewise_group_metadata_is_resolved_per_group_and_charged(tmp_path, mo
     """Each group's replicas and contrasts exist only while it is inferred; the charge scales with the groups."""
     import weakref
 
-    from mdscope.core.evidence_io import manifest_decode_bytes, manifest_retained_bytes
+    from mdscope.core.evidence_io import projected_read_bytes, load_evidence_manifest, manifest_retained_bytes
     from mdscope.statistics import framewise
     from mdscope.statistics.common import contrast_record_bytes
 
@@ -417,12 +417,12 @@ def test_framewise_group_metadata_is_resolved_per_group_and_charged(tmp_path, mo
     # The group inventories of every system and one group's replicas, systems and contrasts are charged.
     many = InferencePolicy(draws=4000, block_frames=2, min_effective=2, min_blocks=2)
     retained = sum(manifest_retained_bytes(source.root) for source in sources.values())
-    decoder = max(manifest_decode_bytes(source.root, request.key) for source in sources.values())
+    decoder = max(projected_read_bytes(load_evidence_manifest(s.root), s.root) for s in sources.values())
     replicas, systems, streams = len(sources), len(design), residues + 1
     working = (512 * 16 * replicas + 128 * many.draws * (systems + 2) + 512 * replicas ** 2
                + contrast_record_bytes(contrasts)
                + 256 * (streams * (systems + 2) + replicas + systems + len(contrasts)))
-    required = max(2 * (retained + working) - 1, retained + working + decoder)
+    required = retained + working + decoder
 
     class Admitted(Exception):
         pass
@@ -437,7 +437,7 @@ def test_framewise_group_metadata_is_resolved_per_group_and_charged(tmp_path, mo
                 list(framewise.infer_framewise(request, sources, many, budget_bytes=budget, contrasts=contrasts,
                                                incompatible=lambda *_: None))
             if outcome is ValueError:
-                assert "framewise inference exceeds the byte budget" in str(raised.value)
+                assert "framewise inference need" in str(raised.value)
 
     class Pairs(list):
         """The compatible contrasts of one group, observable by weak reference."""
