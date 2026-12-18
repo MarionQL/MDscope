@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
-from hashlib import sha256
 import json
 
 import numpy as np
@@ -24,6 +23,7 @@ from ..contracts.measurements import (
 )
 from ..core.grids import POLICY as GRID_POLICY, aligned, covered_bins, in_plane_rotation
 from ..core.periodic import RECONSTRUCTION
+from ..core.provenance import json_digest
 from .normalize import analysis_runs, fit_library, parse_path, regular_axis, regular_edges
 from .options import ANALYSES, RDF_AUTOMATIC_STOP_A, SHARED_ESTIMATORS, declared
 
@@ -102,7 +102,7 @@ class MeasurementRequest:
     def scientific_fingerprint(self) -> str:
         """Derive the configured scientific identity from this request's inputs."""
         definition = estimator_definition(self.key.estimator_id)
-        return _scientific_digest({
+        return json_digest({
             "estimator": definition.id, "units": definition.units,
             "reduction": definition.reduction, "support": definition.support_policy,
             "evidence": definition.required_evidence_roles, "role": self.coordinate_role,
@@ -159,10 +159,6 @@ def _measurement_request(estimator_id, run_id, selections, criterion, grouping, 
         definition.coordinate_role, dependencies, _encoded(resources or {}),
     )
     return replace(request, key=replace(request.key, scientific_id=request.scientific_fingerprint()))
-
-
-def _scientific_digest(identity) -> str:
-    return sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 # A molecular axis is the minimum-image vector between two ordered endpoint
@@ -1016,7 +1012,7 @@ def bind_measurement_selections(universe, requests, *, species_anchors=None):
     for selection, atoms in selected.items():
         atoms.flags.writeable = False
         bound[selection] = ResolvedSelection(
-            selection, table.topology_id, atoms, _scientific_digest({
+            selection, table.topology_id, atoms, json_digest({
                 "topology": table.topology_id, "selection": asdict(selection), "atoms": atoms.tolist(),
             }),
         )
@@ -1025,7 +1021,7 @@ def bind_measurement_selections(universe, requests, *, species_anchors=None):
     by_key = {}
     for request in requests:
         selection_receipt = selections_by_key[request.key]
-        by_key[request.key] = BoundMeasurement(selection_receipt, _scientific_digest({
+        by_key[request.key] = BoundMeasurement(selection_receipt, json_digest({
             "request": asdict(request.key), "grouping": table.grouping_id,
             "selections": [item.fingerprint for item in selection_receipt],
             "dependency_selections": [[item.fingerprint for item in selections_by_key[dependency]]

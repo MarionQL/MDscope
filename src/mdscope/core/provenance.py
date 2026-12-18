@@ -2,7 +2,13 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import json
 from pathlib import Path
+
+
+def json_digest(data):
+    """SHA-256 of ``data`` as canonical JSON: sorted keys, no NaN or infinity."""
+    return sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def file_digest(path):

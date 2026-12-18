@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from hashlib import sha256
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -29,6 +28,7 @@ from ..contracts.outputs import EvidenceBinding, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import DEFAULT_MAX_PART_BYTES, load_evidence_manifest
 from ..core.molecules import residue_keys
 from ..core.periodic import DISPLACEMENT_RECONSTRUCTION, RECONSTRUCTION
+from ..core.provenance import json_digest
 from ..core.resources import Allowance
 from ..core.sampling import agrees, sampled_frames_check
 from .persisted_inputs import validate_saved_evidence
@@ -169,16 +169,12 @@ def _fit_correspondence(table, atoms, positions) -> str:
     labels = [label for label, _ in sites]
     if any(not name for _, name in labels) or len(set(labels)) != len(labels):
         return ""
-    return _digest({"sites": sites, "reconstruction": RECONSTRUCTION})
-
-
-def _digest(identity) -> str:
-    return sha256(json.dumps(identity, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    return json_digest({"sites": sites, "reconstruction": RECONSTRUCTION})
 
 
 def source_identity(trajectory_id: str, frames: tuple[int, int | None, int]) -> str:
     """Identity of the sampled frames: the trajectory's attested identity and (start, stop, step)."""
-    return _digest({"trajectory": trajectory_id, "frames": list(frames)})
+    return json_digest({"trajectory": trajectory_id, "frames": list(frames)})
 
 
 def _frame_selection(frames: slice) -> tuple[int, int | None, int]:
@@ -253,7 +249,7 @@ def plan_replica(
             if len(fit.measurement_positions) != len(table.atom_index):
                 raise ValueError("Measurement reference must cover the ordered replica topology")
             fit_identity["measurement_positions"] = fit.measurement_positions.tolist()
-        fit_ids[request.key] = fit_id = _digest(fit_identity)
+        fit_ids[request.key] = fit_id = json_digest(fit_identity)
         distinct.setdefault(fit_id, fit)
         selected = _fit_correspondence(table, fit.atom_indices, fit.positions)
         if request.key.estimator_id == "rmsd":
@@ -261,7 +257,7 @@ def plan_replica(
             measurement = _fit_correspondence(table, atoms, fit.coordinates_for(atoms))
             union = np.union1d(fit.atom_indices, atoms)
             unambiguous = _fit_correspondence(table, union, fit.coordinates_for(union))
-            selected = (RMSD_CORRESPONDENCE_PREFIX + _digest((selected, measurement))
+            selected = (RMSD_CORRESPONDENCE_PREFIX + json_digest((selected, measurement))
                         if selected and measurement and unambiguous else "")
         bindings[request.key] = replace(bindings[request.key], fit_correspondence=selected)
     cohort = _leaflet_cohort(table, leaflet_cohort)
@@ -286,9 +282,9 @@ def plan_replica(
                     identity["membrane_reference"] = table.anchor_indices.tolist()
                 bindings[request.key] = replace(binding, displacement_cohorts=members,
                                                 displacement_source_id=source_id,
-                                                bound_scientific_id=_digest(identity))
+                                                bound_scientific_id=json_digest(identity))
                 continue
-            bindings[request.key] = replace(binding, bound_scientific_id=_digest({
+            bindings[request.key] = replace(binding, bound_scientific_id=json_digest({
                 "bound": binding.bound_scientific_id, "cohort_axis": axis,
                 "upper_markers": table.anchor_indices[cohort[1]].tolist()}))
     ready, invalid = set(), {}

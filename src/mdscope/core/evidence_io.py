@@ -36,7 +36,7 @@ from ..contracts.outputs import (
     validate_profile_streams,
 )
 from .persistence import atomic_json, durable_bytes, ensure_dir, sync_directory
-from .provenance import file_digest
+from .provenance import file_digest, json_digest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -51,10 +51,6 @@ DEFAULT_ADMISSION_BYTES = 16 << 20
 _READ_OVERHEAD = 2 << 20
 # Parquet pages are capped at this size; the decoder may hold one per part.
 _PAGE_BYTES = 65536
-
-
-def _digest(data):
-    return sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def _bytes(rows):
@@ -82,8 +78,8 @@ def _ids(manifest):
     logical = _manifest_data(manifest)
     parts = logical.pop("parts")
     del logical["scientific_id"], logical["physical_id"]
-    scientific_id = _digest(logical)
-    return scientific_id, _digest({"logical": scientific_id, "parts": parts})
+    scientific_id = json_digest(logical)
+    return scientific_id, json_digest({"logical": scientific_id, "parts": parts})
 
 
 def _encode(rows, encoding):
