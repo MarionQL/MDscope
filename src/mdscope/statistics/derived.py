@@ -15,6 +15,7 @@ moving temporal blocks and recompute the nonlinear statistic per draw.
 """
 
 from dataclasses import asdict, replace
+from itertools import chain
 import json
 
 import numpy as np
@@ -253,6 +254,16 @@ def _mean_steps(curves, horizon):
                  for k, n, d, c, v in zip(knots, at_risk, completed, censored, survival))
 
 
+def _restricted_curve(curve, horizon, bound, replica):
+    """``curve`` restricted to ``horizon``, which may keep no more knots than its admitted ``bound``."""
+    if curve is None:
+        return None
+    curve = curve.restricted(horizon)
+    if len(curve.knots) > bound:
+        raise RuntimeError(f"{replica} kept more knots than its admitted bound")
+    return curve
+
+
 def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contrasts=(),
                    threshold=SCREEN_THRESHOLD, budget_bytes=None, incompatible=None):
     """Yield replica, equal-replica system and direct contrast RMST or survival records per event identity.
@@ -332,34 +343,40 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
         released when it is exhausted, before the next identity is decoded."""
         built, cadences, occupancy, tables = {}, {}, {}, {}
 
+        def cadence(replica, times):
+            """The replica's validated sampling interval, with its knot bound charged before its curve is built.
+
+            Every history of one system shares its sampling interval; other
+            systems never constrain it, and a contrast needs its two systems'
+            intervals to agree. The validated cadence bounds this history's
+            knots exactly.
+            """
+            interval = cadences[replica[0]] = _sampling_interval(replica, times, cadences.get(replica[0]))
+            bound = _knot_bound(len(times), horizon, interval)
+            if bound > knots[replica]:
+                knots[replica] = bound
+                admit()
+            return interval
+
         def build(replica, window):
             """One replica's horizon-restricted curve, support, count and span on ``window``."""
-            if (replica, window) not in built:
-                column = _column(manifests[replica], sources[replica].root, window, group, (role,), read_budget)
-                if window == windows[replica[0]]:
-                    occupancy[replica] = presence_occupancy(
-                        (None, ABSENT, None) if column is None else (None, column[1], column[2]), role)
-                span = _window(column[0].time_ps) if column is not None else None
-                interval = None
-                if column is not None:
-                    # Every history of one system shares its sampling interval; other systems never
-                    # constrain it, and a contrast needs its two systems' intervals to agree.
-                    interval = cadences[replica[0]] = _sampling_interval(replica, column[0].time_ps,
-                                                                         cadences.get(replica[0]))
-                    # Its validated cadence bounds this history's knots exactly; charge it before the curve is built.
-                    bound = _knot_bound(len(column[0].time_ps), horizon, interval)
-                    if bound > knots[replica]:
-                        knots[replica] = bound
-                        admit()
-                curve, support, count = _replica_curve(manifests[replica].binding, column, role, gap, horizon,
-                                                       interval)
-                del column
-                if curve is not None:
-                    curve = curve.restricted(horizon)
-                    if len(curve.knots) > knots[replica]:
-                        raise RuntimeError(f"{replica} kept more knots than its admitted bound")
-                built[replica, window] = curve, support, count, span
+            if (replica, window) in built:
+                return built[replica, window]
+            column = _column(manifests[replica], sources[replica].root, window, group, (role,), read_budget)
+            if window == windows[replica[0]]:
+                occupancy[replica] = presence_occupancy(
+                    (None, ABSENT, None) if column is None else (None, column[1], column[2]), role)
+            span = _window(column[0].time_ps) if column is not None else None
+            interval = cadence(replica, column[0].time_ps) if column is not None else None
+            curve, support, count = _replica_curve(manifests[replica].binding, column, role, gap, horizon,
+                                                   interval)
+            del column
+            built[replica, window] = _restricted_curve(curve, horizon, knots[replica], replica), support, count, span
             return built[replica, window]
+
+        def build_systems(names, window):
+            for replica in chain.from_iterable(members[name] for name in names):
+                build(replica, window)
 
         def durations_of(curves):
             return _durations(curves, horizon, step) if survival else np.array([horizon])
@@ -388,9 +405,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
                 continue
             window = pair_window(windows[low], windows[high])  # its unit is charged by admit()
             try:
-                for system in (low, high):
-                    for replica in members[system]:
-                        build(replica, window)
+                build_systems((low, high), window)
             except EmptyWindow:
                 # Overlapping windows on offset sample grids can leave a replica no sample in common.
                 refused[low, high] = EPISODE_EMPTY
@@ -400,9 +415,9 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
         # Each unsupported comparison is reported as requested: in its order, once per requested order.
         for pair in contrasts:
             reason = refused.get(tuple(sorted(pair)))
+            if reason is not None and incompatible is None:
+                raise ValueError(f"{reason}: {pair[0]} and {pair[1]}")
             if reason is not None:
-                if incompatible is None:
-                    raise ValueError(f"{reason}: {pair[0]} and {pair[1]}")
                 incompatible(pair, reason)
         kept = [pair for pair in contrasts if tuple(sorted(pair)) in compared]
         coordinates = np.unique(np.concatenate([item.durations for item in
@@ -410,14 +425,11 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
         for duration in coordinates:
             coordinate = (float(duration),) if survival else ()
             present = {system: item.index.get(float(duration)) for system, item in own.items()}
-            for replica in manifests:
-                index = present[replica[0]]
-                if index is not None:
-                    yield own[replica[0]].replica_record(request, replica, index, coordinate, units, manifests,
-                                                         screening)
-            for system, item in own.items():
-                if present[system] is not None:
-                    yield item.system_record(request, present[system], coordinate, units, manifests, screening)[0]
+            yield from (own[replica[0]].replica_record(request, replica, present[replica[0]], coordinate, units,
+                                                       manifests, screening)
+                        for replica in manifests if present[replica[0]] is not None)
+            yield from (item.system_record(request, present[system], coordinate, units, manifests, screening)[0]
+                        for system, item in own.items() if present[system] is not None)
 
             def canonical(low, high, duration=float(duration), coordinate=coordinate):
                 left_unit, right_unit = compared[low, high]
@@ -709,10 +721,11 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
             raise ValueError("A configured paired group is not a canonical group of its saved parent")
         if parent.key.estimator_id == "sasa":
             chemistry = {system: set() for system in systems}
-            for replica, m in admitted_.items():
-                if any(stream.group == group for stream in m.streams):
-                    chemistry[replica[0]].update(sites for sites, count in surface_group_chemistry(m.binding, group)
-                                                 if count)
+            publishing = ((replica, m) for replica, m in admitted_.items()
+                          if any(stream.group == group for stream in m.streams))
+            for replica, m in publishing:
+                chemistry[replica[0]].update(sites for sites, count in surface_group_chemistry(m.binding, group)
+                                             if count)
             if any(len(sites) > 1 for sites in chemistry.values()):
                 raise ValueError("Surface groups need exact compatible residue or site chemistry within a system")
             contrasts = compatible_contrasts(contrasts, {system: frozenset(sites) for system, sites in

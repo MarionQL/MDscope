@@ -14,6 +14,23 @@ from .common import covered_contrasts, admit_input, check_contrasts, compatible_
 from .scalar import infer_scalar
 
 
+def _surface_rows(batches, roles, burial):
+    """One replica's times, values and states; each value is read once every role of its stripe is decoded.
+
+    Burial is the difference of the two roles' areas; any other surface
+    value is its one role.
+    """
+    parts, values, states, times = {}, [], [], []
+    for batch in batches:
+        parts[batch.role] = batch.values[:, 0].filled(np.nan)
+        if len(parts) == len(roles):
+            values.append(burial_difference(*(parts[role] for role in roles)) if burial else parts[roles[0]])
+            states.append(batch.state[:, 0])
+            times.append(batch.grid.time_ps)
+            parts.clear()
+    return tuple(np.concatenate(items) if items else np.array([]) for items in (times, values, states))
+
+
 def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrasts=(), budget_bytes=None,
                   incompatible=None):
     """Yield canonical-group records from immutable SASA or matched burial roles.
@@ -59,18 +76,9 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
 
     def series():
         for replica, manifest in manifests.items():
-            parts, values, states, times = {}, [], [], []
-            for batch in iter_evidence(manifest, sources[replica].root, replica=replica, key=request.key,
-                                       window=windows[replica[0]], groups=(group,), roles=roles,
-                                       budget_bytes=read_budget):
-                parts[batch.role] = batch.values[:, 0].filled(np.nan)
-                if len(parts) == len(roles):
-                    values.append(burial_difference(*(parts[role] for role in roles)) if burial else parts[roles[0]])
-                    states.append(batch.state[:, 0])
-                    times.append(batch.grid.time_ps)
-                    parts.clear()
-            yield (replica, *(np.concatenate(items) if items else np.array([]) for items in (times, values, states)),
-                   manifest.grid_sha256, manifest.scientific_id)
+            batches = iter_evidence(manifest, sources[replica].root, replica=replica, key=request.key,
+                                    window=windows[replica[0]], groups=(group,), roles=roles, budget_bytes=read_budget)
+            yield (replica, *_surface_rows(batches, roles, burial), manifest.grid_sha256, manifest.scientific_id)
 
     yield from infer_scalar(request.key, group, "nm²", windows, series(), policy, identity, contrasts,
                            coordinate=coordinate)
