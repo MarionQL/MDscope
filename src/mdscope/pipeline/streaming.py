@@ -444,18 +444,24 @@ def _fitted_views(plan, images, view):
     reconstruction policy, onto its reference. Each image's sites are placed
     with the fit sites and translated so that those fit sites coincide with
     the fit's own image. A frame whose fit image is ambiguous is unsupported
-    for every observer of that fit, never for another fit's; one whose
+    for every observer of that fit, never for another fit's, and one whose
+    recorded cell is degenerate is unsupported for every fit; one whose
     observer image is ambiguous, or places the fit sites differently, only
     for that image. Every view starts from the frame's source coordinates,
     so no fit sees another's result. Views are built one at a time: the
     caller releases each before the next.
     """
-    cell = PeriodicCell(view.box) if view.valid and view.box is not None else None
+    cell, supported = None, view.valid
+    if supported and view.box is not None:
+        try:
+            cell = PeriodicCell(view.box)
+        except (ValueError, np.linalg.LinAlgError):
+            supported = False  # a recorded but degenerate cell places no image
     for fit_id, (fit_image, groups) in images.items():
         fit = plan.fits[fit_id]
         anchor = (_place(fit_image, cell, view.positions) if cell is not None
                   else view.positions[fit.atom_indices].astype(np.float64))
-        transform = fit_transform(anchor, fit.positions) if view.valid and anchor is not None else None
+        transform = fit_transform(anchor, fit.positions) if supported and anchor is not None else None
         for image, fit_rows, members in groups:
             yield _fitted_view(view, image, fit_rows, anchor, cell, transform), members
 

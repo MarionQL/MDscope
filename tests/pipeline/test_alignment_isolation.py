@@ -21,6 +21,7 @@ from MDAnalysis.coordinates.memory import MemoryReader
 import numpy as np
 import pytest
 
+from mdscope.contracts.outputs import ObservationState
 from mdscope.config.runs import measurement_path, measurement_requests
 from mdscope.core.evidence_io import iter_evidence
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
@@ -101,7 +102,7 @@ def document(runs=RUNS, fits=FITS, *, reverse=False):
             "analyses": dict(order({"structure": dict(order(structure.items())), "geometry": GEOMETRY}.items()))}
 
 
-def execute(root, configured, chunk_frames=5):
+def execute(root, configured, chunk_frames=5, dimensions=None):
     """One replica bound as the runner binds it; every measurement's decoded values and states by path."""
     universe = topology()
     requests = {measurement_path(request): request for request in measurement_requests(configured)}
@@ -116,8 +117,8 @@ def execute(root, configured, chunk_frames=5):
     coordinates = np.stack([stored(frame) for frame in range(FRAMES)])
 
     def reader():
-        return topology().load_new(coordinates, format=MemoryReader,
-                                   dimensions=np.tile([BOX] * 3 + [90.] * 3, (FRAMES, 1)), dt=10.)
+        cells = np.tile([BOX] * 3 + [90.] * 3, (FRAMES, 1)) if dimensions is None else dimensions
+        return topology().load_new(coordinates, format=MemoryReader, dimensions=cells, dt=10.)
 
     manifests = run_replica(plan, build_observers(plan), reader, root, chunk_frames=chunk_frames, encoding="npy")
     out = {}
@@ -222,3 +223,17 @@ def test_declaration_order_changes_neither_identity_nor_evidence(tmp_path, measu
     for name, (series_values, states) in values.items():
         np.testing.assert_array_equal(swapped[name][0], series_values, err_msg=str(name))
         np.testing.assert_array_equal(swapped[name][1], states, err_msg=str(name))
+
+
+def test_a_degenerate_recorded_cell_leaves_only_its_frame_unsupported(tmp_path, measured):
+    """Valid lengths with impossible angles give MDAnalysis a zero cell: no fit can place an image in it."""
+    _, _, intact = measured
+    dimensions = np.tile([BOX] * 3 + [90.] * 3, (FRAMES, 1))
+    dimensions[4, 3:] = [90., 90., 0.]
+    _, _, damaged = execute(tmp_path, document(), dimensions=dimensions)
+    assert damaged.keys() == intact.keys()
+    others = np.arange(FRAMES) != 4
+    for name, (values, states) in damaged.items():
+        assert np.all(states[4] == ObservationState.MISSING_OBSERVATION), name
+        np.testing.assert_array_equal(values[others], intact[name][0][others], err_msg=str(name))
+        np.testing.assert_array_equal(states[others], intact[name][1][others], err_msg=str(name))
