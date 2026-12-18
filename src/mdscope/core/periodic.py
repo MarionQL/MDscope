@@ -189,6 +189,17 @@ class SelectionImage:
         return sites
 
 
+def _ring_path(a, b, depth, predecessor):
+    """Tree atoms from ``a`` and ``b`` up to, not including, their lowest common ancestor."""
+    path, x, y = [], a, b
+    while x != y:
+        if depth[x] < depth[y]:
+            x, y = y, x
+        path.append(x)
+        x = int(predecessor[x])
+    return path
+
+
 def _rings(bonds, order, predecessor, keep):
     """Ring-closing bonds whose ring shares a kept tree bond; marks their rings kept, to a fixed point.
 
@@ -207,13 +218,8 @@ def _rings(bonds, order, predecessor, keep):
     while changed:
         changed, remaining = False, []
         for a, b in pending:
-            path, x, y = [], a, b
-            while x != y:
-                if depth[x] < depth[y]:
-                    x, y = y, x
-                path.append(x)
-                x = int(predecessor[x])
             # Each path atom names its tree bond to its parent; the ancestor is not on the path.
+            path = _ring_path(a, b, depth, predecessor)
             if keep[path].any():
                 keep[path] = True
                 closures.append((a, b))
