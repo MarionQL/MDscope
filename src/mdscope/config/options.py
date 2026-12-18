@@ -104,14 +104,13 @@ SYSTEM = {
     "label": Option("Display label in publications; defaults to the system name (presentation only)", "text"),
     "color": Option("Display color \"#RRGGBB\" (quoted in YAML); defaults to a stable palette color "
                     "(presentation only)", "text"),
-    "replicas": _required("Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}",
+    "replicas": _required("Independent replicas: name → {trajectory, topology, fit_references, label}",
                           "mapping"),
 }
 REPLICA = {
     "trajectory": _required("Trajectory file, relative to the YAML", "path"),
     "topology": Option("This replica's own topology (e.g. a different solvent count); defaults to "
                        "systems.<name>.topology", "path"),
-    "msd_trajectory": Option("Unwrapped trajectory for displacement runs; defaults to trajectory", "path"),
     "fit_references": Option("This replica's reference coordinates per named fit, fit name → file in its "
                              "topology's atom order; each overrides fits.<name>.reference for this replica",
                              "mapping"),
@@ -300,6 +299,10 @@ _DISPLACEMENT = {
     "anchors": _required("One anchor atom per molecule"),
     "axis": Option("Membrane normal; displacement is lateral", "choice", "z", AXIS),
     "grouping": Option("Whole leaflets or per molecular type", "choice", "leaflet", ("leaflet", "molecular_type")),
+    "reference_frame": Option("Lateral frame displacement is measured in: laboratory (the trajectory's own "
+                              "coordinates) or membrane (after removing, over every interval, the equal-weight mean "
+                              "displacement of every bound lipid marker of the configured populations)", "choice",
+                              "laboratory", ("laboratory", "membrane")),
     "budget_bytes": _count("MSD inference scratch bound in bytes (resources only); recording the source rows "
                            "sizes itself from the top-level memory allowance", 64 * MiB, minimum=4096),
 }
@@ -526,6 +529,8 @@ TOP_LEVEL = (*SCALARS, *SECTIONS, *NAMED_SECTIONS, *PUBLICATION)
 
 # Keys no longer accepted anywhere, each with its migration. They are refused with this remedy, never ignored.
 RETIRED_KEYS = {
+    "msd_trajectory": "displacement is reconstructed from the replica's own trajectory over every stored frame, so a "
+                      "separately unwrapped trajectory is neither needed nor read; delete the key",
     "periodic": "periodic images are derived from the trajectory: a frame that records a cell is measured with "
                 "its molecules reconstructed and its neighborhoods taken as minimum images in that cell, and one "
                 "without a cell as an isolated configuration; delete the key",

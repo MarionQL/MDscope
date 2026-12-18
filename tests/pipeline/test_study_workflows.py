@@ -261,9 +261,7 @@ def test_replica_specific_solvent_counts_are_admitted_only_where_no_measurement_
 def test_a_study_contrast_leaves_single_origin_msd_per_replica(tmp_path):
     """The configured contrast compares systems; a single-origin MSD history is inferred per replica beside it."""
     config = edit(write_study(tmp_path), lambda cfg: (
-        cfg["analyses"].update(displacement={"single_origin_msd": {"heads": {"anchors": "@heads"}}}),
-        [replica.update(msd_trajectory=replica["trajectory"])
-         for system in cfg["systems"].values() for replica in system["replicas"].values()]))
+        cfg["analyses"].update(displacement={"single_origin_msd": {"heads": {"anchors": "@heads"}}})))
     assert run("execute", config) == 0 and run("statistics", config) == 0
     records = [json.loads(line) for line in (tmp_path / "results/statistics/records.jsonl").read_text().splitlines()]
     msd = [row for row in records if row["measurement"]["estimator_id"] == "single_origin_msd"]
@@ -438,7 +436,7 @@ def test_saved_generation_checks_source_and_population_declarations_after_reloca
     assert run("statistics", config, "--output", first) == 0
     before = digests(relocated)
 
-    for key, value in (("topology", "other.pdb"), ("trajectory", "other.xtc"), ("msd_trajectory", "unwrapped.xtc")):
+    for key, value in (("topology", "other.pdb"), ("trajectory", "other.xtc")):
         config.write_text(original)
         edit(config, lambda cfg: cfg["systems"]["plain"]["replicas"]["r1"].update({key: value}))
         capsys.readouterr()

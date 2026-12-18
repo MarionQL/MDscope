@@ -8,8 +8,7 @@ import json
 import numpy as np
 
 from ..analyses.displacement import (
-    SOURCE_ROLE, continuous_step, displacement_evidence, fit_diffusion, multi_origin_msd,
-    positive_fit_lags, spans_fit_interval,
+    SOURCE_ROLE, continuous_positions, fit_diffusion, multi_origin_msd, positive_fit_lags, spans_fit_interval,
 )
 from ..contracts.outputs import ObservationState, PhysicalWindow, displacement_groups
 from ..contracts.statistics import InferencePolicy, StatisticalRecord
@@ -32,39 +31,35 @@ def _project(manifest, root, window, group, budget):
 def _support(manifest, root, window, group, read_budget, scratch):
     n = manifest.frames.stop - manifest.frames.start
     atoms = dict(manifest.binding.displacement_cohorts)[group]
-    # Reserve the time/state/period vectors and the worst case of one
-    # Python block tuple per frame, plus two adjacent rows and image scratch.
-    if 4096 + 192 * n + 224 * len(atoms) > scratch:
+    # Reserve the time/state vectors and the worst case of one Python block tuple per frame.
+    if 4096 + 176 * n + 224 * len(atoms) > scratch:
         raise ValueError("Displacement support exceeds byte budget. Raise budget_bytes or narrow the source window")
     times, state = np.empty(n), np.empty(n, dtype=np.uint8)
-    periods = np.empty((n, 2))
-    blocks, count, start, previous = [], 0, None, None
+    blocks, count, start = [], 0, None
     for batch in _project(manifest, root, window, group, read_budget):
-        for t, status, row in zip(batch.grid.time_ps, batch.state[:, 0, 0, 0], batch.values.data[:, 0], strict=True):
+        for t, status, linked in zip(batch.grid.time_ps, batch.state[:, 0, 0, 0], batch.values.data[:, 0, 0, 2],
+                                     strict=True):
             times[count], state[count] = t, status
-            if status != OBSERVED or (previous is not None and not continuous_step(previous, row)):
+            # A row starts a block unless its recorded native-frame interval links it to an observed predecessor;
+            # the window's first row always starts one.
+            if status != OBSERVED or not linked:
                 if start is not None:
                     blocks.append((start, count))
                 start = None
-            if status == OBSERVED:
-                if start is None:
-                    start = count
-                periods[count] = row[0, 2:]
-                previous = row.copy()
-            else:
-                previous = None
+            if status == OBSERVED and start is None:
+                start = count
             count += 1
         del batch
     if start is not None:
         blocks.append((start, count))
-    return times[:count], state[:count], periods[:count], blocks
+    return times[:count], state[:count], blocks
 
 
 def _replica_curve(manifest, root, window, group, read_budget, scratch, *, single):
     atoms = dict(manifest.binding.displacement_cohorts).get(group)
     if atoms is None:
         return np.empty(0), np.empty(0, dtype=int), None, ABSENT
-    times, state, periods, blocks = _support(manifest, root, window, group, read_budget, scratch)
+    times, state, blocks = _support(manifest, root, window, group, read_budget, scratch)
     n = len(times)
     dt = None if single else _cadence(times, manifest.replica)
     if single:
@@ -75,7 +70,7 @@ def _replica_curve(manifest, root, window, group, read_budget, scratch, *, singl
         size = stop - start
         counts[:size] += 1 if single else np.arange(size, 0, -1)
     if blocks:
-        # The projected Cartesian tile spans the history. Unwrapping and
+        # The projected increment tile spans the history. Summation and
         # FFT work only span the largest original continuity block.
         fixed = 4096 + 256 * n
         longest = max(stop - start for start, stop in blocks)
@@ -85,15 +80,15 @@ def _replica_curve(manifest, root, window, group, read_budget, scratch, *, singl
             raise ValueError("Displacement FFT exceeds byte budget for one particle. Raise budget_bytes or narrow the window")
         for first in range(0, len(atoms), tile):
             width = min(tile, len(atoms) - first)
-            wrapped = np.empty((n, width, 2))
+            increments = np.empty((n, width, 2))
             row = 0
             for batch in _project(manifest, root, window, group, read_budget):
                 stop = row + len(batch.grid.time_ps)
-                wrapped[row:stop] = batch.values.data[:, 0, first:first + width, :2]
+                increments[row:stop] = batch.values.data[:, 0, first:first + width, :2]
                 row = stop
                 del batch
             for start, stop in blocks:
-                xyz = displacement_evidence(wrapped[start:stop], periods[start:stop], budget_bytes=scratch - fixed)
+                xyz = continuous_positions(increments[start:stop], budget_bytes=scratch - fixed)
                 size = len(xyz)
                 if single:
                     sums[:size] += np.einsum("ijk,ijk->i", xyz, xyz)
@@ -103,7 +98,7 @@ def _replica_curve(manifest, root, window, group, read_budget, scratch, *, singl
                 elif size == 2:
                     sums[1] += np.sum(xyz[1] ** 2)
                 del xyz
-            del wrapped
+            del increments
     if not np.isfinite(sums).all():
         raise ValueError("Displacement lag sums are not finite")
     np.divide(sums, counts * len(atoms), out=sums, where=counts > 0)
@@ -313,12 +308,12 @@ def _diffusion_window(manifests, sources, policy, group, interval, read_budget, 
             stop = min(stop, requested.stop_ps)
         if not spans_fit_interval(stop - start, interval):
             continue
-        times, states, periods, blocks = _support(manifest, sources[replica].root, PhysicalWindow(start, stop),
-                                                   group, read_budget, scratch)
+        times, states, blocks = _support(manifest, sources[replica].root, PhysicalWindow(start, stop),
+                                         group, read_budget, scratch)
         size = max((end - begin for begin, end in blocks), default=0)
         if _can_fit(size, _cadence(times, replica), interval):
             eligible[replica] = manifest
-        del times, states, periods, blocks
+        del times, states, blocks
     return common_window(eligible or manifests, policy)
 
 

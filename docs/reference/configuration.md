@@ -66,7 +66,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | `composition` | Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas | — | — |
 | `label` | Display label in publications; defaults to the system name (presentation only) | — | — |
 | `color` | Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only) | — | — |
-| `replicas` | Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label} | required | — |
+| `replicas` | Independent replicas: name → {trajectory, topology, fit_references, label} | required | — |
 
 ### `systems.<name>.replicas.<name>`
 
@@ -74,7 +74,6 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 |---|---|---|---|
 | `trajectory` | Trajectory file, relative to the YAML | required | — |
 | `topology` | This replica's own topology (e.g. a different solvent count); defaults to systems.<name>.topology | — | — |
-| `msd_trajectory` | Unwrapped trajectory for displacement runs; defaults to trajectory | — | — |
 | `fit_references` | This replica's reference coordinates per named fit, fit name → file in its topology's atom order; each overrides fits.<name>.reference for this replica | — | — |
 | `label` | Display label of replica-level outputs; defaults to the replica name (presentation only) | — | — |
 
@@ -334,6 +333,7 @@ Lateral mean-squared displacement and diffusion.
 | `anchors` | One anchor atom per molecule | required | — |
 | `axis` | Membrane normal; displacement is lateral | `"z"` | `x`, `y`, `z` |
 | `grouping` | Whole leaflets or per molecular type | `"leaflet"` | `leaflet`, `molecular_type` |
+| `reference_frame` | Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations) | `"laboratory"` | `laboratory`, `membrane` |
 | `budget_bytes` | MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance | `67108864` | — |
 
 #### `multi_origin_msd`
@@ -345,6 +345,7 @@ Lateral mean-squared displacement and diffusion.
 | `anchors` | One anchor atom per molecule | required | — |
 | `axis` | Membrane normal; displacement is lateral | `"z"` | `x`, `y`, `z` |
 | `grouping` | Whole leaflets or per molecular type | `"leaflet"` | `leaflet`, `molecular_type` |
+| `reference_frame` | Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations) | `"laboratory"` | `laboratory`, `membrane` |
 | `budget_bytes` | MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance | `67108864` | — |
 
 #### `diffusion_coefficient`
@@ -356,6 +357,7 @@ nm²/ns; saved inference: `displacement`; compositions: `scalar_forest`, `catego
 | `anchors` | One anchor atom per molecule | required | — |
 | `axis` | Membrane normal; displacement is lateral | `"z"` | `x`, `y`, `z` |
 | `grouping` | Whole leaflets or per molecular type | `"leaflet"` | `leaflet`, `molecular_type` |
+| `reference_frame` | Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations) | `"laboratory"` | `laboratory`, `membrane` |
 | `budget_bytes` | MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance | `67108864` | — |
 | `fit_window_ps` | Fit interval [start, stop] in ps | required | — |
 

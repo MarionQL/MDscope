@@ -138,7 +138,7 @@ class EvidenceBinding:
         profile = estimator_definition(request.key.estimator_id).family == "distributions"
         if profile:
             return _profile_binding(cls, request, table, receipt, census)
-        membrane = request.key.estimator_id in _MEMBRANE_GEOMETRY or request.coordinate_role == "validated_msd_source"
+        membrane = request.key.estimator_id in _MEMBRANE_GEOMETRY or request.coordinate_role == "native_source"
         markers = table.anchor_indices if membrane else set(table.anchor_indices.tolist())
         eligible = ()
         if request.key.estimator_id in _ANCHORED_POPULATIONS and table.bonded_population_bound:
@@ -149,7 +149,7 @@ class EvidenceBinding:
                 eligible = census(np.intersect1d(markers, receipt.selections[0].atom_indices, assume_unique=True))
             else:
                 eligible = census(markers.intersection(receipt.selections[0].atom_indices.tolist()))
-        elif request.coordinate_role == "validated_msd_source":
+        elif request.coordinate_role == "native_source":
             selected = dict(census(receipt.selections[0].atom_indices))
             if request.grouping == ("molecular_type", "leaflet"):
                 declared = table.absent_species if selected else (*table.absent_species, *dict(census(markers)))
@@ -338,7 +338,10 @@ class EvidenceManifest:
     physical_id: str
 
 
-DISPLACEMENT_COMPONENTS = ("lateral_first", "lateral_second", "period_first", "period_second")
+# Per anchor and sampled frame: the lateral displacement since the previous sampled frame, reconstructed over
+# every native frame between them, and whether that interval links the row to the previous one (1) or the row
+# starts a continuity block (0, with a zero increment).
+DISPLACEMENT_COMPONENTS = ("increment_first", "increment_second", "linked")
 
 
 def displacement_axes(atoms):
@@ -596,9 +599,10 @@ def _validate_displacement_batch(batch, valid):
     if np.any(supported == ObservationState.INVALID_DENOMINATOR):
         raise ValueError("Source positions have no denominator state")
     rows = batch.values[supported == ObservationState.OBSERVED, 0]
-    periods = rows[..., 2:]
-    if np.any(periods <= 0) or np.any(periods != periods[:, :1]) or np.any(rows[..., :2] >= periods):
-        raise ValueError("Displacement positions and lateral periods disagree")
+    linked = rows[..., 2]
+    if (not np.isfinite(rows).all() or np.any((linked != 0) & (linked != 1)) or np.any(linked != linked[:, :1])
+            or np.any((linked == 0)[..., None] & (rows[..., :2] != 0))):
+        raise ValueError("Displacement increments must be finite, with one link state per frame and none unlinked")
 
 
 # Group labels of scientific axes with a closed vocabulary.

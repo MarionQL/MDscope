@@ -452,8 +452,8 @@ def test_invalid_published_evidence_stops_planning_unchanged(tmp_path, reference
 
 def test_preflight_refuses_unschedulable_measurements_before_writing(tmp_path):
     msd = MeasurementRequest(MeasurementKey("single_origin_msd", "lipids", ""),
-                             (SelectionInput("lipids", "name P", "validated_msd_source"),), (),
-                             ("leaflet",), "validated_msd_source")
+                             (SelectionInput("lipids", "name P", "native_source"),), (),
+                             ("leaflet",), "native_source")
     msd = replace(msd, key=replace(msd.key, scientific_id=msd.scientific_fingerprint()))
     with pytest.raises(ValueError, match="displacement requires anchors"):
         plan_for(tmp_path, requests=(msd,))

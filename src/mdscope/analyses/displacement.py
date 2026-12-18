@@ -1,15 +1,25 @@
-"""Fixed-cohort lateral displacement from recoverable, validated source evidence."""
+"""Fixed-cohort lateral displacement reconstructed over every native frame of the source trajectory."""
 
 import json
 
 import numpy as np
 
 from ..contracts.measurements import diffusion_fit_window
-from ..contracts.outputs import EvidenceBatch, ObservationState, displacement_axes, displacement_groups
+from ..contracts.outputs import (
+    DISPLACEMENT_COMPONENTS, EvidenceBatch, ObservationState, displacement_axes, displacement_groups,
+)
 from ..contracts.statistics import DiffusionFit
-from ..core.periodic import orthorhombic_lengths
+from ..core.periodic import PeriodicCell
 
 SOURCE_ROLE = "displacement_source"
+# The lateral frame displacement is measured in: the laboratory (the stored coordinates), or the membrane's,
+# after removing the equal-weight mean displacement of every bound lipid marker over each interval.
+REFERENCE_FRAMES = ("laboratory", "membrane")
+# Per tracked anchor kept for the stream: the previous native coordinates, the running lateral sum, one
+# frame's gathered float64 copy and its minimum-image step temporaries.
+CONTINUITY_BYTES = 256
+# Relative margin below half the narrowest cell width within which a native step counts as ambiguous.
+UNIQUE_MARGIN = 1e-9
 
 
 def bind_cohorts(request, table, atoms, upper):
@@ -30,62 +40,131 @@ def bind_cohorts(request, table, atoms, upper):
                  for prefix in names for name, is_upper in (("lower", False), ("upper", True)))
 
 
-def paired_source_frames(primary, alternate):
-    """Pair the historical raw-sample route by exact frame index and physical time."""
-    if len(primary) != len(alternate):
-        raise ValueError("Alternate MSD source has different sampled frame coverage")
-    for main, raw in zip(primary, alternate, strict=True):
-        if raw.frame != main.frame:
-            raise ValueError("Alternate MSD source frame identity differs")
-        if not np.isfinite(raw.time) or abs(float(raw.time) - float(main.time)) > 1e-8:
-            raise ValueError("Alternate MSD source physical sampling times differ")
-        yield main, raw
-
-
 class DisplacementSource:
-    """Record wrapped lateral marker coordinates and periods without cross-chunk state."""
+    """Reconstruct lateral displacement continuously over every native frame; record it at sampled frames.
 
-    coordinate_role = "validated_msd_source"
+    The stream hands this observer every stored trajectory frame between
+    (and including) its sampled frames, in order: ``advance`` for a native
+    frame that is not sampled, ``update`` for a sampled one. Each step
+    between consecutive native frames is the minimum image of the change in
+    the source coordinates of the tracked anchors in the destination
+    frame's periodic cell (``core.periodic.PeriodicCell``, any supported
+    skew), the displacement-accumulating ("toroidal") convention; its lateral
+    components are summed. At a sampled frame the sum since the previous
+    sampled frame is recorded as that row's increment, with ``linked`` = 1
+    when every native step of the interval was reconstructed and 0 when the
+    row starts a new continuity block (the first sample, or after a native
+    frame without finite coordinates or a usable cell, or a step whose
+    minimum image reaches half the narrowest cell width, where the image is
+    not unique). Saved statistics sum increments within blocks.
 
-    def __init__(self, request, binding, allowance, max_part_bytes):
+    In the ``membrane`` reference frame the equal-weight mean increment of
+    every bound one-per-lipid marker of the configured populations (the
+    membrane, never protein) is subtracted from each anchor's increment over
+    the same interval; ``laboratory`` subtracts nothing.
+
+    The running sum is the only state kept between frames. It is reset at
+    every sampled frame, and the stream seeds each chunk after the first from
+    its previous sampled frame (``seed``), so committed evidence never depends
+    on chunking, flushing or resumption.
+    """
+
+    coordinate_role = "native_source"
+
+    def __init__(self, request, binding, allowance, max_part_bytes, membrane=None):
         self.keys = (request.key,)
         self.binding = binding
-        axis = "xyz".index(json.loads(dict(request.criterion_values)["axis"]))
+        criteria = dict(request.criterion_values)
+        axis = "xyz".index(json.loads(criteria["axis"]))
         self.lateral = [i for i in range(3) if i != axis]
         cohorts = displacement_groups(binding)
         self.members = {group: np.asarray(atoms, dtype=np.int64) for group, atoms in cohorts.items()}
         self.axes = {group: displacement_axes(atoms) for group, atoms in cohorts.items()}
-        self.cells = sum(max(1, len(atoms)) * 4 for atoms in self.members.values())
-        allowance.reserve(f"{request.key.run_id}: displacement cohorts",
-                          4096 + 256 * (len(cohorts) + sum(map(len, self.members.values()))),
+        frame = json.loads(criteria.get("reference_frame", '"laboratory"'))
+        if frame not in REFERENCE_FRAMES:
+            raise ValueError(f"{request.key.run_id}: unknown displacement reference frame {frame!r}")
+        reference = np.empty(0, dtype=np.int64)
+        if frame == "membrane":
+            reference = np.asarray(membrane if membrane is not None else (), dtype=np.int64)
+            if not len(reference):
+                raise ValueError(f"{request.key.run_id}: the membrane reference frame needs the bound lipid markers")
+        self.tracked = np.union1d(np.concatenate([*self.members.values(), np.empty(0, dtype=np.int64)]), reference)
+        self.rows_of = {group: np.searchsorted(self.tracked, atoms) for group, atoms in self.members.items()}
+        self.reference = np.searchsorted(self.tracked, reference) if len(reference) else None
+        allowance.reserve(f"{request.key.run_id}: displacement cohorts and continuity state",
+                          4096 + 256 * (len(cohorts) + sum(map(len, self.members.values())))
+                          + CONTINUITY_BYTES * len(self.tracked),
                           "Run with more memory or narrow the anchors.")
-        # Retained wrapped coordinates and periods per frame, with their flush copies.
-        self.frame_bytes = 256 + 64 * self.cells
+        # Retained increments per frame, with their flush copies.
+        self.frame_bytes = 256 + 48 * sum(max(1, len(atoms)) * len(DISPLACEMENT_COMPONENTS)
+                                          for atoms in self.members.values())
         # The evidence format's limit on frames per stored stripe, independent of memory.
         self.stripe_frames = max_part_bytes // max(max(1, len(atoms)) * 40 for atoms in self.members.values())
         if self.stripe_frames < 1:
             raise ValueError(f"{request.key.run_id}: one frame of displacement source rows exceeds the "
                              f"{max_part_bytes}-byte evidence stripe. Narrow the anchors")
+        self.previous = None
+        self.total = np.zeros((len(self.tracked), 2))
+        self.linked = False
         self.rows = []
 
-    def update(self, frame):
+    def _step(self, frame):
+        """Add one native step to the running sum, or break continuity."""
         if frame.coordinate_role != self.coordinate_role:
-            raise ValueError("Displacement requires validated source coordinates")
-        lengths = orthorhombic_lengths(frame.box) if frame.valid else None
-        periods = lengths[self.lateral] if lengths is not None else None
+            raise ValueError("Displacement requires native source coordinates")
+        cell = None
+        if frame.valid and frame.box is not None:
+            try:
+                cell = PeriodicCell(frame.box)
+            except (ValueError, np.linalg.LinAlgError):
+                cell = None
+        if cell is None:
+            self.previous, self.linked = None, False
+            return
+        current = frame.positions[self.tracked].astype(np.float64)
+        if self.previous is not None and self.linked:
+            step = cell.minimum_image(current - self.previous)
+            # Unique only below half the narrowest width; the margin absorbs the width's own roundoff.
+            if np.any(np.einsum("ij,ij->i", step, step) >= (cell.width / 2) ** 2 * (1 - UNIQUE_MARGIN)):
+                self.linked = False
+            else:
+                self.total += step[:, self.lateral]
+        self.previous = current
+
+    def _reset(self):
+        self.total[:] = 0.
+        self.linked = self.previous is not None
+
+    def seed(self, frame):
+        """Start a chunk at the previous sampled frame, which was recorded by the chunk before."""
+        self.previous, self.linked = None, False
+        self._step(frame)
+        self._reset()
+
+    def advance(self, frame):
+        """Follow a native frame that is not sampled."""
+        self._step(frame)
+
+    def update(self, frame):
+        self._step(frame)
+        observed = frame.valid and self.previous is not None
+        increments = self.total
+        if observed and self.reference is not None:
+            increments = increments - increments[self.reference].mean(axis=0)
         data = []
-        for atoms in self.members.values():
-            rows = np.zeros((max(1, len(atoms)), 4))
+        for group, atoms in self.members.items():
+            rows = np.zeros((max(1, len(atoms)), len(DISPLACEMENT_COMPONENTS)))
             state = ObservationState.MISSING_OBSERVATION
             if frame.valid and not len(atoms):
                 state = ObservationState.ABSENT_POPULATION
-            elif periods is not None:
-                rows[:, :2] = np.remainder(frame.positions[np.ix_(atoms, self.lateral)], periods)
-                rows[:, :2] = np.where(rows[:, :2] == periods, 0, rows[:, :2])
-                rows[:, 2:] = periods
+            elif observed:
+                if self.linked:
+                    rows[:, :2] = increments[self.rows_of[group]]
+                    rows[:, 2] = 1.
                 state = ObservationState.OBSERVED
             data.append((rows, state))
         self.rows.append(data)
+        self._reset()
 
     def flush(self, grid):
         batches = []
@@ -99,42 +178,19 @@ class DisplacementSource:
         return tuple(batches)
 
 
-def continuous_step(previous, current):
-    """Check for a unique local image in the destination orthorhombic cell."""
-    periods = current[0, 2:]
-    delta = current[:, :2] - previous[:, :2]
-    images = _image_shift(delta, periods)
-    # A jump requiring multiple images is outside the local-step convention.
-    remainder = np.abs(delta - images * periods)
-    return (np.all(np.abs(images) <= 1)
-            and not np.any(np.isclose(remainder, periods / 2, rtol=1e-7, atol=1e-8)))
+def continuous_positions(increments, *, budget_bytes):
+    """Lateral positions of one continuity block from its recorded native-frame increments.
 
-
-def _image_shift(delta, periods):
-    """Component-wise lattice indices for a displacement in the destination cell."""
-    return np.rint(delta / periods)
-
-
-def displacement_evidence(wrapped, periods, *, budget_bytes):
-    """Accumulate Cartesian minimum-image increments in the destination frame's cell.
-
-    Wrapped coordinates have shape [frame, particle, 2] and periods have shape
-    [frame, 2], both in Å. The caller establishes adjacency and unique local
-    images. Affine motion present in Cartesian steps contributes to the MSD.
+    ``increments`` has shape [frame, particle, 2] in Å; the first row is the
+    block's origin, whose own increment links it to nothing inside the block
+    and is ignored. Returns [frame, particle, 3] positions relative to that
+    origin, with a zero normal component.
     """
-    n, particles, _ = wrapped.shape
-    if periods.shape != (n, 2):
-        raise ValueError("Displacement requires two lateral periods for each frame")
+    n, particles, _ = increments.shape
     if 4096 + 128 * n * particles > budget_bytes:
-        raise ValueError("Displacement unwrapping exceeds byte budget. Narrow the particle batch")
-    delta = np.diff(wrapped, axis=0)
-    step_periods = periods[1:, None, :]
-    shifts = _image_shift(delta, step_periods)
-    shifts *= step_periods
-    delta -= shifts
-    del shifts
+        raise ValueError("Displacement reconstruction exceeds byte budget. Narrow the particle batch")
     xyz = np.zeros((n, particles, 3))
-    np.cumsum(delta, axis=0, out=xyz[1:, :, :2])
+    np.cumsum(increments[1:], axis=0, out=xyz[1:, :, :2])
     return xyz
 
 

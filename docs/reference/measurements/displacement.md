@@ -12,7 +12,7 @@
 | Units | nm²/ns |
 | Grouping | molecular_type, leaflet |
 | Intrinsic axes | — |
-| Coordinates | validated_msd_source |
+| Coordinates | native_source |
 | Criterion | configured |
 | Reduction | Per-replica lateral MSD slope over configured fit interval, then system aggregation. |
 | Saved roles | displacement_source |
@@ -42,7 +42,7 @@ analyses:
 | Units | Å² |
 | Grouping | molecular_type, leaflet |
 | Intrinsic axes | lag_ps |
-| Coordinates | validated_msd_source |
+| Coordinates | native_source |
 | Criterion | configured |
 | Reduction | Mean squared lateral displacement from fixed initial origin; trajectory diagnostic. |
 | Saved roles | displacement_source |
@@ -69,7 +69,7 @@ analyses:
 | Units | Å² |
 | Grouping | molecular_type, leaflet |
 | Intrinsic axes | lag_ps |
-| Coordinates | validated_msd_source |
+| Coordinates | native_source |
 | Criterion | configured |
 | Reduction | Mean squared lateral displacement over valid origins within each replica. |
 | Saved roles | displacement_source |

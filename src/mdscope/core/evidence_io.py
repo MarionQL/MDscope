@@ -168,14 +168,14 @@ def _support(rows, axes):
 
 
 def _require_displacement_grid(supports, start, rows, axes):
-    """All populated cohorts use the same lateral periods on the source grid."""
+    """All populated cohorts share one native-frame continuity on the source grid: the same linked rows."""
     if axes[0] == ("absent",):
         return
     observed = rows["state"][:, 0, 0] == ObservationState.OBSERVED
-    periods = np.where(observed[:, None], rows["value"][:, 0, 2:], 0.)
-    digest = sha256(periods.tobytes()).digest()
+    linked = np.where(observed, rows["value"][:, 0, 2], -1.)
+    digest = sha256(linked.tobytes()).digest()
     if supports.setdefault((start, ()), digest) != digest:
-        raise ValueError("Displacement cohorts disagree on supported lateral cell periods")
+        raise ValueError("Displacement cohorts disagree on their native-frame continuity")
 
 
 def _require_aligned(supports, start, group, support):

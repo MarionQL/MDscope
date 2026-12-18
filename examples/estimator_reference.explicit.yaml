@@ -10,18 +10,14 @@ systems:
     composition:
       DPPC: 64
       POPC: 64
-    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    # @option Independent replicas: name → {trajectory, topology, fit_references, label}. Required.
     replicas:
       r1:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/r1.xtc
-        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
-        msd_trajectory: inputs/r1-unwrapped.xtc
       r2:
         # @option Trajectory file, relative to the YAML. Required.
         trajectory: inputs/r2.xtc
-        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
-        msd_trajectory: inputs/r2-unwrapped.xtc
 populations:
   DPPC: resname DPPC and name P
   POPC: resname POPC and name P
@@ -269,6 +265,8 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
+        # @option Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations). Default: "laboratory". Choices: laboratory, membrane.
+        reference_frame: laboratory
         # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
         budget_bytes: 67108864
     multi_origin_msd:
@@ -279,6 +277,8 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
+        # @option Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations). Default: "laboratory". Choices: laboratory, membrane.
+        reference_frame: laboratory
         # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
         budget_bytes: 67108864
     diffusion_coefficient:
@@ -293,6 +293,8 @@ analyses:
         axis: z
         # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
         grouping: leaflet
+        # @option Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations). Default: "laboratory". Choices: laboratory, membrane.
+        reference_frame: laboratory
         # @option MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance. Default: 67108864.
         budget_bytes: 67108864
   distributions:

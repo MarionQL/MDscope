@@ -20,6 +20,11 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import breadth_first_order, connected_components
 
 RECONSTRUCTION = "bonded-whole-fragments/compact-assembly"
+# Displacement continuity (``analyses.displacement``): every step between consecutive stored frames is the
+# minimum image, in the destination frame's cell, of the change in source coordinates, summed over all stored
+# frames between sampled frames; a step whose image is not unique (at or beyond half the narrowest cell
+# width) starts a new continuity block.
+DISPLACEMENT_RECONSTRUCTION = "native-frame-minimum-image-steps/destination-cell"
 
 
 def orthorhombic_lengths(box):

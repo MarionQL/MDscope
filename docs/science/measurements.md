@@ -1,6 +1,6 @@
 # Scientific measurements
 
-Coordinates and distances are in Å and time in ps unless specified. Use the recorded periodic cell for minimum-image distances. For an extended molecule, reconstruct its bonded geometry before deriving centers or shapes. Keep source and fitted coordinates separate: fitting can remove physical motion or rotate a membrane anisotropy. Displacement follows validated unwrapped source coordinates and matching times.
+Coordinates and distances are in Å and time in ps unless specified. Use the recorded periodic cell for minimum-image distances. For an extended molecule, reconstruct its bonded geometry before deriving centers or shapes. Keep source and fitted coordinates separate: fitting can remove physical motion or rotate a membrane anisotropy. Displacement is reconstructed from the source trajectory's own stored frames (below); no preprocessed, unwrapped, fitted or centered copy is needed or accepted. Every quantity of one frame depends on the frame's periodic geometry, never on which lattice image a molecule or atom happens to be stored in: wrapped, whole, lattice-translated and far-unwrapped representations of the same frames give the same evidence.
 
 ```mermaid
 flowchart LR
@@ -83,6 +83,16 @@ Assign each eligible torsion to one configured bin in a complete partition of th
 
 ![Lateral lag displacement and Cartesian density bins](../assets/diagrams/displacement.svg)
 
+**Reconstruction (`native-frame-minimum-image-steps/destination-cell`).** A displacement is the sum of steps between consecutive *stored* frames of the trajectory, never between the sampled analysis frames. Each step is the minimum image, in the destination frame's recorded cell, of the change in an atom's stored coordinates. The stream reads every stored frame from the first sampled frame through the last; analyses other than displacement still see only the sampled frames, and a configuration without displacement reads only those. Only the sum of steps between consecutive sampled frames is retained as evidence (one lateral increment per anchor and sampled frame), so storage and memory follow the sampled grid, not the stored one. The input may be wrapped per atom, whole, or unwrapped to any extent: equivalent images give identical steps.
+
+Steps across a constant-pressure (NPT) trajectory follow the *toroidal* convention: the minimum image is taken in the current cell, so an atom that does not cross a face moves only by its own stored displacement, and box rescaling never adds a lattice vector of changed length to its path. Schemes that preserve a lattice image count across a changing cell (the heuristic and hybrid unwrapping schemes) can add spurious displacement proportional to the box fluctuation times the number of crossings, which inflates long-time MSD and diffusion coefficients ([Bullerjahn, von Bülow, Heidari, Hénin and Hummer, 2023](https://arxiv.org/abs/2303.09418); [von Bülow, Bullerjahn and Hummer, 2020](https://arxiv.org/abs/2003.09205); [Kulke and Vermaas, 2022](https://arxiv.org/abs/2111.12052)). Each step still includes the barostat's affine change of an atom's stored coordinates, which is bounded by the box fluctuation and does not accumulate.
+
+Continuity is a property of the whole frame. A step is unambiguous only below half the narrowest cell width: an invalid stored frame, a frame without a valid cell, or any tracked atom whose step reaches half that width ends the current continuity block, and displacement is never summed across that interval. A lag then uses only origins and targets within one block. **Limitation:** the stored trajectory must be saved often enough that no tracked atom moves half the narrowest cell width between consecutive stored frames. A larger true move is indistinguishable from a shorter one in another image and cannot be detected; a trajectory saved that sparsely cannot support displacement in any reconstruction. For membrane lipids ($D \approx 1$–$10\ \mathrm{\mu m^2/s}$, a root-mean-square lateral move of about 0.2 nm per nanosecond) saved every nanosecond in cells several nanometres wide the margin is more than an order of magnitude; a fast solvent molecule or ion saved every few nanoseconds can approach it.
+
+Stored frame times must increase strictly; displacement refuses a trajectory whose stored times do not. Sampling (`trajectory.start/stop/stride`) selects the analysis origins and lags; it does not change the steps. Stored frames need not be evenly spaced.
+
+**Reference frame (`reference_frame`).** `laboratory` (default) measures lateral displacement in the trajectory's own coordinates. `membrane` subtracts, over every interval, the equal-weight mean lateral increment of every bound lipid marker of the configured populations (both leaflets, never protein), removing the membrane's centre-of-mass drift, which is common in long simulations and can dominate a slow solute's apparent motion. The reference population includes the measured lipids themselves; for a small system this self-inclusion reduces their apparent displacement by a factor of order $1-1/N$. Neither frame is universally appropriate: removing drift is appropriate when the drift is an artefact (for example of the thermostat or of removing centre-of-mass motion of a different group) and inappropriate when the collective motion is the physics of interest. The frame and its reference population are part of each measurement's identity, so laboratory- and membrane-frame results are distinct measurements and are never contrasted with each other.
+
 ### single_origin_msd
 
 At each elapsed time, average squared lateral displacement from the initial origin over eligible bound anchors. This diagnostic depends on the initial state.
@@ -93,7 +103,7 @@ At lag $\tau$, average $\|\mathbf r_\parallel(t+\tau)-\mathbf r_\parallel(t)\|^2
 
 ### diffusion_coefficient
 
-Fit the lateral MSD over the specified physical lag window. For two lateral dimensions $D=\mathrm{slope}/4$, with conversion from Å²/ps to nm²/ns. Treat the result as a descriptive fit and inspect whether the chosen region supports a linear regime.
+Fit the lateral MSD over the specified physical lag window. For two lateral dimensions $D=\mathrm{slope}/4$, with conversion from Å²/ps to nm²/ns. Treat the result as a descriptive fit and inspect whether the chosen region supports a linear regime. A periodic simulation's diffusion coefficient depends on the cell size through hydrodynamic finite-size effects (for membranes, logarithmically on the lateral box length); compare coefficients only between comparable cells, and correct them separately if an infinite-system value is needed.
 
 ## Spatial distributions
 

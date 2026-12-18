@@ -31,6 +31,18 @@ src/mdscope/
 
 A new option, default or estimator is declared once in `config/options.py`. Schema, reference, examples and `resolve` follow from it. Topology census, bound atom identities, physical sampling grids and automatic distribution boundaries belong to execution receipts, never to syntax resolution: `config/runs.py` expands an automatic grid only given the study's periodic support (`core/grids.py`), which `pipeline/grids.py` scans before planning and every later command recomputes from its record. Recorded grid metadata enters through one admission (`pipeline.grids.Admission`), used by execution, replay and saved-only statistics alike. Receipts are written and read under one allowance (`pipeline.runner.RECEIPT_BYTES`): `check_grid_record` and `check_receipt` refuse, before measurement, what `read_receipt` could not admit again. Numerical policies that change what an estimator observes enter its identity as criterion values (`contracts.measurements.FACE_SPACING`, `SELECTION_CENTER`), on exactly the requests they affect.
 
+## Coordinate phases of one stream
+
+`pipeline/streaming.py` reads a replica's trajectory once. Each observer declares the coordinates it reads (`coordinate_role`, checked against `contracts/measurements.py`):
+
+| Phase | Frames | Coordinates |
+|---|---|---|
+| `source` | Sampled | The stored frame, read-only, with its cell |
+| `fitted` | Sampled | One view per fit and site set, built from the source frame: sites made whole (`core/periodic.py::RECONSTRUCTION`), then superposed by its fit's transform, computed once per fit and frame from the source frame. No view starts from another's result |
+| `native_source` | Every stored frame from the first sampled frame to the last | The source frame, for displacement only (`analyses/displacement.py`); steps are minimum images in the destination cell (`DISPLACEMENT_RECONSTRUCTION`) and sampled frames receive the summed increments |
+
+Only when a `native_source` observer exists does `_native` iterate the stored frames; otherwise the reader is indexed at the sampled frames. A resumed stream seeds the displacement source at the previous sampled frame, so checkpoints hold no floating-point state. Periodic geometry has one owner, `core/periodic.py::PeriodicCell` (`wrap`, `minimum_image`, the narrowest width); kernels derive periodicity from the recorded cell and never from a configuration switch.
+
 ## Figure layout
 
 `reporting/prepare.py` batches compatible scalar identities and bounds the number of panels from saved windows. `reporting/layout.py` defines page dimensions and category capacity for both resource admission and drawing. `reporting/render.py` measures text, fits legends and prepares shared headings for export. Display aliases never replace saved identities. The geometry regressions in `tests/reporting/test_adaptive_layout.py` check tick and legend bounds alongside numerical export integrity.

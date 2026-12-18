@@ -253,11 +253,6 @@
                   "type": "string",
                   "pattern": "\\S"
                 },
-                "msd_trajectory": {
-                  "description": "Unwrapped trajectory for displacement runs; defaults to trajectory",
-                  "type": "string",
-                  "pattern": "\\S"
-                },
                 "fit_references": {
                   "description": "This replica's reference coordinates per named fit, fit name → file in its topology's atom order; each overrides fits.<name>.reference for this replica",
                   "type": "object",
@@ -1821,6 +1816,14 @@
                   ],
                   "default": "leaflet"
                 },
+                "reference_frame": {
+                  "description": "Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations)",
+                  "enum": [
+                    "laboratory",
+                    "membrane"
+                  ],
+                  "default": "laboratory"
+                },
                 "budget_bytes": {
                   "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
                   "type": "integer",
@@ -1876,6 +1879,14 @@
                     ],
                     "default": "leaflet"
                   },
+                  "reference_frame": {
+                    "description": "Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations)",
+                    "enum": [
+                      "laboratory",
+                      "membrane"
+                    ],
+                    "default": "laboratory"
+                  },
                   "budget_bytes": {
                     "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
                     "type": "integer",
@@ -1929,6 +1940,14 @@
                     ],
                     "default": "leaflet"
                   },
+                  "reference_frame": {
+                    "description": "Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations)",
+                    "enum": [
+                      "laboratory",
+                      "membrane"
+                    ],
+                    "default": "laboratory"
+                  },
                   "budget_bytes": {
                     "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",
                     "type": "integer",
@@ -1981,6 +2000,14 @@
                       "molecular_type"
                     ],
                     "default": "leaflet"
+                  },
+                  "reference_frame": {
+                    "description": "Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or membrane (after removing, over every interval, the equal-weight mean displacement of every bound lipid marker of the configured populations)",
+                    "enum": [
+                      "laboratory",
+                      "membrane"
+                    ],
+                    "default": "laboratory"
                   },
                   "budget_bytes": {
                     "description": "MSD inference scratch bound in bytes (resources only); recording the source rows sizes itself from the top-level memory allowance",

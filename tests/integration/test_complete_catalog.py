@@ -211,8 +211,6 @@ def write_inputs(root):
                     universe.dimensions = BOX
                     universe.trajectory.ts.time = step * interval
                     writer.write(universe.atoms)
-            # Nothing crosses the box in z, so the unwrapped MSD source carries the same frames and times.
-            shutil.copyfile(root / f"{system}_{replica}.xtc", root / f"{system}_{replica}-unwrapped.xtc")
     # One fit reference structure for the study, and the same coordinates in s1/r3's own atom set.
     shutil.copyfile(root / "s0.pdb", root / "reference.pdb")
     shared = mda.Universe(str(root / "s0.pdb")).atoms.positions
@@ -242,7 +240,7 @@ def catalog_config():
         "systems": {system: {
             "topology": f"{system}.pdb", "composition": {"DPPC": 36, "POPC": 36},
             "replicas": {replica: {
-                "trajectory": f"{system}_{replica}.xtc", "msd_trajectory": f"{system}_{replica}-unwrapped.xtc",
+                "trajectory": f"{system}_{replica}.xtc",
                 **({"topology": f"{system}_{replica}.pdb", "fit_references": {
                     "chain_a_ca": "s1_r3-reference.pdb", "chain_b_ca": "s1_r3-reference.pdb"}}
                    if (system, replica) == ("s1", "r3") else {})}

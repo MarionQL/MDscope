@@ -84,7 +84,6 @@ class ReplicaInputs:
     key: tuple[str, str]
     topology: Path
     trajectory: Path
-    msd_trajectory: Path | None
     fit_references: dict[str, Path | None]
     source_declarations: dict[str, str | None]
 
@@ -110,7 +109,7 @@ def replicas(cfg, base, systems=None):
         spec = cfg["systems"][system]
         for replica, item in spec["replicas"].items():
             declared = {"topology": item.get("topology", spec.get("topology")),
-                        "trajectory": item["trajectory"], "msd_trajectory": item.get("msd_trajectory")}
+                        "trajectory": item["trajectory"]}
             declared = {name: str(Path(value)) if value is not None else None for name, value in declared.items()}
             own = item.get("fit_references") or {}
             references = {name: path(own.get(name, fit.get("reference"))) for name, fit in fits.items()}
@@ -422,7 +421,7 @@ def burial_requests(requests):
 
 
 def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, grids=None, preflight=None):
-    """Attest, bind and plan one replica; returns ``(plan, topology, open_trajectory, open_msd, root, receipt)``.
+    """Attest, bind and plan one replica; returns ``(plan, topology, open_trajectory, root, receipt)``.
 
     Nothing is written. Every existing measurement of the replica must be
     valid for the attested inputs, or planning stops naming it. ``grids`` is
@@ -445,9 +444,7 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
     sources = previous.get("sources", {})
     preflight = preflight or {}
     attested = {"topology": attest_input(inputs.topology, sources.get("topology")),
-                "trajectory": attest_input(inputs.trajectory, preflight.get("trajectory") or sources.get("trajectory")),
-                "msd_trajectory": (attest_input(inputs.msd_trajectory, sources.get("msd_trajectory"))
-                                   if inputs.msd_trajectory else None)}
+                "trajectory": attest_input(inputs.trajectory, preflight.get("trajectory") or sources.get("trajectory"))}
 
     if preflight and attested["trajectory"]["identity"] != preflight["trajectory"]["identity"]:
         raise ValueError(f"{label}: the trajectory changed after the automatic grids were resolved; run again")
@@ -455,7 +452,6 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
     def open_trajectory():
         return _universe(inputs.topology, inputs.trajectory)
 
-    open_msd = (lambda: _universe(inputs.topology, inputs.msd_trajectory)) if inputs.msd_trajectory else None
     fitted = [request for request in measured if request.coordinate_role == "fitted"]
     cohort = cohort_receipt = None
     if any(map(_fixed, measured)):
@@ -479,9 +475,7 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
         frames=slice(*frames),
         fits={request.key: references[names[request.key.estimator_id, request.key.run_id]][0]
               for request in fitted},
-        species_anchors=anchors, leaflet_cohort=cohort,
-        msd_trajectory_id=attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else None,
-        sample_times=sample_times)
+        species_anchors=anchors, leaflet_cohort=cohort, sample_times=sample_times)
     for name, (_, file, file_receipt) in references.items():
         if file is not None and _filesystem_receipt(file) != file_receipt:
             raise ValueError(f"{file} changed while fits.{name} was resolved")
@@ -491,7 +485,6 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
         "sources": attested, "source_declarations": inputs.source_declarations,
         "populations": population_anchors(cfg), "grouping_id": plan.table.grouping_id, "census": census,
         "frames": list(plan.frames), "sampling": sampling, "source_id": plan.source_id,
-        "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
         "fits": {name: {**fit_definition(cfg, inputs.key, name), "fit_reference_id": fit_ids[name],
                         "file_receipt": file_receipt}
                  for name, (_, _, file_receipt) in references.items()},
@@ -501,7 +494,7 @@ def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, gri
                            for request in measured if _fixed(request)},
         "grids": grids,
     }
-    return plan, topology, open_trajectory, open_msd, root, receipt
+    return plan, topology, open_trajectory, root, receipt
 
 
 def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
@@ -554,7 +547,7 @@ def execute(cfg, base, requests, *, systems=None, log=print):
     chunk, encoding = setting(cfg, "execution", "chunk_frames"), setting(cfg, "execution", "encoding")
     summary = []
     for inputs in replicas(cfg, base, systems):
-        plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(
+        plan, topology, open_trajectory, root, receipt = plan_study_replica(
             cfg, base, requests, inputs, censuses[inputs.key], grids=grids, preflight=preflight.get(inputs.key))
         root.mkdir(parents=True, exist_ok=True)
         if is_physical(receipt["sampling"]["request"]):
@@ -569,7 +562,7 @@ def execute(cfg, base, requests, *, systems=None, log=print):
             allowance = Allowance.detect(cfg.get("memory"))
             log(f"{'/'.join(inputs.key)}: memory allowance {allowance.describe()}")
             produced = run_replica(plan, build_observers(plan, allowance), open_trajectory, root, chunk_frames=chunk,
-                                   encoding=encoding, open_msd_trajectory=open_msd, admitted=write_receipt,
+                                   encoding=encoding, admitted=write_receipt,
                                    allowance=allowance)
         else:
             write_receipt()
@@ -725,7 +718,6 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
         # Distinct attested frame grids of this replica already held to its resolution.
         held_grids = set()
         expected_source = source_identity(attested["trajectory"]["identity"], frames)
-        expected_msd = attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else expected_source
         if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:
             raise ValueError(f"{label} was executed with frames {receipt['frames']}, not the configured "
                              f"{list(frames)}; run mdscope execute to plan the configured sample")
@@ -781,9 +773,9 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                                      "mdscope execute")
                 _check_available_input(inputs.fit_references[name], saved.get("file_receipt"),
                                        f"{where} fits.{name} reference")
-            if request.coordinate_role == "validated_msd_source" and (
-                    receipt["msd_source_id"] != expected_msd or manifest.binding.displacement_source_id != expected_msd):
-                raise ValueError(f"{where} was measured on another MSD trajectory than the attested one")
+            if request.coordinate_role == "native_source" and manifest.binding.displacement_source_id != expected_source:
+                raise ValueError(f"{where} was reconstructed from another trajectory or frame selection than the "
+                                 "attested one; run mdscope execute")
             if _fixed(request):
                 basis = (receipt["leaflet_cohort"] or {}).get("basis", {})
                 expected = {name: attested[name]["identity"] for name in ("topology", "trajectory")}

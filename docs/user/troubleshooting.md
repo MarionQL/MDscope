@@ -5,8 +5,10 @@
 | Unknown key or estimator | Run `mdscope schema` or `mdscope catalog`; check [YAML options](../reference/configuration.md). |
 | Empty or mismatched selections | Run `mdscope plan CONFIG --bind`; check topology roles, atom names and per-replica overrides. A configured absent population must have count zero. |
 | Fit correspondence rejected | Check the atom order, chain labels and repeated residue numbering in the fit reference. |
-| MSD provenance rejected | Check that the unwrapped trajectory has matching time grid and atom correspondence. |
+| `msd_trajectory is no longer accepted` | Delete the key. Displacement is reconstructed from the replica's own trajectory, stored frame by stored frame, whatever its wrapping. Evidence from the earlier alternate-trajectory source has another identity and is measured again. |
 | `periodic is no longer accepted` | Delete the key from SASA and radius-of-gyration runs. Periodicity follows from the recorded cell. |
+| Displacement needs the trajectory's native frames in increasing time | The trajectory's stored times decrease or repeat (for example after concatenating restarts with overlaps). Remove the overlapping frames when joining restart segments so stored times increase strictly. |
+| Many displacement origins missing | Continuity breaks where a frame or its cell is invalid, or where an atom moves half the narrowest cell width between stored frames. Check the stored cells and the stored frame interval. |
 | Existing output or incompatible receipt | Preserve existing results. Use the matching config for recovery or a fresh output root for changed inputs. |
 | Estimate lacks an interval | Inspect block, effective observation and replica support in the exact records. |
 | Figure missing | Read the publication manifest diagnostics and check the run identity and composition. |
