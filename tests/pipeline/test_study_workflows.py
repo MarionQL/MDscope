@@ -548,8 +548,8 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
     request = next(item for item in requests if item.key.estimator_id == "thickness")
     replica = replica_root(cfg, base, "plain", "r1")
     path = evidence_root(replica, request.key)
-    retained = evidence_io.manifest_retained_bytes(path)
-    minimum = receipt_read_bytes(replica) + retained + evidence_io.manifest_decode_bytes(path, request.key)
+    # Reading needs the live receipt and one whole decode; only the binding is kept, and stays charged.
+    minimum = receipt_read_bytes(replica) + evidence_io.manifest_decode_bytes(path, request.key)
     load, decoded = evidence_io._load_manifest, []
 
     def record(root):
@@ -563,7 +563,9 @@ def test_saved_binding_admission_includes_live_input_receipt(study, monkeypatch)
     sources, remaining = saved_sources(cfg, base, requests, {request.key}, budget_bytes=minimum)
     assert decoded == [path]
     assert sources[request.key]["plain", "r1"].root == path
-    assert remaining == minimum - retained
+    binding = sources[request.key]["plain", "r1"].binding
+    assert remaining == minimum - evidence_io.binding_retained_bytes(binding)
+    assert evidence_io.binding_retained_bytes(binding) < evidence_io.manifest_retained_bytes(path)
 
 
 def test_saved_generation_rejects_positive_count_for_absent_population(tmp_path, monkeypatch, capsys):

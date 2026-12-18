@@ -671,6 +671,15 @@ def manifest_retained_bytes(root):
     return manifest_read_bytes(root, bytes_per_file_byte=MANIFEST_BYTES_PER_FILE_BYTE)
 
 
+def binding_retained_bytes(binding):
+    """Charge for one retained binding, the projection of its manifest a saved source keeps.
+
+    Charged like the manifest bytes it is decoded from (``MANIFEST_BYTES_PER_FILE_BYTE``
+    per byte of its JSON), so a wide population or cohort costs what it holds.
+    """
+    return 4096 + MANIFEST_BYTES_PER_FILE_BYTE * len(json.dumps(asdict(binding), separators=(",", ":")))
+
+
 def manifest_decode_bytes(root, key):
     """Transient allowance for a whole manifest decode, including any intrinsic axes."""
     if estimator_definition(key.estimator_id).family in {"distributions", "displacement"}:

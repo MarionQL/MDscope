@@ -647,6 +647,11 @@ def _saved_projection(receipt):
 def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=None):
     """Return saved ReplicaSources and the budget remaining while their bindings are live.
 
+    Each manifest is decoded, checked and released in turn; only its binding
+    stays live in the returned source and stays charged
+    (``binding_retained_bytes``). Inference charges the whole manifests it
+    retains itself, when it loads them (``statistics.common.admit_inputs``).
+
     Relative source declarations travel with a relocated study directory.
     Changed declarations require execution to attest their content against
     the existing evidence. No original input is opened for saved inference.
@@ -658,7 +663,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
     """
     from ..contracts.statistics import ReplicaSource, SystemDefinition
     from ..core.census import check_census, system_census
-    from ..core.evidence_io import (load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes,
+    from ..core.evidence_io import (binding_retained_bytes, load_evidence_manifest, manifest_decode_bytes,
                                     verify_frame_grid)
 
     by_key = {request.key: request for request in requests}
@@ -741,9 +746,8 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
             path = evidence_root(root, request.key)
             if not path.exists():
                 raise ValueError(f"{where} has no evidence; run mdscope execute first")
-            charge = manifest_retained_bytes(path)
             available = remaining - receipt_charge
-            needed = charge + manifest_decode_bytes(path, request.key)
+            needed = manifest_decode_bytes(path, request.key)
             if needed > available:
                 raise ValueError(f"{where}: its saved evidence manifest needs {needed:,} bytes of memory before it "
                                  f"is read, but {available:,} are available; run with more memory or infer fewer runs")
@@ -751,7 +755,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                 manifest = check_burial(request, tuple(by_key[key] for key in request.dependencies), root,
                                         budget_bytes=available)
             else:
-                manifest = load_evidence_manifest(path, key=request.key, budget_bytes=available - charge)
+                manifest = load_evidence_manifest(path, key=request.key, budget_bytes=available)
             if (manifest.binding.key != request.key or manifest.replica != inputs.key
                     or manifest.binding.topology_id != receipt["topology_id"]
                     or manifest.binding.grouping_id != receipt["grouping_id"]):
@@ -773,7 +777,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
             if sample_times is not None and manifest.grid_sha256 not in held_grids:
                 # Every saved sample's source frame and stored time, not only the window's ends.
                 verify_frame_grid(manifest, path, sampled_frames_check(frames, sample_times, f"{where} evidence"),
-                                  budget_bytes=available - charge)
+                                  budget_bytes=available)
                 held_grids.add(manifest.grid_sha256)
             if request.coordinate_role == "fitted":
                 name = fit_names[request.key.estimator_id, request.key.run_id]
@@ -798,7 +802,10 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                 del basis, expected
             sources.setdefault(request.key, {})[inputs.key] = ReplicaSource(path, manifest.binding, system,
                                                                           manifest.fit_reference_id)
-            remaining -= charge
+            remaining -= binding_retained_bytes(manifest.binding)
+            if remaining < receipt_charge:
+                raise ValueError(f"{where}: the saved bindings kept for inference need more memory than the "
+                                 f"{budget_bytes:,} bytes available; run with more memory or infer fewer runs")
             del manifest
         # Release this call's references into the receipt before decoding the next (a cached
         # projection stays charged to the budget above).
