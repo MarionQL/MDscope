@@ -303,15 +303,17 @@ def test_every_catalog_estimator_is_configured_in_the_hierarchy_of_the_reference
 # selection is part of what the run measures and enters its identity (the fit's name does not).
 # The face-spacing policy (contracts.measurements.FACE_SPACING) is a deliberate numerical change: runs whose
 # observations use a periodic face's spacing carry it, so their identities differ from the base only by it.
+# SASA is a second deliberate change: its periodic switch is gone and every frame is measured with minimum-image
+# neighborhoods in its recorded cell (contracts.sasa.SASA_GEOMETRY), so SASA and its burial have new identities.
 BASE_IDENTITIES = {
     "membrane.area_per_lipid.default": "7284bc1b11cc081fed47738685b9e5be7eff31e7443cacbc12bf2fbbb24fcdbd",
     "membrane.thickness.thick": "3ac6c95a6b12ccdf3ee9890190addbfa6f77ec689066e92ce2ff201edac20755",
     "membrane.lipid_order.order": "c40fc17300c975f4c86b8589879d3f23f61fbc1c985f6560ffcad8b836a28442",
     "geometry.endpoint_distance.span": "69ee3947f68c1d1edebc9edef4b436f1424d5ea81a23306ce8bb27b8649e8be6",
     "structure.rmsf.backbone": "894a131fd8176574937b3166561f4ea622535d105c4927071e8eff0e91330358",
-    "structure.sasa.isolated": "b3813bb33a4e3106b7e003571b138a10a86274540bb3fde1f6234fc2aed52550",
-    "structure.sasa.environment": "e9d7d9bba1557a4b219f6edbeade90acaa71d60a6d410e0b16a8d1abd63da5c9",
-    "structure.sasa_burial.environment": "07b7fa76e9d61d23dc119db994fc7264a94bc7be81e9f8e0398eda8c40a24300",
+    "structure.sasa.isolated": "e9c171e6ec067f9306d29bf5340b2ba8f7e7bbe14b8142568ec3039c532493bc",
+    "structure.sasa.environment": "bf00aef10af8d0aacf9f1e0183d18071253a3f14f71c914efb6d2c186d2d91b2",
+    "structure.sasa_burial.environment": "806a672857b1d28ca6019970f44bb2045b982346e91c624732e281c5c0b3c993",
     "distributions.density_1d.heads": "1ef30866522f0dc37612dec4820c49be88a227fc47f376bffef2daf8ad700098",
 }
 

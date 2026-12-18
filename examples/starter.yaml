@@ -49,7 +49,6 @@ analyses:
     #   whole_chain:
     #     selection: chainID A
     #     weights: mass
-    #     periodic: true
 
 # Inference defaults: 2,000 bootstrap draws, common physical window,
 # automatic block size, at least 20 effective samples and 10 temporal blocks.

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from mdscope.analyses.structure.burial import burial_difference, publish_burial
+from mdscope.analyses.structure.sasa import surface_areas
 from mdscope.config.runs import bind_measurement_selections, measurement_requests
 from mdscope.contracts.outputs import ObservationState
 from mdscope.core.evidence_io import iter_evidence, write_evidence
@@ -24,7 +25,7 @@ def test_source_sasa_periodic_sphere_and_matched_burial(tmp_path, monkeypatch):
     topology.add_TopologyAttr("resnames", ["GLC", "GLC"])
     topology.add_TopologyAttr("resids", [1, 1])
     configured = {"analyses": {"structure": {
-        "defaults": {"target_selection": "index 0", "periodic": True, "n_points": 10000, "probe_radius_A": 1.4},
+        "defaults": {"target_selection": "index 0", "n_points": 10000, "probe_radius_A": 1.4},
         "sasa": {"isolated": {"occluder_selection": "index 0"}, "environment": {"occluder_selection": "all"}},
         "sasa_burial": {"environment": {"isolated": "structure.sasa.isolated",
                                         "environment": "structure.sasa.environment"}}}}}
@@ -213,7 +214,7 @@ def test_one_frame_scan_over_every_occluder_is_claimed_from_the_allowance(tmp_pa
                               ("resnames", ["GLC"] * n), ("resids", np.arange(1, n + 1))):
         topology.add_TopologyAttr(attribute, values)
     configured = {"analyses": {"structure": {"sasa": {"crowd": {
-        "target_selection": "index 0", "occluder_selection": "all", "periodic": True, "n_points": 100}}}}}
+        "target_selection": "index 0", "occluder_selection": "all", "n_points": 100}}}}}
     request, = (r for r in measurement_requests(configured) if r.key.estimator_id == "sasa")
     plan = plan_replica((request,), topology, tmp_path, replica=("case", "replica"), trajectory_id="crowd")
     with pytest.raises(MemoryLimitError, match="SASA scan of one frame over 20000 occluders.*occluder selection"):
@@ -243,7 +244,7 @@ def test_a_stream_without_an_explicit_allowance_flushes_against_the_observers_ow
                               ("resnames", ["GLC", "GLC"]), ("resids", [1, 2])):
         topology.add_TopologyAttr(attribute, values)
     configured = {"analyses": {"structure": {"sasa": {"pair": {
-        "target_selection": "all", "occluder_selection": "all", "periodic": True, "n_points": 100}}}}}
+        "target_selection": "all", "occluder_selection": "all", "n_points": 100}}}}}
     request, = (r for r in measurement_requests(configured) if r.key.estimator_id == "sasa")
     plan = plan_replica((request,), topology, tmp_path, replica=("case", "replica"), trajectory_id="own")
     coords = np.array([[[1, 0, 0], [11, 0, 0]]] * 6, dtype=np.float32)
@@ -254,3 +255,91 @@ def test_a_stream_without_an_explicit_allowance_flushes_against_the_observers_ow
         coords, format=MemoryReader, dimensions=np.tile([20, 20, 20, 90, 90, 90], (6, 1))), tmp_path,
         chunk_frames=3, encoding="npy")
     assert allowance.held == 3 * sum(observer.frame_bytes for observer in observers)
+
+
+def _cap_exposed(radius, other, distance):
+    """Analytic exposed area of a sphere overlapped by one other sphere."""
+    height = radius - (distance ** 2 + radius ** 2 - other ** 2) / (2 * distance)
+    return 4 * pi * radius ** 2 - 2 * pi * radius * height
+
+
+@pytest.mark.parametrize("box", ([20., 20., 20., 90., 90., 90.], [20., 20., 24., 70., 80., 60.]))
+def test_surface_areas_across_a_periodic_face_match_the_analytic_cap_in_every_image(box):
+    """A target and an occluder on opposite sides of a face occlude as in the whole configuration.
+
+    Each atom is moved by arbitrary, unrelated lattice translations, including thousands of cells: the
+    area depends only on the minimum-image neighborhood, never on the stored image or its magnitude.
+    """
+    import freesasa
+
+    from MDAnalysis.lib.mdamath import triclinic_vectors
+
+    from mdscope.core.periodic import PeriodicCell
+
+    parameters = freesasa.Parameters()
+    parameters.setAlgorithm(freesasa.ShrakeRupley)
+    parameters.setNPoints(20000)
+    parameters.setProbeRadius(1.4)
+    cell = PeriodicCell(triclinic_vectors(box).astype(float))
+    radii = np.array([1.7, 1.52])
+    inflated = radii + 1.4
+    # Whole pair straddling the first face; the reference is the same pair with no cell at all.
+    bond = np.array([3.4, .7, -.4])
+    target = np.array([.02, .4, .4]) @ cell.box
+    whole = np.array([target, target - bond])
+    assert (whole[0] @ cell.inverse)[0] > 0 > (whole[1] @ cell.inverse)[0]
+    distance = float(np.linalg.norm(bond))
+    expected = [_cap_exposed(inflated[0], inflated[1], distance), _cap_exposed(inflated[1], inflated[0], distance)]
+    isolated = surface_areas(whole, radii, np.array([0, 1]), parameters)
+    np.testing.assert_allclose(isolated, expected, rtol=4e-3)
+    rng = np.random.default_rng(7)
+    for scale in (0, 1, 3, 4000):
+        images = rng.integers(-scale, scale + 1, size=(2, 3)) @ cell.box
+        stored = whole + images
+        periodic = surface_areas(stored, radii, np.array([0, 1]), parameters, cell)
+        np.testing.assert_allclose(periodic, isolated, rtol=1e-6, atol=1e-6)
+        # The occluder is across the face from the target in the wrapped representation.
+        wrapped = cell.wrap(stored)
+        assert np.linalg.norm(wrapped[0] - wrapped[1]) > 3 * distance
+        np.testing.assert_allclose(surface_areas(wrapped, radii, np.array([0, 1]), parameters, cell),
+                                   isolated, rtol=1e-6, atol=1e-6)
+    # Without a cell the stored wrapped pair is two isolated spheres, which is what a nonperiodic frame means.
+    np.testing.assert_allclose(surface_areas(cell.wrap(whole), radii, np.array([0, 1]), parameters),
+                               4 * pi * inflated ** 2)
+
+
+def test_sasa_observer_derives_periodicity_from_the_recorded_cell(tmp_path):
+    """The observer has no periodicity switch: a recorded cell makes neighborhoods periodic."""
+    topology = mda.Universe.empty(2, n_residues=2, atom_resindex=[0, 1], trajectory=True)
+    topology.add_TopologyAttr("names", ["C1", "C2"])
+    topology.add_TopologyAttr("elements", ["C", "C"])
+    topology.add_TopologyAttr("chainIDs", ["A", "B"])
+    topology.add_TopologyAttr("resnames", ["GLC", "GLC"])
+    topology.add_TopologyAttr("resids", [1, 1])
+    request, = measurement_requests({"analyses": {"structure": {"sasa": {"environment": {
+        "target_selection": "index 0", "occluder_selection": "all", "n_points": 10000}}}}})
+    with pytest.raises(ValueError, match="no longer accepted"):
+        measurement_requests({"analyses": {"structure": {"sasa": {"environment": {
+            "target_selection": "index 0", "periodic": True}}}}})
+    replica = ("case", "replica")
+    # The same physical pair, 3.1 Å apart across x = 0, stored whole, split and lattice-translated.
+    coords = np.array([[[1, 0, 0], [-2.1, 0, 0]], [[1, 0, 0], [17.9, 0, 0]], [[-199, 40, 0], [17.9, -60, 20]]],
+                      dtype=np.float32)
+    values = {}
+    for name, dimensions in (("cell", np.tile([20, 20, 20, 90, 90, 90], (3, 1))), ("none", None)):
+        root = tmp_path / name
+        plan = plan_replica((request,), topology, root, replica=replica, trajectory_id=name)
+
+        def reader(dimensions=dimensions):
+            return topology.copy().load_new(coords, format=MemoryReader, dimensions=dimensions, dt=10.)
+
+        manifest = streaming.run_replica(plan, build_observers(plan), reader, root, chunk_frames=2,
+                                         encoding="npy")[request.key]
+        values[name] = np.concatenate([batch.values[:, 0] for batch in iter_evidence(
+            manifest, evidence_root(root, request.key), replica=replica, key=request.key, window=manifest.window,
+            groups=(("A", "A:GLC:1"),), roles=("residue_or_lipid_area",), budget_bytes=4 << 20)])
+    occluded = _cap_exposed(3.1, 3.1, 3.1) / 100
+    np.testing.assert_allclose(values["cell"], occluded, rtol=5e-3)
+    np.testing.assert_allclose(values["cell"], values["cell"][0], rtol=1e-6)
+    # Without a cell only the whole frame overlaps; the split frames are isolated configurations.
+    np.testing.assert_allclose(values["none"], [values["cell"][0], .3844 * pi, .3844 * pi], rtol=1e-6)

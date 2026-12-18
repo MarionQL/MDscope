@@ -6,6 +6,7 @@
 | Empty or mismatched selections | Run `mdscope plan CONFIG --bind`; check topology roles, atom names and per-replica overrides. A configured absent population must have count zero. |
 | Fit correspondence rejected | Check the atom order, chain labels and repeated residue numbering in the fit reference. |
 | MSD provenance rejected | Check that the unwrapped trajectory has matching time grid and atom correspondence. |
+| `periodic is no longer accepted` | Delete the key from SASA and radius-of-gyration runs. Periodicity follows from the recorded cell. |
 | Existing output or incompatible receipt | Preserve existing results. Use the matching config for recovery or a fresh output root for changed inputs. |
 | Estimate lacks an interval | Inspect block, effective observation and replica support in the exact records. |
 | Figure missing | Read the publication manifest diagnostics and check the run identity and composition. |

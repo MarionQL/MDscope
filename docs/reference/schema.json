@@ -1372,20 +1372,6 @@
                   ],
                   "default": "mass"
                 },
-                "periodic": {
-                  "anyOf": [
-                    {
-                      "description": "Reconstruct molecules across periodic boundaries",
-                      "type": "boolean",
-                      "default": true
-                    },
-                    {
-                      "description": "Use periodic images",
-                      "type": "boolean",
-                      "default": false
-                    }
-                  ]
-                },
                 "backend_version": {
                   "description": "Exact mkdssp version; omit to detect and pin with mdscope resolve",
                   "type": "string",
@@ -1583,11 +1569,6 @@
                     ],
                     "default": "mass"
                   },
-                  "periodic": {
-                    "description": "Reconstruct molecules across periodic boundaries",
-                    "type": "boolean",
-                    "default": true
-                  },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
                     "type": "boolean",
@@ -1625,11 +1606,6 @@
                       "equal"
                     ],
                     "default": "mass"
-                  },
-                  "periodic": {
-                    "description": "Reconstruct molecules across periodic boundaries",
-                    "type": "boolean",
-                    "default": true
                   },
                   "enabled": {
                     "description": "Set false to keep the entry without computing it",
@@ -1712,11 +1688,6 @@
                       "lee_richards"
                     ],
                     "default": "shrake_rupley"
-                  },
-                  "periodic": {
-                    "description": "Use periodic images",
-                    "type": "boolean",
-                    "default": false
                   },
                   "probe_radius_A": {
                     "description": "Probe radius in Å",

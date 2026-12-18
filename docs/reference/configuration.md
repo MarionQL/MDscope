@@ -275,7 +275,6 @@ Protein structure, fluctuation, secondary structure and surface area.
 |---|---|---|---|
 | `selection` | Atoms measured | required | — |
 | `weights` | Atom weights | `"mass"` | `mass`, `equal` |
-| `periodic` | Reconstruct molecules across periodic boundaries | `true` | — |
 
 #### `shape_anisotropy`
 
@@ -285,7 +284,6 @@ Dimensionless; saved inference: `framewise`; compositions: `scalar_forest`.
 |---|---|---|---|
 | `selection` | Atoms measured | required | — |
 | `weights` | Atom weights | `"mass"` | `mass`, `equal` |
-| `periodic` | Reconstruct molecules across periodic boundaries | `true` | — |
 
 #### `dssp`
 
@@ -306,7 +304,6 @@ nm²; saved inference: `surface`; compositions: `structural_profile`, `category_
 | `target_selection` | Atoms whose surface is measured | required | — |
 | `occluder_selection` | Atoms that occlude the target; defaults to the target | — | — |
 | `algorithm` | Surface algorithm | `"shrake_rupley"` | `shrake_rupley`, `lee_richards` |
-| `periodic` | Use periodic images | `false` | — |
 | `probe_radius_A` | Probe radius in Å | `1.4` | — |
 | `element_radii_A` | Element radius overrides in Å, e.g. {C: 1.7} | — | — |
 | `n_points` | Shrake–Rupley sphere points; null keeps the backend default | — | — |

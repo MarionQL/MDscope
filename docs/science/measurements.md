@@ -199,7 +199,7 @@ Count distinct H-bonded neighbors per eligible reference entity. This neighbor-l
 
 ### radius_of_gyration
 
-Measure the square root of the weighted mean squared distance from the weighted center. Use mass weights by default or equal weights explicitly. Periodic fragmentation can otherwise inflate the extent.
+Measure the square root of the weighted mean squared distance from the weighted center. Use mass weights by default or equal weights explicitly. With a recorded cell, the selection is made whole by the reconstruction policy before its extent is measured, so periodic fragmentation never inflates it; a frame without a cell is measured as stored.
 
 ### rmsd
 
@@ -217,7 +217,7 @@ Classify backbone structure with the exact resolved or explicitly pinned `mkdssp
 
 ### sasa
 
-Estimate atom surface exposed to a solvent probe using the configured algorithm, radii and occluders, then aggregate by residue or bonded molecular type. Report nm² and keep probe and radius settings with the estimate. [Shrake and Rupley](https://doi.org/10.1016/0022-2836(73)90011-9).
+Estimate atom surface exposed to a solvent probe using the configured algorithm, radii and occluders, then aggregate by residue or bonded molecular type. Report nm² and keep probe and radius settings with the estimate. Periodicity follows from the recorded cell, with no setting: with a cell, each target's overlap neighbourhood is the minimum image around it, so occluders across a periodic face occlude and molecules need no reconstruction (`minimum-image-neighborhoods/recorded-cell`); a frame without a cell is an isolated configuration. A cell too small to admit a single contributing image of every overlapping sphere leaves the frame unsupported. [Shrake and Rupley](https://doi.org/10.1016/0022-2836(73)90011-9).
 
 ### sasa_burial
 

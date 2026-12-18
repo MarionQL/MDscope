@@ -205,16 +205,12 @@ analyses:
         selection: chainID A and name CA
         # @option Atom weights. Default: "mass". Choices: mass, equal.
         weights: mass
-        # @option Reconstruct molecules across periodic boundaries. Default: true.
-        periodic: true
     shape_anisotropy:
       shape_anisotropy:
         # @option Atoms measured. Required.
         selection: chainID A and name CA
         # @option Atom weights. Default: "mass". Choices: mass, equal.
         weights: mass
-        # @option Reconstruct molecules across periodic boundaries. Default: true.
-        periodic: true
     dssp:
       dssp:
         # @option Atoms measured. Required.
@@ -227,8 +223,6 @@ analyses:
         target_selection: chainID A
         # @option Surface algorithm. Default: "shrake_rupley". Choices: shrake_rupley, lee_richards.
         algorithm: shrake_rupley
-        # @option Use periodic images. Default: false.
-        periodic: false
         # @option Probe radius in Å. Default: 1.4.
         probe_radius_A: 1.4
         # @option Shrake–Rupley sphere points; null keeps the backend default.
@@ -248,8 +242,6 @@ analyses:
         occluder_selection: protein or resname DPPC POPC
         # @option Surface algorithm. Default: "shrake_rupley". Choices: shrake_rupley, lee_richards.
         algorithm: shrake_rupley
-        # @option Use periodic images. Default: false.
-        periodic: false
         # @option Probe radius in Å. Default: 1.4.
         probe_radius_A: 1.4
         # @option Shrake–Rupley sphere points; null keeps the backend default.

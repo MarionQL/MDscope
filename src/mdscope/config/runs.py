@@ -855,7 +855,7 @@ def _structure_requests(runs, index, fits):
     selection: the alignment's exact expression is part of the scientific
     identity, while the fit's name is not.
     """
-    from ..contracts.sasa import ELIGIBLE_ATOMS, sasa_algorithm
+    from ..contracts.sasa import ELIGIBLE_ATOMS, SASA_GEOMETRY, sasa_algorithm
 
     for item in runs:
         estimator, name, spec = item.estimator, item.path, item.options
@@ -866,10 +866,7 @@ def _structure_requests(runs, index, fits):
         if estimator in {"radius_of_gyration", "shape_anisotropy"}:
             if criteria.setdefault("weights", declared("structure", estimator, "weights")) not in {"mass", "equal"}:
                 raise ValueError(f"{name}: gyration weights must be mass or equal")
-            if type(criteria.setdefault("periodic", declared("structure", estimator, "periodic"))) is not bool:
-                raise ValueError(f"{name}: gyration periodic flag must be boolean")
-            if criteria["periodic"]:
-                criteria["reconstruction"] = RECONSTRUCTION
+            criteria["reconstruction"] = RECONSTRUCTION
         elif estimator == "rmsf" and criteria.setdefault("sites", declared("structure", estimator, "sites")) not in {
                 "ca", "selected"}:
             raise ValueError(f"{name}: RMSF sites must be ca or selected")
@@ -901,9 +898,10 @@ def _structure_requests(runs, index, fits):
         occluder = spec.get("occluder_selection") or target
         selectors = (SelectionInput("target", target, "source"),
                      SelectionInput("occluder", occluder, "source"))
-        criterion = {**{key: declared("structure", "sasa", key) for key in ("algorithm", "periodic", "probe_radius_A")},
+        criterion = {**{key: declared("structure", "sasa", key) for key in ("algorithm", "probe_radius_A")},
+                     "geometry": SASA_GEOMETRY,
                      **{key: spec[key] for key in (
-            "algorithm", "periodic", "probe_radius_A", "element_radii_A",
+            "algorithm", "probe_radius_A", "element_radii_A",
             "n_points", "n_slices", "atom_sasa_expected_matches",
         ) if spec.get(key) is not None}}
         criterion["algorithm"] = sasa_algorithm(criterion["algorithm"])

@@ -256,7 +256,6 @@ _SASA = {
     "target_selection": _required("Atoms whose surface is measured"),
     "occluder_selection": Option("Atoms that occlude the target; defaults to the target", "selection"),
     "algorithm": Option("Surface algorithm", "choice", "shrake_rupley", ("shrake_rupley", "lee_richards")),
-    "periodic": Option("Use periodic images", "boolean", False),
     "probe_radius_A": Option("Probe radius in Å", "number", 1.4, minimum=0),
     "element_radii_A": Option("Element radius overrides in Å, e.g. {C: 1.7}", "mapping"),
     "n_points": _count("Shrake–Rupley sphere points; null keeps the backend default", nullable=True),
@@ -376,8 +375,7 @@ def _parent(help, fields):
 
 _HORIZON = _required("Common restriction horizon in ps", "number", minimum=0, exclusive=True)
 _GAP = Option("Largest merged gap in ps", "number", 0.0, minimum=0)
-_GYRATION = {"selection": _STRUCTURE, "weights": Option("Atom weights", "choice", "mass", ("mass", "equal")),
-             "periodic": Option("Reconstruct molecules across periodic boundaries", "boolean", True)}
+_GYRATION = {"selection": _STRUCTURE, "weights": Option("Atom weights", "choice", "mass", ("mass", "equal"))}
 _LOCAL_REFERENCE = "composition_enrichment"
 # Contact estimators also configured under hydrogen_bonds, where hydrogen-bond
 # triplets qualify the partners: one estimator contract, two chemistries.
@@ -526,11 +524,22 @@ NAMED_SECTIONS = {
 TOP_LEVEL = (*SCALARS, *SECTIONS, *NAMED_SECTIONS, *PUBLICATION)
 
 
+# Keys no longer accepted anywhere, each with its migration. They are refused with this remedy, never ignored.
+RETIRED_KEYS = {
+    "periodic": "periodic images are derived from the trajectory: a frame that records a cell is measured with "
+                "its molecules reconstructed and its neighborhoods taken as minimum images in that cell, and one "
+                "without a cell as an isolated configuration; delete the key",
+}
+
+
 def unknown(keys, allowed, where):
-    """Refuse keys outside ``allowed`` with the closest declared key as a hint."""
+    """Refuse keys outside ``allowed`` with the closest declared key as a hint, and retired keys with their migration."""
     extra = [key for key in keys if key not in allowed]
     if not extra:
         return
+    retired = [key for key in extra if key in RETIRED_KEYS]
+    if retired:
+        raise ValueError(f"{where}: {retired[0]} is no longer accepted; {RETIRED_KEYS[retired[0]]}")
     hints = []
     for key in extra:
         close = get_close_matches(str(key), [str(name) for name in allowed], n=1)

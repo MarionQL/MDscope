@@ -121,6 +121,10 @@ class DSSP:
             if points is None:
                 self.rows.append(row)
                 return
+            # Assignments are translation invariant. A whole-Å translation to the origin keeps every stored image,
+            # however far unwrapped, inside the file format's fixed-width coordinate fields without changing any
+            # written decimal.
+            points = points - np.floor(points.min(axis=0))
             lines, identities = self._pdb(points)
             with TemporaryDirectory(prefix="mdscope-dssp-") as directory:
                 source = Path(directory) / "frame.pdb"
