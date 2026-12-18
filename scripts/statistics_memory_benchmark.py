@@ -124,6 +124,15 @@ def child(root, step, memory, draws):
     else:
         memory_setting = memory
     allowance = Allowance.detect(memory_setting).describe()  # as the command will detect it, before it runs
+    # Projected evidence reads of pair-group and bin tiles: finer tiles under a smaller allowance read more often.
+    reads = {"pair_tile_reads": 0, "bin_tile_reads": 0}
+    from mdscope.statistics import distributions, pairwise
+
+    for module, name in ((pairwise, "pair_tile_reads"), (distributions, "bin_tile_reads")):
+        def counted(*args, _read=module.iter_evidence, _name=name, **kwargs):
+            reads[_name] += 1
+            return _read(*args, **kwargs)
+        module.iter_evidence = counted
     base, start, errors = _resident(), time.perf_counter(), io.StringIO()
     with redirect_stderr(errors):
         status = cli.main(argv)
@@ -139,6 +148,7 @@ def child(root, step, memory, draws):
         rows = [json.loads(line) for line in (output / "records.jsonl").open()]
         result["records"] = len(rows)
         result["contrast_records"] = sum(row["record_kind"] == "contrast" for row in rows)
+        result.update(reads)
     else:
         receipt = json.loads((output / "manifest.json").read_text())
         result["export_sha256"] = hashlib.sha256((output / "records.jsonl").read_bytes()).hexdigest()[:16]
