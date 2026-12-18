@@ -20,6 +20,7 @@ import re
 
 from dataclasses import dataclass
 from difflib import get_close_matches
+from itertools import chain
 from math import isfinite
 
 from ..contracts.measurements import DSSP_STATES, family_estimators
@@ -667,14 +668,10 @@ def check_document(raw):
             check_mapping(options, raw[name], name)
     for system, spec in _mapping(raw.get("systems", {}), "systems").items():
         where = f"systems.{system}"
-        for key, reason in REMOVED_SYSTEM_KEYS.items():
-            if isinstance(spec, dict) and key in spec:
-                raise ValueError(f"{where}.{key} was removed (#406): {reason}")
+        _refuse_removed(spec, REMOVED_SYSTEM_KEYS, where)
         check_mapping(SYSTEM, spec, where)
         for replica, item in spec["replicas"].items():
-            for key, reason in REMOVED_REPLICA_KEYS.items():
-                if isinstance(item, dict) and key in item:
-                    raise ValueError(f"{where}.replicas.{replica}.{key} was removed (#406): {reason}")
+            _refuse_removed(item, REMOVED_REPLICA_KEYS, f"{where}.replicas.{replica}")
             check_mapping(REPLICA, item, f"{where}.replicas.{replica}")
     for species, expression in _mapping(raw.get("populations", {}), "populations").items():
         check_value(Option("Anchor atom selection", "selection"), expression, f"populations.{species}")
@@ -684,11 +681,7 @@ def check_document(raw):
     fits = fit_library(raw)
     for system, spec in raw.get("systems", {}).items():
         for replica, item in spec["replicas"].items():
-            where = f"systems.{system}.replicas.{replica}.fit_references"
-            for name, path in (item.get("fit_references") or {}).items():
-                if name not in fits:
-                    unknown((name,), sorted(fits) or ("<a name of fits>",), where)
-                check_value(Option("Reference coordinates", "path"), path, f"{where}.{name}")
+            _check_fit_references(item, fits, f"systems.{system}.replicas.{replica}.fit_references")
     analysis_runs(raw)
     if "publication" in raw:
         check_mapping(PUBLICATION["publication"], raw["publication"], "publication")
@@ -701,6 +694,21 @@ def check_document(raw):
                 raise ValueError(f"{where} lists no figures; give one override mapping or several")
             for index, override in enumerate(overrides):
                 check_mapping(FIGURE, override, where if len(overrides) == 1 else f"{where}[{index}]")
+
+
+def _refuse_removed(spec, removed, where):
+    """Refuse a key of ``spec`` that #406 removed, with its reason."""
+    for key, reason in removed.items():
+        if isinstance(spec, dict) and key in spec:
+            raise ValueError(f"{where}.{key} was removed (#406): {reason}")
+
+
+def _check_fit_references(item, fits, where):
+    """Each fit reference of a replica names a configured fit and a path."""
+    for name, path in (item.get("fit_references") or {}).items():
+        if name not in fits:
+            unknown((name,), sorted(fits) or ("<a name of fits>",), where)
+        check_value(Option("Reference coordinates", "path"), path, f"{where}.{name}")
 
 
 def _mapping(value, where):
@@ -739,9 +747,8 @@ def json_schema():
             if option.fields is not None:
                 schema.update({key: value for key, value in mapping(option.fields).items() if key != "type"})
             bounds = (("exclusiveMinimum", "exclusiveMaximum") if option.exclusive else ("minimum", "maximum"))
-            for name, value in zip(bounds, (option.minimum, option.maximum)):
-                if value is not None:
-                    schema[name] = value
+            schema.update({name: value for name, value in zip(bounds, (option.minimum, option.maximum))
+                           if value is not None})
         if option.default is not None:
             schema["default"] = option.default
         return schema
@@ -765,11 +772,10 @@ def json_schema():
 
     def defaults(entry):
         shared = {}
-        for options in entry.estimators.values():
-            for key, option in options.items():
-                variants = shared.setdefault(key, [])
-                if leaf(option) not in variants:
-                    variants.append(leaf(option))
+        for key, option in chain.from_iterable(options.items() for options in entry.estimators.values()):
+            variants = shared.setdefault(key, [])
+            if leaf(option) not in variants:
+                variants.append(leaf(option))
         return {"type": "object", "additionalProperties": False, "description": FAMILY_KEYS["defaults"].help,
                 "properties": {key: items[0] if len(items) == 1 else {"anyOf": items}
                                for key, items in shared.items()}}

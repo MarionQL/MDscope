@@ -156,6 +156,35 @@ def saved_figure_request(item):
                               pair_order, pair_sequence, selected)
 
 
+def _pair_axis(axis):
+    """One pair-order axis: its exact identities, and its (identity, chain, position) sequence nodes."""
+    if not isinstance(axis, list) or not axis:
+        raise ValueError("Pair order needs two nonempty saved axes")
+    names, sequence, last, closed = [], [], {}, set()
+    previous = None
+    for node in axis:
+        if isinstance(node, str):
+            name = node
+        elif (isinstance(node, dict) and set(node) == {"id", "chain", "position"}
+              and isinstance(node["chain"], str) and node["chain"]
+              and type(node["position"]) is int and node["position"] > 0):
+            name, chain, position = node["id"], node["chain"], node["position"]
+            if chain in closed or position <= last.get(chain, 0):
+                raise ValueError("Pair sequence axes require separate chains and increasing positions")
+            if previous is not None and previous != chain:
+                closed.add(previous)
+            last[chain], previous = position, chain
+            sequence.append((name, chain, position))
+        else:
+            raise ValueError("Use an exact pair identity or an identity with explicit chain and position")
+        if not isinstance(name, str) or not name:
+            raise ValueError("Pair order needs nonempty exact identities")
+        names.append(name)
+    if len(set(names)) != len(names):
+        raise ValueError("Pair order cannot repeat an identity")
+    return tuple(names), tuple(sequence)
+
+
 def _pair_order(spec, family):
     if spec is None:
         return (), ()
@@ -163,32 +192,9 @@ def _pair_order(spec, family):
         raise ValueError("Pair order needs two ordered exact saved axes")
     orders, sequences = [], []
     for axis in spec:
-        if not isinstance(axis, list) or not axis:
-            raise ValueError("Pair order needs two nonempty saved axes")
-        names, sequence, last, closed = [], [], {}, set()
-        previous = None
-        for node in axis:
-            if isinstance(node, str):
-                name = node
-            elif (isinstance(node, dict) and set(node) == {"id", "chain", "position"}
-                  and isinstance(node["chain"], str) and node["chain"]
-                  and type(node["position"]) is int and node["position"] > 0):
-                name, chain, position = node["id"], node["chain"], node["position"]
-                if chain in closed or position <= last.get(chain, 0):
-                    raise ValueError("Pair sequence axes require separate chains and increasing positions")
-                if previous is not None and previous != chain:
-                    closed.add(previous)
-                last[chain], previous = position, chain
-                sequence.append((name, chain, position))
-            else:
-                raise ValueError("Use an exact pair identity or an identity with explicit chain and position")
-            if not isinstance(name, str) or not name:
-                raise ValueError("Pair order needs nonempty exact identities")
-            names.append(name)
-        if len(set(names)) != len(names):
-            raise ValueError("Pair order cannot repeat an identity")
-        orders.append(tuple(names))
-        sequences.append(tuple(sequence))
+        names, sequence = _pair_axis(axis)
+        orders.append(names)
+        sequences.append(sequence)
     return tuple(orders), tuple(sequences)
 
 
@@ -252,6 +258,57 @@ def system_presentation(cfg):
 _ROUTE_KEYS = {"enabled", "composition", "family"}
 
 
+def _figure_override(override, path, key, here, placeholders, unresolved):
+    """One ``publication.figures`` override resolved to its figure entry against the run's exact key."""
+    from dataclasses import asdict
+
+    from ..contracts.reporting import draws
+
+    pinned = override.get("scientific_id", key.scientific_id)
+    if "scientific_id" in override and pinned == placeholders.get(path):
+        raise ValueError(f"{here}: {pinned} is the provisional identity of {path}, whose grid is resolved "
+                         "at execution; pin the resolved scientific_id its input receipts record "
+                         "(grids.runs), or omit scientific_id")
+    if pinned != key.scientific_id and path not in unresolved:
+        raise ValueError(f"{here}: the scientific_id is stale for {path}")
+    override = {item: value for item, value in override.items() if item != "scientific_id"}
+    definition = estimator_definition(key.estimator_id)
+    composition = override.get("composition")
+    family = override.get("family") or (COMPOSITIONS[composition].family if composition else None)
+    if composition is not None and not draws(composition, key.estimator_id):
+        offered = [item.id for item in COMPOSITIONS.values() if draws(item, key.estimator_id)]
+        raise ValueError(f"{here}: composition {composition} cannot draw {key.estimator_id}; choose "
+                         f"{', '.join(offered) or 'none (it has no figure)'}")
+    if family is not None and family not in definition.allowed_figure_families:
+        offered = [item.id for item in COMPOSITIONS.values() if draws(item, key.estimator_id)]
+        raise ValueError(f"{here}: {key.estimator_id} results draw as "
+                         f"{', '.join(definition.allowed_figure_families)} figures, not {family}; choose "
+                         f"{', '.join(offered)}")
+    if composition is not None and override.get("family") not in (None, COMPOSITIONS[composition].family):
+        raise ValueError(f"{here}: composition {composition} draws {COMPOSITIONS[composition].family} "
+                         f"figures, not {override['family']}")
+    extra = set(override) - _ROUTE_KEYS
+    if family is None and extra:
+        # Family options name their family: {slices: …} is a profile figure, {category_order: …} categorical.
+        implied = {name for name, options in FAMILY_OPTIONS.items() if extra & set(options)}
+        if len(implied) == 1:
+            family, = implied
+            override = {**override, "family": family}
+            if family not in definition.allowed_figure_families:
+                raise ValueError(f"{here}: {', '.join(sorted(extra))} draw {family} figures, which "
+                                 f"{key.estimator_id} results do not")
+    route = (COMPOSITIONS[composition].route if composition else
+             "scalar" if family == "scalar" else "saved" if family else None)
+    if extra and route != "saved":
+        raise ValueError(f"{here}: {', '.join(sorted(extra))} "
+                         f"{'apply' if len(extra) > 1 else 'applies'} to saved figure families "
+                         f"({', '.join(FAMILY_OPTIONS)}); name one with family or composition")
+    if extra and family is not None and extra - set(FAMILY_OPTIONS[family]):
+        raise ValueError(f"{here}: {family} figures do not use {sorted(extra - set(FAMILY_OPTIONS[family]))}; "
+                         f"they accept {', '.join(FAMILY_OPTIONS[family]) or 'no further options'}")
+    return {"path": path, "measurement": asdict(key), **override}
+
+
 def publication_config(cfg, requests, *, provisional=()):
     """The configured ``publication`` section in ``publish_project``'s resolved form.
 
@@ -270,9 +327,7 @@ def publication_config(cfg, requests, *, provisional=()):
     execution), a pinned identity other than the placeholder is checked at
     publication, against the resolved grid.
     """
-    from dataclasses import asdict
 
-    from ..contracts.reporting import draws
     from .normalize import parse_path
     from .runs import automatic_grid, measurement_path
 
@@ -306,49 +361,7 @@ def publication_config(cfg, requests, *, provisional=()):
         resolved = []
         for index, override in enumerate(listed):
             here = where if len(listed) == 1 else f"{where}[{index}]"
-            pinned = override.get("scientific_id", key.scientific_id)
-            if "scientific_id" in override and pinned == placeholders.get(path):
-                raise ValueError(f"{here}: {pinned} is the provisional identity of {path}, whose grid is resolved "
-                                 "at execution; pin the resolved scientific_id its input receipts record "
-                                 "(grids.runs), or omit scientific_id")
-            if pinned != key.scientific_id and path not in unresolved:
-                raise ValueError(f"{here}: the scientific_id is stale for {path}")
-            override = {item: value for item, value in override.items() if item != "scientific_id"}
-            definition = estimator_definition(key.estimator_id)
-            composition = override.get("composition")
-            family = override.get("family") or (COMPOSITIONS[composition].family if composition else None)
-            if composition is not None and not draws(composition, key.estimator_id):
-                offered = [item.id for item in COMPOSITIONS.values() if draws(item, key.estimator_id)]
-                raise ValueError(f"{here}: composition {composition} cannot draw {key.estimator_id}; choose "
-                                 f"{', '.join(offered) or 'none (it has no figure)'}")
-            if family is not None and family not in definition.allowed_figure_families:
-                offered = [item.id for item in COMPOSITIONS.values() if draws(item, key.estimator_id)]
-                raise ValueError(f"{here}: {key.estimator_id} results draw as "
-                                 f"{', '.join(definition.allowed_figure_families)} figures, not {family}; choose "
-                                 f"{', '.join(offered)}")
-            if composition is not None and override.get("family") not in (None, COMPOSITIONS[composition].family):
-                raise ValueError(f"{here}: composition {composition} draws {COMPOSITIONS[composition].family} "
-                                 f"figures, not {override['family']}")
-            extra = set(override) - _ROUTE_KEYS
-            if family is None and extra:
-                # Family options name their family: {slices: …} is a profile figure, {category_order: …} categorical.
-                implied = {name for name, options in FAMILY_OPTIONS.items() if extra & set(options)}
-                if len(implied) == 1:
-                    family, = implied
-                    override = {**override, "family": family}
-                    if family not in definition.allowed_figure_families:
-                        raise ValueError(f"{here}: {', '.join(sorted(extra))} draw {family} figures, which "
-                                         f"{key.estimator_id} results do not")
-            route = (COMPOSITIONS[composition].route if composition else
-                     "scalar" if family == "scalar" else "saved" if family else None)
-            if extra and route != "saved":
-                raise ValueError(f"{here}: {', '.join(sorted(extra))} "
-                                 f"{'apply' if len(extra) > 1 else 'applies'} to saved figure families "
-                                 f"({', '.join(FAMILY_OPTIONS)}); name one with family or composition")
-            if extra and family is not None and extra - set(FAMILY_OPTIONS[family]):
-                raise ValueError(f"{here}: {family} figures do not use {sorted(extra - set(FAMILY_OPTIONS[family]))}; "
-                                 f"they accept {', '.join(FAMILY_OPTIONS[family]) or 'no further options'}")
-            item = {"path": path, "measurement": asdict(key), **override}
+            item = _figure_override(override, path, key, here, placeholders, unresolved)
             if item in resolved:
                 raise ValueError(f"{where} repeats an override; each entry must draw a distinct figure")
             resolved.append(item)

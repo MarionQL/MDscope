@@ -155,6 +155,72 @@ class Run:
         return f"{self.family}.{self.estimator}.{self.name}"
 
 
+def _family_runs(family_name, spec, library, fits, used_fits, slots):
+    """The runs of one configured family, each fit they name recorded in ``used_fits``.
+
+    ``slots`` maps each canonical measurement already taken to its run path.
+    Every family default must be taken by at least one run.
+    """
+    entry, where = family(family_name), f"analyses.{family_name}"
+    if not isinstance(spec, dict):
+        raise ValueError(f"{where} must be a mapping of estimator → run name → options")
+    unknown(spec, (*FAMILY_KEYS, *entry.estimators), where)
+    check_value(FAMILY_KEYS["enabled"], spec.get("enabled", True), f"{where}.enabled")
+    defaults = spec.get("defaults") or {}
+    check_value(FAMILY_KEYS["defaults"], defaults, f"{where}.defaults")
+    unknown(defaults, sorted({key for options in entry.estimators.values() for key in options}),
+            f"{where}.defaults")
+    runs, taken = [], set()
+    for estimator, options in entry.estimators.items():
+        if estimator not in spec:
+            continue
+        named, ewhere = spec[estimator], f"{where}.{estimator}"
+        if not isinstance(named, dict) or not named:
+            raise ValueError(f"{ewhere} must map at least one run name to its options, e.g. "
+                             f"{estimator}: {{main: {{…}}}}")
+        for name, run in named.items():
+            item, inherited = _configured_run(family_name, estimator, options, name, run, defaults,
+                                              spec.get("enabled", True), library, fits)
+            taken |= inherited
+            if "fit" in options:
+                used_fits.add(item.options["fit"])
+            if (estimator, name) in slots:
+                raise ValueError(f"analyses.{slots[estimator, name]} and analyses.{item.path} share the "
+                                 f"canonical measurement {estimator}/{name}; rename one run")
+            slots[estimator, name] = item.path
+            runs.append(item)
+    unused = sorted(set(defaults) - taken)
+    if unused:
+        raise ValueError(f"{where}.defaults sets {', '.join(unused)}, which no configured run of "
+                         f"analyses.{family_name} takes (no estimator there declares it, or every run sets "
+                         "its own value); remove it")
+    return runs
+
+
+def _configured_run(family_name, estimator, options, name, run, defaults, family_enabled, library, fits):
+    """One run with the family defaults it takes applied and its selections expanded; the defaults taken."""
+    where = f"analyses.{family_name}"
+    ewhere = f"{where}.{estimator}"
+    check_name(name, f"{ewhere} run")
+    if name in RESERVED_RUN_NAMES:
+        raise ValueError(f"{ewhere}.{name}: {name!r} is a family key, not a run name; set "
+                         f"{where}.{name} or enabled inside a run")
+    rwhere = f"{ewhere}.{name}"
+    if not isinstance(run, dict):
+        raise ValueError(f"{rwhere} must be a mapping of options ({{}} when every required option "
+                         "has a default)")
+    inherited = {key: value for key, value in defaults.items() if key in options and key not in run}
+    for key, value in inherited.items():
+        check_value(options[key], value, f"{where}.defaults.{key} (taken by {rwhere})")
+    merged = run_options(family_name, estimator, {**inherited, **run}, rwhere)
+    enabled = family_enabled and merged.get("enabled", True)
+    merged = {key: expand_option(options[key], value, library, f"{rwhere}.{key}")
+              for key, value in merged.items() if key != "enabled"}
+    if "fit" in options and merged["fit"] not in fits:
+        _unknown_fit(merged["fit"], fits, f"{rwhere}.fit")
+    return Run(family_name, estimator, name, merged, enabled), inherited.keys()
+
+
 def analysis_runs(cfg):
     """Every configured run, in catalog family order, with defaults applied and selections expanded.
 
@@ -170,57 +236,8 @@ def analysis_runs(cfg):
     fits, used_fits = fit_library(cfg), set()
     runs, slots = [], {}
     for family_name in ANALYSES:
-        if family_name not in analyses:
-            continue
-        entry, where, spec = family(family_name), f"analyses.{family_name}", analyses[family_name]
-        if not isinstance(spec, dict):
-            raise ValueError(f"{where} must be a mapping of estimator → run name → options")
-        unknown(spec, (*FAMILY_KEYS, *entry.estimators), where)
-        check_value(FAMILY_KEYS["enabled"], spec.get("enabled", True), f"{where}.enabled")
-        defaults = spec.get("defaults") or {}
-        check_value(FAMILY_KEYS["defaults"], defaults, f"{where}.defaults")
-        unknown(defaults, sorted({key for options in entry.estimators.values() for key in options}),
-                f"{where}.defaults")
-        taken = set()
-        for estimator, options in entry.estimators.items():
-            if estimator not in spec:
-                continue
-            named, ewhere = spec[estimator], f"{where}.{estimator}"
-            if not isinstance(named, dict) or not named:
-                raise ValueError(f"{ewhere} must map at least one run name to its options, e.g. "
-                                 f"{estimator}: {{main: {{…}}}}")
-            for name, run in named.items():
-                check_name(name, f"{ewhere} run")
-                if name in RESERVED_RUN_NAMES:
-                    raise ValueError(f"{ewhere}.{name}: {name!r} is a family key, not a run name; set "
-                                     f"{where}.{name} or enabled inside a run")
-                rwhere = f"{ewhere}.{name}"
-                if not isinstance(run, dict):
-                    raise ValueError(f"{rwhere} must be a mapping of options ({{}} when every required option "
-                                     "has a default)")
-                inherited = {key: value for key, value in defaults.items() if key in options and key not in run}
-                for key, value in inherited.items():
-                    check_value(options[key], value, f"{where}.defaults.{key} (taken by {rwhere})")
-                taken |= inherited.keys()
-                merged = run_options(family_name, estimator, {**inherited, **run}, rwhere)
-                enabled = spec.get("enabled", True) and merged.get("enabled", True)
-                merged = {key: expand_option(options[key], value, library, f"{rwhere}.{key}")
-                          for key, value in merged.items() if key != "enabled"}
-                if "fit" in options:
-                    if merged["fit"] not in fits:
-                        _unknown_fit(merged["fit"], fits, f"{rwhere}.fit")
-                    used_fits.add(merged["fit"])
-                item = Run(family_name, estimator, name, merged, enabled)
-                if (estimator, name) in slots:
-                    raise ValueError(f"analyses.{slots[estimator, name]} and analyses.{item.path} share the "
-                                     f"canonical measurement {estimator}/{name}; rename one run")
-                slots[estimator, name] = item.path
-                runs.append(item)
-        unused = sorted(set(defaults) - taken)
-        if unused:
-            raise ValueError(f"{where}.defaults sets {', '.join(unused)}, which no configured run of "
-                             f"analyses.{family_name} takes (no estimator there declares it, or every run sets "
-                             "its own value); remove it")
+        if family_name in analyses:
+            runs.extend(_family_runs(family_name, analyses[family_name], library, fits, used_fits, slots))
     unused = sorted(set(fits) - used_fits)
     if unused:
         raise ValueError(f"fits defines {', '.join(unused)}, which no rmsd or rmsf run names; remove it or name it "
