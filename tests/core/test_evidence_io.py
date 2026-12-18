@@ -292,8 +292,8 @@ def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, mon
     assert not (tmp_path / "interrupted").exists()
     assert not list(tmp_path.glob(".evidence-*"))
     assert (root / "manifest.json").read_bytes() == sibling
-    converted = evidence_io.convert_evidence(root, tmp_path / "new", request, encoding="npy",
-                                             budget_bytes=4 << 20)
+    # The same rows in another encoding are the same measurement in another physical form.
+    converted = evidence_io.write_evidence(tmp_path / "new", iter((presence, support)), request, encoding="npy")
     assert manifest.scientific_id == converted.scientific_id
     assert manifest.physical_id != converted.physical_id
     assert (root / "manifest.json").is_file()

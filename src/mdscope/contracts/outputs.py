@@ -255,19 +255,6 @@ class FrameGrid:
 
 
 @dataclass(frozen=True, eq=False)
-class FrameContribution:
-    """Transient role payload for a single sample on its owning frame grid."""
-
-    binding: EvidenceBinding
-    ordinal: int
-    role: EvidenceRole
-    groups: tuple[GroupKey, ...]
-    values: NDArray
-    state: NDArray
-    eligible: NDArray
-
-
-@dataclass(frozen=True, eq=False)
 class EvidenceBatch:
     """Time-first typed role data with explicit support for every cell.
 

@@ -6,18 +6,6 @@ ANNOTATION_POSITIONS = {'line': ('position',), 'region': ('start', 'end')}
 ANNOTATION_COLOR_PATTERN = r'#[0-9a-fA-F]{6}'
 
 
-def annotation_schema():
-    """Editor syntax for presentation annotations; ordering stays backend-checked."""
-    return {'anyOf': [
-        {'type': 'object', 'properties': {
-            'kind': {'enum': [kind]}, 'chain': {'type': 'string', 'minLength': 1},
-            'label': {'type': 'string', 'minLength': 1}, 'run': {'enum': ['dssp']},
-            'color': {'type': 'string', 'pattern': '^' + ANNOTATION_COLOR_PATTERN + '$'},
-            **{name: {'type': 'integer', 'minimum': 1} for name in positions}},
-         'required': ['kind', 'chain', 'label', *positions], 'additionalProperties': False}
-        for kind, positions in ANNOTATION_POSITIONS.items()]}
-
-
 def sequence_annotations(plots):
     """Validate the opt-in annotation syntax without opening numerical inputs."""
     annotations = plots.get("annotations", {})

@@ -48,11 +48,6 @@ def supported_radius(cell):
     return (cell.width / 2 - offset) / (1 + guard_band(1., scale) - offset) * (1 - RADIUS_MARGIN)
 
 
-def radial_exposure(edges_A, reference_density_A3, eligible_target_count):
-    """Expected ordered pairs from full spherical shells in the configured reference."""
-    return radial_shell_volumes(edges_A) * (reference_density_A3 * eligible_target_count)
-
-
 def aqueous_slab_density(positions, membrane, lengths, half_width_A, axis):
     """Selected aqueous sites and geometric volume outside a periodic membrane slab.
 

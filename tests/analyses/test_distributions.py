@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 from mdscope.analyses.distributions.density import CartesianDensity, weighted_cartesian_bins
-from mdscope.analyses.distributions.rdf import radial_exposure
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import ObservationState
 from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
@@ -201,7 +200,8 @@ def test_known_radial_shells_pair_weights_and_aqueous_reference(tmp_path):
     water, = [req for req in reqs if req.key.run_id == "water"]
     _, done = stream((water,), tmp_path / "water", xyz=xyz[None])
     exposure, _ = read(tmp_path / "water", done[water.key], "radial_expected_pairs")
-    np.testing.assert_allclose(exposure[0], radial_exposure([0, 2, 4, 6, 8], 1 / (20 * 20 * 18), 1))
+    # Expected ordered pairs: full spherical shells at the reference density, for one target.
+    np.testing.assert_allclose(exposure[0], 4 / 3 * np.pi * np.diff(np.array([0, 2, 4, 6, 8.]) ** 3) / (20 * 20 * 18))
 
 
 def test_half_shell_reference_is_not_accessibility_corrected(tmp_path):
@@ -816,29 +816,20 @@ def test_saved_planning_preflights_manifest_and_preserves_ready_evidence(tmp_pat
     assert plan_replica((req,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic").ready == {req.key}
 
 
-def test_reload_and_conversion_preflight_use_explicit_budget(tmp_path, monkeypatch):
+def test_reload_preflight_uses_explicit_budget(tmp_path, monkeypatch):
     req, = requests(d=density("density_1d", [np.linspace(-10, 10, 513).tolist()]))
     _, done = stream((req,), tmp_path)
     root = evidence_root(tmp_path, req.key)
     manifest = done[req.key]
     original = (root / "manifest.json").read_bytes()
-    destination = tmp_path / "converted"
-    decode_cost = evidence_io.profile_manifest_read_bytes(root)
-    reload_cost = decode_cost + evidence_io.profile_metadata_bytes(manifest)
+    reload_cost = evidence_io.profile_manifest_read_bytes(root) + evidence_io.profile_metadata_bytes(manifest)
     with monkeypatch.context() as patch:
         _forbid_manifest_decode(patch, root)
         # A manifest would fit on its own. The retained manifest makes the reload exceed the budget.
         with pytest.raises(ValueError, match=f"needs {reload_cost} bytes"):
             validate_saved_evidence(manifest, req, root, budget_bytes=reload_cost - 1)
-        with pytest.raises(ValueError, match=f"needs {decode_cost} bytes"):
-            evidence_io.convert_evidence(root, destination, req, encoding="parquet-zstd-3",
-                                         budget_bytes=decode_cost - 1)
-    assert not destination.exists()
     assert (root / "manifest.json").read_bytes() == original
     validate_saved_evidence(manifest, req, root, budget_bytes=12 << 20)
-    converted = evidence_io.convert_evidence(root, destination, req, encoding="parquet-zstd-3", budget_bytes=12 << 20)
-    assert converted.scientific_id == manifest.scientific_id
-    assert (root / "manifest.json").read_bytes() == original
 
 
 def test_publication_refuses_a_manifest_too_large_to_reload(tmp_path):

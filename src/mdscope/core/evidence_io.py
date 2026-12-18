@@ -1109,21 +1109,3 @@ def verify_frame_grid(manifest: EvidenceManifest, root: Path, grid_check: Callab
         del grid
     if digest.hexdigest() != manifest.grid_sha256:
         raise ValueError("Inconsistent logical evidence manifest")
-
-
-def convert_evidence(source: Path, destination: Path, request: EvidenceRequest, *,
-                     encoding: str, budget_bytes: int) -> EvidenceManifest:
-    """Re-encode verified logical rows into a new immutable generation."""
-    manifest = load_evidence_manifest(source, key=request.key, budget_bytes=budget_bytes)
-    batches = iter_evidence(
-        manifest, source, replica=manifest.replica, key=request.key, window=manifest.window,
-        groups=tuple(sorted({stream.group for stream in manifest.streams})),
-        roles=tuple(sorted({stream.role for stream in manifest.streams})), budget_bytes=budget_bytes,
-    )
-    write_budget = None
-    if estimator_definition(request.key.estimator_id).family in {"distributions", "displacement"}:
-        write_budget = _budget_after_metadata(budget_bytes, profile_metadata_bytes(manifest))
-    return write_evidence(
-        destination, batches, request, encoding=encoding, dependencies=manifest.dependencies,
-        expected_scientific_id=manifest.scientific_id, admission_budget_bytes=write_budget,
-    )

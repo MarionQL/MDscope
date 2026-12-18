@@ -39,17 +39,6 @@ def parse_assignments(lines, identities):
     return {identities[key]: code for key, code in rows.items()}
 
 
-def dssp_fractions(codes, observed, groups):
-    """Reduce complete saved codes over assigned frames for configured states."""
-    if not groups or any(not states or set(states) - set(DSSP_STATES) for states in groups.values()):
-        raise ValueError("DSSP groups must name valid full assignment states")
-    denominator = np.count_nonzero(observed, axis=0)
-    return {name: np.divide(np.sum(observed & np.isin(codes, [DSSP_STATES.index(s) for s in states]), axis=0),
-                            denominator, where=denominator > 0,
-                            out=np.full(denominator.shape, np.nan))
-            for name, states in groups.items()}
-
-
 class DSSP:
     """Invoke a fixed full-state mkdssp backend for complete backbone sites."""
 

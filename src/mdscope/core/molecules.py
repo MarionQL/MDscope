@@ -62,29 +62,6 @@ def _bonded_ownership(universe, atoms, anchor_species, *, explicit):
     return owners, species.astype(str)
 
 
-def lipid_anchor_map(universe, atoms, anchor_resindices):
-    """Full-topology atom-to-anchor map for every selected bonded molecule."""
-    by_residue = {int(residue): i for i, residue in enumerate(anchor_resindices)}
-    atom_map = np.full(len(universe.atoms), -1, dtype=np.int64)
-    seen = set()
-    try:
-        fragments = atoms.fragments
-    except (AttributeError, mda.exceptions.NoDataError) as exc:
-        raise ValueError("Lipid contacts require bonded molecule identities") from exc
-    for fragment in fragments:
-        anchors = {by_residue[int(r)] for r in fragment.resindices if int(r) in by_residue}
-        if len(anchors) != 1:
-            raise ValueError(f"Every selected lipid molecule needs exactly one anchor residue; found {len(anchors)}")
-        anchor = anchors.pop()
-        if anchor in seen:
-            raise ValueError("One anchor cannot identify multiple lipid molecules")
-        seen.add(anchor)
-        atom_map[fragment.indices] = anchor
-    if len(seen) != len(anchor_resindices):
-        raise ValueError("Lipid contact selection does not cover every anchor molecule")
-    return atom_map
-
-
 @dataclass(frozen=True, eq=False)
 class IdentityTable:
     """Immutable topology-indexed membership. Labels never serve as join keys."""

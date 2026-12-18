@@ -282,28 +282,6 @@ def _validity(valid, n):
     return (valid, valid) if valid.ndim == 1 else (valid[:, 0], valid[:, 1])
 
 
-def state_conditioned_mean(states: NDArray[np.int64], values: NDArray[np.float64],
-                           valid: NDArray[np.bool_], state: int) -> tuple[float | None, float | None]:
-    """Mean outcome over jointly valid samples in ``state`` and the separate state occupancy.
-
-    ``valid`` is one joint mask, or columns (label valid, outcome valid).
-    Occupancy is the fraction of valid-label samples assigned to ``state``;
-    the conditional mean averages the outcome over samples that are valid
-    for both and in ``state``. Either is None without support: an absent
-    state has no conditional mean, not zero.
-    """
-    states, values = np.asarray(states), np.asarray(values, dtype=float)
-    if states.ndim != 1 or values.shape != states.shape or states.dtype.kind not in "iub":
-        raise ValueError("State labels and outcomes need one aligned integer label and value per sample")
-    labelled, measured = _validity(valid, len(states))
-    if np.any(measured & ~np.isfinite(values)):
-        raise ValueError("A valid outcome must be finite")
-    inside = labelled & (states == state)
-    joint = inside & measured
-    occupancy = float(inside.sum() / labelled.sum()) if labelled.any() else None
-    return (float(values[joint].mean()) if joint.any() else None), occupancy
-
-
 def paired_correlation(x: NDArray[np.float64], y: NDArray[np.float64],
                        valid: NDArray[np.bool_], *, method: Literal["pearson", "spearman"]) -> float | None:
     """Raw Pearson or average-rank Spearman coefficient of jointly valid matched samples.
