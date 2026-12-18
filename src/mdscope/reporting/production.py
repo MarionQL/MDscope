@@ -14,9 +14,9 @@ from ..contracts.sequence_annotations import sequence_annotations
 from ..core.persistence import atomic_json, sync_directory, sync_file
 from ..core.provenance import file_digest
 from .interpretation import admitted_context, interpret
-from .layout import ATLAS_PANELS, CATEGORIES_PER_PAGE, LINE_ROWS, MAP_PANELS
+from .layout import ATLAS_PANELS, LINE_ROWS, MAP_PANELS, category_capacity
 from .pairwise import iter_atlas_pages, prepare_atlas
-from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_saved_figure,
+from .prepare import (panel_series_bound, plan_figures, plan_saved_figures, prepare_figure, prepare_saved_figure,
                       profile_read_budget, saved_rows, summarize_display)
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
@@ -168,7 +168,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                     else:
                         count = len(plan.record_keys)
                         if plan.geometry == "categories":
-                            page_bound = ceil((count + len(plan.category_order)) / CATEGORIES_PER_PAGE)
+                            series = panel_series_bound(plan, inventory, systems)
+                            page_bound = ceil((count + len(plan.category_order)) / category_capacity(series))
                         elif plan.geometry == "map":
                             page_bound = ceil(count * len(systems)**2 / MAP_PANELS)
                         else:

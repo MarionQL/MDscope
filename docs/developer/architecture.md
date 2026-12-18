@@ -31,6 +31,10 @@ src/mdscope/
 
 A new option, default or estimator is declared once in `config/options.py`. Schema, reference, examples and `resolve` follow from it. Topology census, bound atom identities, physical sampling grids and automatic distribution boundaries belong to execution receipts, never to syntax resolution: `config/runs.py` expands an automatic grid only given the study's periodic support (`core/grids.py`), which `pipeline/grids.py` scans before planning and every later command recomputes from its record. Recorded grid metadata enters through one admission (`pipeline.grids.Admission`), used by execution, replay and saved-only statistics alike. Receipts are written and read under one allowance (`pipeline.runner.RECEIPT_BYTES`): `check_grid_record` and `check_receipt` refuse, before measurement, what `read_receipt` could not admit again. Numerical policies that change what an estimator observes enter its identity as criterion values (`contracts.measurements.FACE_SPACING`, `SELECTION_CENTER`), on exactly the requests they affect.
 
+## Figure layout
+
+`reporting/prepare.py` batches compatible scalar identities and bounds the number of panels from saved windows. `reporting/layout.py` defines page dimensions and category capacity for both resource admission and drawing. `reporting/render.py` measures text, fits legends and prepares shared headings for export. Display aliases never replace saved identities. The geometry regressions in `tests/reporting/test_adaptive_layout.py` check tick and legend bounds alongside numerical export integrity.
+
 ## Package dependencies
 
 <!-- BEGIN GENERATED package dependencies; regenerate with: python scripts/architecture_map.py --write-docs -->
