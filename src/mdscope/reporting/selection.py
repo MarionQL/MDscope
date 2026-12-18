@@ -105,6 +105,30 @@ def _baseline(measurement, subset, systems):
     return None, None, "; ".join(reasons) or "No composition draws these saved results"
 
 
+def _override_decision(override, measurement, subset, systems, scalar, structural, saved):
+    """The status, reason and composition of one ``publication.figures`` entry; a selected one is routed."""
+    if override.get("enabled", True) is False:
+        return "skipped", "Disabled by publication.figures", None
+    route = _route(override)
+    if route is None:
+        route, request, reason = _baseline(measurement, subset, systems)
+        if route is None:
+            return "unsupported", reason, None
+    elif route == "saved":
+        request = saved_figure_request(_saved_item(override))
+    else:
+        request = None
+    composition = override.get("composition")
+    if route == "saved" and request.composition is None:
+        # A family alone: record the compositions its planner chooses for these records.
+        plans, _ = _saved_plans(request, subset, systems)
+        composition = ", ".join(dict.fromkeys(plan.composition for plan in plans)) or None
+    if route == "scalar" and not all(scalar_shaped(key, value) for key, value in subset.items()):
+        return "unsupported", "scalar_forest draws one value per group; these records are not", "scalar_forest"
+    _assign(route, request, subset, scalar, structural, saved)
+    return "selected", "Requested by publication.figures", composition or _composition(route, request)
+
+
 def select_figures(spec, inventory, systems, *, context=None, paths=None):
     """Route every saved measurement to its figures and record why each is drawn or not.
 
@@ -130,9 +154,8 @@ def select_figures(spec, inventory, systems, *, context=None, paths=None):
     for measurement, item in overrides.items():
         if measurement not in by_measurement:
             # An explicitly requested saved figure keeps the planner's own unavailable plan and reason.
-            for override in item:
-                if override.get("enabled", True) and _route(override) == "saved":
-                    saved.append(saved_figure_request(_saved_item(override)))
+            saved.extend(saved_figure_request(_saved_item(override)) for override in item
+                         if override.get("enabled", True) and _route(override) == "saved")
             decide(measurement, "unsupported", "The statistics generation has no records of this measurement")
     for measurement in sorted(by_measurement, key=lambda key: (paths.get(key, ""), repr(key))):
         subset = by_measurement[measurement]
@@ -141,31 +164,8 @@ def select_figures(spec, inventory, systems, *, context=None, paths=None):
             continue
         if measurement in overrides:
             for override in overrides[measurement]:
-                if override.get("enabled", True) is False:
-                    decide(measurement, "skipped", "Disabled by publication.figures")
-                    continue
-                route = _route(override)
-                if route is None:
-                    route, request, reason = _baseline(measurement, subset, systems)
-                    if route is None:
-                        decide(measurement, "unsupported", reason)
-                        continue
-                elif route == "saved":
-                    request = saved_figure_request(_saved_item(override))
-                else:
-                    request = None
-                composition = override.get("composition")
-                if route == "saved" and request.composition is None:
-                    # A family alone: record the compositions its planner chooses for these records.
-                    plans, _ = _saved_plans(request, subset, systems)
-                    composition = ", ".join(dict.fromkeys(plan.composition for plan in plans)) or None
-                if route == "scalar" and not all(scalar_shaped(key, value) for key, value in subset.items()):
-                    decide(measurement, "unsupported", "scalar_forest draws one value per group; these records are "
-                           "not", "scalar_forest")
-                    continue
-                _assign(route, request, subset, scalar, structural, saved)
-                decide(measurement, "selected", "Requested by publication.figures",
-                       composition or _composition(route, request))
+                decide(measurement, *_override_decision(override, measurement, subset, systems,
+                                                        scalar, structural, saved))
             continue
         if spec.get("baseline", True) is False:
             decide(measurement, "skipped", "publication.baseline is false and publication.figures does not name it")

@@ -53,6 +53,35 @@ def _feature_label(endpoint):
     return f"{measurement.estimator_id}/{measurement.run_id}\n" + " / ".join(group)
 
 
+def _feature_pair(features, labels):
+    """The display labels of a feature pair, each claimed by exactly one saved endpoint on its axis."""
+    pair = tuple(map(_feature_label, features))
+    for label, endpoint, axis in zip(pair, features, labels, strict=True):
+        if axis.setdefault(label, endpoint) != endpoint:
+            raise ValueError("Saved feature endpoints require distinct atlas display identities")
+    return pair
+
+
+def _connection(rows, pair, reference, target):
+    """The pair's connectivity edge, when both systems and their direct contrast are visible and it is present."""
+    indexed = {(r.system, r.reference_system): r for r in rows}
+    matched = [indexed.get(panel) for panel in ((reference, None), (target, None), (target, reference))]
+    if not all(row is not None and visible(row) for row in matched):
+        return None
+    left, right, effect = matched
+    magnitude = max(left.value, right.value)
+    return Connection(*pair, magnitude, effect.value, effect.confidence_interval is not None) if magnitude > 0 else None
+
+
+def _negative_estimate(kind, row):
+    """Whether ``row`` is a negative system estimate; one outside its scientific display domain is refused."""
+    if row.reference_system is not None or row.value is None:
+        return False
+    if kind in {"occupancy", "correlation"} and not (-1. if kind == "correlation" else 0.) <= row.value <= 1.:
+        raise ValueError("Saved pair estimate is outside its scientific display domain")
+    return row.value < 0.
+
+
 def prepare_atlas(plan, inventory, load, systems, annotations, *, metadata_bytes, budget_bytes, style=DEFAULT_STYLE):
     """Join exact axis metadata and stream a shared scale and diagnostics pass."""
     facets = {}
@@ -82,10 +111,7 @@ def prepare_atlas(plan, inventory, load, systems, annotations, *, metadata_bytes
                 raise ValueError("Pair atlas requires compatible units and physical windows")
             _, group, coordinates = key
             if definition.group_axes == ("feature_pair",):
-                pair = tuple(map(_feature_label, item["pair_features"]))
-                for label, endpoint, axis in zip(pair, item["pair_features"], labels, strict=True):
-                    if axis.setdefault(label, endpoint) != endpoint:
-                        raise ValueError("Saved feature endpoints require distinct atlas display identities")
+                pair = _feature_pair(item["pair_features"], labels)
                 facet = (), coordinates
             else:
                 pair = group[:2]
@@ -99,22 +125,13 @@ def prepare_atlas(plan, inventory, load, systems, annotations, *, metadata_bytes
             rows = load((key,))
             if all(any(r.system == system and r.reference_system is None and visible(r) for r in rows)
                    for system in systems):
-                for nodes, identity in zip(shared_nodes, pair, strict=True):
-                    nodes.add(identity)
-            if candidates and pair[0] != pair[1] and all(node in tracks for node in pair):
-                indexed = {(r.system, r.reference_system): r for r in rows}
-                matched = [indexed.get(panel) for panel in ((reference, None), (target, None), (target, reference))]
-                if all(row is not None and visible(row) for row in matched):
-                    left, right, effect = matched
-                    magnitude = max(left.value, right.value)
-                    if magnitude > 0 and len(edges) <= 48:
-                        edges.append(Connection(*pair, magnitude, effect.value, effect.confidence_interval is not None))
-                del indexed, matched
+                shared_nodes[0].add(pair[0])
+                shared_nodes[1].add(pair[1])
+            if (candidates and pair[0] != pair[1] and all(node in tracks for node in pair) and len(edges) <= 48
+                    and (edge := _connection(rows, pair, reference, target)) is not None):
+                edges.append(edge)
             for row in rows:
-                if row.reference_system is None and row.value is not None:
-                    negative |= row.value < 0.
-                    if kind in {"occupancy", "correlation"} and not (-1. if kind == "correlation" else 0.) <= row.value <= 1.:
-                        raise ValueError("Saved pair estimate is outside its scientific display domain")
+                negative |= _negative_estimate(kind, row)
                 yield row
             del rows
             row = None
@@ -189,6 +206,18 @@ class AtlasPage:
     marks: tuple
 
 
+def _panel_cells(indexed, ys, xs, panel):
+    """One panel's tile: the visible values, and every cell's support mark."""
+    matrix = np.full((len(ys), len(xs)), np.nan)
+    cells = []
+    for (i, y), (j, x) in product(enumerate(ys), enumerate(xs)):
+        row = indexed.get((y, x, *panel))
+        if row is not None and visible(row):
+            matrix[i, j] = row.value
+        cells.append((j, i, cell_mark(row)))
+    return matrix, tuple(cells)
+
+
 def iter_atlas_pages(atlas, inventory, load, budget_bytes, style=DEFAULT_STYLE):
     """Admit and prepare one tile at a time, releasing records before drawing."""
     yaxis, xaxis = atlas.axes
@@ -215,17 +244,10 @@ def iter_atlas_pages(atlas, inventory, load, budget_bytes, style=DEFAULT_STYLE):
                    for r in rows}
         values, marks = [], []
         for panel in subset:
-            matrix = np.full((len(ys), len(xs)), np.nan)
-            cells = []
-            for i, y in enumerate(ys):
-                for j, x in enumerate(xs):
-                    row = indexed.get((y, x, *panel))
-                    if row is not None and visible(row):
-                        matrix[i, j] = row.value
-                    cells.append((j, i, cell_mark(row)))
+            matrix, cells = _panel_cells(indexed, ys, xs, panel)
             values.append(matrix)
-            marks.append(tuple(cells))
-        del rows, indexed, row
+            marks.append(cells)
+        del rows, indexed
         yield AtlasPage(prefix, ys, xs, subset, dimensions, tuple(values), tuple(marks))
 
     for facet, lookup in sorted(atlas.facets.items(), key=lambda item: repr(item[0])):

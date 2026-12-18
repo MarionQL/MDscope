@@ -72,9 +72,8 @@ def sequence_overlays(annotations, chain, points):
                 yield annotation, position, position
         else:
             mask = (points >= annotation["start"]) & (points <= annotation["end"])
-            for segment in contiguous_segments(points, mask):
-                if len(segment) >= 4:
-                    yield annotation, points[segment[0]], points[segment[-1]]
+            for segment in (segment for segment in contiguous_segments(points, mask) if len(segment) >= 4):
+                yield annotation, points[segment[0]], points[segment[-1]]
 
 
 def plan_figures(inventory, systems, compositions, mode):
@@ -215,13 +214,13 @@ def _saved_plans(request, keys, inventory, systems):
         if geometry != "unavailable":
             if geometry not in saved_geometries(definition.id):
                 raise ValueError(f"{definition.id} records resolve to undeclared {geometry} results")
-            chosen = default_composition("saved", geometry)
-            if request.composition is not None:
-                if geometry not in require_composition(request.composition, request.family).geometries:
-                    raise ValueError(f"{request.measurement.estimator_id}/{request.measurement.run_id} resolves to "
-                                     f"saved {geometry} results, which composition {request.composition} cannot draw; "
-                                     f"use {default_composition('saved', geometry)} or omit composition")
-                chosen = request.composition
+            chosen = (default_composition("saved", geometry) if request.composition is None
+                      else request.composition)
+            if (request.composition is not None
+                    and geometry not in require_composition(request.composition, request.family).geometries):
+                raise ValueError(f"{request.measurement.estimator_id}/{request.measurement.run_id} resolves to "
+                                 f"saved {geometry} results, which composition {request.composition} cannot draw; "
+                                 f"use {default_composition('saved', geometry)} or omit composition")
         identity = (request, geometry, axes, slice_at)
         if chosen and request.composition not in (None, default_composition("saved", geometry)):
             identity += (chosen,)
@@ -506,9 +505,8 @@ def prepare_saved_figure(plan, rows, systems, *, common=None):
             by_series = defaultdict(dict)
             for row in group:
                 by_series[row.system, row.reference_system, row.replica][row.metric_coordinate[0]] = row
-            for pair in summary.panels:
-                if plan.geometry != "history":
-                    by_series.setdefault((*pair, None), {})
+            for pair in summary.panels if plan.geometry != "history" else ():
+                by_series.setdefault((*pair, None), {})
             for identity, records in by_series.items():
                 # Replica histories retain their own irregular physical sampling.
                 xs = tuple(sorted(records if plan.geometry == "history" else domains[key]))
@@ -549,13 +547,12 @@ def prepare_saved_figure(plan, rows, systems, *, common=None):
         indexed = {(row.group, row.system, row.reference_system): row for row in rows}
         def category(group, panel):
             point = _category_point(indexed.get((group, *panel)))
-            if point.row and point.row.conditional_support and point.reason and panel[1]:
-                reasons = [(systems[system][0], _category_point(indexed.get((group, system, None))).reason)
-                           for system in panel]
-                detail = "; ".join(f"{label}: {reason}" for label, reason in reasons if reason)
-                if detail:
-                    return CategoryPoint(point.row, detail)
-            return point
+            if not (point.row and point.row.conditional_support and point.reason and panel[1]):
+                return point
+            reasons = [(systems[system][0], _category_point(indexed.get((group, system, None))).reason)
+                       for system in panel]
+            detail = "; ".join(f"{label}: {reason}" for label, reason in reasons if reason)
+            return CategoryPoint(point.row, detail) if detail else point
 
         category_series = tuple((panel, tuple(category(group, panel) for group in categories))
                                 for panel in summary.panels)

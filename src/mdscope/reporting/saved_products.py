@@ -143,6 +143,45 @@ def record_selection(systems, named, chosen=None):
     return RecordSelection(systems, frozenset(drawn.values())), drawn
 
 
+def _range_records(stream, key, item):
+    """Every record of one range, each checked against its range receipt, then the range's recorded systems."""
+    stream.seek(item["offset"])
+    payload = stream.read(item["bytes"])
+    if hashlib.sha256(payload).hexdigest() != item["sha256"]:
+        raise ValueError("Saved statistical record digest differs from receipt")
+    lines = payload.splitlines()
+    if len(lines) != item["rows"]:
+        raise ValueError("Saved statistical row count differs from receipt")
+    held = {}
+    for line in lines:
+        record = _decode_record(json.loads(line))
+        if ((record.measurement, record.group, record.metric_coordinate) != key
+                or record.pair_features != item.get("pair_features")
+                or record.units != item["units"]
+                or item["windows"].get((record.system, record.reference_system)) != record.window):
+            raise ValueError("Saved scalar record identity differs from its range receipt")
+        held.update(dict.fromkeys(system for system in (record.reference_system, record.system) if system))
+        yield record
+    _check_range_systems(item, held)
+
+
+def _verified_systems(stream, item, budget_bytes):
+    """The systems one range's rows record, read one row at a time and checked against the range digest."""
+    digest, held = hashlib.sha256(), {}
+    stream.seek(item["offset"])
+    for _ in range(item["rows"]):
+        line = stream.readline(budget_bytes + 1)
+        if len(line) > budget_bytes:
+            raise ResourceRefusal(f"A saved statistical row is longer than the {budget_bytes:,} bytes it may "
+                                  "use; run with more memory")
+        digest.update(line)
+        row = json.loads(line)
+        held.update(dict.fromkeys(row[name] for name in ("reference_system", "system") if row.get(name)))
+    if stream.tell() != item["offset"] + item["bytes"] or digest.hexdigest() != item["sha256"]:
+        raise ValueError("Saved statistical record digest differs from receipt")
+    return held
+
+
 def iter_statistical_records(root, inventory, plan, *, budget_bytes, selection=None):
     """Read and validate only the exact ranges requested by one scalar plan.
 
@@ -156,26 +195,8 @@ def iter_statistical_records(root, inventory, plan, *, budget_bytes, selection=N
                               + "; narrow the selection or run with more memory")
     with (Path(root) / "records.jsonl").open("rb") as stream:
         for key in plan.record_keys:
-            item = inventory[key]
-            stream.seek(item["offset"])
-            payload = stream.read(item["bytes"])
-            if hashlib.sha256(payload).hexdigest() != item["sha256"]:
-                raise ValueError("Saved statistical record digest differs from receipt")
-            lines = payload.splitlines()
-            if len(lines) != item["rows"]:
-                raise ValueError("Saved statistical row count differs from receipt")
-            held = {}
-            for line in lines:
-                record = _decode_record(json.loads(line))
-                if ((record.measurement, record.group, record.metric_coordinate) != key
-                        or record.pair_features != item.get("pair_features")
-                        or record.units != item["units"]
-                        or item["windows"].get((record.system, record.reference_system)) != record.window):
-                    raise ValueError("Saved scalar record identity differs from its range receipt")
-                held.update(dict.fromkeys(system for system in (record.reference_system, record.system) if system))
-                if selection is None or selection.admits(record):
-                    yield record
-            _check_range_systems(item, held)
+            yield from (record for record in _range_records(stream, key, inventory[key])
+                        if selection is None or selection.admits(record))
 
 
 def verify_range_systems(root, inventory, keys, *, budget_bytes):
@@ -187,19 +208,8 @@ def verify_range_systems(root, inventory, keys, *, budget_bytes):
     """
     with (Path(root) / "records.jsonl").open("rb") as stream:
         for key in keys:
-            item, digest, held = inventory[key], hashlib.sha256(), {}
-            stream.seek(item["offset"])
-            for _ in range(item["rows"]):
-                line = stream.readline(budget_bytes + 1)
-                if len(line) > budget_bytes:
-                    raise ResourceRefusal(f"A saved statistical row is longer than the {budget_bytes:,} bytes it may "
-                                          "use; run with more memory")
-                digest.update(line)
-                row = json.loads(line)
-                held.update(dict.fromkeys(row[name] for name in ("reference_system", "system") if row.get(name)))
-            if stream.tell() != item["offset"] + item["bytes"] or digest.hexdigest() != item["sha256"]:
-                raise ValueError("Saved statistical record digest differs from receipt")
-            _check_range_systems(item, held)
+            item = inventory[key]
+            _check_range_systems(item, _verified_systems(stream, item, budget_bytes))
 
 
 def _check_range_systems(item, held):

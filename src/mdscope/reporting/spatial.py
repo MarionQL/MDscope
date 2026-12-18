@@ -36,6 +36,19 @@ def _runs(flags):
     return np.split(good, np.flatnonzero(np.diff(good) != 1) + 1)
 
 
+def _ordered_intervals(ax, xs, bounds, color, reference_color, *, step, lw):
+    """Each run of supported intervals: a band for an estimate series, otherwise per-point bars (colored by
+    the system a contrast favors when ``reference_color`` is given)."""
+    for segment in _runs(np.isfinite(bounds).all(axis=1)):
+        lo, hi = bounds[segment].T
+        if reference_color is None and len(segment) > 1:
+            ax.fill_between(xs[segment], lo, hi, alpha=.18, color=color, step="post" if step else None)
+            continue
+        for x, bottom, top in zip(xs[segment], lo, hi, strict=True):
+            edge = interval_color((bottom, top), color, reference_color)[0] if reference_color is not None else color
+            ax.vlines(x, bottom, top, color=edge, lw=.9 * lw)
+
+
 def _ordered_panel(ax, series, systems, *, step, contrast, style):
     lw = style.line_scale
     if contrast:
@@ -57,14 +70,7 @@ def _ordered_panel(ax, series, systems, *, step, contrast, style):
                 ax.plot(xs[segment], ys[segment], color=color, label=label if not index else None)
         bounds = np.array([r.confidence_interval if r is not None and visible(r) and r.confidence_interval else (np.nan, np.nan)
                            for r in records])
-        for segment in _runs(np.isfinite(bounds).all(axis=1)):
-            lo, hi = bounds[segment].T
-            if not contrast and len(segment) > 1:
-                ax.fill_between(xs[segment], lo, hi, alpha=.18, color=color, step="post" if step else None)
-            else:
-                for x, bottom, top in zip(xs[segment], lo, hi, strict=True):
-                    edge = interval_color((bottom, top), color, systems[reference][1])[0] if contrast else color
-                    ax.vlines(x, bottom, top, color=edge, lw=.9 * lw)
+        _ordered_intervals(ax, xs, bounds, color, systems[reference][1] if contrast else None, step=step, lw=lw)
         for i in np.flatnonzero(np.isfinite(ys)):
             bounds = records[i].confidence_interval
             edge, fill = (interval_color(bounds, color, systems[reference][1]) if contrast else
@@ -73,6 +79,31 @@ def _ordered_panel(ax, series, systems, *, step, contrast, style):
                 edge = color
             ax.scatter(xs[i], ys[i], edgecolors=edge, facecolors=fill, s=19 * style.marker_scale, zorder=3)
     panel_legend(ax, style)
+
+
+def _line_axis(ax, data, key, group, j, systems, annotations, style):
+    """One facet's estimate (``j`` 0) or direct-contrast (``j`` 1) axis of a line page."""
+    plan = data.plan
+    selected = sorted((r for r in group if bool(r.reference_system) == bool(j)),
+                      key=lambda r: r.metric_coordinate)
+    if plan.geometry == "sequence":
+        _profile_panel(ax, selected, systems, annotations, key[0], bool(j), saved=True, style=style)
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    else:
+        _ordered_panel(ax, (series for series in data.ordered[key] if bool(series.identity[1]) == bool(j)),
+                       systems, step=plan.geometry == "step", contrast=bool(j), style=style)
+    name = ("Chain " + key[0] + (" · " + " · ".join(key[1:]) if key[1:] else "")
+            if plan.geometry == "sequence" else group_label(plan.measurement, key))
+    ax.set_title(name + (" · direct contrast" if j else ""))
+    axis = {"position": "Position (Å)", "lag_ps": "Lag (ps)", "duration_ps": "Duration (ps)",
+            "radius": "Radius (Å)"}.get(plan.axes[0], plan.axes[0])
+    ax.set(xlabel="Elapsed time (ps)" if plan.geometry == "history" else axis.replace("_", " "), ylabel=quantity_axis(plan, data.interpretation, data.summary.units, contrast=bool(j)),
+           ylim=(0., 1.) if plan.geometry == "step" and not j else data.limits[j])
+    if not any(visible(row) for row in selected):
+        reasons = ", ".join(dict.fromkeys(unavailable_reason(row) or row.screening_status for row in selected))
+        ax.text(.5, .52, reasons.capitalize() or "No saved estimates", ha="center", transform=ax.transAxes)
+        ax.set_xticks([])
+        ax.yaxis.set_visible(False)
 
 
 def _line_pages(data, systems, annotations, style):
@@ -89,26 +120,7 @@ def _line_pages(data, systems, annotations, style):
         axes = fig.subplots(len(group_page), 1 + contrast, squeeze=False, sharey="col")
         for i, (key, group) in enumerate(group_page):
             for j, ax in enumerate(axes[i]):
-                selected = sorted((r for r in group if bool(r.reference_system) == bool(j)),
-                                  key=lambda r: r.metric_coordinate)
-                if plan.geometry == "sequence":
-                    _profile_panel(ax, selected, systems, annotations, key[0], bool(j), saved=True, style=style)
-                    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-                else:
-                    _ordered_panel(ax, (series for series in data.ordered[key] if bool(series.identity[1]) == bool(j)),
-                                   systems, step=plan.geometry == "step", contrast=bool(j), style=style)
-                name = ("Chain " + key[0] + (" · " + " · ".join(key[1:]) if key[1:] else "")
-                        if plan.geometry == "sequence" else group_label(plan.measurement, key))
-                ax.set_title(name + (" · direct contrast" if j else ""))
-                axis = {"position": "Position (Å)", "lag_ps": "Lag (ps)", "duration_ps": "Duration (ps)",
-                        "radius": "Radius (Å)"}.get(plan.axes[0], plan.axes[0])
-                ax.set(xlabel="Elapsed time (ps)" if plan.geometry == "history" else axis.replace("_", " "), ylabel=quantity_axis(plan, data.interpretation, data.summary.units, contrast=bool(j)),
-                       ylim=(0., 1.) if plan.geometry == "step" and not j else data.limits[j])
-                if not any(visible(row) for row in selected):
-                    reasons = ", ".join(dict.fromkeys(unavailable_reason(row) or row.screening_status for row in selected))
-                    ax.text(.5, .52, reasons.capitalize() or "No saved estimates", ha="center", transform=ax.transAxes)
-                    ax.set_xticks([])
-                    ax.yaxis.set_visible(False)
+                _line_axis(ax, data, key, group, j, systems, annotations, style)
         detail = " · Empty event groups remain in the export" if len(facets) < len(data.facets) else ""
         if plan.measurement.estimator_id == "dssp" and contrast:
             detail += " · Shading: ≥4 adjacent same-sign pointwise contrast intervals excluding zero"
@@ -123,6 +135,43 @@ _STATUS = {
     "population absent": "+", "state never visited": "–", "screened": "□",
     "invalid denominator": "▽", "in-state outcome invalid": "▽",
 }
+
+
+def _fit_category_page(data, labels, columns, series, style):
+    """The leading labels that fit one page, with its size and plot height: halve them until it is admitted."""
+    while True:
+        # Wrapped ticks share the same row pitch. Reserve space for the tallest one.
+        lines = max(label.count("\n") + 1 for label in labels)
+        row_height = (lines * 1.25 + .5) * style.font_size / (72 * style.size_scale)
+        height = max(.45, .16 * series, row_height) * len(labels)
+        size = category_page(columns, len(labels), style, series=series, height=height)
+        try:
+            if data.page_bytes is not None:
+                admit_page(*size, 0, data.page_bytes, style)
+            return labels, size, height
+        except ResourceRefusal:
+            if len(labels) == 1:
+                raise
+            labels = labels[:len(labels) // 2]
+
+
+def _category_points(ax, points, offset, label, color, systems, keys, style, *, contrast, available, compact,
+                     single):
+    """One series' rows of a category page: its estimates, or a status mark (collected in ``keys``)."""
+    for k, point in enumerate(points):
+        y = k + offset
+        if point.reason is None:
+            category_estimate(ax, point.row, y, systems, contrast, saved=True, style=style)
+            continue
+        mark = _STATUS.get(point.reason, "◇")
+        keys.setdefault(mark, set()).add(point.reason)
+        text = mark if compact else f"{label}: {point.reason}"
+        x, align = (1.015, "left") if compact else (.97, "right")
+        if not compact and not available:
+            x, align = .5, "center"
+            text = wrap_text(point.reason if contrast and single else text, 35)
+        ax.text(x, y, text, color=color, transform=ax.get_yaxis_transform(),
+                fontsize=style.small_font_size, ha=align, va="center")
 
 
 def _categorical_pages(data, systems, style, *, contrasts_only=False):
@@ -141,21 +190,8 @@ def _categorical_pages(data, systems, style, *, contrasts_only=False):
         stop = min(start + capacity, len(data.categories))
         labels = [wrap(data.interpretation.population or group_label(data.plan.measurement, group))
                   for group in data.categories[start:stop]]
-        while True:
-            # Wrapped ticks share the same row pitch. Reserve space for the tallest one.
-            lines = max(label.count("\n") + 1 for label in labels)
-            row_height = (lines * 1.25 + .5) * style.font_size / (72 * style.size_scale)
-            height = max(.45, .16 * series, row_height) * len(labels)
-            size = category_page(len(columns), len(labels), style, series=series, height=height)
-            try:
-                if data.page_bytes is not None:
-                    admit_page(*size, 0, data.page_bytes, style)
-                break
-            except ResourceRefusal:
-                if len(labels) == 1:
-                    raise
-                labels = labels[:len(labels) // 2]
-                stop = start + len(labels)
+        labels, size, height = _fit_category_page(data, labels, len(columns), series, style)
+        stop = start + len(labels)
         compact = len(labels) > 4 or series > 3
         keys = {}
         fig = Figure(figsize=size, layout="constrained")
@@ -176,20 +212,8 @@ def _categorical_pages(data, systems, style, *, contrasts_only=False):
                               interval_color(bounds, color, systems[panel[1]][1]) if contrast else (color, color))
                 ax.plot([], [], ls="none", marker="o", markersize=5 * style.marker_scale ** .5, markeredgecolor=edge,
                         markerfacecolor=fill, label=label)
-                for k, point in enumerate(points[start:stop]):
-                    y = k + offset
-                    if point.reason is None:
-                        category_estimate(ax, point.row, y, systems, contrast, saved=True, style=style)
-                    else:
-                        mark = _STATUS.get(point.reason, "◇")
-                        keys.setdefault(mark, set()).add(point.reason)
-                        text = mark if compact else f"{label}: {point.reason}"
-                        x, align = (1.015, "left") if compact else (.97, "right")
-                        if not compact and not available:
-                            x, align = .5, "center"
-                            text = wrap_text(point.reason if contrast and len(column) == 1 else text, 35)
-                        ax.text(x, y, text, color=color, transform=ax.get_yaxis_transform(),
-                                fontsize=style.small_font_size, ha=align, va="center")
+                _category_points(ax, points[start:stop], offset, label, color, systems, keys, style,
+                                 contrast=contrast, available=available, compact=compact, single=len(column) == 1)
             ax.set_yticks(range(len(labels)), labels)
             ax.set(xlabel=quantity_axis(data.plan, data.interpretation, data.summary.units, contrast=contrast),
                    xlim=data.limits[contrast], ylim=(len(labels) - .5, -.5),
@@ -271,6 +295,23 @@ def render_spatial(data, systems, annotations, *, formats, destination, style=DE
     return tuple(paths)
 
 
+def _rotate_wide_ticks(ax, cells):
+    """Long biological feature names need the full cell pitch: turn every x tick upright when one is wider."""
+    slot = ax.get_window_extent().width / cells
+    if any(tick.get_window_extent().width > slot for tick in ax.get_xticklabels()):
+        for label in ax.get_xticklabels():
+            label.set_rotation(90)
+            label.set_ha("center")
+
+
+def _chain_boundaries(ax, axis, sequence, line, lw):
+    """A rule between adjacent cells of ``axis`` that belong to different chains."""
+    chains = {identity: chain for identity, chain, _ in sequence}
+    for i, (left, right) in enumerate(zip(axis, axis[1:])):
+        if left in chains and right in chains and chains[left] != chains[right]:
+            line(i + .5, color="#49555a", lw=.8 * lw)
+
+
 def _draw_atlas_page(atlas, page, systems, style=DEFAULT_STYLE):
     fig = Figure(figsize=page.dimensions, layout="constrained")
     FigureCanvasAgg(fig)
@@ -291,22 +332,11 @@ def _draw_atlas_page(atlas, page, systems, style=DEFAULT_STYLE):
             ax.set_xticks(range(len(page.xaxis)), [biological_label(key) for key in page.xaxis], rotation=48, ha="right",
                           fontsize=small)
             ax.set_yticks(range(len(page.yaxis)), [biological_label(key) for key in page.yaxis], fontsize=small)
-        # Long biological feature names need the full cell pitch.
         if len(page.xaxis) > 1:
-            slot = ax.get_window_extent().width / len(page.xaxis)
-            for tick in ax.get_xticklabels():
-                if tick.get_window_extent().width > slot:
-                    for label in ax.get_xticklabels():
-                        label.set_rotation(90)
-                        label.set_ha("center")
-                    break
+            _rotate_wide_ticks(ax, len(page.xaxis))
         for direction, sequence in enumerate(atlas.plan.pair_sequence):
-            axis = page.yaxis if direction == 0 else page.xaxis
-            chains = {identity: chain for identity, chain, _ in sequence}
-            line = ax.axhline if direction == 0 else ax.axvline
-            for i, (left, right) in enumerate(zip(axis, axis[1:])):
-                if left in chains and right in chains and chains[left] != chains[right]:
-                    line(i + .5, color="#49555a", lw=.8 * lw)
+            _chain_boundaries(ax, page.yaxis if direction == 0 else page.xaxis, sequence,
+                              ax.axhline if direction == 0 else ax.axvline, lw)
         for direction, start, end, annotation in atlas.overlays:
             axis = page.yaxis if direction == 0 else page.xaxis
             full_axis = atlas.axes[direction]
@@ -347,10 +377,10 @@ def _draw_atlas_page(atlas, page, systems, style=DEFAULT_STYLE):
             label = "Difference in duration (ps)" if contrast else "Duration (ps)"
         scale.set_label(label)
         if atlas.kind == "correlation" and values.size <= 4:
-            for (row, column), value in np.ndenumerate(values):
-                if np.isfinite(value):
-                    ax.text(column, row - .22, f"{value:+.2f}", ha="center", va="center", color="#20252a",
-                            bbox={"facecolor": "white", "alpha": .86, "edgecolor": "none", "pad": 2})
+            for (row, column), value in ((cell, value) for cell, value in np.ndenumerate(values)
+                                         if np.isfinite(value)):
+                ax.text(column, row - .22, f"{value:+.2f}", ha="center", va="center", color="#20252a",
+                        bbox={"facecolor": "white", "alpha": .86, "edgecolor": "none", "pad": 2})
         if not contrast and atlas.units.casefold() == "fold":
             scale.ax.axhline(1., color="#222222", lw=.7 * lw)
     first_row, first_col = atlas.axes[0].index(page.yaxis[0]) + 1, atlas.axes[1].index(page.xaxis[0]) + 1
