@@ -23,14 +23,24 @@ def _scaled(style, width, height):
     return width * style.size_scale, height * style.size_scale
 
 
-def line_page(rows, contrast, style=DEFAULT_STYLE):
-    """Facet rows of curves, with an optional direct-contrast column."""
-    return _scaled(style, 5.6 * (1 + contrast), 3. * rows)
+def line_page(rows, contrast, style=DEFAULT_STYLE, *, series=1):
+    """Give large legends their own space beside each profile."""
+    width = 8.8 if series > 3 else 5.6
+    return _scaled(style, width * (1 + contrast), max(3., .35 * series + .8) * rows)
 
 
-def category_page(columns, labels, style=DEFAULT_STYLE):
-    """Columns of estimates or contrasts over ``labels`` category rows."""
-    return _scaled(style, 6. * columns, max(3., .45 * labels + 1.7))
+def category_capacity(series):
+    """Keep the number of vertically offset marks per page bounded."""
+    return CATEGORIES_PER_PAGE if series <= 3 else max(1, 48 // series)
+
+
+def category_heights(labels, series):
+    return max(2., max(.45, .16 * series) * labels), .28 * series + .25
+
+
+def category_page(columns, labels, style=DEFAULT_STYLE, *, series=1):
+    """Reserve separate space for category rows and panel legends."""
+    return _scaled(style, 6. * columns, sum(category_heights(labels, series)) + 1.65)
 
 
 def map_page(panels, style=DEFAULT_STYLE):
@@ -47,14 +57,19 @@ def connection_page(style=DEFAULT_STYLE):
     return _scaled(style, 10., 4.5)
 
 
-def scalar_page(columns, forest_rows, style=DEFAULT_STYLE):
-    """Estimate panels above one forest section per unit; returns size and section heights."""
-    heights = [2.6, *(max(1.8, .45 * rows) for rows in forest_rows)]
-    width, height = _scaled(style, max(4.4, 3.2 * columns), 2.6 + sum(heights[1:]))
-    return (width, height), heights
+def scalar_page(columns, forest_rows, style=DEFAULT_STYLE, *, systems=1, tick_lines=1, title_lines=1, key_lines=0):
+    """Reserve one horizontal slot per system and vertical space per printed line."""
+    width = max(5.6, columns * max(3.6, 1.1 + .55 * systems))
+    heights = [2.8 + .21 * (tick_lines + title_lines - 2),
+               *(1.25 + .32 * rows for rows in forest_rows)]
+    if key_lines:
+        heights.append(.25 + .22 * key_lines)
+    return _scaled(style, width, sum(heights)), heights
 
 
-def structural_page(contrast, chains, style=DEFAULT_STYLE):
+def structural_page(contrast, chains, style=DEFAULT_STYLE, *, series=1):
+    if series > 3:
+        return line_page(chains, contrast, style, series=series)
     return _scaled(style, 5.6 * (1 + contrast), max(3.2, 2.8 * chains))
 
 

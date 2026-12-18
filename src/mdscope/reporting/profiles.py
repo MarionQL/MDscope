@@ -14,7 +14,7 @@ from ..contracts.reporting import COMPOSITIONS, FigurePlan, NEUTRAL_INTERVAL_COL
 from .layout import DEFAULT_STYLE, admit_page, structural_page
 from .prepare import competing_residues, contiguous_segments, sequence_overlays
 from .saved_products import panel_windows_agree
-from .render import interval_color, save_figure
+from .render import interval_color, panel_legend, save_figure
 
 
 def plan_structural_figures(inventory, systems):
@@ -103,8 +103,7 @@ def _profile_panel(ax, rows, systems, annotations, chain, contrast, *, saved=Fal
             ax.axvspan(start, end, color=color, alpha=.12, linewidth=0)
             ax.text(start, .98, annotation["label"], color=color, fontsize=style.small_font_size,
                     va="top", transform=ax.get_xaxis_transform())
-    if ax.get_legend_handles_labels()[0]:
-        ax.legend(frameon=False, fontsize=style.small_font_size)
+    panel_legend(ax, style)
 
 
 def category_estimate(ax, row, y, systems, contrast, *, label=None, saved=False, style=DEFAULT_STYLE):
@@ -138,8 +137,7 @@ def _category_panel(ax, rows, systems, categories, contrast, style):
             category_estimate(ax, row, y, systems, contrast, label=label if i == 0 else None, style=style)
     ax.set_yticks(range(len(categories)), categories)
     ax.set_ylim(len(categories) - .5, -.5)
-    if ax.get_legend_handles_labels()[0]:
-        ax.legend(frameon=False, fontsize=style.small_font_size)
+    panel_legend(ax, style)
 
 
 def render_structural(plan, rows, systems, annotations, *, formats, destination, budget_bytes, style=DEFAULT_STYLE):
@@ -150,7 +148,8 @@ def render_structural(plan, rows, systems, annotations, *, formats, destination,
     """
     contrast = any(row.record_kind == "contrast" for row in rows)
     chains = tuple(dict.fromkeys(row.group[0] for row in rows)) if plan.family == "profile" else (None,)
-    size = structural_page(contrast, len(chains), style)
+    series = max(len(systems), len({(r.system, r.reference_system) for r in rows if r.reference_system}))
+    size = structural_page(contrast, len(chains), style, series=series)
     admit_page(*size, 3 * len(rows) + 4 * len(annotations) + 24 * len(chains) * (1 + contrast), budget_bytes, style)
     # Axes take their tick and label sizes from the style when they are created.
     with rc_context(style.rc()):

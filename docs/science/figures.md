@@ -10,6 +10,8 @@
 
 The publication bundle includes the full exact `records.jsonl`, even when figures omit groups. Use the manifest for file receipts, scientific identity, support and `not_drawn` diagnostics.
 
+On scalar pages, read a difference such as `S4 − S1` using that page’s system key. Each forest row is a saved contrast. Neighboring panels can have different axis limits. An unavailable estimate has a missing label or × in its system slot. A fully unavailable panel keeps the slots and omits the numerical scale. Consult the exported records for individual support reasons.
+
 ## Gallery
 
 Actual MDscope output from short synthetic fixtures with demonstration settings. Select a thumbnail for the original PNG. Each entry links its exact export and configuration. See the [gallery receipt](../assets/figures/gallery.json) for payload digests. The [composition reference](../reference/figures.md) lists compatible shapes and the configuration guide explains [how to publish](../user/publication.md).
