@@ -7,6 +7,7 @@ import json
 
 import numpy as np
 
+from ..core.resources import available_bytes
 from ..errors import needs
 from ..analyses.displacement import (
     SOURCE_ROLE, continuous_step, displacement_evidence, fit_diffusion, multi_origin_msd,
@@ -15,7 +16,7 @@ from ..analyses.displacement import (
 from ..contracts.outputs import ObservationState, PhysicalWindow, displacement_groups
 from ..contracts.statistics import InferencePolicy, StatisticalRecord
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import (admit_replicas, check_contrasts, common_window, contrast_record_bytes, covered_contrasts,
+from .common import (admit_input, check_contrasts, common_window, contrast_record_bytes, covered_contrasts,
                      system_windows, validate_policy)
 from .scalar import _aggregate, direct_contrasts, pair_window
 
@@ -153,6 +154,7 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
     coverage, or an MSD pair sampled at different lag intervals, is passed
     to ``incompatible(pair, reason)``, or refused without a reporter.
     """
+    budget_bytes = available_bytes(budget_bytes)
     estimator = request.key.estimator_id
     single, diffusion = estimator == "single_origin_msd", estimator == "diffusion_coefficient"
     if not (single or diffusion or estimator == "multi_origin_msd"):
@@ -160,11 +162,6 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
     validate_policy(policy)
     if single and (contrasts or policy.window_ps is not None):
         raise ValueError("Single-origin MSD is a per-replica diagnostic from the original initial sample")
-    if budget_bytes is None:
-        # The process's memory allowance; a run's budget_bytes is accepted and unused (#411).
-        from ..core.resources import Allowance
-
-        budget_bytes = Allowance.detect().total
     if type(budget_bytes) is not int or budget_bytes < 4096:
         raise ValueError("Invalid displacement inference byte budget")
     metadata = 4096
@@ -173,13 +170,11 @@ def infer_displacement(request, sources, policy=InferencePolicy(), *, contrasts=
         if metadata >= budget_bytes:
             raise ValueError(needs("Displacement manifest metadata", metadata, budget_bytes) + "; run with more memory")
     remaining = budget_bytes - metadata
-    read_budget = remaining // 2
-    manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
+    manifests, systems, read_budget, available = admit_input(request, sources, remaining, manifests_reserved=True)
     contrasts = check_contrasts(contrasts, systems)
     # All replicas' lag values and counts (plus elapsed times for histories)
-    # coexist for a group, with the contrast records held at once. Leave a
-    # separate half for the projected reader.
-    scratch = (remaining - read_budget - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())
+    # coexist for a group, with the contrast records held at once. The reader is already reserved.
+    scratch = (available - 256 * sum(m.frames.stop - m.frames.start for m in manifests.values())
                - contrast_record_bytes(contrasts))
     interval = json.loads(dict(request.criterion_values)["fit_window_ps"]) if diffusion else None
     members = defaultdict(dict)

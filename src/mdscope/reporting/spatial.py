@@ -18,6 +18,7 @@ from matplotlib.patches import FancyArrowPatch
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 
+from ..errors import ResourceRefusal
 from ..contracts.reporting import COMPOSITIONS, NEUTRAL_INTERVAL_COLOR, replica_label
 from .interpretation import (POINTWISE_KEY, biological_label, figure_key, group_label, interval_note, panel_label,
                              quantity_axis, unavailable_reason)
@@ -135,17 +136,32 @@ def _categorical_pages(data, systems, style, *, contrasts_only=False):
     series = max(len(column) for _, column in columns)
     capacity = category_capacity(series)
     wrap = text_wrapper(style.font_size, 1.8 * style.size_scale)
-    for start in range(0, len(data.categories), capacity):
+    start = 0
+    while start < len(data.categories):
         stop = min(start + capacity, len(data.categories))
-        labels = [data.interpretation.population or group_label(data.plan.measurement, group)
+        labels = [wrap(data.interpretation.population or group_label(data.plan.measurement, group))
                   for group in data.categories[start:stop]]
-        labels = [wrap(label) for label in labels]
+        while True:
+            # Wrapped ticks share the same row pitch. Reserve space for the tallest one.
+            lines = max(label.count("\n") + 1 for label in labels)
+            row_height = (lines * 1.25 + .5) * style.font_size / (72 * style.size_scale)
+            height = max(.45, .16 * series, row_height) * len(labels)
+            size = category_page(len(columns), len(labels), style, series=series, height=height)
+            try:
+                if data.page_bytes is not None:
+                    admit_page(*size, 0, data.page_bytes, style)
+                break
+            except ResourceRefusal:
+                if len(labels) == 1:
+                    raise
+                labels = labels[:len(labels) // 2]
+                stop = start + len(labels)
         compact = len(labels) > 4 or series > 3
         keys = {}
-        fig = Figure(figsize=category_page(len(columns), len(labels), style, series=series), layout="constrained")
+        fig = Figure(figsize=size, layout="constrained")
         FigureCanvasAgg(fig)
         axes, legend_axes = fig.subplots(2, len(columns), squeeze=False,
-                                        height_ratios=category_heights(len(labels), series))
+                                        height_ratios=category_heights(len(labels), series, height))
         for j, (ax, (contrast, column)) in enumerate(zip(axes, columns, strict=True)):
             available = any(point.reason is None for _, points in column for point in points[start:stop])
             if available and (contrast or data.summary.units.casefold() == "fold"):
@@ -188,6 +204,7 @@ def _categorical_pages(data, systems, style, *, contrasts_only=False):
                        interval_note(data.summary) + " · Hollow: interval unavailable",
                        f"Status column: {support_key}" if compact and keys else ""))), fontsize=style.small_font_size)
         yield fig
+        start = stop
 
 
 def _map_pages(data, systems, style):

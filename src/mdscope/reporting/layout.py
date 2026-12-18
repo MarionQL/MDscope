@@ -39,13 +39,13 @@ def category_capacity(series):
     return CATEGORIES_PER_PAGE if series <= 3 else max(1, 48 // series)
 
 
-def category_heights(labels, series):
-    return max(2., max(.45, .16 * series) * labels), .28 * series + .25
+def category_heights(labels, series, height=0.):
+    return max(2., height, max(.45, .16 * series) * labels), .28 * series + .25
 
 
-def category_page(columns, labels, style=DEFAULT_STYLE, *, series=1):
+def category_page(columns, labels, style=DEFAULT_STYLE, *, series=1, height=0.):
     """Reserve separate space for category rows and panel legends."""
-    return _scaled(style, 6. * columns, sum(category_heights(labels, series)) + 1.65)
+    return _scaled(style, 6. * columns, sum(category_heights(labels, series, height)) + 1.65)
 
 
 def map_page(panels, style=DEFAULT_STYLE):

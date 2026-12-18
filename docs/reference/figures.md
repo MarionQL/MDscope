@@ -12,7 +12,6 @@
 | `contrasts` | Named contrasts of the statistics generation to draw; each needs both its systems published; omitted draws every saved contrast between published systems | — | — |
 | `formats` | Output formats | `["pdf", "svg"]` | `pdf`, `svg`, `png` |
 | `style` | Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale | — | — |
-| `budget_bytes` | Unused: publication sizes its work from the top-level memory allowance; delete this key | — | — |
 | `baseline` | Draw every configured measurement's baseline figure from its saved result shape; false draws only the measurements named under figures | `true` | — |
 | `figures` | Per-measurement overrides: family.estimator.run → {enabled, composition | family, slices, history, category_order, pair_order, connectivity}, or a list of them for several distinct figures of one measurement | — | — |
 | `mode` | Scalar forests: one combined page per named composition, or one figure per scalar | `"combined"` | `combined`, `separate` |

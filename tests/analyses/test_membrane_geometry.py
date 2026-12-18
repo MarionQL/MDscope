@@ -485,9 +485,9 @@ def test_unsupported_membrane_configurations_are_refused_before_streaming(tmp_pa
             species_anchors=None, leaflet_cohort=None)
     refused(head("lipid_order") + "{carbons: 'name C1 P', leaflets: dynamic}}}}", "carbon atoms")
     refused(head("lipid_order") + "{carbons: 'name CA', leaflets: dynamic}}}}", "bound bonded lipids")
-    # A retired budget_bytes is accepted; a run whose frame cannot fit the process allowance is refused.
+    # A run whose frame cannot fit the process allowance is refused.
     with pytest.raises(MemoryLimitError, match="construction needs .* Run with more memory"):
-        build_observers(plan(requests(head("thickness") + "{anchors: 'name P', budget_bytes: 8192}}}}"), tmp_path),
+        build_observers(plan(requests(head("thickness") + "{anchors: 'name P'}}}}"), tmp_path),
                         Allowance(6_144))
     with pytest.raises(ValueError, match="needs the replica's fixed leaflet_cohort"):
         plan(requests(head("lipid_order") + "{carbons: 'name C1', leaflets: fixed}}}}"), tmp_path,

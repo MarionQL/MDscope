@@ -314,18 +314,18 @@ def test_large_spatial_is_skipped_before_decoding_and_never_overwrites(tmp_path,
                              for i in range(30) for j in range(30) for system in (A, B)))
     cfg = config(figure(key, "profile"))
     # Its 3,600 map cells are charged 2 KiB each (rendering costs about 0.5 KiB a cell), so it is drawn
-    # within 240 MiB; charged as artists, 16 KiB each, it is skipped at 60 MiB before any record is decoded.
+    # within 240 MiB; charged as artists, 16 KiB each, it is skipped at 30 MiB before any record is decoded.
     (drawn,) = publish_project(cfg, stats, tmp_path / "drawn", budget_bytes=240 << 20)
     assert drawn["status"] == "generated" and drawn["artifacts"]
     monkeypatch.setattr(prepare, "MAP_CELL_BYTES", layout.ARTIST_BYTES)
     monkeypatch.setattr(saved_products, "_decode_record", lambda *args: pytest.fail("oversized projection decoded"))
-    (decision,) = publish_project(cfg, stats, tmp_path / "skipped", budget_bytes=60 << 20)
+    (decision,) = publish_project(cfg, stats, tmp_path / "skipped", budget_bytes=30 << 20)
     assert decision["status"] == "skipped" and "artists need" in decision["reason"]
     output.mkdir()
     protected = output / "existing"
     protected.write_bytes(b"previous generation")
     with pytest.raises(FileExistsError):
-        publish_project(cfg, stats, output, budget_bytes=60 << 20)
+        publish_project(cfg, stats, output, budget_bytes=30 << 20)
     assert protected.read_bytes() == b"previous generation"
 
 
@@ -444,7 +444,7 @@ def test_sequence_profile_skips_excessive_annotation_artists_before_read(tmp_pat
     config_items = [{"kind": "line", "chain": "A", "position": 1, "label": f"Landmark {i}"} for i in range(250)]
     monkeypatch.setattr(saved_products, "_decode_record", lambda *_: pytest.fail("decoded an unadmitted sequence panel"))
     (decision,) = publish_project(config(figure(key, "profile"), annotations={"sequence": config_items}), stats,
-                                  output, budget_bytes=36 << 20)
+                                  output, budget_bytes=18 << 20)
     assert decision["status"] == "skipped" and "artists need" in decision["reason"]
     assert sorted(path.name for path in output.iterdir()) == ["manifest.json", "records.jsonl"]
 

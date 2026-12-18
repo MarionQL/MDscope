@@ -82,7 +82,7 @@
       "export": "bilayer.jsonl",
       "export_sha256": "267fefe0a3a14fda4d59dcfd58ef9c25b7ad94be5c70681f8c6e5721887dbcd2",
       "configuration": "spatial_map.yaml",
-      "configuration_sha256": "2d86b405654b8ae3e57aa1bf92e736726c41066fdf2c374a563b47d1af6d56d1"
+      "configuration_sha256": "c410b1be2b2f218dec782f47397456c00dc11ca54de30e20609691c9c0de0c3d"
     },
     "pair_atlas": {
       "fixture": "tests/study_fixture.py::write_study",

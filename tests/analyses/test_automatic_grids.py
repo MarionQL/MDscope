@@ -385,19 +385,19 @@ def test_an_oversized_automatic_grid_is_refused_before_any_edge_is_built():
     assert "budget_bytes" not in str(refused.value)
 
 
-def test_the_row_limit_is_a_format_limit_and_budget_bytes_is_unused():
+def test_the_row_limit_is_a_format_limit_independent_of_memory():
     # 300 × 300 bins of 2D density: 1.8 MB per row, over the fixed limit whatever memory allows.
     edges = [[x / 10 for x in range(-1500, 1501, 10)]] * 2
     with pytest.raises(ValueError, match="fixed 1 MiB limit of one evidence row") as refused:
         measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges}}))
     assert "memory does not change it" in str(refused.value) and "budget_bytes" not in str(refused.value)
-    # 50 × 50 bins fit a row. A retired budget_bytes is accepted and changes neither the request nor its
+    # 50 × 50 bins fit a row. The process allowance changes neither the request nor its
     # identity; the grid's scratch is sized from the process allowance when the run executes.
     edges = [[float(x) for x in range(-25, 26)]] * 2
-    retired, = measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges,
-                                                            "budget_bytes": 65536}}))
+    limited, = measurement_requests(dict(study(density_2d={"m": {"population": "name P", "edges_A": edges}}),
+                                         memory="1GiB"))
     request, = measurement_requests(study(density_2d={"m": {"population": "name P", "edges_A": edges}}))
-    assert retired == request and request.resources == ()
+    assert limited == request and request.resources == ()
     assert [len(axis) for axis in json.loads(dict(request.criterion_values)["edges_A"])] == [51, 51]
 
 

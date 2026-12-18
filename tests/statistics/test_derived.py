@@ -1244,9 +1244,9 @@ def test_parent_manifests_are_charged_from_file_sizes_before_they_are_loaded(tmp
     for run in (episodes, paired):
         with monkeypatch.context() as patch:
             patch.setattr(common, "load_evidence_manifest", lambda *args, **kwargs: pytest.fail("loaded"))
-            # Half the budget is the decoder lease; the other half must cover the manifests first.
+            # Even the retained manifests alone cannot fit.
             with pytest.raises(ValueError, match="before its parent manifests are loaded"):
-                run(2 * charge - 2)
+                run(charge - 1)
         assert run(64 << 20)
 
 
@@ -1293,11 +1293,11 @@ def _manifest_split(sources, budget):
     """The decoder lease, the rest, the persistent charge and the reload allowance, from file sizes alone.
 
     Each retained manifest is charged 16 KiB + 5 bytes per file byte and one whole decode 16 KiB + 10
-    bytes per file byte; the lease is half the budget or the largest reload allowance.
+    bytes per file byte; these fixtures have larger reloads than individual stripes.
     """
     sizes = [(source.root / "manifest.json").stat().st_size for source in sources.values()]
     persistent, reload = sum(16384 + 5 * size for size in sizes), max(16384 + 10 * size for size in sizes)
-    lease = max(budget // 2, reload)
+    lease = reload
     return lease, budget - lease, persistent, reload
 
 
@@ -1391,18 +1391,16 @@ def _traced_reloads(monkeypatch, run, budget):
 
 
 @pytest.mark.parametrize("kind", ["episodes", "paired"])
-def test_metadata_heavy_parents_fit_the_metadata_half_and_reload_in_the_idle_lease(tmp_path, monkeypatch, kind):
-    # Four replicas of six pair identities in 4-frame stripes: 300 parts per replica manifest, whose
-    # persistent charge (not the decoded columns) decides the least accepted budget. Their lease
-    # (half the budget) already holds the reload allowance, so the budget is not raised for it.
+def test_metadata_heavy_parents_share_the_largest_reload_lease(tmp_path, monkeypatch, kind):
+    # Four replicas retain all their manifests but reload only one at a time.
     sources = _identity_sources(tmp_path, ["B", "C", "R00", "R01", "R02", "R03"], 100, 4)
     run = _identity_run(kind, sources)
-    persistent = _manifest_split(sources, 0)[2]
-    _refused_before_loading(monkeypatch, run, 2 * persistent - 2)
+    _, _, persistent, reload = _manifest_split(sources, 0)
+    _refused_before_loading(monkeypatch, run, persistent + reload - 1)
     pinned = _pinned(tmp_path)
-    budget = _least_accepted(run, 2 * persistent - 2, 2 * persistent + (1 << 20), 1 << 16)
+    budget = _least_accepted(run, persistent + reload - 1, 2 * persistent + (1 << 20), 1 << 16)
     lease, available, _, reload = _manifest_split(sources, budget)
-    assert lease == budget // 2 > reload
+    assert lease == reload < budget // 2
     peak, _, reloads = _traced_reloads(monkeypatch, run, budget)
     assert pinned and len(reloads) == len(sources)  # one stale-evidence check per manifest
     # Run-owned peak, after the search runs warmed imports, caches and interned evidence paths.

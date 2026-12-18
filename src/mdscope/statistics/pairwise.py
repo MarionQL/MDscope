@@ -20,12 +20,13 @@ import json
 
 import numpy as np
 
+from ..core.resources import available_bytes
 from ..errors import needs
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
-from .common import (covered_contrasts, KEY_BYTES, RECORD_BYTES, admit_replicas, check_contrasts, system_windows,
+from .common import (covered_contrasts, KEY_BYTES, RECORD_BYTES, admit_input, check_contrasts, system_windows,
                      contrast_record_bytes, ratio_linearization, ratio_of_sums, validate_policy)
 from .scalar import infer_scalar
 from .selection import SCREEN_THRESHOLD, occupancy_union
@@ -184,11 +185,11 @@ def _frame_values(series, terms, ratio):
 
 
 def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), threshold=SCREEN_THRESHOLD,
-                   budget_bytes=64 << 20, tile_groups=256, incompatible=None):
+                   budget_bytes=None, tile_groups=256, incompatible=None):
     """Yield every group's unfiltered records, with inference unless a pairwise identity is screened out.
 
     ``sources`` maps each replica to its ``contracts.statistics.ReplicaSource``
-    and is admitted by ``common.admit_replicas``. Groups are the union over
+    and is admitted by ``common.admit_input``. Groups are the union over
     systems of their canonical pair identities; a system without a group has
     an absent population there. Records of a pairwise group carry its screen
     status, ``qualified``, ``screened``, ``unresolved`` or ``unavailable``;
@@ -196,13 +197,13 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     ``tile_groups`` bounds the groups decoded together and never changes a
     record. A replica without a frame in the common window is refused.
     """
+    budget_bytes = available_bytes(budget_bytes)
     if request.key.estimator_id not in FRAME_TERMS:
         raise ValueError("Pair inference requires an exact contact or hydrogen-bond pair or coordination request")
     validate_policy(policy)
     if type(tile_groups) is not int or tile_groups < 1:
         raise ValueError("Pair tiles need at least one group")
-    read_budget = budget_bytes // 2
-    manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
+    manifests, systems, read_budget, available = admit_input(request, sources, budget_bytes)
     group_inventory(manifests)
     contrasts = check_contrasts(contrasts, systems)
     definition = estimator_definition(request.key.estimator_id)
@@ -214,7 +215,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     windows = system_windows(manifests, policy)
     contrasts = covered_contrasts(contrasts, windows, incompatible)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    # The decoder's stripe lease has one half of the budget; the other half holds what
+    # After reserving the projected reader, the remaining allowance holds what
     # is live while a group is inferred, across all replicas: one time column, every
     # tile group's states and role values, the inferred group's scratch
     # (INFERENCE_FRAME_BYTES per frame), its replica, system and one contrast's draw
@@ -224,11 +225,11 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     fixed = (8 * frames + INFERENCE_FRAME_BYTES * frames
              + 32 * policy.draws * (len(manifests) + len(systems) + 1)
              + RECORD_BYTES * (len(manifests) + len(systems)) + contrast_record_bytes(contrasts) + KEY_BYTES * largest * largest)
-    if fixed + per_group > budget_bytes - read_budget:
-        raise ValueError(needs("One pair group's evidence and draws", fixed + per_group, budget_bytes - read_budget)
+    if fixed + per_group > available:
+        raise ValueError(needs("One pair group's evidence and draws", fixed + per_group, available)
                          + "; run with more memory, "
                          "lower the draw count or narrow the inference window")
-    tile_groups = min(tile_groups, (budget_bytes - read_budget - fixed) // per_group)
+    tile_groups = min(tile_groups, (available - fixed) // per_group)
     identity = (asdict(request.key), asdict(policy),
                 [(r, m.scientific_id, asdict(systems[r[0]])) for r, m in manifests.items()])
     groups = sorted({stream.group for m in manifests.values() for stream in m.streams})

@@ -14,7 +14,7 @@ from ..contracts.outputs import ObservationState
 from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition, saved_geometries
 from ..contracts.statistics import StatisticalRecord
 from .interpretation import Interpretation
-from .layout import (ARTIST_BYTES, category_capacity, MAP_CELL_BYTES, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
+from .layout import (ARTIST_BYTES, MAP_CELL_BYTES, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
                      category_page, line_page, map_page)
 
 # Pure display semantics shared by every composition. Renderers import these;
@@ -407,6 +407,7 @@ class PreparedSavedFigure:
     category_series: tuple = ()
     map_panels: tuple = ()
     interpretation: Interpretation | None = None
+    page_bytes: int | None = None
 
 
 def sequence_annotation_charge(annotations, chain, positions):
@@ -423,20 +424,19 @@ def sequence_annotation_charge(annotations, chain, positions):
     return count, artists
 
 
-def panel_series_bound(plan, inventory, systems):
-    """All published systems plus the possible saved pair panels, in separate columns."""
+def _pair_count(plan, inventory, systems, contrasts):
+    """Count each selected saved contrast once, excluding system slots."""
     pairs = {(a, b) for key in plan.record_keys for a, b in inventory[key]["windows"]
-             if a in systems and b in systems}
-    return max(len(systems), len(pairs))
+             if a in systems and b in systems and (contrasts is None or (b, a) in contrasts)}
+    return len(pairs)
 
 
-def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), style=DEFAULT_STYLE):
-    """Admit one entire profile panel and the largest page its composition draws."""
+def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), style=DEFAULT_STYLE, contrasts=None):
+    """Reserve the live projection, leaving the rest for one page at a time."""
     count = sum(inventory[key]["rows"] for key in plan.record_keys)
-    panel_bound = len(systems)**2
-    if plan.geometry == "categories":
-        # Only recorded pairs can appear, plus slots for all selected systems.
-        panel_bound = len(systems) + panel_series_bound(plan, inventory, systems)
+    pairs = _pair_count(plan, inventory, systems, contrasts)
+    series = max(len(systems), pairs)
+    panel_bound = len(systems) + pairs if plan.geometry == "categories" else len(systems)**2
     if plan.geometry in {"map", "ordered", "step", "categories"}:
         count = max(count, panel_bound * len(plan.record_keys))
     if plan.geometry == "sequence" and plan.measurement.estimator_id == "dssp":
@@ -458,21 +458,17 @@ def profile_read_budget(plan, inventory, systems, budget_bytes, annotations=(), 
     if plan.geometry == "map":
         width, height = map_page(min(MAP_PANELS, n_groups * len(systems) ** 2), style)
     elif plan.geometry == "categories":
-        series = panel_series_bound(plan, inventory, systems)
-        # A selected subset of contrasts may allow more rows on each page.
-        # Charge the tallest legal page, including capacity changes at small counts.
-        width, height = max((category_page(2, min(category_capacity(n), n_groups + len(plan.category_order)),
-                                           style, series=n) for n in range(1, series + 1)), key=lambda size: size[1])
+        columns = 1 + int(bool(pairs) and plan.composition != "category_contrasts")
+        width, height = category_page(columns, 1, style, series=series)
     else:
-        series = panel_series_bound(plan, inventory, systems)
-        width, height = line_page(min(LINE_ROWS, n_groups), True, style, series=series)
+        width, height = line_page(min(LINE_ROWS, n_groups), bool(pairs), style, series=series)
     charge = admit_page(width, height, count, budget_bytes, style, per)
     available = budget_bytes - charge
     rows = saved_row_charge(plan.record_keys, inventory)
     if rows > available:
         raise ResourceRefusal(needs("A saved panel's records", rows, available)
                               + " beside its page; narrow the selection or run with more memory")
-    return available
+    return available, budget_bytes - rows - count * per
 
 
 @dataclass(frozen=True)

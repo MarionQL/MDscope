@@ -109,8 +109,7 @@ def test_saved_inference_charges_the_held_resolution_to_its_allowance(pristine, 
     config = copy_of(pristine, tmp_path)
     assert run("execute", config) == 0
     held = grids.resolution_bytes(receipt(config, "plain/r1")["grids"])
-    # An allowance the resolution alone would take is refused before any evidence is read; a configured
-    # statistics.budget_bytes no longer changes it. The receipts are admitted first, within the same allowance,
+    # An allowance the resolution alone would take is refused before any evidence is read. The receipts are admitted first, within the same allowance,
     # so the resolution is charged as the whole allowance here.
     total = 64 << 20
     _allowance(monkeypatch, total)
@@ -124,7 +123,6 @@ def test_saved_inference_charges_the_held_resolution_to_its_allowance(pristine, 
 
         patch.setattr(grids, "saved_resolution", resolved)
         patch.setattr(grids, "resolution_bytes", lambda record: total if admitted else measure(record))
-        edit(config, lambda cfg: cfg["statistics"].update(budget_bytes=1 << 30))
         _refused(capsys, ("statistics", config, "--output", tmp_path / "refused"),
                  f"is charged {total} bytes, which leaves nothing of the memory allowance", tmp_path / "refused")
     # Otherwise every inference has the allowance less the held resolution.

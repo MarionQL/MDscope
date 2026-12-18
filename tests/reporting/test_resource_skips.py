@@ -13,7 +13,7 @@ from tests.reporting.test_saved_profiles import A, B, config, figure, record
 
 SMALL = MeasurementKey("density_2d", "small_grid", "grid")
 LARGE = MeasurementKey("density_2d", "large_grid", "grid")
-BUDGET = 100 << 20  # Admits the 3 × 3 grid's page, not the 30 × 30 grid's.
+BUDGET = 50 << 20  # Admits the 3 × 3 grid's page, not the 30 × 30 grid's.
 
 
 @pytest.fixture

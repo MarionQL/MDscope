@@ -76,3 +76,60 @@ def test_automatic_scalar_batches_respect_scientific_boundaries():
     separate = list(plan_figures(inventory, ["A"], {}, "separate"))
     assert [plan.record_keys for plan in separate] == [(key,) for key in inventory]
     assert len({plan.id for plan in combined}) == 4
+
+
+def test_dense_contrasts_split_without_losing_observations(tmp_path, monkeypatch):
+    from mdscope.core.resources import Allowance
+
+    key = MeasurementKey("normalized_coordination_count", "oligomer_lipid", "synthetic")
+    systems = [dict(system=str(i), color=SYSTEM_PALETTE[i]) for i in range(6)]
+    rows = []
+    for lipid in ("CHL1", "GM1", "POPC"):
+        group = ("union", lipid)
+        rows.extend(record(key, group, (), i + 1., system=str(i)) for i in range(6))
+        rows.extend(record(key, group, (), float(j - i), system=str(j), reference=str(i))
+                    for i, j in combinations(range(6), 2))
+    stats = tmp_path / "statistics"
+    write_statistics(stats, rows)
+    cfg = {"publication": {"systems": systems, "formats": ["svg"]}}
+    save = render.save_figure
+    observed = []
+
+    def count(fig, *args):
+        observed.append(sum(len(ax.collections) for ax in fig.axes))
+        return save(fig, *args)
+
+    monkeypatch.setattr(render, "save_figure", count)
+    for mib, expected in [(256, [63]), (64, [21, 21, 21])]:
+        monkeypatch.setattr(Allowance, "detect", lambda: Allowance(mib << 20))
+        output = tmp_path / str(mib)
+        decision, = publish_project(cfg, stats, output)
+        assert decision["status"] == "generated"
+        assert observed == expected
+        assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+        observed.clear()
+
+
+def test_category_pages_shrink_to_fit_the_remaining_memory(tmp_path, monkeypatch):
+    key = MeasurementKey("composition_enrichment", "shell", "synthetic")
+    systems = [dict(system=str(i), color=SYSTEM_PALETTE[i]) for i in range(3)]
+    rows = [record(key, (f"Long experimental category name for selected sites on the second domain {j}",),
+                   (), float(i), system=str(i), units="Fold") for j in range(10) for i in range(3)]
+    stats = tmp_path / "statistics"
+    write_statistics(stats, rows)
+    labels = []
+    save = spatial.save_figure
+
+    def check(fig, *args):
+        paths = save(fig, *args)
+        fig.canvas.draw()
+        ticks = fig.axes[0].get_yticklabels()
+        labels.extend(t.get_text().replace("\n", " ") for t in ticks)
+        assert all(not a.get_window_extent().overlaps(b.get_window_extent()) for a, b in combinations(ticks, 2))
+        return paths
+
+    monkeypatch.setattr(spatial, "save_figure", check)
+    decision, = publish_project({"publication": {"systems": systems, "formats": ["svg"]}}, stats,
+                                tmp_path / "output", budget_bytes=15 << 20)
+    assert decision["status"] == "generated" and len(decision["artifacts"]) > 1
+    assert labels == [row.group[0] for row in rows[::3]]

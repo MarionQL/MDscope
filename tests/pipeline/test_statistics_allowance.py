@@ -4,8 +4,8 @@
 ``execute`` does. Tiles are sized from it and never change a record, so the
 records are byte-identical whatever the allowance, including tiles of one
 pair group and one bin. An interrupted command leaves no generation, and its
-rerun is identical to an uninterrupted one. The retired per-command budgets
-are accepted and change nothing.
+rerun is identical to an uninterrupted one. The optional process ceiling
+does not change the scientific result.
 """
 import hashlib
 import json
@@ -102,10 +102,10 @@ def test_records_are_identical_whatever_the_allowance_and_tiling(executed, refer
     assert _digest(tmp_path / "small") == _digest(tmp_path / "finest") == _digest(output)
 
 
-def test_retired_budgets_are_accepted_and_change_nothing(executed, reference, tmp_path, capsys):
+def test_explicit_memory_preserves_statistics(executed, reference, tmp_path, capsys):
     original = executed.read_text()
     try:
-        config = _with(executed, statistics__budget_bytes=4096, publication__budget_bytes=16)
+        config = _with(executed, memory="2GiB")
         assert run("statistics", config, "--output", tmp_path / "statistics") == 0
         assert _digest(tmp_path / "statistics") == _digest(reference[0])
         capsys.readouterr()

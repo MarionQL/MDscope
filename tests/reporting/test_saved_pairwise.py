@@ -117,7 +117,7 @@ def test_atlas_budget_and_projection_refuse_atomically(tmp_path):
     write_statistics(stats, rows)
     out = tmp_path / "refused"
     with pytest.raises(ValueError, match="budget"):
-        publish_project(config(figure(key, "pairwise")), stats, out, budget_bytes=200_000)
+        publish_project(config(figure(key, "pairwise")), stats, out, budget_bytes=100_000)
     assert not out.exists()
 
 
@@ -189,7 +189,7 @@ def test_large_complete_atlas_reads_bounded_tiles_and_releases_rows(tmp_path, mo
     annotations = {"sequence": [{"kind": "region", "label": "Mapped domain", "chain": "A", "start": 7, "end": 10}]}
     cfg = config(figure(key, "pairwise", pair_order=order), annotations=annotations, formats=["png"],
                  study_label="Synthetic engineering stress test")
-    publish_project(cfg, stats, output, budget_bytes=56 << 20)
+    publish_project(cfg, stats, output, budget_bytes=28 << 20)
     assert 0 < max(working) < 3 * len(first) * len(second) // 2
     assert len(observed) == len(first) * len(second) * 3
     assert observed[(B, A), first[24], second[24]] == pytest.approx(.64 - .44)
@@ -249,7 +249,7 @@ def test_fixed_atlas_annotation_admission_and_equivalent_deduplication(tmp_path,
         guard.setattr(pairwise, "sequence_overlays", lambda *args: pytest.fail("constructed excessive overlays"))
         guard.setattr(spatial, "Figure", lambda *args, **kwargs: pytest.fail("constructed excessive artists"))
         (decision,) = publish_project(config(selection, annotations={"sequence": annotations}), stats,
-                                      tmp_path / "refused", budget_bytes=36 << 20)
+                                      tmp_path / "refused", budget_bytes=18 << 20)
     assert decision["status"] == "skipped" and "Atlas annotation artists need" in decision["reason"]
     assert not list(tmp_path.glob(".publication-*"))
     assert sorted(path.name for path in (tmp_path / "refused").iterdir()) == ["manifest.json", "records.jsonl"]
@@ -303,5 +303,5 @@ def test_presentation_and_inventory_share_admission_before_json(tmp_path, monkey
     saved_products.read_statistics_inventory(stats, budget_bytes=allowance)
     monkeypatch.setattr(saved_products.json, "loads", lambda *_: pytest.fail("decoded over-budget combined metadata"))
     with pytest.raises(ValueError, match="Statistics inventory exceeds the metadata budget"):
-        publish_project(setup, stats, output, budget_bytes=2 * allowance)
+        publish_project(setup, stats, output, budget_bytes=allowance)
     assert not output.exists() and not list(tmp_path.glob(".publication-*"))

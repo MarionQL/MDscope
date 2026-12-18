@@ -12,8 +12,7 @@ values are offered and what an omitted key means.
 
 Presentation keys (publication ``style``, ``formats``, ordering and
 annotations) never enter a measurement or inference request. Execution keys
-(``frames`` aside, which selects the scientific sample), ``memory`` and every
-``budget_bytes`` bound resources only.
+(``frames`` aside, which selects the scientific sample) and ``memory`` bound resources only.
 """
 from __future__ import annotations
 
@@ -169,8 +168,6 @@ STATISTICS = {
     "min_blocks": _count("Minimum blocks for an interval", 10),
     "contrasts": Option("Named direct contrasts: name → [reference, target], two configured systems (target minus "
                         "reference); null or omitted for none", "mapping", nullable=True),
-    "budget_bytes": _count("Unused: inference sizes its work from the top-level memory allowance; delete this key",
-                           nullable=True, minimum=4096),
 }
 _STYLE = {name: Option(f"Figure {name.replace('_', ' ')} from {lo:g} to {hi:g}",
                        "integer" if name == "dpi" else "number", getattr(FigureStyle(), name),
@@ -209,8 +206,6 @@ PUBLICATION = {
                             nullable=True, items=Option("A statistics.contrasts name", "text")),
         "formats": Option("Output formats", "list", ["pdf", "svg"], OUTPUT_FORMATS),
         "style": Option("Common figure aesthetics: " + ", ".join(_STYLE), "mapping", fields=_STYLE),
-        "budget_bytes": _count("Unused: publication sizes its work from the top-level memory allowance; delete "
-                               "this key", nullable=True, minimum=16),
         "baseline": Option("Draw every configured measurement's baseline figure from its saved result shape; false "
                            "draws only the measurements named under figures", "boolean", True),
         "figures": Option("Per-measurement overrides: family.estimator.run → {enabled, composition | family, "
@@ -242,8 +237,6 @@ class Family:
 
 _ENABLED = Option("Set false to keep the entry without computing it", "boolean", True)
 # Accepted so that existing configurations still load; frame producers size their work from memory (#411).
-_UNUSED_BUDGET = _count("Unused: frame measurements size their work from the top-level memory allowance; delete "
-                        "this key", minimum=256)
 _SITES = _required("Ordered site selections", "list", items=Option("Site selection", "selection"))
 _ENDPOINTS = Option("Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for "
                     "torsions", "list", choices=("atom", "cog", "com"))
@@ -251,7 +244,7 @@ _AXIS_VECTOR = Option("Fixed source-frame axis [x, y, z]", "list", [0, 0, 1], it
 _VECTOR = Option("Molecular vector from two endpoints or one selection's principal axis", "choice", "endpoints",
                  ("endpoints", "principal"))
 _MEMBRANE_AXIS = Option("Membrane normal", "choice", "z", AXIS)
-_MEMBRANE_RUN = {"axis": _MEMBRANE_AXIS, "budget_bytes": _UNUSED_BUDGET}
+_MEMBRANE_RUN = {"axis": _MEMBRANE_AXIS}
 _ANCHORS = _required("Membrane anchor atoms (one per lipid)")
 _SASA = {
     "target_selection": _required("Atoms whose surface is measured"),
@@ -282,7 +275,6 @@ _CONTACT = {
     "axis_kinds": _AXIS_KINDS,
     "axis_groups": _AXIS_GROUPS,
     "exclude_neighbors": _EXCLUDE,
-    "budget_bytes": _UNUSED_BUDGET,
 }
 _HBOND = {
     "left": _required("Donor-side reference atoms"),
@@ -296,14 +288,11 @@ _HBOND = {
     "axis_kinds": _AXIS_KINDS,
     "axis_groups": _AXIS_GROUPS,
     "exclude_neighbors": _EXCLUDE,
-    "budget_bytes": _UNUSED_BUDGET,
 }
 _DISPLACEMENT = {
     "anchors": _required("One anchor atom per molecule"),
     "axis": Option("Membrane normal; displacement is lateral", "choice", "z", AXIS),
     "grouping": Option("Whole leaflets or per molecular type", "choice", "leaflet", ("leaflet", "molecular_type")),
-    "budget_bytes": _count("Unused: recording and inference size their work from the top-level memory allowance; "
-                           "delete this key", nullable=True, minimum=4096),
 }
 # One regular axis {start, stop, width} in Å: stop - start is an exact whole
 # number of widths (``config.normalize.regular_edges``).
@@ -349,7 +338,6 @@ def _density(width):
         "grouping": Option("One selection or per molecular type", "choice", "selection",
                            ("selection", "molecular_type")),
         "leaflets": Option("Split molecular types by leaflet", "boolean", False),
-        "budget_bytes": _UNUSED_BUDGET,
     }
 
 
@@ -419,7 +407,7 @@ ANALYSES = {
         "conformational_categories": {"sites": _SITES, "endpoints": _ENDPOINTS,
                                       "bins": _required("Torsion bins [[name, low, high], …] partitioning "
                                                         "[-180, 180)", "list")},
-        "minimum_distance_proximity": {"sites": _SITES, "budget_bytes": _UNUSED_BUDGET},
+        "minimum_distance_proximity": {"sites": _SITES},
     }),
     "structure": Family("Protein structure, fluctuation, secondary structure and surface area", {
         "rmsd": {"selection": _STRUCTURE, "fit": _FIT_NAME},
@@ -458,8 +446,7 @@ ANALYSES = {
                 "partner_name": Option("Scientific partner label", "text", "partner"),
                 "membrane": Option("Membrane atoms for the aqueous reference", "selection"),
                 "half_width_A": _positive("Aqueous exclusion half-width in Å"),
-                "axis": Option("Membrane normal for the aqueous reference", "choice", "z", AXIS),
-                "budget_bytes": _UNUSED_BUDGET},
+                "axis": Option("Membrane normal for the aqueous reference", "choice", "z", AXIS)},
     }),
     "contacts": Family("Geometric contacts, coordination and enrichment", {
         **{name: _CONTACT for name in family_estimators("contacts") if name != _LOCAL_REFERENCE},

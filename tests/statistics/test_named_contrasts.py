@@ -122,8 +122,8 @@ def test_held_contrast_records_are_charged_to_the_adapter_budget(tmp_path):
                 low = middle
         return high
 
-    # Half of the budget is the decoder's lease, so one more held record raises the least budget by twice its size.
-    assert smallest(((X, Y), (Y, X))) - smallest(((X, Y),)) in (2 * RECORD_BYTES, 2 * RECORD_BYTES + 1)
+    # The decoder lease stays constant when adding another contrast.
+    assert smallest(((X, Y), (Y, X))) - smallest(((X, Y),)) == RECORD_BYTES
 
 
 def test_the_statistics_receipt_lists_unsupported_contrasts(tmp_path):

@@ -147,8 +147,6 @@ def fixture_bundles(work, run):
         if name == "ordered_profile":
             settings.pop("study_label")
             settings["style"] = {"font_size": 8}
-        if name == "spatial_map":
-            settings["budget_bytes"] = 256 << 20
         config = study / f"{name}.yaml"
         config.write_text(yaml.safe_dump({**original, "publication": settings}, sort_keys=False), encoding="utf-8")
         bundle = study / name

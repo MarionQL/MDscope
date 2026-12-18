@@ -229,7 +229,7 @@ def test_half_shell_reference_is_not_accessibility_corrected(tmp_path):
 
 def test_oversized_grid_chunk_search_and_incompatible_inputs(tmp_path):
     with pytest.raises(ValueError, match="grid exceeds"):
-        requests(over=density("density_3d", [list(range(100))] * 3, budget_bytes=65_536))
+        requests(over=density("density_3d", [list(range(100))] * 3))
     with pytest.raises(ValueError, match="strictly increasing"):
         requests(over=density("density_1d", [[0, 1, 1]]))
     with pytest.raises(ValueError, match="disjoint"):
@@ -237,7 +237,7 @@ def test_oversized_grid_chunk_search_and_incompatible_inputs(tmp_path):
         build_observers(plan_replica((req,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic"))
     # 27³ bins fit one evidence row, but one stored stripe holds only two of their frames: a longer
     # chunk is refused before any frame is read, whatever the memory.
-    req, = requests(over=density("density_3d", [list(range(28))] * 3, budget_bytes=80_000))
+    req, = requests(over=density("density_3d", [list(range(28))] * 3))
     plan = plan_replica((req,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
     assert build_observers(plan)[0].stripe_frames == 2
     with pytest.raises(ValueError, match="lower trajectory.chunk_frames to at most 2"):
@@ -660,9 +660,9 @@ def test_large_grid_metadata_refused_before_observer_or_saved_decode(tmp_path, m
         patch.setattr(common, "load_evidence_manifest", forbidden)
         with pytest.raises(ValueError, match="inference metadata need"):
             next(infer_distributions(high, sources, budget_bytes=160_000))
-    with pytest.raises(ValueError, match="exceeds byte budget"):
-        next(infer_distributions(high, sources, InferencePolicy(draws=7), budget_bytes=9 << 20))
-    record = next(infer_distributions(high, sources, InferencePolicy(draws=7), budget_bytes=12 << 20))
+    with pytest.raises(ValueError, match="before its parent manifests are loaded"):
+        next(infer_distributions(high, sources, InferencePolicy(draws=7), budget_bytes=4 << 20))
+    record = next(infer_distributions(high, sources, InferencePolicy(draws=7), budget_bytes=9 << 20))
     assert record.metric_coordinate == pytest.approx((-10 + 10 / 512,))
     assert record.value == 0
 

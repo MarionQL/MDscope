@@ -624,12 +624,27 @@ def _inventory(manifest):
     return streams, grid, inventory
 
 
-def _require_budget(grid, parts, budget_bytes, scope):
+def _stripe_bytes(grid, parts):
     # Allow for integrity streams, compressed pages, decoding, validation
     # masks, intrinsic-axis rows and bounded returned leases together.
-    needed = (_READ_OVERHEAD + _PAGE_BYTES * len(parts)
-              + 6 * (grid.decoded_bytes + sum(p.decoded_bytes for p in parts))
-              + grid.nbytes + sum(p.nbytes for p in parts))
+    return (_READ_OVERHEAD + _PAGE_BYTES * len(parts)
+            + 6 * (grid.decoded_bytes + sum(p.decoded_bytes for p in parts))
+            + grid.nbytes + sum(p.nbytes for p in parts))
+
+
+def projected_read_bytes(manifest, root):
+    """Largest single role and grid read, including the preceding manifest reload."""
+    grid = {p.frames.start: p for p in manifest.parts if p.role is None}
+    stripe = max((_stripe_bytes(grid[p.frames.start], (p,)) for p in manifest.parts if p.role is not None),
+                 default=0)
+    key = manifest.binding.key
+    if estimator_definition(key.estimator_id).family in {"distributions", "displacement"}:
+        stripe += profile_metadata_bytes(manifest) + profile_manifest_read_bytes(root)
+    return max(stripe, manifest_decode_bytes(root, key))
+
+
+def _require_budget(grid, parts, budget_bytes, scope):
+    needed = _stripe_bytes(grid, parts)
     if needed > budget_bytes:
         raise ValueError(f"{scope} exceeds byte budget: needs {needed} bytes, budget {budget_bytes}. "
                          "Run with more memory or rewrite with smaller stripes (write_evidence max_part_bytes)")

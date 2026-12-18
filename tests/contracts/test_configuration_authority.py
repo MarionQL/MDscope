@@ -44,14 +44,14 @@ CASES = [
     (_set(("frames", "unit"), "ns"), True),
     (lambda cfg: cfg.update(frames={"unit": "ns", "start": 0.5, "stride": 0.02}), True),
     (_set(("execution", "chunk_frames"), 0), False),
-    (_set(("statistics", "budget_bytes"), 100), False),
+    (_set(("statistics", "budget_bytes"), 65536), False),
     (_set(("statistics", "window_ps"), None), True),
     (_set(("statistics", "draws"), 2.5), False),
     (_set(("publication", "style"), {"dpi": 200}), True),
     (_set(("publication", "style"), {"dpi": 160.5}), False),   # DPI is an integer
     (_set(("publication", "style"), {"dpi": 100_000}), False),  # within its range
     (_set(("publication", "style"), {"line_scale": "wide"}), False),
-    (_set(("publication", "budget_bytes"), None), True),
+    (_set(("publication", "budget_bytes"), None), False),
     (_set(("analyses", "membrane", "lipid_order", "order", "enabled"), False), True),   # disabled run
     (_set(("analyses", "membrane", "enabled"), False), True),   # disabled family
     (_set(("analyses", "membrane", "lipid_order", "order"), True), False),

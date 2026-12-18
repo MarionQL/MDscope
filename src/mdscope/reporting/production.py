@@ -11,19 +11,31 @@ from ..config.reporting import publication_plan, saved_presentation_charge, save
 from ..config.runs import measurement_path
 from ..contracts.reporting import SavedFigurePlan, figure_style
 from ..contracts.sequence_annotations import sequence_annotations
+from ..core.resources import available_bytes
 from ..core.persistence import atomic_json, sync_directory, sync_file
 from ..core.provenance import file_digest
 from .interpretation import admitted_context, interpret
-from .layout import ATLAS_PANELS, LINE_ROWS, MAP_PANELS, category_capacity
+from .layout import ATLAS_PANELS, LINE_ROWS, MAP_PANELS
 from .pairwise import iter_atlas_pages, prepare_atlas
-from .prepare import (panel_series_bound, plan_figures, plan_saved_figures, prepare_figure, prepare_saved_figure,
-                      profile_read_budget, saved_rows, summarize_display)
+from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_saved_figure,
+                      profile_read_budget, saved_row_charge, saved_rows, summarize_display)
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
 from .saved_products import (iter_statistical_records, read_statistics_inventory, record_selection,
                              verify_range_systems)
 from .selection import dispositions, select_figures
 from .spatial import render_atlas, render_spatial
+
+
+def _draw_groups(plan, draw):
+    """Retry automatic scalar groups separately, after releasing the failed page's rows."""
+    try:
+        return draw(plan)
+    except ResourceRefusal:
+        if plan.composition != "scalar_forest" or plan.scalar_composition or len(plan.record_keys) == 1:
+            raise
+    return tuple(path for i, key in enumerate(plan.record_keys, 1)
+                 for path in draw(replace(plan, id=f"{plan.id}_p{i:02}", record_keys=(key,))))
 
 
 def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, measurement_context=None):
@@ -48,13 +60,11 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     if "publication" not in cfg:
         raise ValueError("Publish one resolved publication section")
     spec = cfg["publication"]
-    if budget_bytes is None:
-        budget_bytes = 128 << 20
+    budget_bytes = available_bytes(budget_bytes)
     if type(budget_bytes) is not int or budget_bytes < 16:
         raise ValueError("Publication needs a positive metadata and record budget")
-    read_budget = budget_bytes // 2
-    metadata = saved_presentation_charge(spec, read_budget)
-    context, context_charge = (admitted_context(measurement_context, read_budget - metadata)
+    metadata = saved_presentation_charge(spec, budget_bytes)
+    context, context_charge = (admitted_context(measurement_context, budget_bytes - metadata)
                                if measurement_context is not None else ({}, 0))
     metadata += context_charge
     study = spec.get("study_label", "")
@@ -65,30 +75,28 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     annotations = saved_sequence_annotations(spec)
     structural_annotations = sequence_annotations(spec)
     manifest_digest, statistics_digest, inventory, named = read_statistics_inventory(
-        statistics_root, budget_bytes=read_budget - metadata, named_contrasts=True)
+        statistics_root, budget_bytes=budget_bytes - metadata, named_contrasts=True)
     # Figures draw only the published systems and the contrasts between them; the export keeps every record.
     records_drawn, contrasts = record_selection(systems, named, spec.get("contrasts"))
     paths = {key: measurement_path(request) for key, request in context.items()}
+    metadata += 8 * (statistics_root / "manifest.json").stat().st_size
     # Plan only the ranges holding a published system: a residue that only unpublished systems have (another
     # oligomer's) is not drawn. A range without recorded systems is planned, as before they were recorded.
     planned_ranges = {key: item for key, item in inventory.items()
                       if "systems" not in item or not records_drawn.systems.isdisjoint(item["systems"])}
     # Those ranges are read row by row to confirm the systems that left them out.
     verify_range_systems(statistics_root, inventory, [key for key in inventory if key not in planned_ranges],
-                         budget_bytes=read_budget // 8)
+                         budget_bytes=(budget_bytes - metadata) // 8)
     selection = select_figures(spec, planned_ranges, systems,
                                context=context if measurement_context is not None else None, paths=paths)
     requests = selection.saved
-    # Inventory decoding and the concurrently retained plan/annotation indexes
-    # have their own half. The other half admits one projection and page.
-    metadata += 8 * (statistics_root / "manifest.json").stat().st_size
     counts = {}
     for measurement, _, _ in inventory:
         counts[measurement] = counts.get(measurement, 0) + 1
     references = sum(counts.get(req.measurement, 0) * max(1, len(req.slices)) for req in requests)
     category_plans = sum(counts.get(req.measurement, 0) for req in requests if req.family == "categorical")
     metadata += 384 * len(inventory) + 512 * references + 1536 * category_plans + 4096 * len(requests)
-    if metadata > read_budget:
+    if metadata >= budget_bytes:
         raise ValueError("Publication plans exceed the metadata budget; narrow figure selection or run with more memory")
     planned = []
     if compositions:
@@ -137,6 +145,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
             # returned. Any other refusal (integrity, compatibility) stops the whole publication.
             charged, written, recorded = metadata, set(stage.rglob("*")), dict(entry)
             try:
+                read_budget = budget_bytes - metadata
                 if saved:
                     def load(keys, available=read_budget, active=plan):
                         def read(exact_keys, budget):
@@ -148,7 +157,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                     paths = ()
                     if plan.geometry == "atlas":
                         atlas = prepare_atlas(plan, inventory, load, systems, annotations,
-                                              metadata_bytes=read_budget - metadata, budget_bytes=read_budget, style=style)
+                                              metadata_bytes=read_budget, budget_bytes=read_budget, style=style)
                         atlas = replace(atlas, interpretation=description)
                         if atlas.panels:
                             # In the smallest possible tile one cell can need a page.
@@ -157,9 +166,10 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                                 len(atlas.facets) * len(atlas.axes[0]) * len(atlas.axes[1])
                                 * ceil(len(atlas.panels) / ATLAS_PANELS)
                                 + bool(atlas.connections))
-                            if metadata + 256 * len(atlas.overlays) > read_budget:
+                            read_budget = budget_bytes - metadata - 256 * len(atlas.overlays)
+                            if read_budget <= 0:
                                 raise ResourceRefusal(needs("Atlas page receipts", metadata + 256 * len(atlas.overlays),
-                                                            read_budget) + "; narrow the axes or run with more memory")
+                                                            budget_bytes) + "; narrow the axes or run with more memory")
                             paths = render_atlas(atlas, iter_atlas_pages(atlas, inventory, load, read_budget, style), systems,
                                                  formats=formats, destination=stage, budget_bytes=read_budget, style=style)
                         if atlas.diagnostic_reason:
@@ -169,17 +179,18 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                     else:
                         count = len(plan.record_keys)
                         if plan.geometry == "categories":
-                            series = panel_series_bound(plan, inventory, systems)
-                            page_bound = ceil((count + len(plan.category_order)) / category_capacity(series))
+                            page_bound = count + len(plan.category_order)  # at most one page per row
                         elif plan.geometry == "map":
                             page_bound = ceil(count * len(systems)**2 / MAP_PANELS)
                         else:
                             page_bound = ceil(count / LINE_ROWS)
                         metadata += 256 * len(formats) * page_bound
-                        if metadata > read_budget:
-                            raise ResourceRefusal(needs("Profile page receipts", metadata, read_budget)
+                        if metadata >= budget_bytes:
+                            raise ResourceRefusal(needs("Profile page receipts", metadata, budget_bytes)
                                                   + "; narrow the figure selection or run with more memory")
-                        available = profile_read_budget(plan, inventory, systems, read_budget, annotations, style)
+                        read_budget = budget_bytes - metadata
+                        available, page_bytes = profile_read_budget(plan, inventory, systems, read_budget, annotations,
+                                                                    style, records_drawn.contrasts)
                         common = None
                         if plan.geometry == "map":
                             if plan.measurement not in map_scales:
@@ -187,11 +198,11 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                                                      if isinstance(sibling, SavedFigurePlan) and sibling.geometry == "map"
                                                      and sibling.measurement == plan.measurement for key in sibling.record_keys)
                                 map_scales[plan.measurement] = summarize_display(
-                                    (row for key in keys for row in load((key,))), systems)
+                                    (row for key in keys for row in load((key,), read_budget)), systems)
                                 del keys
                             common = map_scales[plan.measurement]
                         data = prepare_saved_figure(plan, load(plan.record_keys, available), systems, common=common)
-                        data = replace(data, interpretation=description)
+                        data = replace(data, interpretation=description, page_bytes=page_bytes)
                         if data.rows:
                             paths = render_spatial(data, systems, annotations, formats=formats, destination=stage, style=style)
                         entry.update(data.summary.support)
@@ -199,15 +210,20 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                     if not paths:
                         entry["unavailable_reason"] = "No matching saved display records"
                 else:
-                    records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget,
-                                                       selection=records_drawn)
-                    rows = prepare_figure(plan, records)
-                    if plan.composition == "structural_profile":
-                        paths = render_structural(plan, rows, systems, structural_annotations, formats=formats,
-                                                  destination=stage, budget_bytes=read_budget, style=style)
-                    else:
-                        paths = render_figure(plan, rows, systems, formats=formats, destination=stage,
-                                              budget_bytes=read_budget, style=style)
+                    def draw(part):
+                        charge = saved_row_charge(part.record_keys, inventory)
+                        if charge > read_budget:
+                            raise ResourceRefusal(needs("Saved figure records", charge, read_budget)
+                                                  + "; narrow the figure or run with more memory")
+                        records = iter_statistical_records(statistics_root, inventory, part, budget_bytes=read_budget,
+                                                           selection=records_drawn)
+                        rows = prepare_figure(part, records)
+                        options = dict(destination=stage, formats=formats, budget_bytes=read_budget - charge, style=style)
+                        if part.composition == "structural_profile":
+                            return render_structural(part, rows, systems, structural_annotations, **options)
+                        return render_figure(part, rows, systems, **options)
+
+                    paths = _draw_groups(plan, draw)
             except ResourceRefusal as exc:
                 for path in sorted(set(stage.rglob("*")) - written, reverse=True):
                     path.unlink() if path.is_file() else path.rmdir()

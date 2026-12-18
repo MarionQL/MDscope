@@ -204,8 +204,6 @@ def _geometry_requests(runs):
             axes = 2 if estimator == "signed_axis_crossing_angle" else 1
             if options.get("vector") == "principal" and "atom" in modes[:axes]:
                 raise ValueError(f"{name}: a principal axis weighs its sites as cog or com")
-        # An existing budget_bytes is accepted and unused: the search sizes its tiles from the process allowance.
-        options.pop("budget_bytes", None)
         if estimator == "relative_position":
             frame = options.setdefault("frame", declared("geometry", estimator, "frame"))
             try:
@@ -269,7 +267,7 @@ def _membrane_requests(runs):
     """
     for item in runs:
         estimator, name, run = item.estimator, item.path, item.options
-        options = {key: value for key, value in run.items() if key != "budget_bytes"}
+        options = dict(run)
         options["axis"] = options.get("axis", declared("membrane", estimator, "axis"))
         if options["axis"] not in {"x", "y", "z"}:
             raise ValueError(f"{name}: axis must be x, y or z")
@@ -346,8 +344,6 @@ def _contact_requests(runs, family="contacts"):
             raise ValueError(f"{name}: contact detection requires a positive finite cutoff in Å")
         if type(options.setdefault("inclusive", declared(family, estimator, "inclusive"))) is not bool:
             raise ValueError(f"{name}: inclusive must be boolean")
-        # An existing budget_bytes is accepted and unused: searches size their work from the process allowance.
-        options.pop("budget_bytes", None)
         if options.setdefault("chemistry", "hydrogen_bond" if hbonds
                               else declared(family, estimator, "chemistry")) not in (
                 {"hydrogen_bond"} if hbonds else {"geometric", "salt_bridge"}):
@@ -530,7 +526,6 @@ def _displacement_requests(runs):
         anchors = run.get("anchors")
         if not isinstance(anchors, str) or not anchors.strip():
             raise ValueError(f"{name}: displacement requires a bound anchors selection")
-        # An existing budget_bytes is accepted and unused: inference sizes its work from the process allowance.
         options = {"axis": axis, "leaflets": "fixed"}
         if diffusion:
             from ..contracts.measurements import diffusion_fit_window
@@ -807,7 +802,7 @@ def _distribution_requests(runs, grids=None, records=None):
                     raise ValueError(f"{name}: direction_xy requires a nonzero finite vector and a 2D grid")
                 options["direction_xy"] = [float(x) for x in direction]
                 allowed.add("direction_xy")
-        unused = set(run) - allowed - {"edges_A", "bins", "reference", "budget_bytes"}
+        unused = set(run) - allowed - {"edges_A", "bins", "reference"}
         if unused:
             raise ValueError(f"{name}: {estimator} with reference {mode!r} does not use {sorted(unused)}")
         axes = _grid_axes(estimator, name, run, rank)

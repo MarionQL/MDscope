@@ -10,7 +10,7 @@ from ..contracts.measurements import DSSP_STATES, estimator_definition
 from ..contracts.outputs import ObservationState, RMSD_CORRESPONDENCE_PREFIX
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import (covered_contrasts, KEY_BYTES, admit_manifest_metadata, admit_replicas, check_contrasts, system_windows,
+from .common import (covered_contrasts, KEY_BYTES, admit_input, check_contrasts, system_windows,
                      compatible_contrasts, contrast_record_bytes, temporal_support, validate_policy)
 from .scalar import infer_scalar
 
@@ -130,8 +130,7 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrasts=(), inc
     validate_policy(policy)
     definition = estimator_definition(request.key.estimator_id)
     role, = definition.required_evidence_roles
-    read_budget, available, retained = admit_manifest_metadata(definition.id, sources.values(), budget_bytes)
-    manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
+    manifests, systems, read_budget, available = admit_input(request, sources, budget_bytes)
     n_replicas = len(manifests)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     streams = max(len(m.streams) for m in manifests.values())
@@ -149,8 +148,8 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrasts=(), inc
         scratch += 64 * frames * len(dssp_states)
     elif role == "eligible_state":
         scratch += 64 * frames * streams
-    if scratch > available - retained:
-        raise ValueError(needs(f"{definition.id} framewise inference", scratch, available - retained) + "; run with more memory")
+    if scratch > available:
+        raise ValueError(needs(f"{definition.id} framewise inference", scratch, available) + "; run with more memory")
     contrasts = check_contrasts(contrasts, systems)
     units, inventories, references = {}, {}, {}
     for replica, manifest in manifests.items():

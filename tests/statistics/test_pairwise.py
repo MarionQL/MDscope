@@ -204,7 +204,7 @@ def _count_series(source):
 def test_budget_and_identity_refusals(tmp_path):
     sources = _sources(tmp_path)
     with pytest.raises(ValueError, match="evidence and draws need"):
-        list(infer_pairwise(COUNT, sources, replace(POLICY, draws=10 ** 6)))
+        list(infer_pairwise(COUNT, sources, replace(POLICY, draws=10 ** 6), budget_bytes=64 << 20))
     with pytest.raises(ValueError, match="independent systems"):
         list(infer_pairwise(COUNT, sources, POLICY, contrasts=((X, X),)))
     key = (X, "2")
@@ -692,16 +692,12 @@ def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monke
     import weakref
 
     # Four replicas of 4000 frames and twelve normalized identities with populations above 10**6:
-    # a 6 MB budget fits two groups per tile. Each completed tile (and every group's columns) used
-    # to stay referenced while the next tile was decoded, so two tiles and the decoder lease were
-    # live together. Under the current tile accounting that overlap peaks at 5.9 MB, inside the
-    # budget, so release is checked directly: no column of a completed tile may be alive when the
-    # next tile's first replica is decoded.
+    # Force two groups per tile and verify that no completed column survives into the next tile.
     groups = tuple((f"T{i:02d}", f"U{i:02d}") for i in range(12))
     sources = dict(_wide_replica(tmp_path, (system, str(j)), 4000, groups, 3 * k + j)
                    for k, system in enumerate((X, Y)) for j in (1, 2))
     policy = replace(POLICY, draws=20, block_frames=4)
-    budget = 6 << 20
+    budget = 10 << 20
     # One group per tile first, as the reference every tiled record must reproduce exactly. It also
     # makes the run's one-time imports and caches and interns every evidence part path: pathlib
     # interns each path component, and growing the interpreter-wide interned-string table is one
@@ -731,7 +727,7 @@ def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monke
     tracemalloc.start()
     try:
         base = tracemalloc.get_traced_memory()[0]
-        for record in infer_pairwise(PER_REFERENCE, sources, policy, contrasts=((X, Y),), budget_bytes=budget):
+        for record in infer_pairwise(PER_REFERENCE, sources, policy, contrasts=((X, Y),), budget_bytes=budget, tile_groups=2):
             records.append(record.value)
             del record
         peak = tracemalloc.get_traced_memory()[1] - base

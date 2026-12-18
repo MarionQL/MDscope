@@ -6,13 +6,14 @@ from math import prod
 
 import numpy as np
 
+from ..core.resources import available_bytes
 from ..core.resources import SCRATCH_CAP
 from ..errors import needs
 from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import covered_contrasts, admit_replicas, check_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import covered_contrasts, admit_input, check_contrasts, system_windows, contrast_record_bytes, validate_policy
 from .scalar import infer_scalar
 
 
@@ -66,7 +67,7 @@ def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
     return times[:used], values[:used], state[:used]
 
 
-def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=64 << 20,
+def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None,
                         incompatible=None):
     """Yield time-matched, pointwise records with physical bin centers in Å.
 
@@ -74,6 +75,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
     observed pair counts and expected pairs within each replica and repeats
     that quotient on the same matched frames in each bootstrap draw.
     """
+    budget_bytes = available_bytes(budget_bytes)
     rdf = request.key.estimator_id == "rdf"
     if not rdf and request.key.estimator_id not in {"density_1d", "density_2d", "density_3d"}:
         raise ValueError("Distribution inference needs an exact density or RDF request")
@@ -90,18 +92,17 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
     if remaining <= 0:
         raise ValueError(needs("Distribution inference metadata", metadata, budget_bytes)
                          + "; run with more memory or use fewer bins")
-    read_budget = remaining // 2
     options = {key: json.loads(value) for key, value in request.criterion_values}
-    manifests, systems = admit_replicas(request, sources, budget_bytes=read_budget)
+    manifests, systems, read_budget, available = admit_input(request, sources, remaining, manifests_reserved=True)
     contrasts = check_contrasts(contrasts, systems)
     for manifest in manifests.values():
         validate_profile_streams(request, manifest.streams, budget_bytes=metadata)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     engine = (192 * frames + 64 * policy.draws * (len(systems) + 2) + 512 * len(manifests) ** 2 + 8192
               + contrast_record_bytes(contrasts))
-    tile = (remaining - read_budget - engine) // (32 * frames)
+    tile = (available - engine) // (32 * frames)
     if tile < 1:
-        raise ValueError(needs("One bin's temporal series and draws", engine + 32 * frames, remaining - read_budget)
+        raise ValueError(needs("One bin's temporal series and draws", engine + 32 * frames, available)
                          + "; run with more memory")
     # Finer bin tiles cost nothing but read calls, so a large allowance does not widen them past SCRATCH_CAP.
     tile = max(1, min(tile, SCRATCH_CAP // (32 * frames)))
