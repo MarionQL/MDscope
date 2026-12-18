@@ -109,22 +109,23 @@ class SASA:
     def update(self, frame):
         """Reduce supported surface areas for each exact biological group."""
         row = [None] * len(self.groups)
-        if frame.valid:
-            # Every neighborhood is the minimum image around its target atom in the recorded cell: molecules
-            # need no reconstruction, and occluders across a periodic face occlude. Without a cell the frame
-            # is an isolated, nonperiodic configuration.
-            try:
-                cell = PeriodicCell(frame.box) if frame.box is not None else None
-            except (ValueError, np.linalg.LinAlgError):
-                self.rows.append(row)
-                return
-            areas = surface_areas(frame.positions[self.occluders], self.radii,
-                                  self.target_local, self.parameters, cell)
-            if areas is not None:
-                for index, molecules in enumerate(self.members):
-                    if molecules and all(sites is not None for sites in molecules):
-                        row[index] = np.mean([areas[sites].sum() for sites in molecules]) / 100.
         self.rows.append(row)
+        if not frame.valid:
+            return
+        # Every neighborhood is the minimum image around its target atom in the recorded cell: molecules
+        # need no reconstruction, and occluders across a periodic face occlude. Without a cell the frame
+        # is an isolated, nonperiodic configuration.
+        try:
+            cell = PeriodicCell(frame.box) if frame.box is not None else None
+        except (ValueError, np.linalg.LinAlgError):
+            return
+        areas = surface_areas(frame.positions[self.occluders], self.radii,
+                              self.target_local, self.parameters, cell)
+        if areas is None:
+            return
+        for index, molecules in enumerate(self.members):
+            if molecules and all(sites is not None for sites in molecules):
+                row[index] = np.mean([areas[sites].sum() for sites in molecules]) / 100.
 
     def flush(self, grid):
         values = np.asarray(self.rows, dtype=float)
