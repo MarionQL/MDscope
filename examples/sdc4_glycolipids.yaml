@@ -1,0 +1,209 @@
+# Syndecan-4 transmembrane dimer with and without glycolipids.
+# Template: file paths, counts and selections are placeholders written with
+# generic CHARMM names, not production selections. Replace them with your
+# topology's and confirm every selection with `mdscope validate --bind`.
+
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: results
+systems:
+  with_gm3:
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
+    topology: inputs/sdc4_gm3.pdb
+    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas.
+    composition:
+      POPC: 280
+      GM3: 20
+    # @option Display label in publications; defaults to the system name (presentation only).
+    label: SDC4 + GM3
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
+    color: "#006971"
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    replicas:
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/sdc4_gm3_r1.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/sdc4_gm3_r2.xtc
+  without_gm3:
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
+    topology: inputs/sdc4.pdb
+    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas.
+    composition:
+      POPC: 300
+      GM3: 0
+    # @option Display label in publications; defaults to the system name (presentation only).
+    label: SDC4
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
+    color: "#AA4B26"
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    replicas:
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/sdc4_r1.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/sdc4_r2.xtc
+# Physical time: from 50 ns, one frame every 0.1 ns of stored trajectory time.
+frames:
+  # @option Unit of start, stop and stride: frame (source-frame indices) or physical time (ps, ns) on the trajectory's stored timestamps. Default: "frame". Choices: frame, ps, ns.
+  unit: ns
+  # @option First sampled frame index, or the time of the first stored frame sampled (at or after it); omitted: the first frame.
+  start: 50
+  # @option Frames between samples, or the sampling interval in time (a whole number of stored intervals); omitted: every stored frame.
+  stride: 0.1
+populations:
+  POPC: "@popc_heads"
+  GM3: resname GM3 and name C1
+# Named selections: write an expression once and refer to it as "@name".
+selections:
+  protein: protein
+  helix_a: segid PROA
+  helix_b: segid PROB
+  ca: protein and name CA
+  helix_a_ca: segid PROA and name CA
+  popc_heads: resname POPC and name P
+  heads: name P
+# Two alignments: the whole dimer, and helix A alone.
+fits:
+  dimer_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: "@ca"
+  helix_a_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: "@helix_a_ca"
+analyses:
+  membrane:
+    # Shared by every membrane run that takes them; a run's own value wins.
+    # @option Shared run options of this family: run > family default > estimator default; each key must be an option some configured run of the family takes from it.
+    defaults:
+      # @option Membrane anchor atoms (one per lipid). Required.
+      anchors: "@heads"
+      # @option Membrane normal. Default: "z". Choices: x, y, z.
+      axis: z
+    area_per_lipid:
+      leaflets: {}
+    thickness:
+      thickness: {}
+    lipid_order:
+      order:
+        # @option Tail carbons with bonded hydrogens. Required.
+        carbons: resname POPC and name C2* C3*
+        # @option Leaflet cohort policy. Required. Choices: dynamic, fixed.
+        leaflets: dynamic
+    signed_surface_distance:
+      depth:
+        # @option Atoms whose distance is measured. Required.
+        target: "@ca"
+        # @option Reference surface. Required. Choices: lower, upper, midplane.
+        surface: upper
+        # @option Sign convention. Required. Choices: axis, outward.
+        sign: outward
+  structure:
+    # @option Shared run options of this family: run > family default > estimator default; each key must be an option some configured run of the family takes from it.
+    defaults:
+      # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+      fit: dimer_ca
+    sasa:
+      isolated:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: "@protein"
+        # @option Atoms that occlude the target; defaults to the target.
+        occluder_selection: "@protein"
+      membrane:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: "@protein"
+        # @option Atoms that occlude the target; defaults to the target.
+        occluder_selection: all
+    sasa_burial:
+      membrane:
+        # @option The isolated-target SASA run: a path structure.sasa.<run>. Required.
+        isolated: structure.sasa.isolated
+        # @option The SASA run of the same target in its environment: a path structure.sasa.<run>. Required.
+        environment: structure.sasa.membrane
+    rmsd:
+      dimer:
+        # @option Atoms measured. Required.
+        selection: "@ca"
+      helix_a:
+        # @option Atoms measured. Required.
+        selection: "@helix_a_ca"
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: helix_a_ca
+    rmsf:
+      backbone:
+        # @option Atoms measured. Required.
+        selection: "@ca"
+    dssp:
+      helix:
+        # @option Atoms measured. Required.
+        selection: "@protein"
+        # @option Exact mkdssp version; omit to detect and pin with mdscope resolve.
+        backend_version: 4.4.0
+  distributions:
+    density_1d:
+      lipid_heads:
+        # @option Atoms whose density is measured. Required.
+        population: "@heads"
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 1 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
+        bins:
+          # @option The z axis: start and stop, or extent; width.
+          z: {start: -40, stop: 40, width: 2}
+  contacts:
+    # @option Shared run options of this family: run > family default > estimator default; each key must be an option some configured run of the family takes from it.
+    defaults:
+      # @option Contact distance in Å. Required.
+      cutoff_A: 4.5
+    contact_occupancy:
+      dimer:
+        # @option Reference or target atoms. Required.
+        left: "@helix_a"
+        # @option Partner atoms. Required.
+        right: "@helix_b"
+    coordination_occupancy:
+      lipids:
+        # @option Reference or target atoms. Required.
+        left: "@protein"
+        # @option Partner atoms. Required.
+        right: resname POPC GM3
+    composition_enrichment:
+      enrichment:
+        # @option Reference or target atoms. Required.
+        left: "@protein"
+        # @option Partner atoms. Required.
+        right: resname POPC GM3 and name P C1
+        # @option Contact distance in Å. Required.
+        cutoff_A: 10.0
+  hydrogen_bonds:
+    hydrogen_bond_occupancy:
+      glycolipid:
+        # @option Donor-side reference atoms. Required.
+        left: "@protein"
+        # @option Partner atoms. Required.
+        right: resname GM3
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: protein and name H*
+        # @option Acceptor atoms. Required.
+        acceptors: resname GM3 and name O*
+  derived:
+    restricted_mean_episode_duration:
+      dimer_lifetime:
+        # @option Residue × residue occupancy parent: a configured measurement path family.estimator.run. Required.
+        events: contacts.contact_occupancy.dimer
+        # @option Common restriction horizon in ps. Required.
+        horizon_ps: 1000
+statistics:
+  # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
+  contrasts:
+    gm3_removal: [with_gm3, without_gm3]
+publication:
+  # @option One short display line naming the study.
+  study_label: Syndecan-4 with and without GM3
+  # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
+  formats: [pdf, svg]
+  # @option Per-measurement overrides: family.estimator.run → {enabled, composition | family, slices, history, category_order, pair_order, connectivity}, or a list of them for several distinct figures of one measurement.
+  figures:
+    # Every other measurement keeps its baseline figure; lipid order shows the GM3 contrast.
+    membrane.lipid_order.order:
+      # @option Visual composition; defaults to the baseline composition of the saved result shape. Choices: scalar_forest, structural_profile, category_estimates, category_contrasts, ordered_profile, sequence_profile, spatial_map, pair_atlas.
+      composition: category_contrasts

@@ -1,0 +1,176 @@
+# Soluble PDZ domain with a bound peptide: structure, binding contacts,
+# secondary structure as a derived state, and paired correlations.
+# Template: chains and paths are generic placeholders.
+
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: results
+systems:
+  apo_like:
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
+    topology: inputs/pdz_wt.pdb
+    # @option Display label in publications; defaults to the system name (presentation only).
+    label: Wild type
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
+    color: '#33658a'
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    replicas:
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/pdz_wt_r1.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/pdz_wt_r2.xtc
+  variant:
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
+    topology: inputs/pdz_variant.pdb
+    # @option Display label in publications; defaults to the system name (presentation only).
+    label: Variant
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
+    color: '#c45a3b'
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    replicas:
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/pdz_variant_r1.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/pdz_variant_r2.xtc
+fits:
+  domain_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: chainID A and name CA
+selections:
+  protein: chainID A
+analyses:
+  structure:
+    rmsd:
+      domain:
+        # @option Atoms measured. Required.
+        selection: chainID A and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: domain_ca
+    rmsf:
+      domain:
+        # @option Atoms measured. Required.
+        selection: chainID A and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: domain_ca
+    radius_of_gyration:
+      domain:
+        # @option Atoms measured. Required.
+        selection: chainID A
+    sasa:
+      apo:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: chainID A
+        # @option Atoms that occlude the target; defaults to the target.
+        occluder_selection: chainID A
+      bound:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: chainID A
+        # @option Atoms that occlude the target; defaults to the target.
+        occluder_selection: chainID A B
+    sasa_burial:
+      bound:
+        # @option The isolated-target SASA run: a path structure.sasa.<run>. Required.
+        isolated: structure.sasa.apo
+        # @option The SASA run of the same target in its environment: a path structure.sasa.<run>. Required.
+        environment: structure.sasa.bound
+    dssp:
+      domain:
+        # @option Atoms measured. Required.
+        selection: chainID A
+        # @option Exact mkdssp version; omit to detect and pin with mdscope resolve.
+        backend_version: 4.4.0
+  geometry:
+    endpoint_distance:
+      groove:
+        # @option Ordered site selections. Required.
+        sites:
+          - chainID A and resid 20 and name CA
+          - chainID A and resid 70 and name CA
+  contacts:
+    contact_occupancy:
+      binding:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: chainID B
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+    coordination_count:
+      coordination:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: chainID B
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+  hydrogen_bonds:
+    hydrogen_bond_occupancy:
+      binding:
+        # @option Donor-side reference atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: chainID B
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: chainID A and name H*
+        # @option Acceptor atoms. Required.
+        acceptors: chainID B and name O*
+  derived:
+    restricted_mean_episode_duration:
+      binding_lifetime:
+        # @option Residue × residue occupancy parent: a configured measurement path family.estimator.run. Required.
+        events: contacts.contact_occupancy.binding
+        # @option Common restriction horizon in ps. Required.
+        horizon_ps: 5000
+    state_conditioned_mean:
+      helix_contacts:
+        # @option A configured parent {measurement, group} with codes and label (DSSP) or present (events). Required.
+        state:
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: structure.dssp.domain
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A
+            - A:LEU:25
+          # @option DSSP state codes from CHBEGITSP (DSSP parents).
+          codes: HGI
+          # @option Display name of the DSSP state (DSSP parents).
+          label: helix
+        # @option A configured observable {measurement, group}. Required.
+        outcome:
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: contacts.coordination_count.coordination
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A:LEU:25
+            - peptide
+    correlations:
+      coupled:
+        # @option Correlation. Default: "pearson". Choices: pearson, spearman.
+        method: spearman
+        # @option A configured observable {measurement, group}. Required.
+        x:
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: contacts.coordination_count.coordination
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A:LEU:25
+            - peptide
+        # @option A configured observable {measurement, group}. Required.
+        y:
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: contacts.coordination_count.coordination
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A:GLY:24
+            - peptide
+statistics:
+  # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
+  contrasts:
+    variant_minus_apo: [apo_like, variant]
+publication:
+  # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
+  formats:
+    - pdf

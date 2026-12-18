@@ -1,703 +1,803 @@
-"""
-Project orchestration: run replicates, consolidate outputs, then compute
-statistics and figures.
-"""
+"""Run a configured study's replicas: attest inputs, bind, plan, produce missing evidence, publish burial.
 
+Each replica of ``systems`` is planned with ``plan_replica`` on its own
+topology (the replica's ``topology``, else its system's). Ready evidence
+(complete for the exact request, binding, frames and fit) is kept; only
+pending measurements are produced, so running again after an interruption
+or after adding runs replays nothing that exists. Evidence lives under
+``<output>/replicas/<system>/<replica>``.
+
+Input identity. A trajectory (and an MSD trajectory) is identified by the
+SHA-256 of its bytes, not by its name or size, so different content can
+never reuse evidence: the sampled-frame identity of every manifest changes
+and planning refuses the existing evidence, leaving it in place. Each replica
+directory keeps ``inputs.json``, the receipt of what its evidence was made
+from: every input's digest with the filesystem receipt it was computed
+under (resolved path, size, modification and status-change times, inode,
+device), the topology census of the configured populations
+(``core.census``), the configured frames, the fit and the fixed leaflet
+cohort. Before anything is written, a topology-only preflight derives every
+selected replica's census and refuses replicas of one system that bind
+different molecular populations (``census_preflight``). A
+digest is reused while that filesystem receipt is unchanged, so replaying a
+study hashes nothing and opens no trajectory; any write, replacement, copy or
+move of the file changes the receipt and the file is hashed again (one
+sequential read). The receipt is written only after planning has validated
+every existing measurement of the replica against it.
+
+Saved-only work (``saved_sources``: statistics, then publication) reads these
+receipts and the evidence manifests, never the inputs: it admits evidence only
+when its sampled frames, fit, MSD source, topology and dependency receipts are
+those the configuration and the receipt attest.
+"""
 from __future__ import annotations
 
-import glob
+from dataclasses import dataclass
+from functools import partial
+from hashlib import sha256
 import json
-import os
-import tempfile
-from contextlib import ExitStack
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from time import perf_counter
 
 import numpy as np
-import pandas as pd
-import yaml
 
-from .. import __version__
-from ..config import analysis_enabled, iter_replicates, load_config, project_root
-from ..contracts.outputs import EXTENSION_ANALYSES, MEMBRANE_ANALYSES
-from ..core.persistence import (
-    atomic_json,
-    atomic_parquet,
-    ensure_dir,
-    publish_directory,
-)
-from ..core.progress import stage_progress
-from ..core.provenance import config_hash, environment_metadata
-from ..errors import ConfigError, ReplicateIndexError
-from ..interactions import postprocess_interactions
-from ..observables.density_1d import missing_membrane_density_runs
-from ..observables.hydration import temporal_hydration_profiles
-from ..observables.lipid_enrichment import (
-    footprint_pending,
-    summarize_lipid_composition,
-)
-from ..observables.membrane_order import membrane_order_timeseries
-from ..observables.msd import (
-    summarize_diffusion,
-    summarize_project_diffusion,
-    summarize_project_multi_origin,
-)
-from ..observables.multi_origin_pipeline import run_multi_origin_diffusion
-from ..observables.structure_profiles import postprocess_structure_profiles
-from ..registry import analysis_output_plan, fused_output, fused_output_plan, required_artifacts
-from ..statistics.dispatch import analyze_project
-from ..statistics.shared_states import fit_shared_states, publish_shared_states
-from .fused_all import run_fused_only
-from .persisted_inputs import (
-    check_artifact as _check_artifact,
-)
-from .persisted_inputs import (
-    configuration_with_saved_sources,
-    inspect_results_directory,
-)
-from .persisted_inputs import (
-    replicate_state_prefix as _replicate_state_prefix,
-)
-from .persisted_inputs import (
-    validate_analysis_output as _validate_analysis_output,
-)
-from .persisted_inputs import (
-    validate_replica_products as _validate_replica_products,
-)
-from .preflight import validate_selections
-from .replica_tasks import additional_time_series, specialized_tasks
-from .streaming import (
-    complete_membrane_density,
-    run_streaming_pass,
-    validate_stream_inventory,
-)
+from ..config.normalize import analysis_runs, fit_definition, fit_library, population_anchors
+from ..config.options import DEFAULT_OUTPUT, setting
+from ..core.census import SCHEME as CENSUS_SCHEME
+from ..core.sampling import (RESOLVER, agrees, canonical_request, check_resolution, describe, describe_resolution,
+                             frame_slice, is_physical, resolve, sampled_frames_check, time_grid)
+from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
+from .streaming import run_replica
+
+RECEIPT = "inputs.json"
+# Version 2 keys receipts by (system, replica) (#406); other versions are refused.
+RECEIPT_VERSION = 2
+# A receipt holds digests, frame settings and at most two cohort marker lists.
+RECEIPT_BYTES_PER_FILE_BYTE = 24
+# The allowance under which one receipt is read (``read_receipt``) and so, the same, under which it is written
+# (``check_receipt``): a receipt execution writes is always one execution, replay and saved inference can read.
+RECEIPT_BYTES = 16 << 20
+# File bytes kept for a replica's own receipt metadata (attestations, census, bindings) beside the study's grid
+# record, so an automatic grid resolution too large for its receipts is refused before any replica is measured.
+RECEIPT_REPLICA_BYTES = 64 << 10
 
 
-class RunState:
-    # Small completion markers let interrupted long trajectories resume
-    # without repeating finished stages.
-    def __init__(self, root: Path):
-        self.root = ensure_dir(root / ".state")
-
-    def marker(self, key: str) -> Path:
-        return self.root / f"{key}.json"
-
-    def complete(self, key: str, required_artifacts: tuple[Path, ...] | None = None) -> bool:
-        path = self.marker(key)
-        if not path.exists():
-            return False
-        try:
-            marker = json.loads(path.read_text())
-            if not isinstance(marker, dict) or marker.get("status") != "complete":
-                return False
-            if required_artifacts is None:
-                return True
-            if "artifacts" not in marker:
-                # Older markers can still establish completion if the actual
-                # expected outputs are readable.
-                for artifact in required_artifacts:
-                    _check_artifact(artifact)
-                return True
-            recorded = marker["artifacts"]
-            if not isinstance(recorded, dict):
-                return False
-            for artifact in required_artifacts:
-                saved_size = recorded.get(str(artifact))
-                if type(saved_size) is not int or _check_artifact(artifact) != saved_size:
-                    return False
-            return set(recorded) == {str(p) for p in required_artifacts}
-        except Exception:
-            # Corrupted markers, filesystem failures and invalid Parquet
-            # metadata must invalidate reuse, not crash a restart.
-            return False
-
-    def mark(self, key: str, extra=None):
-        atomic_json(
-            self.marker(key),
-            {**(extra or {}), "status": "complete"}
-        )
+def output_root(cfg, base):
+    """Top-level ``output`` resolved against the configuration's directory."""
+    output = Path(cfg.get("output") or DEFAULT_OUTPUT)
+    return output if output.is_absolute() else Path(base) / output
 
 
-def _create_once(path: Path, payload: str) -> bool:
-    """Atomically publish a new file without ever replacing another task's file."""
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+def replica_root(cfg, base, system, replica):
+    """Evidence directory of one configured replica."""
+    return output_root(cfg, base) / "replicas" / system / replica
+
+
+@dataclass(frozen=True)
+class ReplicaInputs:
+    """Configured input files of one replica, resolved against the configuration's directory.
+
+    ``fit_references`` maps every named fit to this replica's reference
+    file: its own ``fit_references`` entry, else ``fits.<name>.reference``;
+    ``None`` fits onto the replica topology's coordinates.
+    """
+
+    key: tuple[str, str]
+    topology: Path
+    trajectory: Path
+    msd_trajectory: Path | None
+    fit_references: dict[str, Path | None]
+    source_declarations: dict[str, str | None]
+
+
+def selected_systems(cfg, systems=None):
+    """Configured system names, refusing unknown names."""
+    configured = list(cfg["systems"])
+    unknown = [name for name in systems or () if name not in configured]
+    if unknown:
+        raise ValueError(f"Unknown system {', '.join(map(repr, unknown))}; configured systems are "
+                         f"{', '.join(configured)}")
+    return [name for name in configured if not systems or name in systems]
+
+
+def replicas(cfg, base, systems=None):
+    """``ReplicaInputs`` of every replica of the selected systems, in configured order."""
+    fits = cfg.get("fits") or {}
+
+    def path(value):
+        return None if value is None else Path(base) / value
+
+    for system in selected_systems(cfg, systems):
+        spec = cfg["systems"][system]
+        for replica, item in spec["replicas"].items():
+            declared = {"topology": item.get("topology", spec.get("topology")),
+                        "trajectory": item["trajectory"], "msd_trajectory": item.get("msd_trajectory")}
+            declared = {name: str(Path(value)) if value is not None else None for name, value in declared.items()}
+            own = item.get("fit_references") or {}
+            references = {name: path(own.get(name, fit.get("reference"))) for name, fit in fits.items()}
+            yield ReplicaInputs((system, replica), **{name: path(value) for name, value in declared.items()},
+                                fit_references=references, source_declarations=declared)
+
+
+def _universe(*paths):
+    import MDAnalysis as mda
+
+    return mda.Universe(*map(str, paths))
+
+
+def configured_sampling(cfg):
+    """The canonical ``frames`` request shared by every replica (``core.sampling``)."""
+    return canonical_request(cfg.get("frames"))
+
+
+def resolve_sampling(request, trajectory_id, open_trajectory, previous, label):
+    """``(frames, sample_times, receipt)`` of one replica's sampling request.
+
+    Frame indices are the request itself. Physical time is resolved on the
+    trajectory's stored timestamps; a previous resolution of the same request
+    on the same attested trajectory is reused without reading it again.
+    """
+    if not is_physical(request):
+        return frame_slice(request), None, {"request": request}
+    if (previous and previous.get("request") == request and previous.get("trajectory") == trajectory_id
+            and (previous.get("resolved") or {}).get("resolver") == RESOLVER):
+        frames, sample_times = check_resolution(previous, request, label)
+        return frames, sample_times, previous
+    universe = open_trajectory()
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        try:
-            os.link(temporary, path)
-        except FileExistsError:
-            return False
-        return True
+        grid = time_grid(universe, label)
     finally:
-        os.unlink(temporary)
+        universe.trajectory.close()
+    frames, sample_times, report = resolve(request, grid, label)
+    return frames, sample_times, {"request": request, "trajectory": trajectory_id, "time_grid": grid.receipt(),
+                                  "resolved": report, "sample_times": list(sample_times)}
 
 
-def _same_core_configuration(a, b):
-    """Independent measurements may be added/corrected without changing core data."""
-    from copy import deepcopy
-    from ..contracts.outputs import MECHANISM_ANALYSES
-    def core(config):
-        result = deepcopy(config)
-        for name in MECHANISM_ANALYSES:
-            result.get("analyses", {}).pop(name, None)
-        result.get("selections", {}).pop("mechanisms", None)
-        return result
-    return config_hash(core(a)) == config_hash(core(b))
+def _sampled_as_resolved(manifest, n_sampled, sample_times):
+    """Whether saved evidence covers exactly the samples, at the times, of its checked physical resolution.
 
-
-def _mechanism_pending(entry, cfg):
-    from ..config.mechanisms import measurement_identity
-    audit = entry.path.parent / "selection_audit.json"
-    if not entry.path.is_file():
-        return True
-    saved = json.loads(audit.read_text())
-    if not isinstance(saved, dict):
-        raise ValueError(f"{audit}: expected a JSON object")
-    return saved.get("identity") != measurement_identity(cfg, entry.name)
-
-
-def initialize(config_path: str | Path, cfg: dict):
-    root = ensure_dir(project_root(cfg, config_path))
-    resolved = root / "resolved_config.yaml"
-    serialized = yaml.safe_dump(cfg, sort_keys=False)
-    if not _create_once(resolved, serialized):
-        try:
-            existing = yaml.safe_load(resolved.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as exc:
-            raise RuntimeError(f"Cannot verify saved configuration {resolved}") from exc
-        if config_hash(existing) != config_hash(cfg) and not _same_core_configuration(existing, cfg):
-            raise ConfigError(
-                f"Existing project {root} has config hash {config_hash(existing)}; "
-                f"new run has {config_hash(cfg)}. Use a separate output directory."
-            )
-    metadata = environment_metadata()
-    metadata.update({
-        "config_path": str(Path(config_path).resolve()),
-        "mdscope_version": __version__,
-        "config_hash": config_hash(cfg),
-    })
-    _create_once(root / "run_metadata.json", json.dumps(metadata, indent=2) + "\n")
-    return root, RunState(root)
-
-
-def _load_parts(pattern: Path) -> pd.DataFrame:
-    files = sorted(glob.glob(str(pattern)))
-    return pd.concat(
-        [pd.read_parquet(path) for path in files],
-        ignore_index=True
-    ) if files else pd.DataFrame()
-
-
-def _merge_timeseries(tables: list[pd.DataFrame], group: bool = False) -> pd.DataFrame:
-    # Merge once after each analysis has written its compact table; this
-    # keeps analysis functions independent without reopening
-    # trajectories.
-    tables = [table for table in tables if table is not None and not table.empty]
-    if not tables:
-        return pd.DataFrame()
-    keys = ["group", "time_ps"] if group else ["time_ps"]
-    for source_index, table in enumerate(tables):
-        if table.duplicated(keys).any():
-            raise ValueError(
-                f"Duplicate time-series keys in source {source_index}: {keys}"
-            )
-    out = tables[0].sort_values(keys)
-    for table in tables[1:]:
-        table = table.sort_values(keys)
-        duplicate_metrics = [
-            col for col in table.columns if col in out.columns and col not in keys
-        ]
-        if duplicate_metrics:
-            raise ValueError(
-                "Conflicting observable columns across time-series sources: "
-                + ", ".join(sorted(duplicate_metrics))
-            )
-        if len(table.columns) > len(keys):
-            out = out.merge(table, on=keys, how="outer")
-    return out.sort_values(keys).reset_index(drop=True)
-
-
-def summarize_replicate(repout: Path, cfg: dict):
+    ``sample_times`` come from ``check_resolution``; each saved time must agree
+    with its grid time at its own precision (``core.sampling.agrees``).
     """
-    Consolidate raw outputs; scientific statistics are handled uniformly
-    later.
+    first, interval, storage = sample_times
+    return (manifest.frames.start == 0 and manifest.frames.stop == n_sampled
+            and agrees(storage, [manifest.window.start_ps, manifest.window.stop_ps],
+                       [first, first + (n_sampled - 1) * interval]))
+
+
+def _filesystem_receipt(path):
+    status = path.stat()
+    return [str(path), status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino, status.st_dev]
+
+
+def attest_input(path, previous=None):
+    """``{"identity": "sha256:<hex>", "receipt": filesystem receipt}`` of one input file.
+
+    The full-file digest is reused from ``previous`` while the filesystem
+    receipt it was computed under is unchanged; otherwise the file is read
+    once. A file that changes while it is read is refused.
     """
-    raw, summary = repout / "raw", ensure_dir(repout / "summary")
-    base = _load_parts(raw / "timeseries-part-*.parquet")
-    if not base.empty:
-        if base.duplicated("time_ps").any():
-            raise ValueError("Duplicate times in base replicate time series")
-        base = base.sort_values("time_ps")
-    group_base = _load_parts(raw / "group_timeseries-part-*.parquet")
-    if not group_base.empty:
-        if group_base.duplicated(["group", "time_ps"]).any():
-            raise ValueError("Duplicate group/time keys in base replicate time series")
-        group_base = group_base.sort_values(["group", "time_ps"])
+    from ..core.provenance import file_digest
 
-    profile_ts, profile_group_ts = postprocess_structure_profiles(repout, cfg)
-    time_sources = [base] + profile_ts + membrane_order_timeseries(repout)
-    time_sources.extend(additional_time_series(repout,cfg))
-    available_times = [
-        table[
-            "time_ps"
-        ].to_numpy(
-            float
-        ) for table in time_sources if table is not None and not table.empty and "time_ps" in table
-    ]
-    if not available_times:
-        for kind in ("hydrogen_bonds","lipid_hydrogen_bonds"):
-            counts=repout/"interactions"/kind/"count_timeseries.parquet"
-            if counts.exists():
-                available_times.append(pd.read_parquet(counts)["time_ps"].to_numpy(float))
-    all_times = (
-        np.sort(
-            np.unique(np.concatenate(available_times))
-        ) if available_times else np.array([], float)
-    )
-    interaction_ts = postprocess_interactions(repout, cfg, all_times)
-
-    whole = _merge_timeseries(time_sources + interaction_ts)
-    grouped = _merge_timeseries(
-        ([group_base] if not group_base.empty else []) + profile_group_ts,
-        group=True
-    )
-    # Retain the validated frame grid when the final scalar source is disabled.
-    # Publishing a time-only view removes stale science without reading an XTC.
-    previous = repout / "summary/timeseries.parquet"
-    if whole.empty and previous.is_file():
-        whole = pd.read_parquet(previous, columns=["time_ps"])
-        times = whole["time_ps"].to_numpy(float)
-        if not len(times) or not np.isfinite(times).all() or np.any(np.diff(times) <= 0):
-            raise ValueError(f"{previous}: invalid saved frame grid")
-    written = []
-    if not whole.empty:
-        path = summary / "timeseries.parquet"
-        atomic_parquet(path, whole)
-        written.append(path)
-        if cfg.get("analyses",{}).get("membrane",{}).get("enabled",False) and cfg.get("analyses",{}).get("membrane",{}).get("msd",{}).get("enabled",False):
-            summarize_diffusion(repout,cfg)
-    if not grouped.empty:
-        path = summary / "group_timeseries.parquet"
-        atomic_parquet(path, grouped)
-        written.append(path)
-    return tuple(written)
+    path = Path(path).resolve()
+    receipt = _filesystem_receipt(path)
+    if previous is not None and previous.get("receipt") == receipt:
+        return previous
+    digest = file_digest(path)
+    if _filesystem_receipt(path) != receipt:
+        raise ValueError(f"{path} changed while its content was attested; run again once it is complete")
+    return {"identity": f"sha256:{digest}", "receipt": receipt}
 
 
-def _summary_selection_changed(repout, cfg):
-    """Rebuild saved scalar views after selection edits, without opening a trajectory."""
-    from ..config.mechanisms import mechanism_names
-    from ..contracts.outputs import MECHANISM_METRIC_OWNERS
-    from pyarrow.parquet import read_schema
-    path = repout / "summary/timeseries.parquet"
-    if not path.is_file():
-        return False
-    prefixes = tuple(prefix for family, prefix, _, _ in MECHANISM_METRIC_OWNERS if family == "time_series")
-    actual = {column for column in read_schema(path).names if column.startswith(prefixes)}
-    expected = set()
-    for name in mechanism_names(cfg):
-        primary = fused_output(repout, name).path
-        if primary.is_file():
-            expected.update(column for column in read_schema(primary).names if column != "time_ps")
-    return actual != expected
+def receipt_charge(file_bytes):
+    """The admission charge of a receipt file of ``file_bytes``: its decoded objects and transient JSON."""
+    return 16_384 + RECEIPT_BYTES_PER_FILE_BYTE * file_bytes
 
 
-def _output_pending(entry, cfg: dict) -> bool:
-    """Missing product, or a lipid footprint whose committed reference.json differs."""
-    from ..contracts.outputs import MECHANISM_ANALYSES
-    if entry.name in MECHANISM_ANALYSES:
-        return _mechanism_pending(entry, cfg)
-    if entry.name == "lipid_enrichment":
-        return footprint_pending(entry.path, cfg["analyses"]["lipid_enrichment"])
-    return not entry.path.is_file()
+def written_bytes(value):
+    """The bytes ``atomic_json`` writes for ``value`` (indented, ASCII-escaped JSON)."""
+    return len(json.dumps(value, indent=2, default=str))
 
 
-def _plan_fused_replay(cfg: dict, repout: Path):
-    """Return configured output identities and the instances needing a frame pass.
+def check_receipt(receipt, where):
+    """Refuse, before it is written, a receipt that ``read_receipt`` could not admit again."""
+    size = written_bytes(receipt)
+    if receipt_charge(size) > RECEIPT_BYTES:
+        raise ValueError(f"{where}: its input receipt would be {size} bytes, charged {receipt_charge(size)} when read "
+                         f"again, over the {RECEIPT_BYTES}-byte receipt allowance; nothing was measured for it. Give "
+                         "large distribution grids coarser widths or explicit boundaries, or split the study")
 
-    Called after existing-product preflight and the optional primary stream;
-    validation failures are not treated as missing or recoverable outputs.
+
+def check_grid_record(record):
+    """Refuse a study's grid record that would not leave a replica's own metadata room in its receipt.
+
+    Every executed replica's receipt holds the record; ``RECEIPT_REPLICA_BYTES``
+    are kept for the rest, so a resolution too large for its receipts is
+    refused before any replica is measured (``check_receipt`` still checks
+    each whole receipt before its replica is).
     """
-    expected = fused_output_plan(cfg, repout)
-    pending = tuple(entry for entry in expected if _output_pending(entry, cfg))
-    return expected, pending
+    size = written_bytes({"grids": record})
+    charge = receipt_charge(size + RECEIPT_REPLICA_BYTES)
+    if charge > RECEIPT_BYTES:
+        raise ValueError(f"The automatic grid resolution takes {size} bytes of every replica's input receipt; with "
+                         f"{RECEIPT_REPLICA_BYTES} bytes kept for the replica's own metadata a receipt is charged "
+                         f"{charge} bytes when read again, over the {RECEIPT_BYTES}-byte receipt allowance; nothing "
+                         "was measured. Give large distribution grids coarser widths or explicit boundaries, or "
+                         "split the study")
 
 
-def run_replicate(rep, cfg: dict, root: Path, state: RunState):
-    prefix = _replicate_state_prefix(rep)
-    repout = ensure_dir(root / rep.system / rep.label)
-    from ..core.provenance import validate_numerical_provenance
-    validate_numerical_provenance(rep, repout)
-    provenance_eligible = ((repout / 'numerical_provenance.json').is_file() or
-                           not any(repout.rglob('*.parquet')))
-    metadata = environment_metadata()
-    metadata.update({
-        "system": rep.system, "replicate": rep.label,
-        "mdscope_version": __version__, "config_hash": config_hash(cfg),
-    })
-    _create_once(repout / "run_metadata.json", json.dumps(metadata, indent=2) + "\n")
-    stage_timings = []
-    # Resolve the registered inventory once for both preflight and the final
-    # audit: no independent re-selection after the trajectory has run.
-    registered = analysis_output_plan(cfg, repout)
-    verified_artifacts = {}
-    # Reject damaged existing products before a reader can overwrite them.
-    # The new occlusion companion can be calculated independently if absent.
-    for entry in registered:
-        if entry.name == "lipid_enrichment" and not (entry.path.parent / "reference.json").is_file():
-            continue  # An interrupted publication has no committed footprint.
-        if entry.path.exists():
-            validation_cfg = cfg
-            from ..contracts.outputs import MECHANISM_ANALYSES
-            if entry.name in MECHANISM_ANALYSES:
-                from copy import deepcopy
-                audit = json.loads((entry.path.parent / "selection_audit.json").read_text())
-                validation_cfg = deepcopy(cfg)
-                validation_cfg["analyses"][entry.name] = {**audit["settings"], "enabled": True}
-            _validate_analysis_output(entry, validation_cfg,                                       verified=verified_artifacts)
-    streaming_analyses = [
-        "rmsd",
-        "rmsf",
-        "radius_of_gyration",
-        "density_1d",
-        "membrane",
-        "salt_bridges",
-        "ligand_contacts"
-    ]
-    streaming_required = any(analysis_enabled(
-        cfg,
-        name
-    ) for name in streaming_analyses) or bool(cfg.get(
-        "cache",
-        {}
-    ).get("aligned_coordinates", False))
-    if streaming_required:
-        key = prefix + "-stream"
-        if state.complete(key):
-            validate_stream_inventory(rep, repout, completed=True)
-        else:
-            t0 = perf_counter()
-            state.mark(key, run_streaming_pass(rep, cfg, root))
-            stage_timings.append({"stage": "streaming", "seconds": perf_counter() - t0})
+def receipt_read_bytes(root):
+    """Charge the decoded input receipt and its transient JSON from its on-disk extent."""
+    path = Path(root) / RECEIPT
+    return receipt_charge(path.stat().st_size) if path.is_file() else 0
 
-    # One registry-derived decision serves observer-only runs and recovery.
-    # Successful observers publish their markers before a later observer can
-    # fail; incomplete siblings never receive completion markers.
-    expected, pending = _plan_fused_replay(cfg, repout)
-    pending_set = set(pending)
-    pending_names = {entry.name for entry in pending}
-    published = set()
-    membrane_recovered = bool(pending_names.intersection(MEMBRANE_ANALYSES))
-    extension_recovered = bool(pending_names.intersection((*EXTENSION_ANALYSES, "hydration")))
-    distance_recovered = "residue_membrane_distance" in pending_names
 
-    def mark_fused(entry):
-        if not entry.path.is_file():
-            raise RuntimeError(f"Missing fused {entry.name} output: {entry.path}")
-        if entry in pending_set and entry not in published:
-            # Validate the committed companions before marking this output.
-            # SDC4 residue occlusion remains a separate completion stage.
-            _validate_analysis_output(entry, cfg,                                       verified=verified_artifacts)
-        key = prefix + "-" + entry.checkpoint_key
-        if not state.complete(key):
-            if entry.name in MEMBRANE_ANALYSES:
-                source = ("streaming" if streaming_required and not membrane_recovered
-                          else "fused-membrane-fallback")
-            elif entry.name in (*EXTENSION_ANALYSES, "hydration"):
-                source = ("streaming" if streaming_required and not extension_recovered
-                          else "fused-extensions-fallback")
-            elif entry.name == "residue_membrane_distance":
-                source = ("streaming" if streaming_required and not distance_recovered
-                          else "fused-distances-fallback")
-            else:
-                source = "streaming" if streaming_required else "fused-only"
-            state.mark(key, {"fused_into": source})
-        if entry in pending_set:
-            published.add(entry)
+def read_receipt(root, *, budget_bytes=None):
+    """A replica's input receipt, or ``None`` before its first execution; admitted from its file size.
 
-    def mark_finalized_observer():
-        # Observers finalize independently inside the shared source-frame pass.
-        for entry in pending:
-            if entry not in published and entry.path.is_file() and not _output_pending(entry, cfg):
-                mark_fused(entry)
+    ``budget_bytes`` defaults to the receipt allowance ``RECEIPT_BYTES``.
+    """
+    allowance = RECEIPT_BYTES if budget_bytes is None else budget_bytes
+    path = Path(root) / RECEIPT
+    charge = receipt_read_bytes(root)
+    if not charge:
+        return None
+    if charge > allowance:
+        raise ValueError(f"{path} exceeds the metadata budget ({charge} bytes charged, {allowance} allowed)"
+                         + ("" if budget_bytes is None else "; raise budget_bytes"))
+    try:
+        receipt = json.loads(path.read_text())
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Damaged input receipt {path} ({exc}); move it aside and run mdscope execute to attest "
+                         "the replica's inputs again") from None
+    if not isinstance(receipt, dict) or receipt.get("version") != RECEIPT_VERSION:
+        raise ValueError(f"{path} is not a version {RECEIPT_VERSION} input receipt")
+    return receipt
 
-    if pending:
-        t0 = perf_counter()
-        run_fused_only(
-            rep, cfg, repout, only=pending,
-            validate_summary_grid=streaming_required,
-            on_finalized=mark_finalized_observer,
-        )
-        stage_timings.append({
-            "stage": "fused-recovery" if streaming_required else "fused-only",
-            "seconds": perf_counter() - t0,
-        })
 
-    for entry in expected:
-        mark_fused(entry)
+def species_anchors(cfg, topology, where=""):
+    """Bound anchor atoms of each configured population on one topology; ``None`` without populations."""
+    from ..core.census import resolve_anchors
 
-    # Specialized tasks follow the fused readiness rule: existing products
-    # were validated before any reader ran, so only an absent registered
-    # product schedules work. A stage marker alone neither proves nor
-    # disproves completion.
-    sasa_updated = False
-    for task in specialized_tasks(cfg):
-        if not any(_output_pending(entry, cfg) for entry in registered
-                   if entry.name in task.produces):
+    return resolve_anchors(topology, population_anchors(cfg), where) or None
+
+
+def topology_census(cfg, system, topology, where):
+    """Anchors and the checked molecular census of the configured populations on one topology.
+
+    The census comes from topology binding alone (``core.census``) and must
+    meet ``systems.<name>.composition`` where that asserts counts.
+    """
+    from ..core.census import check_census, population_census
+
+    anchors = species_anchors(cfg, topology, f"{where}: ")
+    census = population_census(topology, anchors or {}, f"{where}: ")
+    check_census(census, cfg["systems"][system].get("composition"), system, where)
+    return anchors, census
+
+
+def replica_specific_populations(cfg):
+    """``{system: populations}`` each system's composition declares replica-specific."""
+    from ..core.census import replica_specific
+
+    return {system: replica_specific(spec.get("composition")) for system, spec in cfg["systems"].items()}
+
+
+def check_system_censuses(censuses, variable=None):
+    """Every replica of one system must bind an equal census: equal molecular signatures and counts.
+
+    ``censuses`` maps replica keys to censuses. A population a system declares
+    replica-specific (``variable``: ``{system: populations}``) keeps its
+    molecule type but may differ in count. Systems may differ, and replicas
+    may differ in molecules no population names (solvent, ions).
+    """
+    from ..core.census import REPLICA_SPECIFIC, describe_census, system_census
+
+    first = {}
+    for replica, census in censuses.items():
+        own = system_census(census, (variable or {}).get(replica[0], frozenset()))
+        other, expected, reference = first.setdefault(replica[0], (replica, census, own))
+        if own == reference:
             continue
-        t0 = perf_counter()
-        result = task.run(rep, cfg, repout)
-        sasa_updated |= "sasa" in task.produces
-        state.mark(prefix + "-" + task.key, result if isinstance(result, dict) else {})
-        stage_timings.append({"stage": task.key, "seconds": perf_counter() - t0})
-    from ..mechanisms.motif_environment import refresh_saved_sasa
-    t0 = perf_counter()
-    if (sasa_updated or "sasa" in pending_names) and refresh_saved_sasa(repout, cfg):
-        entry = fused_output(repout, "motif_environment")
-        state.mark(prefix + "-" + entry.checkpoint_key, {
-            "artifacts": {str(path): _check_artifact(path) for path in required_artifacts(entry, cfg)}})
-        stage_timings.append({"stage": "saved-motif-sasa", "seconds": perf_counter() - t0})
-    msd_cfg = cfg.get("analyses", {}).get("membrane", {}).get("msd", {})
-    if msd_cfg.get("enabled") and msd_cfg.get("multi_origin", False):
-        targets = tuple(repout / "summary" / name for name in (
-            "multi_origin_diffusion.parquet", "multi_origin_msd.parquet",
-        ))
-        if not state.complete(prefix + "-multi-origin-msd", required_artifacts=targets):
-            t0 = perf_counter()
-            result = run_multi_origin_diffusion(rep, cfg, repout)
-            state.mark(prefix + "-multi-origin-msd", {
-                **result, "artifacts": {str(p): _check_artifact(p) for p in targets},
-            })
-            stage_timings.append({"stage": "multi-origin-msd", "seconds": perf_counter() - t0})
-    summary_inputs_changed = bool(stage_timings) or _summary_selection_changed(repout, cfg)
-
-    for entry in registered:
-        _validate_analysis_output(entry, cfg, verified=verified_artifacts)
-    whole = repout / "summary" / "timeseries.parquet"
-    grouped = repout / "summary" / "group_timeseries.parquet"
-    summary_paths = tuple(
-        path for path, required in (
-            (whole, streaming_required),
-            (grouped, any((repout / "raw").glob("group_timeseries-part-*.parquet"))),
-        )
-        if required or path.is_file()
-    )
-    # A summary marker is reusable only when its recorded outputs still
-    # exist and have valid Parquet footers. Do not infer completion from
-    # the marker or from one plausible file alone.
-    summary_reusable = state.complete(prefix + "-summary", required_artifacts=summary_paths)
-    if summary_inputs_changed or not summary_reusable:
-        t0 = perf_counter()
-        summary_paths = summarize_replicate(repout, cfg)
-        if streaming_required and repout / "summary" / "timeseries.parquet" not in summary_paths:
-            raise RuntimeError(f"Streaming summary produced no time series: {repout}")
-        state.mark(prefix + "-summary", {
-            "artifacts": {str(p): _check_artifact(p) for p in summary_paths},
-        })
-        stage_timings.append({"stage": "summary", "seconds": perf_counter() - t0})
-    density_runs = missing_membrane_density_runs(repout, cfg)
-    if density_runs:
-        t0 = perf_counter()
-        complete_membrane_density(rep, cfg, repout, density_runs)
-        stage_timings.append({"stage": "membrane-density", "seconds": perf_counter() - t0})
-    if cfg["analyses"].get("hydration", {}).get("enabled"):
-        times = pd.read_parquet(whole, columns=["time_ps"]).time_ps.to_numpy(float)
-        temporal_hydration_profiles(repout, cfg, times)
-    from ..core.provenance import write_numerical_provenance
-    if provenance_eligible and any(item['stage'] in {'streaming', 'fused-only', 'fused-recovery'} for item in stage_timings):
-        write_numerical_provenance(rep, cfg, repout)
-    if stage_timings:
-        atomic_json(repout / "stage_timings.json", {
-            "system": rep.system, "replicate": rep.label,
-            "stages": stage_timings,
-        })
-        for item in stage_timings:
-            print(f"TIMING {rep.system}/{rep.label} {item['stage']}: {item['seconds']:.3f} s", flush=True)
-
-
-def finalize_project(config_path: str | Path, cfg=None, root=None, state=None, phase="statistics", *, results_dir=None):
-    if phase not in {"statistics", "plotting"}:
-        raise ValueError(f"Unknown finalization phase: {phase}")
-    cfg = cfg or load_config(config_path, check_paths=phase != "plotting")
-    if phase == "plotting":
-        from ..reporting.production import publish_project
-        if results_dir is not None and root is not None:
-            raise ValueError("Specify either root or results_dir, not both")
-        publication_root = Path(results_dir).expanduser().resolve() if results_dir is not None else (
-            Path(root) if root is not None else project_root(cfg, config_path))
-        if results_dir is not None and not publication_root.is_dir():
-            raise FileNotFoundError(f"Existing results directory not found: {publication_root}")
-        publish_project(cfg, publication_root)
-        return publication_root
-    verbose = cfg.get("progress", {}).get("enabled", True)
-    if results_dir is not None:
-        if root is not None:
-            raise ValueError("Specify either root or results_dir, not both")
-        root = Path(results_dir).expanduser().resolve()
-        if not root.is_dir():
-            raise FileNotFoundError(f"Existing results directory not found: {root}")
-        # Never call initialize() here: it overwrites the saved resolved config
-        # that is required to establish the provenance of existing products.
-        inventory = inspect_results_directory(cfg, Path(config_path).resolve().parent, root)
-        # The inventory includes saved-only analyses discovered from the
-        # persisted configuration as well as currently scheduled analyses.
-        # Require complete coverage before offline finalization can consume
-        # either class of product.
-        # Derive expected coverage from the current configuration, not the
-        # inventory itself: a missing inventory row must never become an
-        # implicitly successful preflight.
-        from ..registry import saved_output_plan
-        replicates_for_preflight = list(iter_replicates(cfg, config_path))
-        expected = {
-            (entry.name, entry.run_id or "default", rep.system, rep.label)
-            for rep in replicates_for_preflight
-            for entry in saved_output_plan(
-                cfg, root / rep.system / rep.label)
-        }
-        by_key = {
-            (row["analysis"], row["run_id"], row["condition"], row["replica"]): row
-            for row in inventory
-        }
-        invalid = [
-            (*key, by_key[key]["status"] if key in by_key else "missing")
-            for key in sorted(expected)
-            if key not in by_key or by_key[key]["status"] != "verified_existing"
-        ]
-        if invalid:
-            raise RuntimeError(
-                "Cannot finalize: required persisted replica data are missing or invalid. "
-                "Existing results are not verified for every scheduled analysis/run/"
-                "condition/replica; refusing downstream finalization: " +
-                "; ".join("/".join(map(str, row)) +
-                          (": " + by_key[row[:4]].get("reason", "") if row[:4] in by_key else "")
-                          for row in invalid[:20]))
-        if phase == "statistics":
-            from .persisted_inputs import unavailable_saved_statistics
-            if unavailable_saved_statistics(cfg, inventory, allow_scheduled=False):
-                raise RuntimeError(
-                    "Existing results lack the saved coordinate cache required for exact "
-                    "temporal RMSF statistics. Existing outputs were preserved; restore "
-                    "the saved cache or remove the unavailable exact request.")
-        cfg = configuration_with_saved_sources(cfg, inventory, statistics=phase == "statistics")
-    initialize_after_validation = root is None and phase == "statistics"
-    if root is None:
-        root = project_root(cfg, config_path)
-    replicates = list(iter_replicates(cfg, config_path))
-    if phase == "statistics":
-        with stage_progress("Statistics replica validation", enabled=verbose):
-            _validate_replica_products(cfg, root, replicates)
-    system_repouts = {
-        system: [
-            root / rep.system / rep.label
-            for rep in replicates
-            if rep.system == system
-        ]
-        for system in cfg["systems"]
-    }
-    with ExitStack() as preparation:
-        if phase == "statistics":
-            atomic_json(root / ".state/finalization.json", {
-                "status": "running", "config_hash": config_hash(cfg),
-            })
-        shared_generation = None
-        shared_preparation_seconds = 0.
-        if phase == "statistics" and cfg["analyses"].get("shared_states", {}).get("enabled"):
-            # Prepare the complete model before archiving the live summary.
-            directory = preparation.enter_context(TemporaryDirectory(prefix=".shared-state-preflight-", dir=ensure_dir(root)))
-            started = perf_counter()
-            shared_generation = fit_shared_states(cfg, directory, system_repouts)
-            shared_preparation_seconds = perf_counter() - started
-        if initialize_after_validation:
-            with stage_progress("Statistics project initialization", enabled=verbose):
-                root, _ = initialize(config_path, cfg)
-        generation_root = root
-        if phase == "statistics":
-            generation_root = Path(preparation.enter_context(
-                TemporaryDirectory(prefix=".finalization-", dir=ensure_dir(root))))
-        project_summary = generation_root / "project_summary"
-        # Finalization always provides a project summary directory, even when
-        # optional statistics and plots are disabled.
-        ensure_dir(project_summary)
-        # Finalization only consumes persisted tables/arrays: no
-        # trajectories are reopened.
-        timings_path = project_summary / "finalization_timings.json"
-        if phase == "plotting" and timings_path.exists():
-            try:
-                finalization_timings = json.loads(timings_path.read_text()).get("stages", [])
-            except (ValueError, OSError):
-                finalization_timings = []
+        counts = {name: entry["count"] for name, entry in own["species"].items()}
+        if counts != {name: entry["count"] for name, entry in reference["species"].items()}:
+            reason = f"{describe_census(expected)} versus {describe_census(census)}"
         else:
-            finalization_timings = []
-        def timed(stage, fn, *args, **kwargs):
-            started = perf_counter()
-            try:
-                # Statistics reports its own active family and heartbeat.
-                with stage_progress(f"Finalize {stage}", enabled=verbose and phase == "statistics"
-                                    and stage != "statistics"):
-                    return fn(*args, **kwargs)
-            finally:
-                seconds = perf_counter() - started
-                if stage == "shared_states":
-                    seconds += shared_preparation_seconds
-                finalization_timings.append({"stage": stage, "seconds": seconds})
-                atomic_json(project_summary / "finalization_timings.json", {
-                    "stages": finalization_timings,
-                    "total_seconds": sum(row["seconds"] for row in finalization_timings),
-                })
-                print(f"TIMING finalize {stage}: {seconds:.3f} s", flush=True)
-
-        if phase != "plotting":
-            if cfg.get("analyses", {}).get("lipid_enrichment", {}).get("enabled"):
-                with stage_progress("Statistics lipid composition prepass", enabled=verbose):
-                    for paths in system_repouts.values():
-                        for repout in paths:
-                            summarize_lipid_composition(repout)
-            timed("statistics", analyze_project, cfg, root, system_repouts, output_root=generation_root, synthesize=False)
-            timed("shared_states", publish_shared_states, shared_generation, generation_root)
-            timed("diffusion_summary", summarize_project_diffusion, generation_root, system_repouts)
-            timed("multi_origin_summary", summarize_project_multi_origin, generation_root, system_repouts, cfg)
-            if cfg.get("statistics", {}).get("enabled", True):
-                from ..statistics.evidence import write_evidence
-                timed("evidence", write_evidence, project_summary / "statistics", cfg)
-                from ..reporting.report import generate_report
-                timed("findings", generate_report, project_summary / "statistics", project_root=root)
-            with publish_directory(project_summary, root / "project_summary",
-                                   root / ".archives/project_summary", "previous"):
-                atomic_json(root / ".state/finalization.json", {
-                    "status": "complete", "config_hash": config_hash(cfg),
-                })
-            if cfg.get("statistics", {}).get("enabled", True):
-                print(f"FINDINGS: {root / 'project_summary/statistics/findings.md'}", flush=True)
-            return root
+            reason = (("equal counts but " if census["species"].keys() == expected["species"].keys() and all(
+                census["species"][name]["count"] == expected["species"][name]["count"] for name in census["species"])
+                else "") + "different molecular signatures or topology attributes "
+                f"({', '.join(expected['attributes'])} versus {', '.join(census['attributes'])})")
+        raise ValueError(
+            f"Replicas {'/'.join(other)} and {'/'.join(replica)} of system {replica[0]} bind different molecular "
+            f"populations: {reason}. Replicas of one system must share their scientific definition; use separate "
+            "systems for different molecular compositions, or declare a population whose count legitimately "
+            f"differs between replicas (solvent, ions) with systems.{replica[0]}.composition: "
+            f"{{<population>: {REPLICA_SPECIFIC}}}")
 
 
+def census_preflight(cfg, base, systems=None, *, log=None):
+    """Topology-only census of every replica of the selected systems, checked before anything is written.
 
-def run_one(config_path: str | Path, index: int):
+    A replica whose receipt attests the same topology bytes (unchanged
+    filesystem receipt) and population selections reuses its saved census;
+    others parse their topology once. No trajectory is opened.
     """
-    Run one zero-based systemxreplicate entry; useful for external job
-    arrays.
+    censuses, by_topology = {}, {}
+    for inputs in replicas(cfg, base, systems):
+        label = "/".join(inputs.key)
+        previous = read_receipt(replica_root(cfg, base, *inputs.key)) or {}
+        try:
+            current = _filesystem_receipt(inputs.topology.resolve())
+        except FileNotFoundError:
+            raise ValueError(f"{label}: topology {inputs.topology} does not exist") from None
+        saved = previous.get("sources", {}).get("topology") or {}
+        if (saved.get("receipt") == current and previous.get("populations") == population_anchors(cfg)
+                and (previous.get("census") or {}).get("scheme") == CENSUS_SCHEME):
+            census = previous["census"]
+            from ..core.census import check_census
+
+            check_census(census, cfg["systems"][inputs.key[0]].get("composition"), inputs.key[0], label)
+        else:
+            key = (inputs.key[0], str(inputs.topology.resolve()))
+            if key not in by_topology:
+                by_topology[key] = topology_census(cfg, inputs.key[0], _universe(inputs.topology), label)[1]
+            census = by_topology[key]
+        censuses[inputs.key] = census
+        if log is not None:
+            from ..core.census import describe_census
+
+            log(f"{label}: populations {describe_census(census)}")
+    check_system_censuses(censuses, replica_specific_populations(cfg))
+    return censuses
+
+
+def fit_reference(selection, topology, reference_path, where="fit"):
+    """Fit sites and reference coordinates of one alignment on one topology.
+
+    Reference files must supply every site in topology order with validated
+    chain, residue and atom correspondence.
     """
-    cfg = load_config(config_path)
-    replicates = list(iter_replicates(cfg, config_path))
-    if index < 0 or index >= len(replicates):
-        raise ReplicateIndexError(
-            f"replicate index {index} is out of range 0..{len(replicates) - 1}"
-        )
-    rep = replicates[index]
-    validate_selections(cfg, Path(config_path).resolve().parent, systems={rep.system})
-    root, state = initialize(config_path, cfg)
-    run_replicate(rep, cfg, root, state)
-    return root / rep.system / rep.label
+    from ..core.molecules import validate_atom_correspondence
+
+    coordinates = topology
+    if reference_path is not None:
+        coordinates = _universe(reference_path)
+        try:
+            validate_atom_correspondence(topology, coordinates)
+        except ValueError as exc:
+            raise ValueError(f"{where}: reference {reference_path} {exc}") from exc
+    sites = np.unique(topology.select_atoms(selection).indices)
+    positions = np.asarray(coordinates.atoms.positions, dtype=np.float64)
+    try:
+        return FitReference(sites, positions[sites], positions)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc} (selection {selection!r} binds {len(sites)} atoms)") from exc
 
 
-def run_all(config_path: str | Path):
-    cfg = load_config(config_path)
-    validate_selections(cfg, Path(config_path).resolve().parent)
-    root, state = initialize(config_path, cfg)
-    for rep in iter_replicates(cfg, config_path):
-        run_replicate(rep, cfg, root, state)
-    finalize_project(config_path, cfg, root, state)
-    return root
+def request_fits(cfg):
+    """The fit each RMSD or RMSF run names: ``(estimator, run) → fit name``."""
+    return {(run.estimator, run.name): run.options["fit"] for run in analysis_runs(cfg) if "fit" in run.options}
+
+
+def _fixed(request):
+    return json.loads(dict(request.criterion_values).get("leaflets", '""')) == "fixed"
+
+
+def leaflet_cohort(cfg, open_trajectory, anchors, basis, previous=None):
+    """Fixed leaflet membership of every bound anchor at leaflet_cohort.frame, and its receipt.
+
+    ``basis`` names the attested trajectory and topology. A receipt with the
+    same basis, frame, axis and anchors is reused without opening the
+    trajectory; otherwise the cohort frame is read once.
+    """
+    from MDAnalysis.lib.mdamath import triclinic_vectors
+
+    from ..analyses.membrane import fixed_leaflet_cohort
+
+    if not anchors:
+        raise ValueError("Fixed-leaflet runs need populations: species → anchor selections")
+    markers = np.unique(np.concatenate(list(anchors.values())))
+    frame, axis = setting(cfg, "leaflet_cohort", "frame"), setting(cfg, "leaflet_cohort", "axis")
+    basis = {**basis, "frame": frame, "axis": axis,
+             "markers": sha256(np.ascontiguousarray(markers, dtype="<i8").tobytes()).hexdigest()}
+    if previous is not None and previous.get("basis") == basis:
+        return {"axis": axis, "lower": np.asarray(previous["lower"], dtype=np.int64),
+                "upper": np.asarray(previous["upper"], dtype=np.int64)}, previous
+    universe = open_trajectory()
+    if not 0 <= frame < len(universe.trajectory):
+        raise ValueError(f"leaflet_cohort.frame {frame} is outside the trajectory's {len(universe.trajectory)} "
+                         "frames")
+    box = universe.trajectory[frame].dimensions
+    cohort = fixed_leaflet_cohort(universe.atoms.positions, triclinic_vectors(box), markers, "xyz".index(axis))
+    return cohort, {"basis": basis, "lower": cohort["lower"].tolist(), "upper": cohort["upper"].tolist()}
+
+
+def frame_requests(requests):
+    """Requests the frame stream produces: neither saved-only nor derived from other evidence."""
+    return tuple(request for request in requests if request.coordinate_role != "saved" and not request.dependencies)
+
+
+def burial_requests(requests):
+    """Matched burials, published per replica from their two saved SASA parents."""
+    return tuple(request for request in requests if request.key.estimator_id == "sasa_burial")
+
+
+def plan_study_replica(cfg, base, requests, inputs, expected_census=None, *, grids=None, preflight=None):
+    """Attest, bind and plan one replica; returns ``(plan, topology, open_trajectory, open_msd, root, receipt)``.
+
+    Nothing is written. Every existing measurement of the replica must be
+    valid for the attested inputs, or planning stops naming it. ``grids`` is
+    the study's automatic grid record (``pipeline.grids.study_grids``) and
+    ``preflight`` this replica's trajectory receipt and sampling from it: the
+    trajectory must still be the one the grids were resolved on.
+    """
+    from ..config.runs import automatic_grid
+
+    if any(map(automatic_grid, requests)):
+        raise ValueError("Automatic distribution grids are resolved for the whole study before planning")
+    topology = _universe(inputs.topology)
+    measured = frame_requests(requests)
+    label = "/".join(inputs.key)
+    anchors, census = topology_census(cfg, inputs.key[0], topology, label)
+    if expected_census is not None and census != expected_census:
+        raise ValueError(f"{label}: the topology census changed since the preflight; run again")
+    root = replica_root(cfg, base, *inputs.key)
+    previous = read_receipt(root) or {}
+    sources = previous.get("sources", {})
+    preflight = preflight or {}
+    attested = {"topology": attest_input(inputs.topology, sources.get("topology")),
+                "trajectory": attest_input(inputs.trajectory, preflight.get("trajectory") or sources.get("trajectory")),
+                "msd_trajectory": (attest_input(inputs.msd_trajectory, sources.get("msd_trajectory"))
+                                   if inputs.msd_trajectory else None)}
+
+    if preflight and attested["trajectory"]["identity"] != preflight["trajectory"]["identity"]:
+        raise ValueError(f"{label}: the trajectory changed after the automatic grids were resolved; run again")
+
+    def open_trajectory():
+        return _universe(inputs.topology, inputs.trajectory)
+
+    open_msd = (lambda: _universe(inputs.topology, inputs.msd_trajectory)) if inputs.msd_trajectory else None
+    fitted = [request for request in measured if request.coordinate_role == "fitted"]
+    cohort = cohort_receipt = None
+    if any(map(_fixed, measured)):
+        basis = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
+        cohort, cohort_receipt = leaflet_cohort(cfg, open_trajectory, anchors, basis, previous.get("leaflet_cohort"))
+    frames, sample_times, sampling = resolve_sampling(
+        configured_sampling(cfg), attested["trajectory"]["identity"], open_trajectory,
+        preflight.get("sampling") or previous.get("sampling"), label)
+    # Each named fit used here, bound once on this topology with its reference file's receipt.
+    names = request_fits(cfg) if fitted else {}
+    library = fit_library(cfg) if fitted else {}
+    references = {}
+    for name in sorted({names[request.key.estimator_id, request.key.run_id] for request in fitted}):
+        path = inputs.fit_references[name]
+        file = path.resolve() if path is not None else None
+        file_receipt = _filesystem_receipt(file) if file is not None else None
+        references[name] = (fit_reference(library[name]["selection"], topology, path, f"{label}: fits.{name}"),
+                            file, file_receipt)
+    plan = plan_replica(
+        measured, topology, root, replica=inputs.key, trajectory_id=attested["trajectory"]["identity"],
+        frames=slice(*frames),
+        fits={request.key: references[names[request.key.estimator_id, request.key.run_id]][0]
+              for request in fitted},
+        species_anchors=anchors, leaflet_cohort=cohort,
+        msd_trajectory_id=attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else None,
+        sample_times=sample_times)
+    for name, (_, file, file_receipt) in references.items():
+        if file is not None and _filesystem_receipt(file) != file_receipt:
+            raise ValueError(f"{file} changed while fits.{name} was resolved")
+    fit_ids = {names[key.estimator_id, key.run_id]: fit_id for key, fit_id in plan.fit_ids.items()}
+    receipt = {
+        "version": RECEIPT_VERSION, "replica": list(inputs.key), "topology_id": plan.table.topology_id,
+        "sources": attested, "source_declarations": inputs.source_declarations,
+        "populations": population_anchors(cfg), "grouping_id": plan.table.grouping_id, "census": census,
+        "frames": list(plan.frames), "sampling": sampling, "source_id": plan.source_id,
+        "msd_source_id": attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else plan.source_id,
+        "fits": {name: {**fit_definition(cfg, inputs.key, name), "fit_reference_id": fit_ids[name],
+                        "file_receipt": file_receipt}
+                 for name, (_, _, file_receipt) in references.items()},
+        "leaflet_cohort": cohort_receipt,
+        "fixed_bindings": {f"{request.key.estimator_id}/{request.key.run_id}":
+                           plan.bindings[request.key].bound_scientific_id
+                           for request in measured if _fixed(request)},
+        "grids": grids,
+    }
+    return plan, topology, open_trajectory, open_msd, root, receipt
+
+
+def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
+    """Verify the burial and both parents under one retained-manifest and reload allowance."""
+    from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
+    from .persisted_inputs import validate_saved_evidence
+
+    paths = tuple(evidence_root(root, request.key) for request in (burial, *parents))
+    retained = sum(manifest_retained_bytes(path) for path in paths)
+    reload = max(manifest_decode_bytes(path, request.key)
+                 for path, request in zip(paths, (burial, *parents)))
+    remaining = budget_bytes - retained
+    if reload > remaining:
+        raise ValueError(f"Burial metadata exceeds byte budget before manifests are read: "
+                         f"needs {retained + reload} bytes, budget {budget_bytes}; raise the byte budget")
+    destination, *parent_paths = paths
+    manifest = load_evidence_manifest(destination, key=burial.key, budget_bytes=remaining)
+    found = tuple(load_evidence_manifest(path, key=parent.key, budget_bytes=remaining)
+                  for path, parent in zip(parent_paths, parents))
+
+    def correspondence(item):
+        return (item.replica, item.source_id, item.grid_sha256, item.binding.topology_id, item.binding.grouping_id)
+
+    if any(item.binding.key != parent.key or correspondence(manifest) != correspondence(item)
+           for item, parent in zip(found, parents)):
+        raise ValueError("it does not cover its configured parents' exact identities and frames")
+    validate_saved_evidence(manifest, burial, destination, binding=binding, budget_bytes=remaining,
+                            dependency_receipts=tuple((item.binding.key, item.scientific_id) for item in found))
+    return manifest
+
+
+def execute(cfg, base, requests, *, systems=None, log=print):
+    """Produce every missing frame measurement and burial of the selected systems' replicas.
+
+    Automatic distribution grids are resolved first over every configured
+    replica, selected or not (``pipeline.grids.study_grids``), and frozen in
+    each executed replica's receipt.
+    """
+    from ..analyses.structure.burial import publish_burial
+    from ..config.runs import bind_measurement_selections
+    from ..contracts.outputs import EvidenceBinding
+    from ..core.persistence import atomic_json
+    from ..core.resources import Allowance
+    from .grids import study_grids
+
+    censuses = census_preflight(cfg, base, systems, log=log)
+    requests, grids, preflight = study_grids(cfg, base, requests, log=log)
+    by_key = {request.key: request for request in requests}
+    burials = burial_requests(requests)
+    chunk, encoding = setting(cfg, "execution", "chunk_frames"), setting(cfg, "execution", "encoding")
+    summary = []
+    for inputs in replicas(cfg, base, systems):
+        plan, topology, open_trajectory, open_msd, root, receipt = plan_study_replica(
+            cfg, base, requests, inputs, censuses[inputs.key], grids=grids, preflight=preflight.get(inputs.key))
+        root.mkdir(parents=True, exist_ok=True)
+        if is_physical(receipt["sampling"]["request"]):
+            log(f"{'/'.join(inputs.key)}: {describe_resolution(receipt['sampling'])}")
+        log(f"{'/'.join(inputs.key)}: {len(plan.ready)} ready, {len(plan.pending)} to produce")
+        # The receipt is written only once any interrupted stream and its committed parts are verified, and only
+        # if it can be read again: one too large is refused before this replica is measured.
+        check_receipt(receipt, "/".join(inputs.key))
+        write_receipt = partial(atomic_json, root / RECEIPT, receipt)
+        if plan.pending:
+            # Resolved here, where the replica is measured, with its topology already resident.
+            allowance = Allowance.detect(cfg.get("memory"))
+            log(f"{'/'.join(inputs.key)}: memory allowance {allowance.describe()}")
+            produced = run_replica(plan, build_observers(plan, allowance), open_trajectory, root, chunk_frames=chunk,
+                                   encoding=encoding, open_msd_trajectory=open_msd, admitted=write_receipt,
+                                   allowance=allowance)
+        else:
+            write_receipt()
+            produced = {}
+        del receipt, write_receipt
+        published = kept = 0
+        if burials:
+            table, bound = bind_measurement_selections(topology, frame_requests(requests) + burials,
+                                                       species_anchors=species_anchors(cfg, topology))
+            invalid = {}
+            for burial in burials:
+                parents = tuple(by_key[key] for key in burial.dependencies)
+                destination = evidence_root(root, burial.key)
+                if destination.exists():
+                    try:
+                        check_burial(burial, parents, root,
+                                     binding=EvidenceBinding.from_resolved(burial, table, bound))
+                        kept += 1
+                    except (OSError, ValueError) as exc:
+                        invalid[destination] = str(exc)
+                    continue
+                publish_burial(destination, burial, parents, tuple(evidence_root(root, key) for key in
+                                                                   burial.dependencies),
+                               table, bound, encoding=encoding)
+                published += 1
+            if invalid:
+                raise ValueError("Published burial evidence is invalid for its configured parents and was left "
+                                 "unchanged; move it aside to recompute it: "
+                                 + "; ".join(f"{path}: {reason}" for path, reason in invalid.items()))
+        summary.append((inputs.key, len(plan.ready) + kept, len(produced) + published))
+    return summary
+
+
+def _check_available_input(path, receipt, where):
+    """Detect changes to an available input using file metadata alone."""
+    if path is None:
+        return
+    try:
+        current = _filesystem_receipt(path.resolve())
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
+        return  # a saved generation is usable when the original files are inaccessible
+    if receipt is None or current != receipt:
+        raise ValueError(f"{where} has changed filesystem metadata; run mdscope execute to attest the available input")
+
+
+def _file_status(path):
+    """A file's identity and content-change receipt, or ``None`` when it does not exist."""
+    try:
+        status = Path(path).stat()
+    except FileNotFoundError:
+        return None
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
+
+
+def receipt_charge_of(projection):
+    """The retained charge of a cached receipt projection: its decoded objects, from its JSON size."""
+    return receipt_charge(written_bytes(projection))
+
+
+def _saved_projection(receipt):
+    """The parts of an input receipt that saved-only admission reads, kept between its calls.
+
+    The study's grid record (``grids``) and the fixed leaflet membership lists
+    are the large parts of a receipt; admission reads neither, only the
+    cohort's basis.
+    """
+    kept = {key: value for key, value in receipt.items() if key != "grids"}
+    if kept.get("leaflet_cohort"):
+        kept["leaflet_cohort"] = {"basis": kept["leaflet_cohort"].get("basis", {})}
+    return kept
+
+
+def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=None):
+    """Return saved ReplicaSources and the budget remaining while their bindings are live.
+
+    Relative source declarations travel with a relocated study directory.
+    Changed declarations require execution to attest their content against
+    the existing evidence. No original input is opened for saved inference.
+    ``receipts``, a dict shared by the calls of one command, holds each
+    replica's admission projection of its input receipt after its first read,
+    so inferring many measurements reads every receipt once. The retained
+    projections are charged to every call's budget, and a receipt whose file
+    was removed or rewritten since it was cached is read (or refused) again.
+    """
+    from ..contracts.statistics import ReplicaSource, SystemDefinition
+    from ..core.census import check_census, system_census
+    from ..core.evidence_io import (load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes,
+                                    verify_frame_grid)
+
+    by_key = {request.key: request for request in requests}
+    burials = burial_requests(requests)
+    measured = tuple(request for request in frame_requests(requests) + burials if request.key in keys)
+    sampled = configured_sampling(cfg)
+    populations = population_anchors(cfg)
+    fit_names = request_fits(cfg)
+    sources, saved_censuses = {}, {}
+    remaining = budget_bytes - sum(entry[2] for entry in (receipts or {}).values())
+    if remaining < 0:
+        raise ValueError("The retained input receipts exceed the statistics metadata budget; raise "
+                         "statistics.budget_bytes")
+    for inputs in replicas(cfg, base):
+        label = "/".join(inputs.key)
+        root = replica_root(cfg, base, *inputs.key)
+        receipt_charge = receipt_read_bytes(root)
+        status = _file_status(root / RECEIPT)
+        cached = receipts.get(root) if receipts is not None else None
+        if cached is not None and status is not None and cached[0] == status:
+            if receipt_charge > remaining:
+                raise ValueError(f"{root / RECEIPT} exceeds the metadata budget ({receipt_charge} bytes charged, "
+                                 f"{remaining} allowed); raise budget_bytes")
+            receipt = cached[1]
+        else:
+            receipt = read_receipt(root, budget_bytes=remaining)
+            if receipts is not None:
+                receipts.pop(root, None)  # its charge stays deducted for this call: a conservative bound
+                if receipt is not None:
+                    receipt = _saved_projection(receipt)
+                    retained = receipt_charge_of(receipt)
+                    receipts[root] = (status, receipt, retained)
+                    remaining -= retained
+        if receipt is None:
+            raise ValueError(f"{label} has no input receipt ({root / RECEIPT}); run mdscope execute first")
+        if receipt.get("replica") != list(inputs.key):
+            raise ValueError(f"{label} cannot use an input receipt for another replica")
+        declarations = receipt.get("source_declarations")
+        if (declarations is None or not {"populations", "grouping_id", "census"} <= receipt.keys()
+                or receipt["census"].get("scheme") != CENSUS_SCHEME):
+            raise ValueError(f"{label} needs a fresh input receipt; run mdscope execute to attest the saved inputs")
+        for name, declared in inputs.source_declarations.items():
+            if declarations.get(name) != declared:
+                raise ValueError(f"{label} configured {name} differs from the saved input declaration; "
+                                 "run mdscope execute to attest the configured inputs")
+        if receipt["populations"] != populations:
+            raise ValueError(f"{label} configured population anchor selections differ from the saved inputs")
+        check_census(receipt["census"], cfg["systems"][inputs.key[0]].get("composition"), inputs.key[0], label)
+        saved_censuses[inputs.key] = receipt["census"]
+        attested = receipt["sources"]
+        for name in inputs.source_declarations:
+            source = attested[name]
+            _check_available_input(getattr(inputs, name), source["receipt"] if source else None, f"{label}: {name}")
+        del source
+        sampling = receipt.get("sampling") or {}
+        if sampling.get("request") != sampled:
+            raise ValueError(f"{label} was executed with {describe(sampling.get('request'))}, not the configured "
+                             f"{describe(sampled)}; run mdscope execute to plan the configured sample")
+        if is_physical(sampled):
+            # Resolved on the attested trajectory's timestamps when it was executed.
+            if sampling.get("trajectory") != attested["trajectory"]["identity"]:
+                raise ValueError(f"{label} resolved its physical sampling on another trajectory; run mdscope execute")
+            frames, sample_times = check_resolution(sampling, sampled, label)
+        else:
+            frames, sample_times = frame_slice(sampled), None
+        # Distinct attested frame grids of this replica already held to its resolution.
+        held_grids = set()
+        expected_source = source_identity(attested["trajectory"]["identity"], frames)
+        expected_msd = attested["msd_trajectory"]["identity"] if attested["msd_trajectory"] else expected_source
+        if receipt["frames"] != list(frames) or receipt["source_id"] != expected_source:
+            raise ValueError(f"{label} was executed with frames {receipt['frames']}, not the configured "
+                             f"{list(frames)}; run mdscope execute to plan the configured sample")
+        variable = replica_specific_populations(cfg)[inputs.key[0]]
+        system = SystemDefinition.from_census(system_census(receipt["census"], variable))
+        own_markers = {name: entry["count"] for name, entry in receipt["census"]["species"].items() if entry["count"]}
+        for request in measured:
+            run = f"{request.key.estimator_id}/{request.key.run_id}"
+            where = f"{label}: {run}"
+            path = evidence_root(root, request.key)
+            if not path.exists():
+                raise ValueError(f"{where} has no evidence; run mdscope execute first")
+            charge = manifest_retained_bytes(path)
+            available = remaining - receipt_charge
+            if charge + manifest_decode_bytes(path, request.key) > available:
+                raise ValueError("Saved evidence manifests exceed the statistics metadata budget before they are "
+                                 "read; raise statistics.budget_bytes or infer fewer runs")
+            if request in burials:
+                manifest = check_burial(request, tuple(by_key[key] for key in request.dependencies), root,
+                                        budget_bytes=available)
+            else:
+                manifest = load_evidence_manifest(path, key=request.key, budget_bytes=available - charge)
+            if (manifest.binding.key != request.key or manifest.replica != inputs.key
+                    or manifest.binding.topology_id != receipt["topology_id"]
+                    or manifest.binding.grouping_id != receipt["grouping_id"]):
+                raise ValueError(f"{where} has an incompatible saved request, replica, topology or grouping binding")
+            if manifest.source_id != expected_source:
+                raise ValueError(f"{where} was sampled from other frames or another trajectory than the "
+                                 "configured, attested sample; run mdscope execute to report it")
+            if manifest.binding.bonded_population_bound and dict(manifest.binding.marker_population) != own_markers:
+                raise ValueError(f"{where} was bound to another molecular census than the replica's attested one; "
+                                 "run mdscope execute")
+            if sample_times is not None and not _sampled_as_resolved(manifest, sampling["resolved"]["n_sampled"],
+                                                                      sample_times):
+                raise ValueError(f"{where} evidence covers sample ordinals {manifest.frames.start}–"
+                                 f"{manifest.frames.stop - 1} at {manifest.window.start_ps:g}–"
+                                 f"{manifest.window.stop_ps:g} ps, not the {sampling['resolved']['n_sampled']} "
+                                 f"samples at {sampling['resolved']['first_sampled_ps']:g}–"
+                                 f"{sampling['resolved']['last_sampled_ps']:g} ps of its recorded physical "
+                                 "resolution; run mdscope execute")
+            if sample_times is not None and manifest.grid_sha256 not in held_grids:
+                # Every saved sample's source frame and stored time, not only the window's ends.
+                verify_frame_grid(manifest, path, sampled_frames_check(frames, sample_times, f"{where} evidence"),
+                                  budget_bytes=available - charge)
+                held_grids.add(manifest.grid_sha256)
+            if request.coordinate_role == "fitted":
+                name = fit_names[request.key.estimator_id, request.key.run_id]
+                saved = receipt["fits"].get(name)
+                if (saved is None or manifest.fit_reference_id != saved["fit_reference_id"]
+                        or {key: saved[key] for key in ("selection", "reference")}
+                        != fit_definition(cfg, inputs.key, name)):
+                    raise ValueError(f"{where} was not fitted with the configured fits.{name} on this replica; run "
+                                     "mdscope execute")
+                _check_available_input(inputs.fit_references[name], saved.get("file_receipt"),
+                                       f"{where} fits.{name} reference")
+            if request.coordinate_role == "validated_msd_source" and (
+                    receipt["msd_source_id"] != expected_msd or manifest.binding.displacement_source_id != expected_msd):
+                raise ValueError(f"{where} was measured on another MSD trajectory than the attested one")
+            if _fixed(request):
+                basis = (receipt["leaflet_cohort"] or {}).get("basis", {})
+                expected = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
+                expected.update({name: setting(cfg, "leaflet_cohort", name) for name in ("frame", "axis")})
+                if (any(basis.get(name) != value for name, value in expected.items())
+                        or receipt["fixed_bindings"].get(run) != manifest.binding.bound_scientific_id):
+                    raise ValueError(f"{where} has a different saved fixed leaflet-cohort frame, definition or binding")
+                del basis, expected
+            sources.setdefault(request.key, {})[inputs.key] = ReplicaSource(path, manifest.binding, system,
+                                                                          manifest.fit_reference_id)
+            remaining -= charge
+            del manifest
+        # Release this call's references into the receipt before decoding the next (a cached
+        # projection stays charged to the budget above).
+        del receipt, declarations, attested
+    check_system_censuses(saved_censuses, replica_specific_populations(cfg))
+    return sources, remaining

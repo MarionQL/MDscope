@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 205" role="img" aria-labelledby="title desc">
+  <title id="title">Lateral displacement and spatial bins</title>
+  <desc id="desc">For a z normal, displacement uses the xy projection between an observed origin and later sample. Spatial density bins positions at each frame.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#263f50"/></marker></defs>
+  <rect width="700" height="205" fill="#fff"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="16" fill="#263f50">
+  <text x="30" y="27" font-weight="bold">Displacement over lag τ</text>
+  <text x="366" y="27" font-weight="bold">Spatial bins</text>
+  <path d="M48,158 L296,158" stroke="#263f50" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M48,158 L48,55" stroke="#263f50" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M85,138 L122,116 L163,120 L189,99 L252,71" stroke="#096b71" stroke-width="2" fill="none"/>
+  <path d="M85,138 L252,71" stroke="#263f50" stroke-width="2" fill="none" marker-end="url(#arrow)" stroke-dasharray="5 5"/>
+  <circle cx="85" cy="138" r="5" fill="#096b71"/>
+  <circle cx="252" cy="71" r="5" fill="#096b71"/>
+  <text x="70" y="182">origin</text>
+  <text x="244" y="60">t + τ</text>
+  <rect x="388" y="56" width="235" height="98" rx="3" fill="#e8f2f3" stroke="#263f50"/>
+  <path d="M466,56 L466,154" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M544,56 L544,154" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M388,105 L623,105" stroke="#263f50" stroke-width="2" fill="none"/>
+  <circle cx="410" cy="81" r="5" fill="#096b71"/>
+  <circle cx="431" cy="87" r="5" fill="#096b71"/>
+  <circle cx="578" cy="130" r="5" fill="#096b71"/>
+  <text x="376" y="182">Count or mass ÷ bin area (2D)</text>
+  </g>
+</svg>

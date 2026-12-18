@@ -1,0 +1,68 @@
+# Execute and recover
+
+```mermaid
+flowchart LR
+    C[Configuration] --> B[Bound requests]
+    B --> T[Staged evidence and receipts]
+    T --> V[Validate complete generation]
+    V --> E[Committed evidence]
+    E --> S[Saved inference]
+    E --> R[Replay missing work]
+    R --> T
+    S --> P[Publication]
+```
+
+```bash
+mdscope execute study.yaml
+mdscope statistics study.yaml --output statistics-v1
+mdscope publish study.yaml --statistics statistics-v1 --output figures-v1
+```
+
+| Changed | Start with |
+|---|---|
+| Inputs, sampling, fit or measurement settings | Plan and execute the new scientific requests |
+| Missing evidence for a previously configured request | Run execute again on the same configuration and inputs |
+| Statistics window, draw policy or contrasts | Run statistics from the compatible saved evidence into a new directory |
+| Figure style, format or composition | Publish from the same statistics into a new directory |
+
+Before planning, `execute` resolves automatic distribution grids once for the whole study, whatever `--system` selects: it reads the cell of every sampled frame of every configured replica (XTC cells from the 52-byte frame headers, without decompressing coordinates; other formats one decoded pass) and records the supports, limiting replicas, exact edges and resolved identities in every executed replica's `inputs.json`. Axis-aligned cells are evaluated in batches, at a few microseconds per frame; each distinct sheared or triclinic cell builds the kernels' full cell factorizations, at one to a few milliseconds. A trajectory whose cells or times are read is attested again afterwards, and once every support is taken every configured trajectory is attested a final time before the study's grids are admitted (a file whose size, times and inode are unchanged is not read again): if one changed meanwhile, selected or not, recorded or scanned, `execute` stops before writing anything. A later or resumed execution reuses a recorded support while the trajectory's content, the exact frames and the policy are unchanged, so it scans nothing and resolves the same grid; system-by-system and combined execution produce the same evidence.
+
+## Memory
+
+`execute` needs no memory settings. When a replica is measured, it detects the memory it may use on the node where it runs: the tightest of a cgroup limit (which Slurm, PBS, LSF and container runtimes usually set), a Slurm job's `SLURM_MEM_PER_NODE` or `SLURM_MEM_PER_CPU`, the process limits (`ulimit -v`, `ulimit -d`) and the memory the operating system reports available. It subtracts what the process already holds (topology and trajectory reader) and plans its own large allocations within half of the rest; the other half is headroom for native libraries and temporaries. The log prints the allowance and where it came from. Set the top-level `memory` (for example `memory: 32GiB`) only where a scheduler enforces a limit it does not publish; a value above a detected cgroup, Slurm or process limit is reduced to that limit.
+
+The allowance is one budget for the whole replica, shared by every measurement streamed together. Every frame measurement (contacts, hydrogen bonds, membrane geometry and order, densities and RDFs, displacement sources, geometry and structure) reserves what it keeps for the whole stream from it; one batch of work runs at a time and may use whatever those tables and the retained rows do not hold, so a large indivisible step (a fine grid's projection, one atom's neighbour candidates) is refused only when it cannot fit beside them. Divisible work is cut into chunks of a bounded share of what is free. Frame rows are retained until the rows of all measurements together would outgrow half of what the tables and the largest indivisible step leave; they are then written to staging within the chunk, and the chunk is committed as before. Nothing about the allowance is recorded: evidence, checkpoints and identities are the same on every node, and an interrupted execution resumes on a node with a different allowance. Work that cannot be divided and does not fit (one frame of rows for every wide group axis, one table of eligible groups) is refused before it is allocated, naming what it needs and the allowance. The allowance bounds MDscope's own sized measurement work. Setup proportional to the topology, which is already resident when the allowance is computed (bindings, selection images), and external tools' own processes (`mkdssp`) are covered by the headroom half and by the job's limit, not charged to it. A frame measurement's `budget_bytes` is accepted and unused: delete it at leisure. Displacement runs keep theirs for MSD inference only, and `statistics.budget_bytes` and `publication.budget_bytes` are unchanged, until inference and publication size their work from the same allowance (#411).
+
+Every input receipt is read under one allowance, 16 MiB charged as 16 KiB plus 24 bytes per byte of the file, and execution writes no receipt it could not read again: a grid resolution too large to leave 64 KiB of a receipt for the replica's own metadata is refused before any replica is measured (fine grids repeat their edges in every receipt: give them coarser widths or explicit boundaries, or split the study), and each whole receipt is checked before its replica is measured. Every input receipt is admitted once, and only what differs is kept: one copy of each replica's support, trajectory attestation and sampling, however many receipts repeat it, within a 64 MiB allowance. `statistics` holds the admitted resolution until it writes it into its manifest, so its charge is taken from `statistics.budget_bytes` for every inference; a budget it would exhaust is refused before any evidence is read. Each recorded support carries a `support_id`, the digest of its policy, trajectory identity, frames, frame counts and values, and must count exactly the frames its slice selects (and, for physical-time sampling, those its attested resolution selects). A support that is malformed or does not match its `support_id`, and receipts that record different supports for one trajectory's frames, or different contents for one unchanged file, are refused with the receipt they are in, before anything is written: restore that receipt, or remove it (its measurements are kept and checked again) and run `execute`. `statistics` admits the receipts the same way, recomputes the grids from them, refuses receipts that disagree or do not recompute, and records them for `publish`; neither reads a trajectory. The digests detect ordinary corruption and inconsistent provenance, not a deliberate rewrite of a receipt with recomputed digests: the input receipts are trusted local records, like the file digests they also hold, so keep them with the evidence.
+
+`execute` reports kept and produced evidence. Retained generations are identified by scientific settings and input receipts. An incompatible stored generation causes refusal. Preserve it and use a fresh output root for changed source inputs. Statistics and publication each require a new destination.
+
+```mermaid
+flowchart TD
+    Q{Changed trajectory processing?}
+    Q -->|Yes or missing evidence| E[Execute]
+    Q -->|Compatible saved evidence| S{Changed inference?}
+    E --> I[Statistics]
+    S -->|Yes| I
+    S -->|Presentation changes| P[Publish from saved statistics]
+    I --> P
+```
+
+### Local and Slurm
+
+Run one command locally, or dispatch disjoint system names under an approved allocation. Keep the same YAML and let both tasks finish before joint inference.
+
+```bash
+srun --exclusive -N1 -n1 mdscope execute study.yaml --system plain &
+first=$!
+srun --exclusive -N1 -n1 mdscope execute study.yaml --system enriched &
+second=$!
+status=0
+wait "$first" || status=1
+wait "$second" || status=1
+if [ "$status" -eq 0 ]; then
+  mdscope statistics study.yaml --output statistics-v1
+fi
+```
+
+The runner processes replicas within a system serially. Use unique outputs and disjoint input sidecar ownership for parallel system tasks. Execute each replica from one job at a time: its writer lock (`flock` on the replica directory) is refused while another writer holds it, but a filesystem mounted with node-local locks (Lustre `localflock`) cannot see a writer on another node, and one without lock support is refused before anything is written. With automatic distribution grids, each task's preflight also reads every other system's cells (and hashes any trajectory no receipt attests yet), so parallel tasks resolve the same grids; opening another system's XTC lets MDAnalysis create its missing offset sidecar, under MDAnalysis's own file lock. Where sidecar ownership must stay disjoint, give the grids explicit boundaries or create the sidecars before dispatch. For ARC, follow the [qualification procedure](../../scripts/qualification/README.md).

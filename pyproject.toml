@@ -26,25 +26,23 @@ dependencies = [
     "pandas>=2.1",
     "pyarrow>=14",
     "PyYAML>=6.0",
-    "matplotlib>=3.8",
-    "pypdf>=5",
-    "MDAnalysis>=2.8",
+    "MDAnalysis>=2.11",  # 2.10 misses triclinic grid neighbours: scripts/fastns_triclinic_evidence.py
     "scipy>=1.11",
-    "Pillow>=10.1",
+    "matplotlib>=3.8",
 ]
 
 [project.optional-dependencies]
-sasa = ["freesasa"]
 test = ["pytest", "jsonschema>=4.18"]
+sasa = ["freesasa>=2.2.1"]
 dev = ["pytest", "build", "twine"]
+
+[project.scripts]
+mdscope = "mdscope.cli:main"
 
 [project.urls]
 Repository = "https://github.com/MarionQL/MDscope"
 Issues = "https://github.com/MarionQL/MDscope/issues"
-Documentation = "https://github.com/MarionQL/MDscope/tree/main/docs"
-
-[project.scripts]
-mdscope = "mdscope.cli:main"
+Documentation = "https://github.com/MarionQL/MDscope/blob/rebuild/scientific-contract/docs/index.md"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

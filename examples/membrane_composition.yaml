@@ -1,0 +1,141 @@
+# Lipid-only bilayers of different composition (membrane-composition series).
+# Template: paths, counts and selections are generic placeholders; confirm
+# them against each topology with `mdscope validate --bind`.
+
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: results
+systems:
+  popc_chol:
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
+    topology: inputs/popc_chol.gro
+    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas.
+    composition:
+      POPC: 160
+      CHOL: 40
+    # @option Display label in publications; defaults to the system name (presentation only).
+    label: POPC/CHOL
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
+    color: '#3b6e8f'
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    replicas:
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/popc_chol_r1.xtc
+        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
+        msd_trajectory: inputs/popc_chol_r1_nojump.xtc
+  popc:
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
+    topology: inputs/popc.gro
+    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas.
+    composition:
+      POPC: 200
+      CHOL: 0
+    # @option Display label in publications; defaults to the system name (presentation only).
+    label: POPC
+    # @option Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
+    color: '#8f5a3b'
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    replicas:
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/popc_r1.xtc
+        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
+        msd_trajectory: inputs/popc_r1_nojump.xtc
+populations:
+  POPC: "@popc_heads"
+  CHOL: "@chol_heads"
+selections:
+  popc_heads: resname POPC and name P
+  chol_heads: resname CHOL and name O3
+  all_heads: name P O3
+leaflet_cohort:
+  # @option Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every configured population's anchors, so each must lie in one of two leaflet bands. Default: 0.
+  frame: 0
+  # @option Membrane normal along which membership is resolved. Default: "z". Choices: x, y, z.
+  axis: z
+analyses:
+  membrane:
+    # @option Shared run options of this family: run > family default > estimator default; each key must be an option some configured run of the family takes from it.
+    defaults:
+      # @option Membrane anchor atoms (one per lipid). Required.
+      anchors: "@all_heads"
+    area_per_lipid:
+      leaflets: {}
+    thickness:
+      thickness:
+        # @option Membrane anchor atoms (one per lipid). Required.
+        anchors: name P
+    bilayer_normal:
+      tilt:
+        # @option Membrane anchor atoms (one per lipid). Required.
+        anchors: name P
+    lipid_order:
+      order_fixed:
+        # @option Tail carbons with bonded hydrogens. Required.
+        carbons: resname POPC and name C2* C3*
+        # @option Leaflet cohort policy. Required. Choices: dynamic, fixed.
+        leaflets: fixed
+  displacement:
+    diffusion_coefficient:
+      diffusion:
+        # @option One anchor atom per molecule. Required.
+        anchors: "@all_heads"
+        # @option Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
+        grouping: molecular_type
+        # @option Fit interval [start, stop] in ps. Required.
+        fit_window_ps:
+          - 1000
+          - 10000
+  # Automatic boundaries: the widest grid every replica's sampled cells support, at the
+  # width given. Per-axis start/stop/width or explicit edges_A (also nonuniform) fix them.
+  distributions:
+    density_1d:
+      profile:
+        # @option Atoms whose density is measured. Required.
+        population: all
+        # @option Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection. Default: "box_center". Choices: box_center, membrane, domain_pair, selection.
+        reference: membrane
+        # @option Membrane atoms for a membrane-centered grid.
+        membrane: name P
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 1 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
+        bins: {width: 1}
+    density_2d:
+      lateral:
+        # @option Atoms whose density is measured. Required.
+        population: resname CHOL
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
+        bins:
+          # @option The x axis: start and stop, or extent; width.
+          x: {start: 0, stop: 80, width: 20}
+          # @option The y axis: start and stop, or extent; width.
+          y: {start: 0, stop: 80, width: 20}
+    rdf:
+      chol_rdf:
+        # @option Normalization reference. Required. Choices: bulk, aqueous.
+        reference: bulk
+        # @option Reference atoms. Required.
+        target: "@chol_heads"
+        # @option Partner atoms. Required.
+        partner: name P
+        # @option Regular radial bins in Å {start, stop, width}; an omitted stop is automatic: the largest multiple of width up to 15 Å that every sampled periodic cell admits (aqueous: every sampled orthorhombic cell); omitted (with no edges_A): 0.1 Å bins from 0 with an automatic stop; exclusive with edges_A.
+        bins: {width: 0.2}
+  contacts:
+    composition_enrichment:
+      mixing:
+        # @option Reference or target atoms. Required.
+        left: "@chol_heads"
+        # @option Partner atoms. Required.
+        right: "@all_heads"
+        # @option Contact distance in Å. Required.
+        cutoff_A: 10.0
+statistics:
+  # @option Named direct contrasts: name → [reference, target], two configured systems (target minus reference); null or omitted for none.
+  contrasts:
+    popc_minus_popc_chol: [popc_chol, popc]
+publication:
+  # @option Scalar forests: one combined page per named composition, or one figure per scalar. Default: "combined". Choices: combined, separate.
+  mode: combined
+  # @option Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
+  formats:
+    - pdf
+    - svg

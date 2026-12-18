@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 205" role="img" aria-labelledby="title desc">
+  <title id="title">Contact pairs and shared partners</title>
+  <desc id="desc">An atom contact qualifies an entity pair. One partner must connect both targets to form a bridge.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#263f50"/></marker></defs>
+  <rect width="700" height="205" fill="#fff"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="16" fill="#263f50">
+  <text x="33" y="28" font-weight="bold">Contact and coordination</text>
+  <text x="368" y="28" font-weight="bold">One shared partner</text>
+  <rect x="40" y="70" width="114" height="70" rx="3" fill="#e8f2f3" stroke="#263f50"/>
+  <rect x="205" y="70" width="114" height="70" rx="3" fill="#e8f2f3" stroke="#263f50"/>
+  <text x="69" y="94">target</text>
+  <text x="230" y="94">partner</text>
+  <circle cx="139" cy="115" r="5" fill="#096b71"/>
+  <circle cx="218" cy="115" r="5" fill="#a34d2f"/>
+  <path d="M145,115 L212,115" stroke="#263f50" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+  <text x="152" y="142">≤ cutoff</text>
+  <text x="40" y="176">Count this partner once</text>
+  <circle cx="399" cy="111" r="9" fill="#096b71"/>
+  <circle cx="636" cy="111" r="9" fill="#096b71"/>
+  <circle cx="520" cy="70" r="10" fill="#a34d2f"/>
+  <path d="M408,105 L510,74" stroke="#263f50" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+  <path d="M530,74 L626,105" stroke="#263f50" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+  <text x="365" y="142">target 1</text>
+  <text x="601" y="142">target 2</text>
+  <text x="482" y="56">partner</text>
+  <text x="367" y="176">Both edges must qualify in the same frame</text>
+  </g>
+</svg>

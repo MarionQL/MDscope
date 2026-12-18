@@ -1,0 +1,501 @@
+# Complete catalog-validation example. Every estimator is intentionally active.
+# Use starter.yaml for a small run. Names, counts, selections and paths below are placeholders.
+# H-bond-qualified variants share two estimator IDs with geometric contact runs.
+# Generated option comments describe active keys. See docs/reference/configuration.md
+# for omitted settings and allowed values. Changing scientific options changes identity.
+# @option Results directory, relative to the YAML file. Default: "mdscope_results".
+output: new-results
+systems:
+  control:
+    # @option Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML; the default of every replica without its own topology.
+    topology: inputs/template.pdb
+    # @option Expected molecule counts of configured populations, asserted against the census each topology binds, e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population (solvent, ions) whose count may differ between the system's replicas.
+    composition:
+      DPPC: 64
+      POPC: 64
+    # @option Independent replicas: name → {trajectory, topology, msd_trajectory, fit_references, label}. Required.
+    replicas:
+      r1:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/r1.xtc
+        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
+        msd_trajectory: inputs/r1-unwrapped.xtc
+      r2:
+        # @option Trajectory file, relative to the YAML. Required.
+        trajectory: inputs/r2.xtc
+        # @option Unwrapped trajectory for displacement runs; defaults to trajectory.
+        msd_trajectory: inputs/r2-unwrapped.xtc
+fits:
+  chain_a_ca:
+    # @option Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: chainID A and name CA
+leaflet_cohort:
+  # @option Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every configured population's anchors, so each must lie in one of two leaflet bands. Default: 0.
+  frame: 0
+  # @option Membrane normal along which membership is resolved. Default: "z". Choices: x, y, z.
+  axis: z
+populations:
+  DPPC: resname DPPC and name P
+  POPC: resname POPC and name P
+analyses:
+  membrane:
+    area_per_lipid:
+      leaflets:
+        # @option Headgroup anchor atoms (one per lipid) whose projected leaflet area is measured. Required.
+        anchors: resname DPPC POPC and name P
+    thickness:
+      thickness:
+        # @option Membrane anchor atoms (one per lipid). Required.
+        anchors: resname DPPC POPC and name P
+    bilayer_normal:
+      bilayer_normal:
+        # @option Membrane anchor atoms (one per lipid). Required.
+        anchors: resname DPPC POPC and name P
+    lipid_order:
+      lipid_order:
+        # @option Tail carbons with bonded hydrogens. Required.
+        carbons: resname DPPC POPC and name C2 C3
+        # @option Leaflet cohort policy. Required. Choices: dynamic, fixed.
+        leaflets: dynamic
+    signed_surface_distance:
+      signed_surface_distance:
+        # @option Membrane anchor atoms (one per lipid). Required.
+        anchors: resname DPPC POPC and name P
+        # @option Atoms whose distance is measured. Required.
+        target: chainID A and name CA
+        # @option Reference surface. Required. Choices: lower, upper, midplane.
+        surface: midplane
+        # @option Sign convention. Required. Choices: axis, outward.
+        sign: axis
+  geometry:
+    endpoint_distance:
+      endpoint_distance:
+        # @option Ordered site selections. Required.
+        sites:
+          - chainID A and resid 1 and name CA
+          - chainID A and resid 2 and name CA
+    relative_position:
+      relative_position:
+        # @option Ordered site selections. Required.
+        sites:
+          - chainID A and resid 1 and name CA
+          - chainID A and resid 2 and name CA
+    projected_endpoint_displacement:
+      projected_endpoint_displacement:
+        # @option Ordered site selections. Required.
+        sites:
+          - chainID A and resid 1 and name CA
+          - chainID A and resid 2 and name CA
+    orientation_relative_to_reference:
+      orientation_relative_to_reference:
+        # @option Ordered site selections. Required.
+        sites:
+          - chainID A and resid 1 and name CA
+          - chainID A and resid 2 and name CA
+    signed_axis_crossing_angle:
+      signed_axis_crossing_angle:
+        # @option Ordered site selections. Required.
+        sites: &id001
+          - chainID A and resid 1 and name CA
+          - chainID A and resid 2 and name CA
+          - chainID A and resid 3 and name CA
+          - chainID A and resid 4 and name CA
+    spatial_span:
+      spatial_span:
+        # @option Ordered site selections. Required.
+        sites:
+          - chainID A and name CA
+    minimum_distance_proximity:
+      minimum_distance_proximity:
+        # @option Ordered site selections. Required.
+        sites:
+          - chainID A
+          - resname SOL and name O
+    dihedral_angle:
+      dihedral_angle:
+        # @option Ordered site selections. Required.
+        sites: *id001
+    conformational_categories:
+      conformational_categories:
+        # @option Ordered site selections. Required.
+        sites: *id001
+        # @option Torsion bins [[name, low, high], …] partitioning [-180, 180). Required.
+        bins:
+          - - negative
+            - -180
+            - 0
+          - - positive
+            - 0
+            - 180
+  displacement:
+    single_origin_msd:
+      single_origin_msd:
+        # @option One anchor atom per molecule. Required.
+        anchors: resname DPPC POPC and name P
+    multi_origin_msd:
+      multi_origin_msd:
+        # @option One anchor atom per molecule. Required.
+        anchors: resname DPPC POPC and name P
+    diffusion_coefficient:
+      diffusion_coefficient:
+        # @option One anchor atom per molecule. Required.
+        anchors: resname DPPC POPC and name P
+        # @option Fit interval [start, stop] in ps. Required.
+        fit_window_ps:
+          - 100
+          - 500
+  # Grids omit their boundaries: each axis is resolved once, over every replica's sampled cells, to the widest
+  # whole number of widths the smallest cell supports (density_1d 1 Å, 2D and 3D 2 Å, RDF 0.1 Å to at most 15 Å).
+  # bins.width changes the width; bins.extent, per-axis start and stop, or edges_A set explicit boundaries.
+  distributions:
+    density_1d:
+      density_1d:
+        # @option Atoms whose density is measured. Required.
+        population: resname SOL and name O
+        # @option Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection. Default: "box_center". Choices: box_center, membrane, domain_pair, selection.
+        reference: membrane
+        # @option Membrane atoms for a membrane-centered grid.
+        membrane: name P
+    density_2d:
+      density_2d:
+        # @option Atoms whose density is measured. Required.
+        population: resname SOL and name O
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
+        bins: {width: 1}
+    density_3d:
+      density_3d:
+        # @option Atoms whose density is measured. Required.
+        population: resname SOL and name O
+        # @option Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the periodic geometric center of the center selection. Default: "box_center". Choices: box_center, membrane, domain_pair, selection.
+        reference: selection
+        # @option Atoms whose periodic geometric center is the grid origin in every frame (reference: selection); it translates the grid, never rotates it.
+        center: chainID A
+        # @option Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every axis automatic; exclusive with edges_A.
+        bins: {extent: 20, width: 2}
+    rdf:
+      rdf:
+        # @option Reference atoms. Required.
+        target: chainID A and name CA
+        # @option Partner atoms. Required.
+        partner: resname SOL and name O
+        # @option Normalization reference. Required. Choices: bulk, aqueous.
+        reference: bulk
+      rdf_to_20A:
+        # @option Reference atoms. Required.
+        target: chainID A and name CA
+        # @option Partner atoms. Required.
+        partner: resname SOL and name O
+        # @option Normalization reference. Required. Choices: bulk, aqueous.
+        reference: bulk
+        # @option Regular radial bins in Å {start, stop, width}; an omitted stop is automatic: the largest multiple of width up to 15 Å that every sampled periodic cell admits (aqueous: every sampled orthorhombic cell); omitted (with no edges_A): 0.1 Å bins from 0 with an automatic stop; exclusive with edges_A.
+        bins: {stop: 20, width: 0.2}
+  contacts:
+    contact_count:
+      contact_count:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+          - residue
+          - molecular_type
+    atom_pair_contact_count:
+      atom_pair_contact_count:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+          - residue
+          - molecular_type
+    contact_neighbors_per_entity:
+      contact_neighbors_per_entity:
+        # @option Reference or target atoms. Required.
+        left: resname DPPC
+        # @option Partner atoms. Required.
+        right: resname POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+          - molecular_type
+          - molecular_type
+    contact_pair_enrichment:
+      contact_pair_enrichment:
+        # @option Reference or target atoms. Required.
+        left: resname DPPC
+        # @option Partner atoms. Required.
+        right: resname POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+          - molecular_type
+          - molecular_type
+    contact_occupancy:
+      contact_occupancy:
+        # @option Reference or target atoms. Required.
+        left: chainID A and resid 3 4
+        # @option Partner atoms. Required.
+        right: chainID B and resid 4
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+    connected_partner_fraction:
+      connected_partner_fraction:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+    residue_occlusion:
+      residue_occlusion:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+    coordination_count:
+      coordination_count:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+    normalized_coordination_count:
+      normalized_coordination_count:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+    coordination_occupancy:
+      coordination_occupancy:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+    shared_entity_bridge_occupancy:
+      shared_entity_bridge_occupancy:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+    composition_enrichment:
+      composition_enrichment:
+        # @option Reference or target atoms. Required.
+        left: chainID A
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Contact distance in Å. Required.
+        cutoff_A: 4.5
+  hydrogen_bonds:
+    hydrogen_bond_occupancy:
+      hydrogen_bond_occupancy:
+        # @option Donor-side reference atoms. Required.
+        left: chainID A and name N
+        # @option Partner atoms. Required.
+        right: resname SOL
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: chainID A and name H
+        # @option Acceptor atoms. Required.
+        acceptors: resname SOL and name O
+    hydrogen_bond_count:
+      hydrogen_bond_count:
+        # @option Donor-side reference atoms. Required.
+        left: chainID A and name N
+        # @option Partner atoms. Required.
+        right: resname SOL
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: chainID A and name H
+        # @option Acceptor atoms. Required.
+        acceptors: resname SOL and name O
+    hbonds_per_reference_entity:
+      hbonds_per_reference_entity:
+        # @option Donor-side reference atoms. Required.
+        left: resname DPPC and name OH
+        # @option Partner atoms. Required.
+        right: resname POPC
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: resname DPPC and name HO
+        # @option Acceptor atoms. Required.
+        acceptors: resname POPC and name OH
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+          - molecular_type
+          - molecular_type
+    hbonded_neighbors_per_entity:
+      hbonded_neighbors_per_entity:
+        # @option Donor-side reference atoms. Required.
+        left: resname DPPC and name OH
+        # @option Partner atoms. Required.
+        right: resname POPC
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: resname DPPC and name HO
+        # @option Acceptor atoms. Required.
+        acceptors: resname POPC and name OH
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+          - molecular_type
+          - molecular_type
+    unique_hbonded_partner_count:
+      unique_hbonded_partner_count:
+        # @option Donor-side reference atoms. Required.
+        left: chainID A and name N
+        # @option Partner atoms. Required.
+        right: resname SOL
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: chainID A and name H
+        # @option Acceptor atoms. Required.
+        acceptors: resname SOL and name O
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+          - union
+          - union
+    connected_partner_fraction:
+      connected_partner_fraction_hbond:
+        # @option Donor-side reference atoms. Required.
+        left: chainID A and name N
+        # @option Partner atoms. Required.
+        right: resname SOL
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: chainID A and name H
+        # @option Acceptor atoms. Required.
+        acceptors: resname SOL and name O
+        # @option Reference and partner axes: residue, molecular_type or union; the default depends on the estimator. Choices: residue, molecular_type, union.
+        axis_kinds:
+          - union
+          - union
+    shared_entity_bridge_occupancy:
+      shared_entity_bridge_occupancy_hbond:
+        # @option Donor-side reference atoms. Required.
+        left: chainID A and name N
+        # @option Partner atoms. Required.
+        right: resname DPPC POPC
+        # @option Hydrogens, each bonded to its donor. Required.
+        hydrogens: chainID A and name H
+        # @option Acceptor atoms. Required.
+        acceptors: resname DPPC POPC and name OH
+  structure:
+    rmsd:
+      rmsd:
+        # @option Atoms measured. Required.
+        selection: chainID A and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: chain_a_ca
+    rmsf:
+      rmsf:
+        # @option Atoms measured. Required.
+        selection: chainID A and name CA
+        # @option Named alignment (a name under fits) each frame is superposed with before this run is measured; it may differ from the measured atoms. Required.
+        fit: chain_a_ca
+    radius_of_gyration:
+      radius_of_gyration:
+        # @option Atoms measured. Required.
+        selection: chainID A and name CA
+    shape_anisotropy:
+      shape_anisotropy:
+        # @option Atoms measured. Required.
+        selection: chainID A and name CA
+    sasa:
+      isolated:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: chainID A
+      environment:
+        # @option Atoms whose surface is measured. Required.
+        target_selection: chainID A
+        # @option Atoms that occlude the target; defaults to the target.
+        occluder_selection: protein or resname DPPC POPC
+    sasa_burial:
+      environment:
+        # @option The isolated-target SASA run: a path structure.sasa.<run>. Required.
+        isolated: structure.sasa.isolated
+        # @option The SASA run of the same target in its environment: a path structure.sasa.<run>. Required.
+        environment: structure.sasa.environment
+    dssp:
+      dssp:
+        # @option Atoms measured. Required.
+        selection: chainID A
+        # @option Exact mkdssp version; omit to detect and pin with mdscope resolve.
+        backend_version: 4.4.0
+  derived:
+    restricted_mean_episode_duration:
+      restricted_mean_episode_duration:
+        # @option Residue × residue occupancy parent: a configured measurement path family.estimator.run. Required.
+        events: contacts.contact_occupancy.contact_occupancy
+        # @option Common restriction horizon in ps. Required.
+        horizon_ps: 500
+    event_survival_function:
+      event_survival_function:
+        # @option Residue × residue occupancy parent: a configured measurement path family.estimator.run. Required.
+        events: contacts.contact_occupancy.contact_occupancy
+        # @option Common restriction horizon in ps. Required.
+        horizon_ps: 500
+        # @option Regular evaluation step dividing horizon_ps.
+        duration_step_ps: 25
+    state_conditioned_mean:
+      state_conditioned_mean:
+        # @option A configured parent {measurement, group} with codes and label (DSSP) or present (events). Required.
+        state:
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: contacts.contact_occupancy.contact_occupancy
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A:ALA:4
+            - B:ALA:4
+          # @option Condition on presence (true) or absence (false) of an event (event parents).
+          present: true
+        # @option A configured observable {measurement, group}. Required.
+        outcome:
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: structure.sasa.isolated
+          # @option The parent's exact canonical group identity. Required.
+          group: &id002
+            - A
+            - A:ALA:4
+    correlations:
+      correlations:
+        # @option A configured observable {measurement, group}. Required.
+        x:
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: structure.sasa.isolated
+          # @option The parent's exact canonical group identity. Required.
+          group: *id002
+        # @option A configured observable {measurement, group}. Required.
+        y:
+          # @option Parent: a configured measurement path family.estimator.run. Required.
+          measurement: structure.sasa.isolated
+          # @option The parent's exact canonical group identity. Required.
+          group:
+            - A
+            - A:ALA:2
+statistics:
+  # @option Bootstrap draws. Default: 2000.
+  draws: 2000
+
+# Optional settings (merge into the existing section):
+# statistics:
+#   window_ps: [100, 1000]  # Shared physical interval (ps); null uses shared coverage.
+#   block_frames: null     # Automatic from autocorrelation; explicit values count frames.
+#   contrasts:            # Named direct contrasts; configure every named system first.
+#     treatment: [control, treated]      # treated minus control
+#     dose: [treated, treated_high]      # any number, each [reference, target]
+# Publication draws every measurement's baseline figure; presentation changes only require publish.
+# publication:
+#   formats: [png, svg]
+#   figures:
+#     distributions.density_1d.density_1d: {composition: ordered_profile}
+#     structure.rmsd.rmsd: {enabled: false}

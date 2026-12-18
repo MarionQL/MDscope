@@ -1,111 +1,249 @@
-"""Production publication from canonical saved statistics and exact selections."""
+"""Publish the figures of one publication section from a completed immutable statistics generation."""
 
-import json
+from dataclasses import asdict, replace
+from math import ceil
+from shutil import copyfile
 from pathlib import Path
-import shutil
 from tempfile import TemporaryDirectory
-from urllib.parse import quote
 
-from ..config.reporting import composition_eligibility, publication_plan
-from ..core.persistence import atomic_json, publish_directory
-from ..statistics.manifest import read_statistics_manifest
+from ..errors import ResourceRefusal
+from ..config.reporting import publication_plan, saved_presentation_charge, saved_sequence_annotations
+from ..config.runs import measurement_path
+from ..contracts.reporting import SavedFigurePlan, figure_style
+from ..contracts.sequence_annotations import sequence_annotations
+from ..core.persistence import atomic_json, sync_directory, sync_file
+from ..core.provenance import file_digest
+from .interpretation import admitted_context, interpret
+from .layout import ATLAS_PANELS, LINE_ROWS, MAP_PANELS, category_capacity
+from .pairwise import iter_atlas_pages, prepare_atlas
+from .prepare import (panel_series_bound, plan_figures, plan_saved_figures, prepare_figure, prepare_saved_figure,
+                      profile_read_budget, saved_rows, summarize_display)
+from .profiles import plan_structural_figures, render_structural
+from .render import render_figure
+from .saved_products import (iter_statistical_records, read_statistics_inventory, record_selection,
+                             verify_range_systems)
+from .selection import dispositions, select_figures
+from .spatial import render_atlas, render_spatial
 
 
-def publish_project(cfg, root):
-    """Publish all configured comparisons through the accepted catalog transaction.
+def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, measurement_context=None):
+    """Atomically publish figures, exact exports and their scientific receipts.
 
-    Reads only saved statistics and replica products. The outer publication keeps
-    the previous complete project generation if any selected comparison fails.
+    ``cfg`` is the resolved ``publication`` section
+    (``config.reporting.publication_config``). Every saved measurement is
+    routed to its figures by ``reporting.selection.select_figures``: its
+    overrides, else its baseline figure. The receipt records, and the call
+    returns, each measurement's final disposition: generated (with its
+    artifacts), skipped or unsupported (with the reason). A figure over its
+    own presentation, read or page-receipt budget (``ResourceRefusal``) is
+    skipped and the others are drawn; any other refusal publishes nothing.
+    Publication reads only the saved statistics generation: it opens no
+    trajectory and performs no inference. ``style`` and ``formats`` change
+    presentation only; the exact numerical export and its digests are copied
+    unchanged, whatever is drawn.
     """
-    from .catalog import _catalog_lock, current_catalog_receipt, publish_catalog
-    from .prototype_data import verify_catalog_sources
-    from ..statistics.evidence import file_digest
-
-    root = Path(root).resolve()
-    selection = publication_plan(cfg)
-    destination = root / "project_summary/figures"
-    if not cfg.get("plots", {}).get("enabled", False):
-        return destination
-    empty = not selection["figure_ids"] and not selection["table_analyses"]
-    if empty and not destination.exists():
-        return destination
-    statistics = root / "project_summary/statistics"
-    if not empty:
-        finalization = root / ".state/finalization.json"
-        if finalization.is_file():
-            state = json.loads(finalization.read_text())
-            if state.get("status") != "complete":
-                raise RuntimeError(f"Project finalization did not complete: {finalization}; finish statistics first")
-        manifest = statistics / "manifest.json"
-        facts = read_statistics_manifest(manifest)
-        if not facts.complete:
-            raise ValueError(f"Reporting requires completed saved statistics: {manifest} "
-                             f"({facts.state}: {facts.error or facts.status}); run mdscope statistics first")
-        for identifier in selection["figure_ids"]:
-            eligibility = composition_eligibility(cfg, identifier)
-            if eligibility["availability"] == "unavailable_configuration":
-                raise ValueError(f"Composition {identifier} unavailable: {eligibility['reason']}")
+    statistics_root, destination = Path(statistics_root), Path(destination)
+    if destination.exists():
+        raise FileExistsError(destination)
+    if "publication" not in cfg:
+        raise ValueError("Publish one resolved publication section")
+    spec = cfg["publication"]
+    if budget_bytes is None:
+        budget_bytes = 128 << 20
+    if type(budget_bytes) is not int or budget_bytes < 16:
+        raise ValueError("Publication needs a positive metadata and record budget")
+    read_budget = budget_bytes // 2
+    metadata = saved_presentation_charge(spec, read_budget)
+    context, context_charge = (admitted_context(measurement_context, read_budget - metadata)
+                               if measurement_context is not None else ({}, 0))
+    metadata += context_charge
+    study = spec.get("study_label", "")
+    if not isinstance(study, str) or len(study) > 100 or "\n" in study:
+        raise ValueError("Publication study_label needs one short display line")
+    systems, compositions, formats, mode = publication_plan(cfg)
+    style = figure_style(spec.get("style"))
+    annotations = saved_sequence_annotations(spec)
+    structural_annotations = sequence_annotations(spec)
+    manifest_digest, statistics_digest, inventory, named = read_statistics_inventory(
+        statistics_root, budget_bytes=read_budget - metadata, named_contrasts=True)
+    # Figures draw only the published systems and the contrasts between them; the export keeps every record.
+    records_drawn, contrasts = record_selection(systems, named, spec.get("contrasts"))
+    paths = {key: measurement_path(request) for key, request in context.items()}
+    # Plan only the ranges holding a published system: a residue that only unpublished systems have (another
+    # oligomer's) is not drawn. A range without recorded systems is planned, as before they were recorded.
+    planned_ranges = {key: item for key, item in inventory.items()
+                      if "systems" not in item or not records_drawn.systems.isdisjoint(item["systems"])}
+    # Those ranges are read row by row to confirm the systems that left them out.
+    verify_range_systems(statistics_root, inventory, [key for key in inventory if key not in planned_ranges],
+                         budget_bytes=read_budget // 8)
+    selection = select_figures(spec, planned_ranges, systems,
+                               context=context if measurement_context is not None else None, paths=paths)
+    requests = selection.saved
+    # Inventory decoding and the concurrently retained plan/annotation indexes
+    # have their own half. The other half admits one projection and page.
+    metadata += 8 * (statistics_root / "manifest.json").stat().st_size
+    counts = {}
+    for measurement, _, _ in inventory:
+        counts[measurement] = counts.get(measurement, 0) + 1
+    references = sum(counts.get(req.measurement, 0) * max(1, len(req.slices)) for req in requests)
+    category_plans = sum(counts.get(req.measurement, 0) for req in requests if req.family == "categorical")
+    metadata += 384 * len(inventory) + 512 * references + 1536 * category_plans + 4096 * len(requests)
+    if metadata > read_budget:
+        raise ValueError("Publication plans exceed the metadata budget; narrow figure selection or raise budget_bytes")
+    planned = []
+    if compositions:
+        # Named scalar groups keep members drawn as scalars; a member left out of
+        # the forest (another figure, or a stale identity) is dropped, an unknown one refused.
+        def aliases(keys):
+            return set(keys) | {(key[0].estimator_id, key[0].run_id, *key[1]) for key in keys}
+        drawn, known = aliases(selection.scalar), aliases(inventory)
+        compositions = {name: tuple(member for member in members if member in drawn or member not in known)
+                        for name, members in compositions.items()}
+        compositions = {name: members for name, members in compositions.items() if members}
+    if selection.scalar:
+        planned.extend(plan_figures(selection.scalar, systems, compositions, mode))
+    elif compositions:
+        raise ValueError("publication.compositions names scalars, but no scalar forest is drawn")
+    if selection.structural:
+        planned.extend(plan_structural_figures(selection.structural, systems))
+    planned.extend(plan_saved_figures(planned_ranges, systems, requests))
+    planned = tuple(planned)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with _catalog_lock(destination):
-        requests = []
-        if selection["figure_ids"]:
-            for first, second in selection["comparisons"]:
-                name = "__".join(quote(value, safe="").replace("_", "%5F") for value in (first, second))
-                tables = selection["table_analyses"] if len(selection["comparisons"]) == 1 else []
-                requests.append((name, (first, second), selection["figure_ids"], tables))
-        if selection["table_analyses"] and (not selection["figure_ids"] or len(selection["comparisons"]) != 1):
-            requests.append(("statistics", tuple(cfg.get("systems", {})), [], selection["table_analyses"]))
-        if destination.is_symlink():
-            raise ValueError("Existing publication contains symbolic links")
-        manifest = destination / "publication.json"
-        if manifest.is_file():
+    with TemporaryDirectory(prefix=".publication-", dir=destination.parent) as temporary:
+        stage = Path(temporary) / "generation"
+        stage.mkdir()
+        exact = stage / "records.jsonl"
+        copyfile(statistics_root / "records.jsonl", exact)
+        if file_digest(exact) != statistics_digest:
+            raise ValueError("Saved statistical record digest differs from receipt")
+        figures, outcomes = [], []
+        alignments = {key[0]: item["alignment"] for key, item in inventory.items() if "alignment" in item}
+        generated = [exact]
+        map_scales = {}
+        for plan in planned:
+            entry = {"plan": asdict(plan), "artifacts": []}
+            drawn = dict.fromkeys(key for key, _, _ in plan.record_keys if key in alignments)
+            if drawn:
+                entry["alignment"] = [alignments[key] for key in drawn]
+            figures.append(entry)
+            saved = isinstance(plan, SavedFigurePlan)
+            if saved:
+                description = interpret(plan, context, study)
+                entry.update(title=description.heading.replace("\n", " · "),
+                             request_context_verified=plan.measurement in context)
+            if not plan.eligible:
+                continue
+            # A figure over its own budget is skipped: its partial pages are removed and its receipt charge
+            # returned. Any other refusal (integrity, compatibility) stops the whole publication.
+            charged, written, recorded = metadata, set(stage.rglob("*")), dict(entry)
             try:
-                unchanged = (json.loads(manifest.read_text()) == selection
-                             and {path.name for path in destination.iterdir()}
-                             == {"publication.json", *(name for name, *_ in requests)}
-                             and not any(path.is_symlink() for path in destination.rglob("*")))
-            except (OSError, ValueError):
-                unchanged = False
-            if unchanged:
-                receipts = [current_catalog_receipt(cfg, statistics, destination / name,
-                                                    systems, figures, tables)
-                            for name, systems, figures, tables in requests]
-                if all(receipt is not None for receipt in receipts):
-                    sources = {} if empty else {
-                        statistics / "manifest.json": file_digest(statistics / "manifest.json")}
-                    for receipt in receipts:
-                        for relative, digest in receipt["sources"].items():
-                            source = (statistics / relative).resolve()
-                            if source in sources and sources[source] != digest:
-                                raise ValueError(f"Saved source changed between condition comparisons: {source}")
-                            sources[source] = digest
-                    verify_catalog_sources({"sources": sources})
-                    return destination
-        with TemporaryDirectory(prefix=".production-reporting-", dir=destination.parent) as scratch:
-            staging = Path(scratch) / "figures"
-            staging.mkdir()
-            sources = {} if empty else {statistics / "manifest.json": file_digest(statistics / "manifest.json")}
-            for name, systems, figures, tables in requests:
-                previous = destination / name
-                if previous.exists():
-                    if previous.is_symlink() or any(path.is_symlink() for path in previous.rglob("*")):
-                        raise ValueError("Existing publication contains symbolic links")
-                    shutil.copytree(previous, staging / name)
-                try:
-                    publish_catalog(cfg, statistics, staging / name, systems, figures, table_analyses=tables)
-                except (FileNotFoundError, ValueError) as exc:
-                    raise ValueError(f"Publication unavailable for {name}: {exc}") from exc
-                receipt = json.loads((staging / name / "catalog.json").read_text())
-                for relative, digest in receipt.get("sources", {}).items():
-                    source = (statistics / relative).resolve()
-                    if source in sources and sources[source] != digest:
-                        raise ValueError(f"Saved source changed between condition comparisons: {source}")
-                    sources[source] = digest
-            verify_catalog_sources({"sources": sources})
-            shutil.rmtree(staging / ".archives", ignore_errors=True)
-            for lock in staging.glob(".*.catalog.lock"):
-                lock.unlink()
-            atomic_json(staging / "publication.json", selection)
-            with publish_directory(staging, destination, destination.parent / ".archives/figures", "previous"):
-                pass
-    return destination
+                if saved:
+                    def load(keys, available=read_budget, active=plan):
+                        def read(exact_keys, budget):
+                            return iter_statistical_records(statistics_root, inventory,
+                                                            replace(active, record_keys=exact_keys), budget_bytes=budget,
+                                                            selection=records_drawn)
+                        return saved_rows(active, keys, inventory, read, budget_bytes=available)
+
+                    paths = ()
+                    if plan.geometry == "atlas":
+                        atlas = prepare_atlas(plan, inventory, load, systems, annotations,
+                                              metadata_bytes=read_budget - metadata, budget_bytes=read_budget, style=style)
+                        atlas = replace(atlas, interpretation=description)
+                        if atlas.panels:
+                            # In the smallest possible tile one cell can need a page.
+                            # Bound retained file receipts even for a sparse Cartesian union.
+                            metadata += 256 * len(formats) * (
+                                len(atlas.facets) * len(atlas.axes[0]) * len(atlas.axes[1])
+                                * ceil(len(atlas.panels) / ATLAS_PANELS)
+                                + bool(atlas.connections))
+                            if metadata + 256 * len(atlas.overlays) > read_budget:
+                                raise ResourceRefusal("Atlas page receipts exceed the metadata budget; narrow the axes or raise budget_bytes")
+                            paths = render_atlas(atlas, iter_atlas_pages(atlas, inventory, load, read_budget, style), systems,
+                                                 formats=formats, destination=stage, budget_bytes=read_budget, style=style)
+                        if atlas.diagnostic_reason:
+                            entry["diagnostic_unavailable_reason"] = atlas.diagnostic_reason
+                        entry.update(atlas.support)
+                        del atlas
+                    else:
+                        count = len(plan.record_keys)
+                        if plan.geometry == "categories":
+                            series = panel_series_bound(plan, inventory, systems)
+                            page_bound = ceil((count + len(plan.category_order)) / category_capacity(series))
+                        elif plan.geometry == "map":
+                            page_bound = ceil(count * len(systems)**2 / MAP_PANELS)
+                        else:
+                            page_bound = ceil(count / LINE_ROWS)
+                        metadata += 256 * len(formats) * page_bound
+                        if metadata > read_budget:
+                            raise ResourceRefusal("Saved profile page receipts exceed the metadata budget; narrow the figure selection")
+                        available = profile_read_budget(plan, inventory, systems, read_budget, annotations, style)
+                        common = None
+                        if plan.geometry == "map":
+                            if plan.measurement not in map_scales:
+                                keys = dict.fromkeys(key for sibling in planned
+                                                     if isinstance(sibling, SavedFigurePlan) and sibling.geometry == "map"
+                                                     and sibling.measurement == plan.measurement for key in sibling.record_keys)
+                                map_scales[plan.measurement] = summarize_display(
+                                    (row for key in keys for row in load((key,))), systems)
+                                del keys
+                            common = map_scales[plan.measurement]
+                        data = prepare_saved_figure(plan, load(plan.record_keys, available), systems, common=common)
+                        data = replace(data, interpretation=description)
+                        if data.rows:
+                            paths = render_spatial(data, systems, annotations, formats=formats, destination=stage, style=style)
+                        entry.update(data.summary.support)
+                        del data
+                    if not paths:
+                        entry["unavailable_reason"] = "No matching saved display records"
+                else:
+                    records = iter_statistical_records(statistics_root, inventory, plan, budget_bytes=read_budget,
+                                                       selection=records_drawn)
+                    rows = prepare_figure(plan, records)
+                    if plan.composition == "structural_profile":
+                        paths = render_structural(plan, rows, systems, structural_annotations, formats=formats,
+                                                  destination=stage, budget_bytes=read_budget, style=style)
+                    else:
+                        paths = render_figure(plan, rows, systems, formats=formats, destination=stage,
+                                              budget_bytes=read_budget, style=style)
+            except ResourceRefusal as exc:
+                for path in sorted(set(stage.rglob("*")) - written, reverse=True):
+                    path.unlink() if path.is_file() else path.rmdir()
+                metadata = charged
+                entry.clear()
+                entry.update(recorded, skipped_reason=str(exc))
+                paths = ()
+            generated.extend(paths)
+            entry["artifacts"] = [path.name for path in paths]
+        for plan, entry in zip(planned, figures):
+            measurements = {key for key, _, _ in plan.record_keys} | (
+                {plan.measurement} if getattr(plan, "measurement", None) is not None else set())
+            reason = (plan.eligibility_reason if not plan.eligible
+                      else entry.get("unavailable_reason") or entry.get("diagnostic_unavailable_reason"))
+            outcomes.append((measurements, plan.composition, entry["artifacts"], reason, entry.get("skipped_reason")))
+        decisions = dispositions(selection.decisions, outcomes)
+        if (file_digest(statistics_root / "manifest.json") != manifest_digest
+                or file_digest(statistics_root / "records.jsonl") != statistics_digest):
+            raise ValueError("Saved statistics changed during publication")
+        for path in generated:  # rendered artifacts reach stable storage before the manifest that names them
+            sync_file(path)
+        atomic_json(stage / "manifest.json", {
+            "version": 3, "complete": True, "statistics_manifest_sha256": manifest_digest,
+            "statistics_records_sha256": statistics_digest,
+            # Version 3: one publication section; every saved measurement has a final figure disposition,
+            # generated, skipped or unsupported, with its artifacts or reason (#406). A figure over its own
+            # budget is skipped with its skipped_reason; the exact export is complete either way.
+            "mode": mode, "style": asdict(style), "figures": figures, "decisions": list(decisions),
+            "not_drawn": [decision for decision in decisions if decision["status"] != "generated"],
+            "sequence_annotations": annotations,
+            "systems": [{"system": key, "label": label, "color": color,
+                         "replicas": {replica: name for (system, replica), name in
+                                      getattr(systems, "replicas", {}).items() if system == key}}
+                        for key, (label, color) in systems.items()],
+            "contrasts": {name: {"reference": reference, "target": target}
+                          for name, (reference, target) in contrasts.items()},
+            "artifacts": {path.name: file_digest(path) for path in generated},
+        })
+        stage.rename(destination)
+        sync_directory(destination.parent)
+    return decisions

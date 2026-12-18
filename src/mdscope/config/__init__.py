@@ -1,150 +1,158 @@
-"""YAML loading and public configuration API, with domain validation separated."""
+"""Load one MDscope YAML document and check it against ``config.options``.
+
+``load_config`` refuses undeclared keys, expands every analysis run into its
+canonical request (so a run that cannot be measured fails here, not during
+execution) and checks the study's systems, populations and statistics. The
+document preserves authored values, resolving only omitted DSSP backend pins;
+other defaults come from ``config.options`` where each value is consumed.
+"""
 from __future__ import annotations
 
-from copy import deepcopy
 from pathlib import Path
+import re
 from typing import Any
 
 import yaml
 
-from ..contracts.statistics import STATISTICS_FAMILIES
+from ..core.census import REPLICA_SPECIFIC
+from ..core.sampling import canonical_request
 from ..errors import ConfigError, InputPathError
-from .defaults import (
-    DEFAULT_INSTANCE_ID,
-    DEFAULTS,
-    GROUP_ANALYSES,
-    MULTI_RUN_ANALYSES,
-    TAIL_PRESETS,
-    merge,
-)
-from .runs import (
-    AnalysisRun,
-    Replicate,
-    _validate_path_component,
-    analysis_enabled,
-    analysis_groups,
-    analysis_runs,
-    group_label,
-    iter_replicates,
-    profile_dir,
-    project_root,
-    replicate_label,
-    replicate_specs,
-    system_label,
-    time_ps,
-)
-from .validation import residue_response_settings, validate_config
+from .options import NAME_PATTERN, PUBLICATION, check_document, unknown
+from .runs import _validate_path_component, measurement_requests, pin_dssp_versions
 
 
-def load_config(path: str | Path, *, check_paths: bool = True) -> dict[str, Any]:
+class _ConfigLoader(yaml.SafeLoader):
+    """Reject repeated explicit keys before standard YAML merge resolution."""
+
+    def __init__(self, stream):
+        super().__init__(stream)
+        self._checked_mappings = set()
+
+    def flatten_mapping(self, node):
+        if node in self._checked_mappings:
+            return super().flatten_mapping(node)
+        self._checked_mappings.add(node)
+        keys = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                key = "<<"
+            else:
+                key = self.construct_object(key_node)
+            try:
+                duplicate = key in keys
+                keys.add(key)
+            except TypeError:
+                # Preserve SafeLoader's own unhashable-key diagnostic.
+                continue
+            if duplicate:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    f"duplicate key {key!r}", key_node.start_mark,
+                )
+        super().flatten_mapping(node)
+
+
+def load_config(path: str | Path, *, check_paths: bool = True, discover_backend: bool = True) -> dict[str, Any]:
     """Load a user YAML file; any parse or validation failure is a ``ConfigError``."""
     try:
         with open(path) as handle:
-            raw = yaml.safe_load(handle) or {}
+            raw = yaml.load(handle, Loader=_ConfigLoader) or {}
     except FileNotFoundError as exc:
         raise InputPathError(f"Configuration file does not exist: {path}") from exc
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
     try:
-        return resolve_config(raw, base=Path(path).resolve().parent, check_paths=check_paths)
+        check_document(raw)
+        raw = pin_dssp_versions(raw, discover=discover_backend)
+        resolve_config(raw, base=Path(path).resolve().parent, check_paths=check_paths)
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
+    return raw
 
 
-def resolve_config(raw: dict, *, base: Path = Path("."),
-                   check_paths: bool = False) -> dict[str, Any]:
-    """Resolve an in-memory YAML mapping through the same CLI validation path."""
-    if not isinstance(raw, dict):
-        raise ValueError("Configuration YAML must be a mapping")
-    for section in ("project", "trajectory", "time", "selections", "analyses", "statistics", "plots"):
-        if section in raw and not isinstance(raw[section], dict):
-            raise ValueError(f"{section} must be a mapping")
-    cfg = merge(DEFAULTS, raw)
-    if "report" in raw:
-        raise ValueError("Remove the retired report section. Statistics now write findings.md.")
-    if {"block_scale", "max_acf_lag"} & raw.get("statistics", {}).keys():
-        raise ValueError("Use statistics.block.tau_multiplier and statistics.block.max_acf_lag.")
-    if {"autocorrelation", "distribution_statistics"} & raw.get("analyses", {}).keys():
-        raise ValueError("Remove retired analyses.autocorrelation or analyses.distribution_statistics.")
-    from ..config_schema import validate_known_keys
-    validate_known_keys(raw, DEFAULTS)
-    for name, raw_spec in (raw.get("analyses", {}) or {}).items():
-        if isinstance(raw_spec, dict) and "runs" in raw_spec and "enabled" not in raw_spec:
-            cfg.setdefault("analyses", {}).setdefault(name, {})["enabled"] = True
-    normalize_analysis_booleans(cfg)
-    _apply_tail_preset(cfg, raw)
-    validate_config(cfg, Path(base).resolve(), check_paths=check_paths)
-    return cfg
+def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = False):
+    """Check an in-memory document and return its canonical measurement requests.
 
-
-def _apply_tail_preset(cfg, raw):
-    """Expand ``membrane_order.tail_preset`` once; explicit tails replace preset tails.
-
-    Without a preset, user tails keep merging into the default tails as before.
-    The preset name stays in the resolved configuration as provenance.
+    ``check_document`` checks every declared key and value; this adds the
+    rules that relate several values. ``check_paths`` also requires every
+    configured input file to exist: execution and topology binding need
+    them, while planning, saved statistics and publication read none.
     """
-    order = cfg["analyses"]["membrane_order"]
-    name = order.get("tail_preset")
-    if name is None:
-        return
-    if name not in TAIL_PRESETS:
-        raise ValueError(
-            f"membrane_order.tail_preset must be null or one of {sorted(TAIL_PRESETS)}; got {name!r}"
-        )
-    raw_order = (raw.get("analyses") or {}).get("membrane_order") or {}
-    explicit = raw_order.get("tails") or {}
-    if not isinstance(explicit, dict):
-        raise ValueError("membrane_order.tails must be a mapping")
-    order["tails"] = {**deepcopy(TAIL_PRESETS[name]), **deepcopy(explicit)}
+    check_document(raw)
+    systems = raw.get("systems", {})
+    for system, spec in systems.items():
+        _validate_path_component(system, "System name")
+        composition = spec.get("composition") or {}
+        if any(count != REPLICA_SPECIFIC and (type(count) is not int or count < 0) for count in composition.values()):
+            raise ValueError(f"systems.{system}.composition maps configured populations to nonnegative counts or "
+                             f"{REPLICA_SPECIFIC}")
+        unknown(composition, sorted(raw.get("populations") or {}) or ("<a species of populations>",),
+                f"systems.{system}.composition")
+        for key in ("label", "color"):
+            if key in spec and (not isinstance(spec[key], str) or not spec[key].strip()):
+                raise ValueError(f"systems.{system}.{key} must be nonempty text")
+        if "color" in spec and not re.fullmatch(r"#[0-9a-fA-F]{6}", spec["color"]):
+            raise ValueError(f"systems.{system}.color must be a quoted hex color \"#RRGGBB\", not "
+                             f"{spec['color']!r}")
+        if not spec["replicas"]:
+            raise ValueError(f"systems.{system}.replicas needs at least one replica")
+        for replica, item in spec["replicas"].items():
+            _validate_path_component(replica, "Replica name")
+            where = f"systems.{system}.replicas.{replica}"
+            if "topology" not in item and "topology" not in spec:
+                raise ValueError(f"{where} needs a topology (or systems.{system}.topology for every replica)")
+            if "label" in item and (not isinstance(item["label"], str) or not item["label"].strip()):
+                raise ValueError(f"{where}.label must be nonempty text")
+            if check_paths:
+                for key in ("topology", "trajectory", "msd_trajectory"):
+                    value = item.get(key, spec.get(key) if key == "topology" else None)
+                    if value is not None and not (Path(base) / value).exists():
+                        raise InputPathError(f"{where}: {key} does not exist: {value}")
+                for name, value in (item.get("fit_references") or {}).items():
+                    if not (Path(base) / value).exists():
+                        raise InputPathError(f"{where}: fit_references.{name} does not exist: {value}")
+    for name, fit in (raw.get("fits") or {}).items():
+        if check_paths and fit.get("reference") and not (Path(base) / fit["reference"]).exists():
+            raise InputPathError(f"fits.{name}.reference does not exist: {fit['reference']}")
+    canonical_request(raw.get("frames"))
+    statistics = raw.get("statistics", {})
+    window = statistics.get("window_ps")
+    if window is not None and (len(window) != 2 or not window[0] < window[1]):
+        raise ValueError("statistics.window_ps is an increasing [start, stop] in ps")
+    named_contrasts(statistics, systems)
+    for name in PUBLICATION:
+        chosen = raw.get(name, {}).get("systems") or ()
+        if len(set(chosen)) != len(chosen):
+            raise ValueError(f"{name}.systems repeats a system")
+        for system in chosen:
+            if system not in systems:
+                raise ValueError(f"{name}.systems names {system!r}, which is not a configured system")
+    return measurement_requests(raw)
 
 
-def normalize_analysis_booleans(cfg):
-    """Normalize supported boolean shorthand for configuration and draft catalogs."""
-    for name, value in list(cfg.get("analyses", {}).items()):
-        if isinstance(value, bool):
-            cfg["analyses"][name] = merge(DEFAULTS["analyses"].get(name, {}), {"enabled": value})
-        elif not isinstance(value, dict):
-            raise ValueError(f"analyses.{name} must be a mapping or boolean")
+def named_contrasts(statistics, systems):
+    """``{name: (reference, target)}`` of ``statistics.contrasts``, in authored order.
 
-def figure_enabled(cfg, plot_id):
-    """Resolve an exact composition using the production selection contract."""
-    from .reporting import publication_plan
-    return plot_id in publication_plan(cfg)["figure_ids"]
+    Each name is delimiter-safe and names one ordered pair of two different
+    configured systems (target minus reference). Several names may label one
+    ordered pair, which is inferred and drawn once; its reversal is a
+    distinct contrast. Names label the generation's contrasts; they never
+    enter a record or a draw.
+    """
+    contrasts = (statistics or {}).get("contrasts") or {}
+    if not isinstance(contrasts, dict):
+        raise ValueError("statistics.contrasts must be a mapping of name → [reference, target]")
+    resolved = {}
+    for name, pair in contrasts.items():
+        where = f"statistics.contrasts.{name}"
+        if not isinstance(name, str) or not re.fullmatch(NAME_PATTERN, name):
+            raise ValueError(f"statistics.contrasts name {name!r} must use only letters, digits, _ and -")
+        if (not isinstance(pair, (list, tuple)) or len(pair) != 2 or not all(isinstance(s, str) for s in pair)
+                or pair[0] == pair[1] or set(pair) - set(systems)):
+            raise ValueError(f"{where} must name two different configured systems [reference, target]; "
+                             f"systems defines {', '.join(map(str, systems))}")
+        resolved[name] = tuple(pair)
+    return resolved
 
 
-def statistics_family_config(cfg, family):
-    """Resolve one statistics family's explicit overrides without mutating cfg."""
-    from copy import deepcopy
-    stats = cfg.get("statistics", {})
-    option = stats.get("families", {}).get(family, {})
-    option = {"enabled": option} if isinstance(option, bool) else option
-    if not stats.get("enabled", True) or not option.get("enabled", True):
-        return None
-    if family in STATISTICS_FAMILIES:
-        selection = stats.get("metric_selection")
-        if selection is not None and selection.get(family) == []:
-            return None
-    if not option and stats.get("bootstrap", True):
-        return cfg
-    result = deepcopy(cfg)
-    for key in ("bootstrap", "bootstrap_draws", "ci", "adaptive_hierarchy"):
-        if key in option:
-            result["statistics"][key] = option[key]
-    if "hypothesis_tests" in option:
-        result["statistics"].setdefault("hypothesis_tests", {})["enabled"] = option["hypothesis_tests"]
-    if "hierarchy" in option:
-        result["statistics"].setdefault("hierarchy", {}).update(option["hierarchy"])
-    if not result["statistics"].get("bootstrap", True):
-        result["statistics"]["bootstrap_draws"] = 0
-    return result
-
-# Export the historical public config API while modules are split.
-__all__ = [
-    "DEFAULTS", "DEFAULT_INSTANCE_ID", "GROUP_ANALYSES", "MULTI_RUN_ANALYSES", "TAIL_PRESETS",
-    "AnalysisRun", "Replicate", "_validate_path_component", "analysis_runs",
-    "analysis_enabled", "analysis_groups", "group_label", "iter_replicates",
-    "profile_dir", "project_root", "replicate_label", "replicate_specs",
-    "system_label", "time_ps", "merge", "load_config", "resolve_config",
-    "normalize_analysis_booleans", "validate_config",
-    "figure_enabled", "residue_response_settings", "statistics_family_config",
-]
+__all__ = ["load_config", "named_contrasts", "resolve_config"]

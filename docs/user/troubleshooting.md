@@ -1,0 +1,15 @@
+# Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Unknown key or estimator | Run `mdscope schema` or `mdscope catalog`; check [YAML options](../reference/configuration.md). |
+| Empty or mismatched selections | Run `mdscope plan CONFIG --bind`; check topology roles, atom names and per-replica overrides. A configured absent population must have count zero. |
+| Fit correspondence rejected | Check the atom order, chain labels and repeated residue numbering in the fit reference. |
+| MSD provenance rejected | Check that the unwrapped trajectory has matching time grid and atom correspondence. |
+| Existing output or incompatible receipt | Preserve existing results. Use the matching config for recovery or a fresh output root for changed inputs. |
+| Estimate lacks an interval | Inspect block, effective observation and replica support in the exact records. |
+| Figure missing | Read the publication manifest diagnostics and check the run identity and composition. |
+| Residence inference unavailable | Check persistent residue-pair identity, observed span, censoring and support. |
+| Needs more than this process can hold within its memory allowance | The message names the indivisible work and the detected limit (also printed by `execute`). Run with more memory (for example a larger Slurm `--mem`), or measure fewer wide group axes at once. |
+| One stored evidence stripe holds at most N of its frames | A fine distribution grid or a large displacement cohort fills the evidence format's stripe in a few frames, whatever the memory. Lower `trajectory.chunk_frames` to the number named, or use fewer bins. |
+| DSSP fails | Run `mkdssp --version`; check the resolved pin, component dictionary data and complete backbone atoms. For an omitted version, run `mdscope resolve` first. |

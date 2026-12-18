@@ -1,477 +1,314 @@
-"""
-Shared autocorrelation, hierarchical bootstrap, permutation, FDR, and
-comparison statistics.
-"""
+"""Shared replica admission and deterministic, coordinate-keyed moving-block draws.
 
-from __future__ import annotations
+``admit_replicas`` is the one admission of saved evidence for every inference
+family: exact request and binding receipts, equivalent system definitions and
+bound populations within each system, and verified evidence. Cross-replica
+correspondence is equality of the canonical group identities producers
+publish; estimators add only their own evidence-shape checks.
+"""
 
 import hashlib
 import json
-import math
-import os
-from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
-from itertools import combinations
 
 import numpy as np
-import pandas as pd
 
-from ..interactions.interaction_tables import sample_dt
-
-
-def selected_rng(seed: int, *identity):
-    """Deterministic Monte Carlo stream independent of unrelated selected metrics."""
-    payload = json.dumps([int(seed), *identity], separators=(",", ":"), ensure_ascii=True)
-    entropy = int.from_bytes(hashlib.blake2b(payload.encode(), digest_size=8).digest(), "little")
-    return np.random.default_rng(entropy)
+from ..contracts.outputs import PhysicalWindow
+from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes, verify_evidence
 
 
-def finite(values) -> np.ndarray:
-    x = np.asarray(pd.to_numeric(values, errors="coerce"), float)
-    return x[np.isfinite(x)]
+def check_contrasts(contrasts, systems):
+    """Refuse direct contrasts unless each names two distinct systems whose evidence is being inferred.
 
-
-def supported_reduce(values, reducer="mean", *, axis=None, q=None):
-    """NaN-aware reduction; empty slices are explicitly undefined.
-
-    Reduce supported slices with NumPy's existing algorithm/order. This does
-    not turn missing observations into zeros or change bootstrap eligibility.
+    ``contrasts`` is a tuple of ordered ``(reference, target)`` pairs, empty
+    for none. Any number of systems and contrasts may be inferred together:
+    each system's mean and draws are keyed by its own name, window and
+    replicas, and each contrast reads only its two systems over the window
+    they share, so neither the other systems nor the other contrasts change it. An ordered pair may appear once; its reversal is a
+    distinct ordered contrast projected from the same canonical record.
     """
-    values = np.asarray(values, float)
-    if axis is None:
-        values = values.reshape(-1)
-        axis = 0
-    supported = (~np.isnan(values)).any(axis=axis)
-    reduce = np.nanmedian if reducer == "median" else np.nanmean
-    if supported.all() and supported.size:
-        return (np.nanquantile(values, q, axis=axis) if q is not None
-                else reduce(values, axis=axis))
-    prefix = np.asarray(q).shape if q is not None else ()
-    result = np.full(prefix + supported.shape, np.nan)
-    if supported.any():
-        # Boolean indexing selects only supported slices. Flattening a moved
-        # replica axis first would copy the entire hierarchical draw tensor.
-        sample = np.moveaxis(values, axis, 0)[:, supported]
-        if q is not None:
-            result[..., supported] = np.nanquantile(sample, q, axis=0)
+    contrasts = tuple(contrasts)
+    if any(len(pair) != 2 or len(set(pair)) != 2 or not set(pair) <= set(systems) for pair in contrasts):
+        raise ValueError("Choose two explicitly configured independent systems for each contrast; the saved "
+                         f"evidence holds {', '.join(sorted(map(str, systems)))}")
+    if len(set(map(tuple, contrasts))) != len(contrasts):
+        raise ValueError("An ordered contrast is requested more than once")
+    return tuple(map(tuple, contrasts))
+
+
+# Bytes per replica, system or contrast record (fields, receipts and windows),
+# and per draw coordinate key of a system's occurrence × replica streams.
+RECORD_BYTES, KEY_BYTES = 4096, 256
+
+
+def contrast_record_bytes(contrasts):
+    """Bytes of the contrast records held at once: the one being built and every one awaiting its reversal.
+
+    ``scalar.direct_contrasts`` keeps a canonical record only while the
+    reverse order of its pair is still to be yielded, so at most the pairs
+    requested in both orders are held besides the current one.
+    """
+    pairs = {tuple(pair) for pair in contrasts}
+    reversed_ = sum((target, reference) in pairs for reference, target in pairs) // 2
+    return RECORD_BYTES * (bool(pairs) + reversed_)
+
+
+def compatible_contrasts(contrasts, signatures, reason, incompatible=None):
+    """Keep the contrasts whose two systems share one between-system signature.
+
+    ``signatures`` maps each system that has the group to what a direct
+    comparison needs equal (site chemistry, fit correspondence and site
+    population); a system missing from it does not publish the group, and
+    a contrast of two such systems does not compare the group at all, so it
+    is neither inferred nor reported. An empty signature is an absent
+    population, comparable with any system.
+    Another contrast is passed to ``incompatible(pair, reason)``, or refused
+    when no reporter is given. System estimates are unaffected either way.
+    """
+    kept = []
+    for reference, target in contrasts:
+        if reference not in signatures and target not in signatures:
+            continue
+        if reference not in signatures or target not in signatures:
+            compatible = False
         else:
-            result[supported] = reduce(sample, axis=0)
-    return result
+            left, right = signatures[reference], signatures[target]
+            compatible = not left or not right or left == right
+        if compatible:
+            kept.append((reference, target))
+        elif incompatible is None:
+            raise ValueError(reason)
+        else:
+            incompatible((reference, target), reason)
+    return tuple(kept)
 
 
-def autocorrelation(values, max_lag=None) -> np.ndarray:
-    # FFT autocorrelation is O(N log N), much faster than correlating
-    # every lag directly for long MD trajectories.
-    x = finite(values)
-    if len(x) < 2:
-        return np.array([1.0])
-    x -= x.mean()
-    variance = np.dot(x, x)
-    if variance == 0:
-        return np.ones(1)
-    lag = min(len(x) - 1, int(max_lag) if max_lag is not None else max(1, min(len(x) // 2, 5000)))
-    size = 1 << (2 * len(x) - 1).bit_length()
-    fft = np.fft.rfft(x, size)
-    acf = np.fft.irfft(
-        fft * np.conjugate(fft),
-        size
-    )[:lag + 1] / np.arange(len(x), len(x) - lag - 1, -1)
-    return acf / acf[0]
+def validate_policy(policy):
+    """Refuse resampling settings that cannot define a reproducible draw."""
+    if (any(type(n) is not int or n < 1 for n in (policy.draws, policy.min_effective, policy.min_blocks))
+            or (policy.block_frames is not None and (type(policy.block_frames) is not int or policy.block_frames < 1))
+            or type(policy.seed) is not int or policy.seed < 0):
+        raise ValueError("Invalid inference resampling policy")
 
 
-def _temporal(values, times, cfg: dict) -> dict:
-    acf = autocorrelation(values, cfg["statistics"].get("block", {}).get("max_acf_lag"))
-    positive = acf[1:]
-    stop = np.flatnonzero(positive <= 0)
-    tau = max(0.5, float(0.5 + np.sum(positive[:stop[0]] if len(stop) else positive)))
-    n = len(finite(values))
-    block_cfg = cfg["statistics"].get("block", {}) or {}
-    requested = block_cfg.get("length", "auto")
-    hierarchy = cfg["statistics"].get("hierarchy", {})
-    if not hierarchy.get("block_within_replicate", True):
-        block = 1
-    elif requested != "auto":
-        block = max(1, int(requested))
+# Saved manifests, from JSON file sizes (qualification measurements at c62516a1581c1a98072248044d09f986891f1ec4):
+# - persistent: a retained manifest (receipts and part inventory) and the inventory iter_evidence
+#   holds while its column decodes, measured at most 0.75 of 16 KiB + 5 bytes per file byte;
+# - transient: one whole decode (admit_replicas' load or iter_evidence's per-column staleness
+#   reload, with its own inventory and digest scratch), measured at most 0.81 of 16 KiB + 10
+#   bytes per file byte (Python 3.11; 0.47 on 3.12 and 3.13). It overlaps no decoded stripe.
+def admit_manifest_metadata(kind, sources, budget_bytes):
+    """Split the budget and charge saved manifests from their file sizes before any is loaded.
+
+    The decoder lease is half the budget, or the largest manifest's reload allowance if that is
+    larger: every whole decode of a manifest runs in the idle lease, before any stripe of its
+    column. The rest must hold every retained manifest (its persistent charge) before the
+    numerical working set is charged. Uses the evidence preflight from file size
+    (``manifest_retained_bytes``), so an inadmissible manifest set is refused before
+    ``admit_replicas`` decodes any of it. Returns the lease, the rest and the persistent charge.
+    """
+    persistent = sum(manifest_retained_bytes(source.root) for source in sources)
+    reload = max((manifest_decode_bytes(source.root, source.binding.key) for source in sources), default=0)
+    lease = max(budget_bytes // 2, reload)
+    if persistent > budget_bytes - lease:
+        raise ValueError(f"{kind} inference exceeds its byte budget before its parent manifests are loaded "
+                         f"(needs {persistent} bytes of retained manifests beside a {lease}-byte decoder lease "
+                         f"that holds a {reload}-byte manifest reload, of {budget_bytes}); raise budget_bytes")
+    return lease, budget_bytes - lease, persistent
+
+
+def admit_replicas(request, sources, *, budget_bytes):
+    """Admit exact saved evidence of equivalent replicas, grouped by system.
+
+    Returns the verified manifests by replica and the configured system
+    definition by system key. Every replica of one system must carry an
+    equal topology-derived definition and bind equal marker and eligible
+    molecular populations, and a bound population must equal the census.
+    Marker counts of a replica-specific population are the replica's own;
+    an eligible population that counts it must still be equal.
+    """
+    if request.key.scientific_id != request.scientific_fingerprint() or not sources:
+        raise ValueError("Saved inference requires an exact configured request and evidence")
+    manifests, systems, populations = {}, {}, {}
+    for replica, source in sorted(sources.items()):
+        manifest = load_evidence_manifest(source.root)
+        binding = manifest.binding
+        if (binding != source.binding or binding.key != request.key or manifest.replica != replica
+                or binding.grouping_axes != request.grouping or manifest.coordinate_role != request.coordinate_role
+                or tuple(key for key, _ in manifest.dependencies) != request.dependencies):
+            raise ValueError(f"Incompatible saved {request.key.estimator_id} identity for {replica}")
+        system = replica[0]
+        if systems.setdefault(system, source.system) != source.system:
+            raise ValueError(f"Incompatible scientific replica definitions for {system}")
+        # A replica-specific population's count is the replica's own; it is held to the replica's census when
+        # the saved sources are read, and never compared between replicas.
+        variable = source.system.replica_specific()
+        markers = tuple(entry for entry in binding.marker_population if entry[0] not in variable)
+        bound = (markers, binding.eligible_population)
+        if populations.setdefault(system, bound) != bound:
+            first = populations[system][1]
+            changed = {str(name).partition("=")[0] for name, *_ in set(first) ^ set(binding.eligible_population)}
+            # Eligible entries name a species (``species`` or ``species=sites``) or a residue (``chain:RES:id``).
+            depends = sorted(name for name in variable
+                             if any(entry == name or f":{name}:" in entry for entry in changed))
+            if depends:
+                raise ValueError(f"{request.key.estimator_id}/{request.key.run_id} counts the replica-specific "
+                                 f"population {', '.join(depends)}, whose bound molecules differ between replicas of "
+                                 f"{system}: a measurement whose groups or denominators depend on it compares only "
+                                 "replicas that bind equal counts. Use separate systems, or a measurement that does "
+                                 "not count it")
+            raise ValueError(f"Bound molecular populations differ between replicas of {system}")
+        census = source.system.counts()
+        if binding.bonded_population_bound and dict(markers) != {name: n for name, n in census.items() if n}:
+            raise ValueError(f"The attested topology census differs from the bound molecular population for {replica}")
+        verify_evidence(manifest, source.root, budget_bytes=budget_bytes)
+        manifests[replica] = manifest
+    return manifests, systems
+
+
+def common_window(manifests, policy):
+    """Inclusive intersection of every replica's physical coverage and the policy window."""
+    starts = [m.window.start_ps for m in manifests.values()]
+    stops = [m.window.stop_ps for m in manifests.values()]
+    if policy.window_ps is not None:
+        requested = PhysicalWindow(*policy.window_ps)
+        starts.append(requested.start_ps)
+        stops.append(requested.stop_ps)
+    if max(starts) > min(stops):
+        raise ValueError("The admitted replicas and inference window share no physical coverage")
+    return PhysicalWindow(max(starts), min(stops))
+
+
+def system_windows(manifests, policy):
+    """Each system's inclusive window: its own replicas' shared physical coverage within the policy window.
+
+    A system's window never depends on another system's coverage; a direct
+    contrast uses the window its two systems share (``scalar.pair_window``).
+    """
+    by_system = {}
+    for replica, manifest in manifests.items():
+        by_system.setdefault(replica[0], {})[replica] = manifest
+    windows = {}
+    for system, members in by_system.items():
+        try:
+            windows[system] = common_window(members, policy)
+        except ValueError:
+            raise ValueError(f"The replicas of {system} and the inference window share no physical coverage") from None
+    return windows
+
+
+NO_SHARED_COVERAGE = "The two contrasted systems share no physical coverage"
+
+
+def covered_contrasts(contrasts, windows, incompatible=None):
+    """Keep the contrasts whose two systems' windows overlap: each is inferred on their shared window.
+
+    A pair with no shared coverage is passed to ``incompatible(pair,
+    reason)``, or refused before any record is written when no reporter is
+    given. Pairs naming a system without a window are left to the caller.
+    """
+    kept = []
+    for pair in contrasts:
+        if all(system in windows for system in pair):
+            left, right = (windows[system] for system in pair)
+            if max(left.start_ps, right.start_ps) > min(left.stop_ps, right.stop_ps):
+                if incompatible is None:
+                    raise ValueError(f"{NO_SHARED_COVERAGE}: {pair[0]} and {pair[1]}")
+                incompatible(pair, NO_SHARED_COVERAGE)
+                continue
+        kept.append(pair)
+    return tuple(kept)
+
+
+def draw_key(seed, *coordinate):
+    """128-bit stream key of one canonical draw coordinate, without its draw ordinal.
+
+    ``coordinate`` is the identity recipe of the historical engine: the
+    measurement, window, policy and admitted receipts, then group, system or
+    replica slot and role. It never contains a contrast orientation, tile or
+    batch number.
+    """
+    payload = json.dumps([seed, *coordinate], separators=(",", ":"), ensure_ascii=True)
+    return int.from_bytes(hashlib.blake2b(payload.encode(), digest_size=16).digest(), "little")
+
+
+def system_identity(identity, system):
+    """A draw identity restricted to one system's replicas.
+
+    Every adapter's identity ends with one entry per admitted replica, each
+    beginning with its ``(system, replica)`` key. A system's draws are keyed
+    by its own entries only, so adding, removing or re-executing another
+    system never changes them (docs/science/statistics.md).
+    """
+    *head, entries = identity
+    return (*head, [entry for entry in entries if entry[0][0] == system])
+
+
+def draw_rng(key, ordinal):
+    """The generator of draw ``ordinal`` at one coordinate, seekable without earlier draws.
+
+    Each ordinal owns a disjoint Philox stream (2**128 outputs apart), so a
+    draw is identical whichever batch, worker, tile or order computes it.
+    """
+    return np.random.Generator(np.random.Philox(key=key).jumped(ordinal))
+
+
+def temporal_support(times, values, policy):
+    """Initial positive-lag autocorrelation sequence of the framewise estimate."""
+    if len(values) < 2 or not np.isfinite(values).all():
+        return 0, None
+    steps = np.diff(times)
+    if not np.allclose(steps, steps[0], rtol=1e-5, atol=1e-8):
+        return 0, None
+    if np.ptp(values) == 0:
+        return policy.block_frames or 2, float(len(values))
+    centered = values - values.mean()
+    power = np.abs(np.fft.rfft(centered, n=2 * len(centered))) ** 2
+    correlation = np.fft.irfft(power)[:len(centered)]
+    if correlation[0] == 0:
+        g = 1.
     else:
-        multiplier = float(block_cfg.get("tau_multiplier", 2.0))
-        block = max(1, int(np.ceil(multiplier * tau)))
-    block = min(max(1, n), block) if n else 1
-    dt = sample_dt(times)
-    return {
-        "acf": acf, "tau_int_frames": tau, "tau_int_ps": tau * dt if dt else np.nan,
-        "effective_n": n / (2 * tau) if n else 0.0,
-        "block_length_frames": block, "block_length_ps": block * dt if dt else np.nan,
-        "blocks_per_pseudostudy": int(np.ceil(n / block)) if n else 0, "sample_dt_ps": dt,
-    }
+        lags = correlation[1:] / correlation[0]
+        stop = np.flatnonzero(lags <= 0)
+        g = 1. + 2. * lags[:stop[0] if stop.size else len(lags)].sum()
+    block = policy.block_frames or int(np.ceil(2 * g))
+    return block, float(len(values) / g)
 
 
-_BOOTSTRAP_BATCH = 32
+def moving_blocks(n, block, rng):
+    """Return contiguous block boundaries for exactly n sampled positions."""
+    full, tail = divmod(n, block)
+    starts = rng.integers(0, n - block + 1, size=full)
+    stops = starts + block
+    if tail:
+        start = rng.integers(0, n - tail + 1)
+        starts = np.r_[starts, start]
+        stops = np.r_[stops, start + tail]
+    return starts, stops
 
 
-def _block_starts(n, block, draws, rng):
-    nblocks = (n + block - 1) // block
-    return rng.integers(
-        0,
-        n - block + 1,
-        size=(draws, nblocks),
-        dtype=np.int32
-    ) if n > block else np.zeros((draws, nblocks), np.int32)
+def moving_block_mean(prefix, block, rng):
+    """Mean of a complete supported series resampled in moving blocks."""
+    n = len(prefix) - 1
+    starts, stops = moving_blocks(n, block, rng)
+    return float(np.sum(prefix[stops] - prefix[starts]) / n)
 
 
-def _block_indices(n: int, block: int, draws: int, rng: np.random.Generator) -> np.ndarray:
-    # A pseudo-study is rebuilt from contiguous blocks so bootstrap
-    # draws preserve short-range temporal correlation.
-    if n < 1:
-        return np.empty((draws, 0), np.int32)
-    block = min(max(1, int(block)), n)
-    starts = _block_starts(n, block, draws, rng)
-    return (starts[..., None] + np.arange(block, dtype=np.int32)).reshape(draws, -1)[:, :n]
+def hierarchical_mean(size, rng, sample_replica, *, reducer=np.mean):
+    """Resample replica occurrences; ``sample_replica(occurrence, index)`` draws each one temporally."""
+    chosen = rng.integers(size, size=size)
+    return float(reducer([sample_replica(occurrence, int(index)) for occurrence, index in enumerate(chosen)]))
 
 
-def _bootstrap_workers() -> int:
-    """Respect the CPU allocation rather than the physical node size."""
-    affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
-    requested = os.environ.get("MDSCOPE_STATS_WORKERS") or os.environ.get("SLURM_CPUS_PER_TASK")
-    return max(1, min(affinity, int(requested))) if requested else max(1, affinity if "SLURM_JOB_ID" in os.environ else 1)
+def ratio_of_sums(values):
+    """Sum of column 0 over the sum of column 1; NaN when the denominator total is not positive."""
+    total = values[:, 1].sum()
+    return values[:, 0].sum() / total if total > 0 else np.nan
 
 
-def _reduce_bootstrap_batch(values, indices, reduce):
-    return reduce(values[indices], axis=1)
+def ratio_linearization(values):
+    """The ratio of sums' linearization ``a − r·b``, whose autocorrelation sets the block length."""
+    return (values[:, 0] - np.nan_to_num(ratio_of_sums(values[np.isfinite(values).all(axis=1)])) * values[:, 1],)
 
 
-def _block_bootstrap(
-    values,
-    block: int,
-    draws: int,
-    rng: np.random.Generator,
-    reducer="mean"
-) -> np.ndarray:
-    values = np.asarray(values, float)
-    shape = (draws,) + values.shape[1:]
-    out = np.empty(shape, float)
-    batch = _BOOTSTRAP_BATCH
-    if np.isfinite(values).all() and values.size:
-        reduce = np.median if reducer == "median" else np.mean
-    else:
-        reduce = lambda values, axis: supported_reduce(values, reducer, axis=axis)
-    workers = min(_bootstrap_workers(), max(1, math.ceil(draws / batch)))
-    # Generate indices on the calling thread, in exactly the same order as
-    # the serial implementation. Workers only perform deterministic reductions.
-    if workers == 1:
-        for start in range(0, draws, batch):
-            size = min(batch, draws - start)
-            out[start:start + size] = _reduce_bootstrap_batch(
-                values, _block_indices(len(values), block, size, rng), reduce
-            )
-        return out
-
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        pending = []
-        for start in range(0, draws, batch):
-            size = min(batch, draws - start)
-            indices = _block_indices(len(values), block, size, rng)
-            pending.append((start, size, pool.submit(
-                _reduce_bootstrap_batch, values, indices, reduce
-            )))
-            # Bound outstanding batches to avoid holding the entire bootstrap
-            # index tensor in memory.
-            if len(pending) >= workers:
-                first, count, future = pending.pop(0)
-                out[first:first + count] = future.result()
-        for first, count, future in pending:
-            out[first:first + count] = future.result()
-    return out
-
-
-def _block_weights(n: int, block: int, draws: int, rng: np.random.Generator, *, out=None) -> np.ndarray:
-    # Interaction statistics need event locations as well as occupancy.
-    # Frame multiplicities reproduce a block bootstrap without copying
-    # binary trajectories.
-    block = min(max(1, int(block)), max(1, n))
-    dtype = np.uint16 if (n + block - 1) // block < 65535 else np.uint32
-    weights = np.empty((draws, n), dtype=dtype) if out is None else out
-    if not n:
-        return weights
-    if block == n:
-        weights.fill(1)
-        return weights
-    for first in range(0, draws, _BOOTSTRAP_BATCH):
-        size = min(_BOOTSTRAP_BATCH, draws - first)
-        starts = _block_starts(n, block, size, rng)
-        batch = weights[first:first + size]
-        if block == 1:
-            for row, indices in zip(batch, starts):
-                row[:] = np.bincount(indices, minlength=n)
-            continue
-        # A start increments multiplicity and its end decrements it. The
-        # last sampled block only contributes enough frames to fill the draw.
-        ends = starts + block
-        ends[:, -1] = starts[:, -1] + (n - (starts.shape[1] - 1) * block)
-        offsets = np.arange(size)[:, None] * (n + 1)
-        counts = np.bincount((starts + offsets).ravel(), minlength=size * (n + 1))
-        counts -= np.bincount((ends + offsets).ravel(), minlength=size * (n + 1))
-        np.cumsum(counts.reshape(size, n + 1)[:, :n], axis=1, out=batch, dtype=dtype)
-    return weights
-
-
-def _hierarchical(
-    rep_draws,
-    draws: int,
-    rng: np.random.Generator,
-    reducer="mean",
-    resample=True
-) -> np.ndarray:
-    if draws == 0:
-        first = next(iter(rep_draws), np.array([]))
-        return np.empty((0,) + np.asarray(first).shape[1:])
-    # Second bootstrap level: choose replicates, then choose one
-    # temporal-bootstrap realization from each selected replicate.
-    arrays = [np.asarray(x, float) for x in rep_draws if len(x)]
-    if not arrays:
-        return np.array([])
-    stack = np.stack(arrays)
-    nrep = len(stack)
-    reps = rng.integers(
-        0,
-        nrep,
-        size=(draws, nrep)
-    ) if resample else np.broadcast_to(np.arange(nrep), (draws, nrep))
-    draw_idx = rng.integers(0, stack.shape[1], size=(draws, nrep))
-    selected = stack[reps, draw_idx]
-    return supported_reduce(selected, reducer, axis=1)
-
-
-def _hierarchical_difference(
-    rep_draws_a: dict[str, np.ndarray],
-    rep_draws_b: dict[str, np.ndarray],
-    draws: int,
-    rng: np.random.Generator,
-    reducer: str = "mean",
-    resample: bool = True,
-) -> np.ndarray:
-    """Bootstrap a paired system difference while preserving replicate pairs."""
-    labels = sorted(set(rep_draws_a) & set(rep_draws_b))
-    if not labels:
-        return np.array([])
-    if draws == 0:
-        return np.empty((0,) + np.asarray(rep_draws_a[labels[0]]).shape[1:])
-    stack_a = np.stack([np.asarray(rep_draws_a[label], float) for label in labels])
-    stack_b = np.stack([np.asarray(rep_draws_b[label], float) for label in labels])
-    if stack_a.shape[2:] != stack_b.shape[2:]:
-        raise ValueError("Paired bootstrap arrays have incompatible shapes")
-    nrep = len(labels)
-    selected_reps = (
-        rng.integers(0, nrep, size=(draws, nrep))
-        if resample
-        else np.broadcast_to(np.arange(nrep), (draws, nrep))
-    )
-    draw_a = rng.integers(0, stack_a.shape[1], size=(draws, nrep))
-    draw_b = rng.integers(0, stack_b.shape[1], size=(draws, nrep))
-    differences = (
-        stack_b[selected_reps, draw_b]
-        - stack_a[selected_reps, draw_a]
-    )
-    return supported_reduce(differences, reducer, axis=1)
-
-
-def _ci(draws, level: float) -> tuple[float, float]:
-    x = finite(draws)
-    if not len(x):
-        return np.nan, np.nan
-    alpha = (1 - level) / 2
-    return tuple(map(float, np.quantile(x, [alpha, 1 - alpha])))
-
-
-@lru_cache(maxsize=128)
-def _endpoint_band_ranks(n, level, tail):
-    from scipy.stats import binom
-
-    probabilities = np.array([(1 - level) / 2, (1 + level) / 2])
-    return (
-        binom.ppf(tail, n, probabilities).astype(int) - 1,
-        binom.isf(tail, n, probabilities).astype(int),
-    )
-
-
-def _adaptive_intervals(sample, level, options):
-    """Stop jointly for both endpoints of each scalar supplied by sample."""
-    minimum = options["min_draws"]
-    maximum = options["max_draws"]
-    batch = options["batch_size"]
-    checks = options["stable_checks"]
-    probabilities = np.array([(1 - level) / 2, (1 + level) / 2])
-    # Simultaneous rank bands across four endpoints and every scheduled look.
-    tail = 0.05 / (8 * (1 + math.ceil((maximum - minimum) / batch)))
-    result = np.empty((maximum, 2))
-    stable = 0
-    tolerance = None
-    n = 0
-    errors = np.full((2, 2), np.nan)
-    status = "unavailable"
-    while n < maximum:
-        end = min(maximum, n + (batch if n else minimum))
-        draws = sample(end - n)
-        if draws.shape != (end - n, 2) or not np.isfinite(draws).all():
-            n = 0
-            errors.fill(np.nan)
-            status = "unavailable"
-            break
-        result[n:end] = draws
-        n = end
-        endpoints = np.quantile(result[:n], probabilities, axis=0)
-        if tolerance is None:
-            tolerance = (options.get("absolute_tolerance", 0.)
-                         + options.get("relative_tolerance", 0.) * np.diff(endpoints, axis=0))
-        low, high = _endpoint_band_ranks(n, level, tail)
-        errors = np.full((2, 2), np.inf)
-        valid = (low >= 0) & (high < n)
-        if valid.any():
-            # Only the band boundaries need to be in sorted positions.
-            low, high = low[valid], high[valid]
-            ordered = np.partition(result[:n].T, np.unique(np.r_[low, high]), axis=-1)
-            errors[valid] = np.maximum(endpoints[valid] - ordered[:, low].T,
-                                       ordered[:, high].T - endpoints[valid])
-        stable = stable + 1 if np.all(errors <= tolerance) else 0
-        status = "converged" if stable >= checks else "not_converged"
-        if status == "converged":
-            break
-    metadata = {
-        "bootstrap_mc_status": status,
-        "bootstrap_mc_algorithm": "simultaneous_binomial_rank_bands_95_conditional",
-        **{f"{stat}_ci_{side}_mc_error_bound": errors[i, j]
-           for i, side in enumerate(("low", "high")) for j, stat in enumerate(("mean", "median"))},
-    }
-    return result[:n].T, metadata
-
-
-def _point_difference(a, b, paired=False, reducer="mean"):
-    """Finite-observation descriptive contrast when temporal draws are unavailable."""
-    reduce = np.median if reducer == "median" else np.mean
-    if paired:
-        differences = finite([b[k] - a[k] for k in sorted(set(a) & set(b))])
-        return float(reduce(differences)) if len(differences) else np.nan
-    left, right = finite(list(a.values())), finite(list(b.values()))
-    return float(reduce(right) - reduce(left)) if len(left) and len(right) else np.nan
-
-
-def _regular_times(times):
-    times = np.asarray(times, float)
-    intervals = np.diff(times)
-    return bool(times.ndim == 1 and np.all(np.isfinite(times)) and len(intervals)
-                and np.all(intervals > 0)
-                and np.allclose(intervals, intervals[0], rtol=1e-5, atol=1e-8))
-
-
-def _describe(values) -> dict:
-    x = finite(values)
-    if not len(x):
-        return {}
-    q1, med, q3 = np.quantile(x, [0.25, 0.5, 0.75])
-    return {
-        "n": len(x),
-        "mean": x.mean(),
-        "sd": x.std(ddof=1) if len(x) > 1 else np.nan,
-        "median": med,
-        "q1": q1,
-        "q3": q3,
-        "iqr": q3 - q1,
-        "min": x.min(),
-        "max": x.max(),
-    }
-
-
-def _direction(delta) -> tuple[float, float]:
-    x = finite(delta)
-    return (float(np.mean(x > 0)), float(np.mean(x < 0))) if len(x) else (np.nan, np.nan)
-
-
-def _permutation(
-    a: dict[str, float],
-    b: dict[str, float],
-    cfg: dict,
-    rng: np.random.Generator,
-    reducer="mean"
-) -> float:
-    # Replicates-not trajectory frames-are the independent units for
-    # hypothesis testing. Exact enumeration is used when feasible.
-    tests = cfg["statistics"].get("hypothesis_tests", {}) or {}
-    if not tests.get("enabled", True):
-        return np.nan
-    func = np.mean if reducer == "mean" else np.median
-    exact_limit = int(tests.get("exact_max_assignments", 100000))
-    nperm = int(tests.get("permutation_draws", 10000))
-    if tests.get("design", "independent") == "paired":
-        labels = sorted(set(a) & set(b))
-        d = finite([b[k] - a[k] for k in labels])
-        if not len(d):
-            return np.nan
-        observed, total = abs(float(func(d))), 2 ** len(d)
-        if total <= exact_limit:
-            values = [func(d * np.where(
-                ((mask >> np.arange(len(d))) & 1),
-                1.0,
-                -1.0
-            )) for mask in range(total)]
-            return float(np.mean(np.abs(values) >= observed - 1e-15))
-        values = func(rng.choice([-1.0, 1.0], size=(nperm, len(d))) * d, axis=1)
-        return float((1 + np.sum(np.abs(values) >= observed)) / (nperm + 1))
-    av, bv = finite(list(a.values())), finite(list(b.values()))
-    if not len(av) or not len(bv):
-        return np.nan
-    pooled, na = np.concatenate([av, bv]), len(av)
-    observed = abs(float(func(bv) - func(av)))
-    total = math.comb(len(pooled), na)
-    if total <= exact_limit:
-        values = []
-        for chosen in combinations(range(len(pooled)), na):
-            mask = np.zeros(len(pooled), bool)
-            mask[list(chosen)] = True
-            values.append(func(pooled[~mask]) - func(pooled[mask]))
-        return float(np.mean(np.abs(values) >= observed - 1e-15))
-    extreme = 0
-    for _ in range(nperm):
-        order = rng.permutation(len(pooled))
-        extreme += abs(float(func(pooled[order[na:]]) - func(pooled[order[:na]]))) >= observed
-    return float((extreme + 1) / (nperm + 1))
-
-
-def _fdr(table: pd.DataFrame, p_col: str, q_col: str, families: list[str]) -> pd.DataFrame:
-    if table.empty or p_col not in table:
-        return table
-    table = table.copy()
-    table[q_col] = np.nan
-    for _, idx in table.groupby(families, dropna=False, sort=False).groups.items():
-        p = table.loc[idx, p_col].to_numpy(float)
-        valid = np.flatnonzero(np.isfinite(p))
-        if not len(valid):
-            continue
-        order = np.argsort(p[valid])
-        ranked = p[valid][order]
-        q = np.minimum.accumulate((ranked * len(ranked) / np.arange(
-            1,
-            len(ranked) + 1
-        ))[::-1])[::-1]
-        restored = np.empty_like(q)
-        restored[order] = np.clip(q, 0, 1)
-        table.loc[np.asarray(idx)[valid], q_col] = restored
-    return table
-
-
-def _range_meta(rows) -> dict:
-    out = {}
-    for key in(
-        "tau_int_frames",
-        "tau_int_ps",
-        "effective_n",
-        "block_length_frames",
-        "block_length_ps",
-        "blocks_per_pseudostudy"
-    ):
-        x = finite([row[key] for row in rows if key in row])
-        if len(x):
-            out.update({
-                f"{key}_median": float(np.median(x)),
-                f"{key}_min": float(np.min(x)),
-                f"{key}_max": float(np.max(x)),
-            })
-    return out
+def interval(draws):
+    return tuple(float(x) for x in np.quantile(draws, [0.025, 0.975], method="linear"))

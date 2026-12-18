@@ -1,222 +1,218 @@
-"""Replicate-aware MDscope statistics with explicit functional ownership."""
+"""Saved-only scalar inference from topology-attested APL evidence."""
 
-from ..config.mechanisms import mechanism_settings
-from importlib import import_module
+from dataclasses import asdict
 
-from ..contracts.statistics import STATISTICS_FAMILIES
-from ..core.progress import stage_progress
+import numpy as np
 
-_ANALYZERS = {
-    "time_series": ("time_series", "analyze_time_series"),
-    "profiles": ("profiles", "analyze_profiles"),
-    "interactions": ("interactions", "analyze_interactions"),
-    "solvation_rdfs": ("solvation", "analyze_solvation_rdfs"),
-    "diffusion": ("diffusion", "analyze_multi_origin_diffusion"),
-    "coupling": ("coupling", "analyze_coupling"),
-    "lipid_contacts": ("lipid_contacts", "analyze_lipid_contacts"),
+from ..contracts.outputs import ObservationState
+from ..contracts.statistics import InferencePolicy
+from ..core.evidence_io import iter_evidence
+from ..core.membrane import leaflet_apl
+from .common import (covered_contrasts, admit_replicas, check_contrasts, system_windows, compatible_contrasts,
+                     contrast_record_bytes, validate_policy)
+from .scalar import infer_scalar
+
+
+def _admit(request, saved, budget_bytes):
+    manifests, systems = admit_replicas(request, saved, budget_bytes=budget_bytes)
+    for replica, manifest in manifests.items():
+        binding = manifest.binding
+        if (binding.grouping_axes != ("leaflet",)
+                or {stream.group for stream in manifest.streams} != {("lower",), ("upper",)}):
+            raise ValueError(f"Incompatible saved APL identity for {replica}")
+        if not binding.marker_population or not binding.eligible_population:
+            raise ValueError(f"APL inference requires bound molecular populations for {replica}")
+    return manifests, systems
+
+
+def _replica_series(replica, manifest, root, window, group, budget_bytes):
+    n = manifest.frames.stop - manifest.frames.start
+    times, ratios = np.empty(n), np.empty(n)
+    states = np.empty(n, dtype=np.uint8)
+    used = 0
+    area = None
+    for batch in iter_evidence(manifest, root, replica=replica, key=manifest.binding.key,
+                               window=window, groups=(group,),
+                               roles=("projected_area", "eligible_lipid_count"), budget_bytes=budget_bytes):
+        if batch.role == "projected_area":
+            area = batch.values[:, 0].filled(0)
+            continue
+        counts = batch.values[:, 0].filled(0)
+        observed = batch.state[:, 0] == ObservationState.OBSERVED
+        stop = used + len(counts)
+        times[used:stop] = batch.grid.time_ps
+        states[used:stop] = batch.state[:, 0]
+        reduced, _ = leaflet_apl(area, counts)
+        ratios[used:stop] = np.where(observed, reduced, np.nan)
+        used = stop
+    return replica, times[:used], ratios[:used], states[:used], manifest.grid_sha256, manifest.scientific_id
+
+
+def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=64 << 20, contrasts=(),
+                      incompatible=None):
+    """Yield exact replica, equal-system and optional direct contrast records.
+
+    ``saved`` maps each replica to its ``ReplicaSource``: evidence root, local
+    binding receipt and configured system. A comparison uses the inclusive
+    intersection of physical coverage. Each replica keeps its original sample
+    times and ordering.
+    """
+    if request.key.estimator_id in {"diffusion_coefficient", "single_origin_msd", "multi_origin_msd"}:
+        from .displacement import infer_displacement
+
+        yield from infer_displacement(request, saved, policy, budget_bytes=budget_bytes, contrasts=contrasts,
+                                      incompatible=incompatible)
+        return
+    if request.key.estimator_id != "area_per_lipid" or not saved:
+        raise ValueError("Saved inference requires an exact APL request and evidence")
+    validate_policy(policy)
+    if type(budget_bytes) is not int:
+        raise ValueError("Invalid inference byte budget")
+    # Keep the projected reader and all scalar scratch within separate halves.
+    read_budget = budget_bytes // 2
+    manifests, definitions = _admit(request, saved, read_budget)
+    n_frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
+    if (192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1)
+            + contrast_record_bytes(contrasts) > read_budget):
+        raise ValueError("Scalar inference exceeds byte budget")
+    contrasts = check_contrasts(contrasts, definitions)
+    windows = system_windows(manifests, policy)
+    contrasts = covered_contrasts(contrasts, windows, incompatible)
+    identity = (asdict(request.key), asdict(policy),
+                [(r, m.scientific_id, asdict(definitions[r[0]]), m.binding.eligible_population)
+                 for r, m in manifests.items()])
+    for group in (("lower",), ("upper",)):
+        series = (_replica_series(replica, manifest, saved[replica].root, windows[replica[0]], group, read_budget)
+                  for replica, manifest in manifests.items())
+        yield from infer_scalar(request.key, group, "Å²/lipid", windows, series, policy, identity, contrasts)
+
+
+# One availability table serves CLI inference, planning and publication.
+ADAPTERS = {
+    **dict.fromkeys(("endpoint_distance", "projected_endpoint_displacement", "relative_position",
+                     "orientation_relative_to_reference", "spatial_span", "minimum_distance_proximity",
+                     "rmsd", "radius_of_gyration", "shape_anisotropy", "signed_axis_crossing_angle",
+                     "dihedral_angle", "conformational_categories", "dssp"), "framewise"),
+    "area_per_lipid": "scalar", "single_origin_msd": "displacement", "multi_origin_msd": "displacement",
+    "diffusion_coefficient": "displacement",
+    **dict.fromkeys(("thickness", "bilayer_normal", "lipid_order", "signed_surface_distance"), "membrane"),
+    "composition_enrichment": "composition",
+    **dict.fromkeys(("density_1d", "density_2d", "density_3d", "rdf"), "distributions"),
+    "sasa": "surface", "sasa_burial": "surface", "rmsf": "rmsf",
+    "restricted_mean_episode_duration": "episodes", "event_survival_function": "episodes",
+    "state_conditioned_mean": "paired", "correlations": "paired",
 }
 
 
-def _input_snapshot(root, replicate_paths):
-    """Detect concurrent edits during statistics without gating future reads."""
-    from pathlib import Path
-    root = Path(root)
-    records = []
-    for relative in replicate_paths:
-        rep = root / relative
-        # Grouped temporal RMSF also consumes atom membership from raw/.
-        for folder in ('raw', 'summary', 'extensions', 'interactions', 'cache', 'profiles'):
-            for path in sorted((rep / folder).rglob('*')):
-                if path.suffix not in {'.parquet', '.npz', '.npy'} or not path.is_file():
-                    continue
-                if path.name in {'time_series_statistics.parquet', 'autocorrelation.parquet'}:
-                    continue  # statistics outputs, not inputs
-                stat = path.stat()
-                records.append((str(path.relative_to(root)) if path.is_relative_to(root) else str(path.resolve()), stat.st_size, stat.st_mtime_ns))
-    return records
+def inference_availability(estimator):
+    """``(adapter, None)`` for a supported estimator, else ``(None, reason)``."""
+    from .pairwise import FRAME_TERMS
+
+    if estimator in FRAME_TERMS:
+        return "pairwise", None
+    if estimator in ADAPTERS:
+        return ADAPTERS[estimator], None
+    return None, "no saved inference adapter exists"
 
 
-def measurement_definitions(cfg):
-    """Persist producer selections using the existing scientific identity owner."""
-    from ..config.mechanisms import measurement_identity
-    from ..contracts.outputs import MECHANISM_ANALYSES
-    return {name: measurement_identity(cfg,name) if name in MECHANISM_ANALYSES else
-            {'analysis':spec, 'selections':{k:v for k,v in cfg.get('selections',{}).items() if k != 'mechanisms'}}
-            for name,spec in cfg.get('analyses',{}).items()}
+def infer_configured(request, sources, policy=InferencePolicy(), *, parents=(), contrasts=(),
+                     budget_bytes=64 << 20, fit_definition=None, incompatible=None):
+    """Route one configured request to its saved inference adapter.
+
+    ``sources`` maps each measurement key (the request's own, or for a derived
+    run its parents') to ``{replica: ReplicaSource}``. Residue-resolved
+    surface and RMSF records are inferred for the canonical group inventory:
+    every replica of a system publishes the same groups, and each group is
+    inferred over the systems that publish it (see ``group_inventory``).
+    Structural and state-conditioned surface contrasts are checked for each
+    system pair; ``incompatible(pair, reason)`` receives each unsupported
+    one, which is otherwise refused. No trajectory is opened.
+    """
+    adapter, reason = inference_availability(request.key.estimator_id)
+    if adapter is None:
+        raise ValueError(f"{request.key.estimator_id}/{request.key.run_id}: {reason}")
+    from .composition import infer_composition
+    from .derived import infer_episodes, infer_paired
+    from .distributions import infer_distributions
+    from .framewise import infer_framewise
+    from .membrane import infer_membrane
+    from .pairwise import infer_pairwise
+    from .rmsf import infer_rmsf
+    from .surface import infer_surface
+
+    options = {"contrasts": contrasts, "budget_bytes": budget_bytes}
+    if adapter == "episodes":
+        parent, = parents
+        yield from infer_episodes(request, parent, sources[parent.key], policy, incompatible=incompatible, **options)
+        return
+    if adapter == "paired":
+        yield from infer_paired(request, parents, {parent.key: sources[parent.key] for parent in parents},
+                                policy, incompatible=incompatible, **options)
+        return
+    own = sources[request.key]
+    if adapter in ("surface", "rmsf"):
+        groups, remaining = group_inventory(request, own, budget_bytes=budget_bytes)
+        options["budget_bytes"] = remaining
+        for group, systems in groups.items():
+            # A system that does not publish the group has no estimate of it, and no contrast reads it.
+            published = dict.fromkeys(systems, "published")
+            pairs = compatible_contrasts(contrasts, published, "A compared system does not publish the canonical "
+                                         "group", incompatible)
+            subset = {replica: source for replica, source in own.items() if replica[0] in published}
+            options.update(contrasts=pairs, incompatible=incompatible)
+            if adapter == "surface":
+                yield from infer_surface(request, subset, group, policy=policy, **options)
+            else:
+                yield from infer_rmsf(request, subset, group, policy, fit_definition=fit_definition, **options)
+        return
+    infer = {"scalar": infer_measurement, "displacement": infer_measurement, "membrane": infer_membrane,
+             "composition": infer_composition, "distributions": infer_distributions,
+             "pairwise": infer_pairwise, "framewise": infer_framewise}[adapter]
+    yield from infer(request, own, policy, incompatible=incompatible, **options)
 
 
-def analyze_project(cfg, root, system_repouts, *, output_root=None, synthesize=True):
-    import os
-    from pathlib import Path
-    from time import perf_counter
+def group_inventory(request, sources, *, budget_bytes):
+    """The canonical group inventory of each system, which every replica of the system must publish.
 
-    from ..config import statistics_family_config
-    from ..core.persistence import archive_output, atomic_json
-    from ..core.profiling import PhaseProfiler
-    profiler = PhaseProfiler.from_environment()
-    started_total = perf_counter()
-    families = STATISTICS_FAMILIES
-    output_root = Path(output_root) if output_root is not None else Path(root)
-    dest = output_root / "project_summary/statistics"
-    from .dependencies import family_dependencies, reuse_family, output_receipt
-    import json
-    previous_dir = Path(root) / "project_summary/statistics"
-    try:
-        previous_complete = json.loads((previous_dir / "manifest.json").read_text()).get('status') == 'complete'
-    except (OSError, ValueError, AttributeError):
-        previous_complete = False
+    Groups are never intersected away. The replicas of one system must
+    publish the same residues or molecular populations; a declared species
+    absent from a replica is still published, as a group whose observations
+    are ``ABSENT_POPULATION``, so a valid absence stays in the inventory and
+    a measured zero stays a measurement. A replica missing any group of its
+    system is refused, naming the groups, before inference reads it.
+    Systems may publish different groups (oligomers of different size): a
+    group is inferred over the systems that publish it. Admit the retained
+    group projections and one transient manifest decode before opening any
+    manifest. Return ``{group: systems}`` in canonical order, with the
+    remaining allowance.
+    """
+    from ..core.evidence_io import load_evidence_manifest, manifest_decode_bytes, manifest_retained_bytes
 
-    if (dest / "manifest.json").exists():
-        archive_output(dest / "manifest.json", output_root / ".archives/statistics/manifests",
-                       "previous.json")
-    manifest = {
-        "families": {
-            name: ("enabled" if statistics_family_config(cfg, name) is not None
-                   and (name != "lipid_contacts" or
-                        cfg.get("analyses", {}).get("lipid_contacts", {}).get("enabled", False))
-                   else "disabled")
-            for name in families
-        },
-        "replica_population": {system: [rep.name for rep in reps] for system, reps in system_repouts.items()},
-        "reuse": {},
-        "numerical_provenance": {
-            system: {rep.name: json.loads((rep / 'numerical_provenance.json').read_text())
-                     if (rep / 'numerical_provenance.json').is_file() else None for rep in reps}
-            for system, reps in system_repouts.items()
-        },
-        "methods": cfg.get("statistics", {}),
-        "input_analyses": cfg.get("analyses", {}),
-        "input_selections": cfg.get("selections", {}),
-        "measurement_definitions": measurement_definitions(cfg),
-        "status": "running",
-        "replicate_paths": [Path(os.path.relpath(rep, root)).as_posix()
-                            for reps in system_repouts.values() for rep in reps],
-    }
-    verbose = cfg.get("progress", {}).get("enabled", True)
-    with stage_progress("Statistics input inventory", enabled=verbose):
-        matched = cfg.get("statistics", {}).get("matched_window_ps") is not None
-        bounds = None
-        if matched:
-            manifest["families"]["matched_time_series"] = manifest["families"]["time_series"]
-            if manifest["families"]["matched_time_series"] == "enabled":
-                from .windows import matched_grid
-                grid = matched_grid(cfg, system_repouts)
-                bounds = [float(grid[0]), float(grid[-1])]
-                manifest["matched_scalar_window_ps"] = bounds
-        inputs_before = profiler.call(
-            "input_inventory", _input_snapshot, root, manifest["replicate_paths"]
-        )
-        atomic_json(dest / "manifest.json", manifest)
-    # Exploratory correlations are raw within-replica summaries, not a CI family.
-    from ..config.validators.statistics import residue_correlations_settings
-    correlation_settings = residue_correlations_settings(cfg)
-    corr_folder = dest / "residue_correlations"
-    if corr_folder.exists():
-        archive_output(corr_folder, output_root / ".archives/statistics/residue_correlations",
-                       "previous")
-    manifest["derived"] = {"residue_correlations": "disabled"}
-    if correlation_settings["enabled"]:
-        from .residue_correlations import write_raw_residue_correlations
-        with stage_progress("Statistics raw residue correlations", enabled=verbose):
-            count = profiler.call("residue_correlations", write_raw_residue_correlations,
-                                  cfg, output_root, system_repouts)
-        manifest["derived"]["residue_correlations"] = "complete"
-        manifest["residue_correlation_rows"] = count
-    for family in STATISTICS_FAMILIES:
-        folder = STATISTICS_FAMILIES[family]
-        dependencies = (family_dependencies(cfg, family, system_repouts)
-                        if manifest['families'][family] == 'enabled' else None)
-        if (manifest["families"][family] == "enabled" and previous_complete
-                and reuse_family(previous_dir / folder, dest / folder, dependencies)):
-            manifest["reuse"][family] = "reused"
-            if family == 'profiles':
-                from .residue_response import refresh_residue_response
-                refresh_residue_response(dest / folder, cfg, system_repouts)
-            continue
-        if (dest / folder).exists():
-            archive_output(dest / folder, output_root / ".archives/statistics" / folder, "previous")
-        if manifest["families"][family] == "disabled":
-            if verbose:
-                print(f"Statistics {family}: skipped (disabled)", flush=True)
-            continue
-        with stage_progress(f"Statistics {family}", enabled=verbose):
-            module, function = _ANALYZERS[family]
-            analyze = getattr(import_module(f".{module}", __package__), function)
-            profiler.call(family, analyze, cfg, output_root, system_repouts)
-            manifest["reuse"][family] = "computed"
-            atomic_json(dest / folder / "dependencies.json", {
-                "dependencies": dependencies, "outputs": output_receipt(dest / folder),
-            })
-    matched_folder = dest / "matched_time_series"
-    if matched_folder.exists():
-        archive_output(matched_folder, output_root / ".archives/statistics/matched_time_series", "previous")
-    if bounds is not None:
-        from .time_series import analyze_time_series
-        matched_cfg = {**cfg, "statistics": {**cfg["statistics"], "scalar_window_ps": bounds}}
-        with stage_progress("Statistics matched_time_series", enabled=verbose):
-            profiler.call(
-                "matched_time_series", analyze_time_series, matched_cfg, output_root,
-                system_repouts, output_name="matched_time_series",
-            )
-    # Save an equal-replica, descriptive contrast for chemically matched
-    # ceramide scaffold populations when that opt-in measurement is present.
-    scaffold_folder = dest / "ceramide_scaffold"
-    if scaffold_folder.exists():
-        archive_output(scaffold_folder, output_root / ".archives/statistics/ceramide_scaffold",
-                       "previous")
-    manifest.setdefault("derived", {})["ceramide_scaffold"] = "disabled"
-    from ..config.mechanisms import mechanism_names, cohort_comparisons_requested
-    if "molecular_contacts" in mechanism_names(cfg) and cohort_comparisons_requested(mechanism_settings(cfg, "molecular_contacts")):
-        from .ceramide_scaffold import write_scaffold_condition_summary
-        with stage_progress("Statistics ceramide scaffold comparisons", enabled=verbose):
-            count = profiler.call("ceramide_scaffold",
-                                  write_scaffold_condition_summary,
-                                  cfg, output_root, system_repouts)
-        manifest["derived"]["ceramide_scaffold"] = "complete"
-        manifest["ceramide_scaffold_contrast_rows"] = count
-    coverage_folder = dest / "coverage"
-    if coverage_folder.exists():
-        archive_output(coverage_folder, output_root / ".archives/statistics/coverage", "previous")
-    from .coverage import write_contrast_coverage
-    with stage_progress("Statistics contrast coverage", enabled=verbose):
-        profiler.call(
-            "contrast_coverage", write_contrast_coverage,
-            dest, system_repouts, manifest["families"],
-        )
-    if cfg.get("statistics", {}).get("enabled", True):
-        from .figure_inputs import write_figure_inputs
-        manifest["derived"]["figure_inputs"] = profiler.call(
-            "figure_inputs", write_figure_inputs, cfg, root, previous_dir, dest,
-            system_repouts, previous_complete,
-        )
-    with stage_progress("Statistics input verification", enabled=verbose):
-        if inputs_before != profiler.call(
-            "input_verification", _input_snapshot, root, manifest["replicate_paths"]
-        ):
-            raise RuntimeError('Persisted statistics inputs changed during finalization; retry on stable outputs')
-    manifest["status"] = "complete"
-    atomic_json(dest / "manifest.json", manifest)
-    from .evidence import write_evidence
-    try:
-        if synthesize:
-            write_evidence(dest, cfg)
-    except BaseException:
-        manifest['status'] = 'failed_evidence'
-        atomic_json(dest / 'manifest.json', manifest)
-        raise
-    if profiler.enabled:
-        measured = sum(profiler.seconds.values())
-        total = perf_counter() - started_total
-        atomic_json(dest / "statistics_phase_profile.json", {
-            "elapsed_seconds": total,
-            "measured_seconds": measured,
-            "other_seconds": max(0.0, total - measured),
-            "replicate_count": sum(map(len, system_repouts.values())),
-            "family_timings": [
-                {"stage": name, "seconds": float(seconds), "calls": profiler.calls[name]}
-                for name, seconds in sorted(profiler.seconds.items(),
-                                            key=lambda item: -item[1])
-            ],
-            "note": "Single-run wall timings include NumPy, I/O and processing; "
-                    "do not sum nested timers from other project phases.",
-        })
+    retained = sum(manifest_retained_bytes(source.root) for source in sources.values())
+    reload = max((manifest_decode_bytes(source.root, request.key) for source in sources.values()), default=0)
+    remaining = budget_bytes - retained
+    if reload > remaining:
+        raise ValueError(f"Group inventory of {request.key.estimator_id}/{request.key.run_id} exceeds the "
+                         f"byte budget before manifests are read: needs {retained + reload} bytes, "
+                         f"budget {budget_bytes}; raise statistics.budget_bytes or select fewer replicas")
+    inventories = {}
+    for replica, source in sorted(sources.items()):
+        manifest = load_evidence_manifest(source.root, key=request.key, budget_bytes=remaining)
+        inventories[replica] = tuple(dict.fromkeys(stream.group for stream in manifest.streams))
+        del manifest
+    union = tuple(dict.fromkeys(group for groups in inventories.values() for group in groups))
+    systems = {}
+    for replica, groups in inventories.items():
+        for group in groups:
+            systems.setdefault(group, {})[replica[0]] = True
+    for replica, groups in inventories.items():
+        present = set(groups)
+        missing = [group for group in union if group not in present and replica[0] in systems[group]]
+        if missing:
+            shown = ", ".join("/".join(map(str, group)) for group in missing[:5])
+            more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+            raise ValueError(f"{replica} does not publish canonical groups {shown}{more} of "
+                             f"{request.key.estimator_id}/{request.key.run_id}; configure target selections "
+                             "and populations that bind the same residues or species in every replica of "
+                             f"{replica[0]}")
+    return {group: tuple(systems[group]) for group in union}, remaining

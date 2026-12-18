@@ -1,0 +1,111 @@
+output: results
+systems:
+  plain:
+    topology: plain.pdb
+    composition:
+      DPPC: 36
+      POPC: 36
+    label: Plain
+    color: '#AA4B26'
+    replicas:
+      r1:
+        trajectory: plain_r1.xtc
+        label: Replicate 1
+      r2:
+        trajectory: plain_r2.xtc
+  enriched:
+    topology: enriched.pdb
+    label: Enriched
+    replicas:
+      r1:
+        trajectory: enriched_r1.xtc
+      r2:
+        trajectory: enriched_r2.xtc
+execution:
+  chunk_frames: 8
+populations:
+  DPPC: resname DPPC and name P
+  POPC: resname POPC and name P
+selections:
+  heads: name P
+  peptide_ca: '@peptide'
+  peptide: chainID A and name CA
+analyses:
+  membrane:
+    defaults:
+      anchors: '@heads'
+    area_per_lipid:
+      default: {}
+    thickness:
+      thick: {}
+    lipid_order:
+      order:
+        carbons: name C1 C2 C3
+        leaflets: dynamic
+  distributions:
+    density_1d:
+      heads:
+        population: '@heads'
+        edges_A:
+        - - -30
+          - -24
+          - -20
+          - -16
+          - 0
+          - 16
+          - 20
+          - 24
+          - 30
+    density_2d:
+      peptide_xy:
+        population: chainID A and name CA
+        bins:
+          x:
+            start: -6
+            stop: 6
+            width: 2
+          y:
+            start: -6
+            stop: 6
+            width: 2
+  geometry:
+    endpoint_distance:
+      span:
+        sites:
+        - chainID A and resid 1 and name CA
+        - chainID A and resid 2 and name CA
+  structure:
+    rmsf:
+      backbone:
+        selection: '@peptide_ca'
+        fit: peptide
+  contacts:
+    contact_occupancy:
+      peptide_pairs:
+        left: chainID A and name CA
+        right: chainID L and resid 15 16 21 22 and name P
+        cutoff_A: 22.0
+        axis_kinds:
+        - residue
+        - residue
+fits:
+  peptide:
+    selection: '@peptide_ca'
+    reference: reference.pdb
+statistics:
+  draws: 200
+  min_effective: 4
+  min_blocks: 3
+  contrast:
+  - enriched
+  - plain
+  block_frames: 2
+publication:
+  formats:
+  - png
+  baseline: false
+  figures:
+    distributions.density_2d.peptide_xy:
+      composition: spatial_map
+  study_label: Synthetic lattice bilayer
+  budget_bytes: 268435456

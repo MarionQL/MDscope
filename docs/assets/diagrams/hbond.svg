@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 205" role="img" aria-labelledby="title desc">
+  <title id="title">Hydrogen-bond geometry</title>
+  <desc id="desc">Use the donor–acceptor distance and the angle at hydrogen. Chemical roles and covalent donor–hydrogen bonding are explicit.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#263f50"/></marker></defs>
+  <rect width="700" height="205" fill="#fff"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="16" fill="#263f50">
+  <text x="40" y="30" font-weight="bold">Hydrogen-bond geometry</text>
+  <circle cx="120" cy="123" r="14" fill="#096b71"/>
+  <circle cx="274" cy="103" r="10" fill="#096b71"/>
+  <circle cx="532" cy="130" r="14" fill="#a34d2f"/>
+  <path d="M134,121 L264,105" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M284,104 L518,128" stroke="#263f50" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+  <path d="M121,146 L530,146" stroke="#263f50" stroke-width="2" fill="none" stroke-dasharray="5 5"/>
+  <path d="M234,108 Q267,150 317,108" stroke="#263f50" stroke-width="2" fill="none"/>
+  <text x="102" y="95">D</text>
+  <text x="269" y="77">H</text>
+  <text x="529" y="102">A</text>
+  <text x="248" y="135">θ</text>
+  <text x="226" y="171">donor–acceptor distance</text>
+  <text x="414" y="43">H is covalently bonded to D</text>
+  </g>
+</svg>

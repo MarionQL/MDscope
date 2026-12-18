@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 205" role="img" aria-labelledby="title desc">
+  <title id="title">Hierarchical replica and time resampling</title>
+  <desc id="desc">Independent replicas are sampled with replacement. Within each selected occurrence, sample contiguous temporal blocks when the estimator supports them.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#263f50"/></marker></defs>
+  <rect width="700" height="205" fill="#fff"/>
+  <g font-family="DejaVu Sans,sans-serif" font-size="16" fill="#263f50">
+  <text x="35" y="27" font-weight="bold">Independent replicas</text>
+  <text x="256" y="27" font-weight="bold">One bootstrap draw</text>
+  <text x="35" y="62">Replica 1</text>
+  <text x="35" y="103">Replica 2</text>
+  <text x="35" y="144">Replica 3</text>
+  <path d="M119,57 L196,57" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M119,98 L196,98" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M119,139 L196,139" stroke="#263f50" stroke-width="2" fill="none"/>
+  <path d="M205,98 L243,98" stroke="#263f50" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="257" y="61">Replica 2</text>
+  <text x="257" y="102">Replica 1</text>
+  <text x="257" y="143">Replica 2</text>
+  <rect x="343" y="44" width="32" height="19" rx="3" fill="#e8f2f3" stroke="#263f50"/>
+  <rect x="380" y="44" width="32" height="19" rx="3" fill="#f1e7e2" stroke="#263f50"/>
+  <rect x="417" y="44" width="32" height="19" rx="3" fill="#e8f2f3" stroke="#263f50"/>
+  <rect x="343" y="85" width="32" height="19" rx="3" fill="#e8f2f3" stroke="#263f50"/>
+  <rect x="380" y="85" width="32" height="19" rx="3" fill="#f1e7e2" stroke="#263f50"/>
+  <rect x="417" y="85" width="32" height="19" rx="3" fill="#e8f2f3" stroke="#263f50"/>
+  <rect x="343" y="126" width="32" height="19" rx="3" fill="#e8f2f3" stroke="#263f50"/>
+  <rect x="380" y="126" width="32" height="19" rx="3" fill="#f1e7e2" stroke="#263f50"/>
+  <rect x="417" y="126" width="32" height="19" rx="3" fill="#e8f2f3" stroke="#263f50"/>
+  <path d="M460,98 L504,98" stroke="#263f50" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="515" y="82">Recompute</text>
+  <text x="515" y="103">then average</text>
+  <text x="255" y="179">Contiguous time blocks per occurrence</text>
+  </g>
+</svg>

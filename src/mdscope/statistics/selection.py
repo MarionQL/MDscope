@@ -1,87 +1,51 @@
-"""Select descriptive metrics and eligible inferential estimators."""
-from __future__ import annotations
+"""The section 5 interaction occupancy screen: an exact, unrounded inclusive union over systems."""
 
-from ..contracts.statistics import (
-    ESTIMATOR_FLAGS,
-    INTERACTION_METRICS,
-    SIMPLE_FAMILY_KEYS,
-)
+from collections.abc import Mapping
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Literal
 
-
-def time_series_selection(cfg):
-    """None = legacy all metrics; set() = explicit none."""
-    selection = cfg.get("statistics", {}).get("metric_selection")
-    if selection is None or "time_series" not in selection:
-        return None
-    return {(item.get("group"), item["metric"]) for item in selection["time_series"]}
+SCREEN_THRESHOLD = 0.20
 
 
-def selected_time_series(cfg, group, metric):
-    wanted = time_series_selection(cfg)
-    return wanted is None or (group, metric) in wanted
+@dataclass(frozen=True)
+class ScreenState:
+    """Whether a pair identity's bounded inference runs, and why.
 
-
-def interaction_selection(cfg):
-    """None = all legacy interaction metrics; empty tuple = explicit none.
-
-    Each item is (kind, optional exact canonical interaction label, optional
-    metric). Omitting one of the latter two selects all corresponding entries.
+    ``qualified``: at least one compared system reaches the threshold, so every
+    supported side, measured zeros included, keeps inference. ``screened``:
+    every system with a population is resolved and below it. ``unresolved``:
+    none qualifies but some system's occupancy is unavailable, so a
+    below-threshold claim is not confirmed. ``unavailable``: no compared system
+    has the population. Screening never changes point estimates.
     """
-    selection = cfg.get("statistics", {}).get("metric_selection")
-    if selection is None or "interactions" not in selection:
-        return None
-    return tuple((item["kind"], item.get("interaction"), item.get("metric"))
-                 for item in selection["interactions"])
+
+    status: Literal["qualified", "screened", "unresolved", "unavailable"]
+    qualifying: tuple
+    unresolved: tuple
 
 
-def selected_interaction_metrics(selectors, kind, interaction):
-    """Return the selected statistic names, preserving canonical metric order."""
-    if selectors is None:
-        return INTERACTION_METRICS
-    matches = (metric for group, identity, metric in selectors
-               if group == kind and (identity is None or identity == interaction))
-    accepted = set()
-    for metric in matches:
-        accepted.update(INTERACTION_METRICS if metric is None else (metric,))
-    return frozenset(accepted)
+def occupancy_union(occupancy: Mapping, *, threshold: float = SCREEN_THRESHOLD) -> ScreenState:
+    """Screen one identity on the unrounded system occupancies of all compared systems.
 
-
-def simple_family_selection(cfg, family):
-    """Return exact persisted identity tuples, or None for legacy all.
-
-    A present empty list means disabled. The caller must preflight requested
-    identities against saved inputs before publishing statistical outputs.
+    ``occupancy`` maps each compared system with the population to its
+    equal-replica occupancy, or to ``None`` when complete support is
+    unresolved. Systems without the population are left out. Values are
+    compared exactly: pass ``Fraction`` occupancies from integer counts; a
+    float is taken at its exact binary value. ``threshold`` is read as the
+    decimal it is written as, so 0.20 is exactly 1/5 and is inclusive.
     """
-    keys = SIMPLE_FAMILY_KEYS[family]
-    selection = cfg.get("statistics", {}).get("metric_selection")
-    if selection is None or family not in selection:
-        return None
-    return {tuple(item[key] for key in keys) for item in selection[family]}
-
-
-def metric_estimator_enabled(cfg, family, identity, estimator):
-    """Resolve exact-identity estimator toggles without changing legacy mode.
-
-    For listed metrics, explicit ci/hypothesis_tests settings override
-    inference (default True). Broad interaction selectors are OR-combined.
-    """
-    if estimator not in ESTIMATOR_FLAGS[family]:
-        raise ValueError(f"{family} does not support estimator {estimator}")
-    selectors = cfg.get("statistics", {}).get("metric_selection")
-    if selectors is None or family not in selectors:
-        return True
-    if family == "interactions":
-        kind, interaction, metric = identity
-        matches = [
-            row for row in selectors[family]
-            if row["kind"] == kind
-            and (row.get("interaction") is None or row["interaction"] == interaction)
-            and (row.get("metric") is None or row["metric"] == metric)
-        ]
-    else:
-        keys = ("group", "metric") if family == "time_series" else SIMPLE_FAMILY_KEYS[family]
-        matches = [
-            row for row in selectors[family]
-            if tuple(row.get(key) for key in keys) == tuple(identity)
-        ]
-    return any(row.get(estimator, row.get("inference", True)) for row in matches)
+    bound = Fraction(str(threshold))
+    if not 0 <= bound <= 1:
+        raise ValueError("The occupancy threshold is a fraction in [0, 1]")
+    qualifying, unresolved = [], []
+    for system, value in sorted(occupancy.items()):
+        if value is None:
+            unresolved.append(system)
+        elif not 0 <= Fraction(value) <= 1:
+            raise ValueError(f"Occupancy of {system} is not a fraction")
+        elif Fraction(value) >= bound:
+            qualifying.append(system)
+    status = ("qualified" if qualifying else "unresolved" if unresolved
+              else "screened" if occupancy else "unavailable")
+    return ScreenState(status, tuple(qualifying), tuple(unresolved))

@@ -1,106 +1,110 @@
-"""Read-only statistics manifest facts shared by saved-data consumers.
+"""Immutable numerical record generation for saved-only consumers."""
 
-Publication requires an explicit completed lifecycle. Legacy readers may
-accept a missing manifest or missing method metadata, but cannot silently
-promote a manifest with no completion status to a completed publication.
-"""
-from __future__ import annotations
-
+from dataclasses import asdict
+from hashlib import sha256
 import json
-from dataclasses import dataclass
+import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION
+from ..core.persistence import atomic_json, sync_directory
+from ..core.provenance import file_digest
 
 
-@dataclass(frozen=True)
-class StatisticsManifest:
-    path: Path
-    state: str
-    payload: dict | None = None
-    error: str | None = None
+def write_statistics(destination, records, *, unavailable=(), alignments=None, grids=None, contrasts=None,
+                     incompatible=None):
+    """Commit one JSON-lines record set and its receipt in a single rename.
 
-    @property
-    def status(self):
-        return self.payload.get("status") if self.payload is not None else None
-
-    @property
-    def methods_present(self):
-        return self.payload is not None and "methods" in self.payload
-
-    def family_disabled(self, family: str) -> bool:
-        return (self.payload is not None and
-                self.payload.get("families", {}).get(family) == "disabled")
-
-    @property
-    def complete(self) -> bool:
-        return self.state == "complete"
-
-
-def _project_publication(path):
-    if path.parent.name == "statistics" and path.parent.parent.name == "project_summary":
-        attempt = path.parents[2] / ".state/finalization.json"
-        if attempt.exists():
-            try:
-                publication = json.loads(attempt.read_text())
-                if not isinstance(publication, dict) or publication.get("status") not in {"running", "complete"}:
-                    raise ValueError("invalid finalization status")
-            except (OSError, ValueError, TypeError) as exc:
-                return StatisticsManifest(path, "invalid", error=f"{attempt}: {exc}")
-            if publication["status"] != "complete":
-                return StatisticsManifest(path, "incomplete", error="latest project finalization did not complete; previous results were preserved")
-    return None
-
-
-def read_statistics_manifest(path: str | Path) -> StatisticsManifest:
-    """Separate parsing/shape/lifecycle facts from consumer admission policy."""
-    path = Path(path)
-    publication = _project_publication(path)
-    if publication is not None:
-        return publication
-    if not path.is_file():
-        return StatisticsManifest(path, "missing")
-    try:
-        payload = json.loads(path.read_text())
-    except (OSError, ValueError, TypeError) as exc:
-        return StatisticsManifest(path, "invalid", error=str(exc))
-    if not isinstance(payload, dict):
-        return StatisticsManifest(path, "invalid", error="expected a JSON object")
-    families = payload.get("families", {})
-    if not isinstance(families, dict) or any(value not in ('enabled', 'disabled') for value in families.values()):
-        return StatisticsManifest(path, "invalid", error="families must be an object")
-    if "methods" in payload and not isinstance(payload["methods"], dict):
-        return StatisticsManifest(path, "invalid", error="methods must be an object")
-    if "status" in payload and not isinstance(payload['status'], str):
-        return StatisticsManifest(path, "invalid", error="status must be a string")
-    if "status" not in payload:
-        return StatisticsManifest(path, "legacy", payload=payload)
-    return StatisticsManifest(
-        path, "complete" if payload["status"] == "complete" else "incomplete",
-        payload=payload,
-    )
-
-
-def statistics_status(cfg, root, family):
-    """Explain eligibility with explicit legacy and publication policies."""
-    stats = cfg.get('statistics', {})
-    option = stats.get('families', {}).get(family, True)
-    if (not stats.get('enabled', True) or option is False or
-            (isinstance(option, dict) and not option.get('enabled', True))):
-        return 'disabled'
-    facts = read_statistics_manifest(Path(root)/'project_summary/statistics/manifest.json')
-    if facts.state == 'missing':
-        return 'legacy_unverified'
-    if facts.state == 'invalid':
-        return 'invalid_manifest'
-    if facts.state == 'incomplete':
-        return 'incomplete'
-    if facts.family_disabled(family):
-        return 'unavailable'
-    if facts.state == 'legacy' or not facts.methods_present:
-        return 'legacy_unverified'
-    return 'valid'
-
-
-def current_statistics(cfg, root, family):
-    """Do not ingest disabled, incomplete, or malformed statistical products."""
-    return statistics_status(cfg, root, family) in {'valid', 'legacy_unverified'}
-
+    ``unavailable`` lists ``(MeasurementKey, reason)`` of configured runs
+    that have no saved inference; the receipt names them so an omission is
+    never silent. ``alignments`` maps a fitted measurement's key to the
+    alignment it was measured in (fit name, selection, authored reference
+    and bound fit reference identity per replica), recorded with each of its ranges as provenance. ``grids``
+    is the automatic grid resolution the evidence was measured on (``pipeline.grids.resolution``), from which
+    publication recomputes the measured requests. ``contrasts`` maps each
+    configured contrast name to its ordered ``(reference, target)`` systems;
+    the receipt names them, and every contrast record of that pair is the
+    named contrast. ``incompatible`` maps ``(MeasurementKey, reference,
+    target, reason)`` to the number of groups whose contrast was not
+    supported; the receipt lists them. None changes a record. Each range
+    lists the systems whose records it holds, so publication can plan a
+    system subset without decoding values.
+    """
+    alignments = alignments or {}
+    destination = Path(destination)
+    if destination.exists():
+        raise FileExistsError(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".statistics-", dir=destination.parent) as temporary:
+        stage = Path(temporary) / "generation"
+        stage.mkdir()
+        data = stage / "records.jsonl"
+        count = 0
+        ranges = {}
+        with data.open("wb") as stream:
+            for record in records:
+                key = (record.measurement, record.group, record.metric_coordinate)
+                entry, digest = ranges.setdefault(key, ({"offset": stream.tell(), "bytes": 0, "rows": 0,
+                    "measurement": asdict(record.measurement), "group": record.group,
+                    "coordinate": record.metric_coordinate, "units": record.units,
+                    "windows": [], "systems": [],
+                    **({"alignment": alignments[record.measurement]} if record.measurement in alignments else {})},
+                    sha256()))
+                features = record.pair_features
+                if not entry["rows"] and features is not None:
+                    entry["pair_features"] = features
+                if entry.get("pair_features") != features:
+                    raise ValueError("Incompatible feature identities within a statistical range")
+                for system in (record.reference_system, record.system):
+                    if system is not None and system not in entry["systems"]:
+                        entry["systems"].append(system)
+                if stream.tell() != entry["offset"] + entry["bytes"]:
+                    raise ValueError("Statistical records must be contiguous per exact scalar identity")
+                if entry["units"] != record.units:
+                    raise ValueError("Incompatible statistics units within a scalar identity")
+                # Each system has its own window and a contrast the window its two systems share: one
+                # window per panel (system, reference system), whose replica records share it.
+                panel = {"system": record.system, "reference_system": record.reference_system}
+                held = next((item for item in entry["windows"] if {name: item[name] for name in panel} == panel),
+                            None)
+                if held is None:
+                    entry["windows"].append({**panel, **asdict(record.window)})
+                elif {name: held[name] for name in ("start_ps", "stop_ps")} != asdict(record.window):
+                    raise ValueError("Incompatible statistics windows within one system or contrast")
+                if record.resampling_algorithm not in ((RESAMPLING_ALGORITHM,) if record.bootstrap_draws
+                                                      else (None,)):
+                    raise ValueError("A statistics generation records one resampling algorithm for its draws")
+                row = asdict(record)
+                # Family-specific diagnostics are stored only by the records that carry them.
+                for name in ("diffusion_fit", "episode_support", "conditional_support", "pair_features"):
+                    if row[name] is None:
+                        del row[name]
+                payload = (json.dumps(row, allow_nan=False, sort_keys=True) + "\n").encode()
+                stream.write(payload)
+                digest.update(payload)
+                entry["bytes"] += len(payload)
+                entry["rows"] += 1
+                count += 1
+            stream.flush()
+            os.fsync(stream.fileno())
+        if not count:
+            raise ValueError("No statistical records to publish")
+        atomic_json(stage / "manifest.json", {"version": STATISTICS_VERSION, "complete": True, "rows": count,
+            "resampling_algorithm": RESAMPLING_ALGORITHM,
+            "bytes": data.stat().st_size, "sha256": file_digest(data),
+            "scalars": [{**entry, "sha256": digest.hexdigest(),
+                         **({"pair_features": [(asdict(measurement), group) for measurement, group in entry["pair_features"]]}
+                            if "pair_features" in entry else {})}
+                        for entry, digest in ranges.values()],
+            **({"unavailable": [{"measurement": asdict(key), "reason": reason} for key, reason in unavailable]}
+               if unavailable else {}),
+            **({"grids": grids} if grids is not None else {}),
+            **({"contrasts": {name: {"reference": reference, "target": target}
+                              for name, (reference, target) in contrasts.items()}} if contrasts else {}),
+            **({"incompatible_contrasts": [
+                {"measurement": asdict(key), "reference": reference, "target": target, "reason": reason,
+                 "groups": groups} for (key, reference, target, reason), groups in incompatible.items()]}
+               if incompatible else {})})
+        stage.rename(destination)
+        sync_directory(destination.parent)

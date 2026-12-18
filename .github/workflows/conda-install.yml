@@ -1,0 +1,49 @@
+name: Complete Conda installation
+on:
+  pull_request:
+    paths:
+      - environment.yml
+      - pyproject.toml
+      - src/mdscope/config/**
+      - src/mdscope/cli.py
+      - src/mdscope/core/dssp_backend.py
+      - src/mdscope/analyses/structure/**
+      - tests/test_dssp_version.py
+      - tests/analyses/test_structure.py
+      - tests/analyses/test_sasa.py
+      - .github/workflows/conda-install.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conda-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CONDA_CHANNEL_PRIORITY: strict
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install pinned Miniforge
+        run: |
+          installer="$RUNNER_TEMP/miniforge.sh"
+          curl -fsSL --retry 3 https://github.com/conda-forge/miniforge/releases/download/26.9.4-2/Miniforge3-26.9.4-2-Linux-x86_64.sh -o "$installer"
+          printf '%s  %s\n' bbaf16b3897da24c4be50315934ba74848f617b4495982841d6a0a60e0edbbdf "$installer" | sha256sum --strict --check
+          bash "$installer" -b -p "$RUNNER_TEMP/miniforge"
+          echo "CONDA=$RUNNER_TEMP/miniforge" >> "$GITHUB_ENV"
+      - name: Create complete runtime environment
+        run: |
+          "$CONDA/bin/conda" env create -f environment.yml
+          "$CONDA/bin/conda" run -n mdscope python -m pip check
+          "$CONDA/bin/conda" run -n mdscope python -c "import mdscope, freesasa, MDAnalysis; print(mdscope.__version__)"
+          "$CONDA/bin/conda" run -n mdscope mkdssp --version
+          "$CONDA/bin/conda" run -n mdscope mdscope catalog --json > /dev/null
+      - name: Exercise the installed native backends
+        run: |
+          "$CONDA/bin/conda" run -n mdscope python -m pip install pytest jsonschema
+          "$CONDA/bin/conda" run -n mdscope python -m pytest -q \
+            tests/test_dssp_version.py \
+            tests/analyses/test_structure.py::test_mkdssp_backend_keeps_missing_backbone_explicit \
+            tests/analyses/test_structure.py::test_mkdssp_interchain_sheet_is_invariant_to_periodic_chain_images \
+            tests/analyses/test_sasa.py::test_source_sasa_periodic_sphere_and_matched_burial

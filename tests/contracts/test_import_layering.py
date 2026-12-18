@@ -3,6 +3,8 @@
 Intended order: core -> observables/interactions -> mechanisms ->
 systems -> statistics/reporting -> pipeline -> cli. The `config/` package may
 import `core/` and `contracts/`, not execution or presentation layers.
+Reporting never imports statistics: it publishes saved records and computes
+no inference.
 Function-level imports count:
 they still couple the lower package to the higher one.
 """
@@ -19,6 +21,8 @@ FORBIDDEN = {
     "interactions": HIGHER,
     "config": HIGHER | {"observables", "interactions", "systems"},
     "systems": {"pipeline", "statistics", "reporting"},
+    # Reporting reads saved statistical records; inference stays in statistics.
+    "reporting": {"statistics", "pipeline"},
 }
 # (importing module, imported module): reason. Remove entries as they are fixed.
 ALLOWED = {}

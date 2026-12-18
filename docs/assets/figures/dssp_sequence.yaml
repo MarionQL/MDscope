@@ -1,0 +1,29 @@
+{
+  "publication": {
+    "baseline": false,
+    "systems": [
+      {
+        "system": "A",
+        "color": "#AA4B26"
+      },
+      {
+        "system": "B",
+        "color": "#006971"
+      }
+    ],
+    "figures": [
+      {
+        "measurement": {
+          "estimator_id": "dssp",
+          "run_id": "joined",
+          "scientific_id": "abfd9ff2e50ad972ac041ed9747289d8146cba3a6d48c3bfa5e50ccbf131d280"
+        },
+        "family": "profile"
+      }
+    ],
+    "formats": [
+      "png",
+      "svg"
+    ]
+  }
+}
