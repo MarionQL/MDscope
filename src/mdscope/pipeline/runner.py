@@ -619,11 +619,6 @@ def _file_status(path):
     return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns, status.st_ctime_ns
 
 
-def receipt_charge_of(projection):
-    """The retained charge of a cached receipt projection: its decoded objects, from its JSON size."""
-    return receipt_charge(written_bytes(projection))
-
-
 def _saved_projection(receipt):
     """The parts of an input receipt that saved-only admission reads, kept between its calls.
 
@@ -674,12 +669,12 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
     for inputs in replicas(cfg, base):
         label = "/".join(inputs.key)
         root = replica_root(cfg, base, *inputs.key)
-        receipt_charge = receipt_read_bytes(root)
+        read_charge = receipt_read_bytes(root)
         status = _file_status(root / RECEIPT)
         cached = receipts.get(root) if receipts is not None else None
         if cached is not None and status is not None and cached[0] == status:
-            if receipt_charge > remaining:
-                raise ValueError(f"{root / RECEIPT} exceeds the metadata budget ({receipt_charge} bytes charged, "
+            if read_charge > remaining:
+                raise ValueError(f"{root / RECEIPT} exceeds the metadata budget ({read_charge} bytes charged, "
                                  f"{remaining} allowed); run with more memory")
             receipt = cached[1]
         else:
@@ -688,7 +683,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                 receipts.pop(root, None)  # its charge stays deducted for this call: a conservative bound
                 if receipt is not None:
                     receipt = _saved_projection(receipt)
-                    retained = receipt_charge_of(receipt)
+                    retained = receipt_charge(written_bytes(receipt))  # decoded objects, from JSON size
                     receipts[root] = (status, receipt, retained)
                     remaining -= retained
         if receipt is None:
@@ -738,7 +733,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
             path = evidence_root(root, request.key)
             if not path.exists():
                 raise ValueError(f"{where} has no evidence; run mdscope execute first")
-            available = remaining - receipt_charge
+            available = remaining - read_charge
             needed = manifest_decode_bytes(path, request.key)
             if needed > available:
                 raise ValueError(f"{where}: its saved evidence manifest needs {needed:,} bytes of memory before it "
@@ -795,7 +790,7 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
             sources.setdefault(request.key, {})[inputs.key] = ReplicaSource(path, manifest.binding, system,
                                                                           manifest.fit_reference_id)
             remaining -= binding_retained_bytes(manifest.binding)
-            if remaining < receipt_charge:
+            if remaining < read_charge:
                 raise ValueError(f"{where}: the saved bindings kept for inference need more memory than the "
                                  f"{budget_bytes:,} bytes available; run with more memory or infer fewer runs")
             del manifest

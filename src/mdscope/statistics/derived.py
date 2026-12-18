@@ -110,10 +110,6 @@ def _criterion(request):
     return {name: json.loads(value) for name, value in request.criterion_values}
 
 
-def _criterion_text(request, name, default="null"):
-    return dict(request.criterion_values).get(name, default)
-
-
 def _exact(request, parents, estimators):
     if (request.key.estimator_id not in estimators
             or tuple(dict.fromkeys(parent.key for parent in parents)) != request.dependencies):
@@ -292,7 +288,7 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
     budget_bytes = available_bytes(budget_bytes)
     _exact(request, (parent,), EPISODE_ESTIMATORS)
     # The admitted parent's fingerprinted criterion must define one physical pair per group.
-    refusal = residence_refusal(parent.key.estimator_id, json.loads(_criterion_text(parent, "axis_kinds")))
+    refusal = residence_refusal(parent.key.estimator_id, _criterion(parent).get("axis_kinds"))
     if refusal:
         raise ValueError(refusal)
     validate_policy(policy)
