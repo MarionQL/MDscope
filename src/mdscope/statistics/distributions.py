@@ -13,22 +13,9 @@ from ..contracts.measurements import profile_criteria_bytes
 from ..contracts.outputs import ObservationState, density_profile_groups, validate_profile_streams
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence, profile_manifest_read_bytes
-from .common import covered_contrasts, admit_input, check_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import (covered_contrasts, admit_input, check_contrasts, system_windows, contrast_record_bytes,
+                     ratio_influence, ratio_of_sums, validate_policy)
 from .scalar import infer_scalar
-
-
-def rdf_from_counts(rows):
-    """Historical ordered-pair normalization with the shell exposure already retained."""
-    counts, exposure = np.sum(rows, axis=0)
-    return float(counts / exposure) if exposure > 0 else np.nan
-
-
-def _radial_influence(rows):
-    """Dependence diagnostic for a pooled count/exposure quotient."""
-    if not np.isfinite(rows).all():
-        return (np.full(len(rows), np.nan),)
-    value = rdf_from_counts(rows)
-    return ((rows[:, 0] - value * rows[:, 1]) / rows[:, 1].mean(),)
 
 
 def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
@@ -140,6 +127,6 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
                         yield replica, times, reduced, state[:, column], m.grid_sha256, m.scientific_id
 
                 yield from infer_scalar(request.key, group, units, windows, series(), policy, identity, contrasts,
-                                        coordinate=coordinate, nonlinear=rdf_from_counts if rdf else None,
-                                        diagnostics=_radial_influence if rdf else None)
+                                        coordinate=coordinate, nonlinear=ratio_of_sums if rdf else None,
+                                        diagnostics=ratio_influence if rdf else None)
             del data, series

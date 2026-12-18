@@ -320,5 +320,17 @@ def ratio_linearization(values):
     return (values[:, 0] - np.nan_to_num(ratio_of_sums(values[np.isfinite(values).all(axis=1)])) * values[:, 1],)
 
 
+def ratio_influence(values):
+    """Per-row linearization ``(a_t − r b_t)/b̄`` of the ratio of sums, its dependence diagnostic.
+
+    NaN for every row unless every row is finite and the ratio is defined.
+    """
+    values = np.asarray(values, dtype=float)
+    ratio = ratio_of_sums(values) if np.isfinite(values).all() else np.nan
+    if not np.isfinite(ratio):
+        return (np.full(len(values), np.nan),)
+    return ((values[:, 0] - ratio * values[:, 1]) / values[:, 1].mean(),)
+
+
 def interval(draws):
     return tuple(float(x) for x in np.quantile(draws, [0.025, 0.975], method="linear"))

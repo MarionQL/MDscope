@@ -28,17 +28,17 @@ from ..contracts.measurements import (CONTACT_OBSERVABLES, DSSP_STATES, EVENT_RO
                                       STATE_ROLES, GapPolicy, estimator_definition,
                                       residence_refusal)
 from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
-from ..contracts.statistics import (RESAMPLING_ALGORITHM, ConditionalSupport, EpisodeSupport, InferencePolicy,
+from ..contracts.statistics import (ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
 from ..core.evidence_io import iter_evidence
 from .common import (covered_contrasts, admit_input, admit_inputs, check_contrasts, compatible_contrasts,
                      contrast_record_bytes,
                      draw_key, draw_rng,
-                     interval, ratio_linearization, ratio_of_sums, system_identity, system_windows,
+                     ratio_linearization, ratio_of_sums, system_identity, system_windows,
                      validate_policy)
 from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
                        presence_occupancy, screen_occupancies)
-from .scalar import direct_contrasts, infer_scalar, pair_window
+from .scalar import direct_contrasts, infer_scalar, pair_window, with_interval
 from .selection import SCREEN_THRESHOLD
 from .surface import surface_group_chemistry
 
@@ -161,15 +161,6 @@ def _record(request, group, coordinate, units, window, kind, system, replica, va
         request.key, group, coordinate, units, window, kind, system, replica, None, value, status, expected,
         contributing, support_count, replica_sd, None, None, None, "unsupported", screening, None, policy.seed, (),
         coverage, receipts, **fields)
-
-
-def _with_interval(record, draws, policy, method):
-    if record.value is None or not np.isfinite(draws).all():
-        return record
-    bounds = interval(draws)
-    return replace(record, confidence_interval=bounds, confidence_level=.95, interval_method=method,
-                   uncertainty_status="supported", bootstrap_draws=policy.draws,
-                   resampling_algorithm=RESAMPLING_ALGORITHM)
 
 
 # ---------------------------------------------------------------- episodes (#355)
@@ -563,7 +554,7 @@ class _EpisodeUnit:
         if self.resamples is None:
             return record, None
         draws = np.array([self.values[r][index] for r in contributing])[self.resamples].mean(axis=1)
-        return _with_interval(record, draws, self.policy, "replica_cluster_percentile"), draws
+        return with_interval(record, draws, self.policy, "replica_cluster_percentile"), draws
 
 
 def _episode_contrast(left, right, left_draws, right_draws, policy):
@@ -584,7 +575,7 @@ def _episode_contrast(left, right, left_draws, right_draws, policy):
         uncertainty_status="unsupported", bootstrap_draws=0, resampling_algorithm=None,
         design="independent", episode_support=None)
     if left_draws is not None and right_draws is not None:
-        record = _with_interval(record, right_draws - left_draws, policy, "direct_replica_cluster_percentile")
+        record = with_interval(record, right_draws - left_draws, policy, "direct_replica_cluster_percentile")
     return record
 
 

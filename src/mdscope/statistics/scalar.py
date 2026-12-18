@@ -143,7 +143,7 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
             sample_windows_ps=((float(times[0]), float(times[-1])) if times.size else None,),
         )
         if distribution is not None:
-            record = _with_interval(record, distribution, policy, "moving_block")
+            record = with_interval(record, distribution, policy, "moving_block")
         return record, prefix
 
     def system_estimate(system, records, prefixes, window):
@@ -169,7 +169,7 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
 
         draws = np.fromiter((system_draw(ordinal) for ordinal in range(policy.draws)), dtype=float,
                             count=policy.draws)
-        return _with_interval(record, draws, policy, "hierarchical_moving_block"), draws
+        return with_interval(record, draws, policy, "hierarchical_moving_block"), draws
 
     by_system, held = defaultdict(list), {}
     prefixes = {}
@@ -225,7 +225,7 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
                              left.observation_status, right.observation_status)
                          else ObservationState.MISSING_OBSERVATION, design="independent")
         if left_draws is not None and right_draws is not None:
-            record = _with_interval(record, right_draws - left_draws, policy, "direct_hierarchical_moving_block")
+            record = with_interval(record, right_draws - left_draws, policy, "direct_hierarchical_moving_block")
         return record
 
     yield from direct_contrasts(contrasts, canonical)
@@ -266,7 +266,7 @@ def _draw_mean(prefix, block, rng, circular, nonlinear):
     return float(wrap_degrees(np.angle(z, deg=True))) if abs(z) > 1e-12 else np.nan
 
 
-def _with_interval(record, draws, policy, method):
+def with_interval(record, draws, policy, method):
     """Attach a percentile interval only when every draw and both bounds are finite.
 
     A draw without a defined estimate (a resample whose ratio denominator sums

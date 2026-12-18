@@ -22,28 +22,14 @@ from ..contracts.outputs import ObservationState
 from ..contracts.statistics import InferencePolicy
 from ..core.evidence_io import iter_evidence
 from ..core.molecules import residue_number
-from .common import covered_contrasts, admit_input, check_contrasts, system_windows, contrast_record_bytes, validate_policy
+from .common import (covered_contrasts, admit_input, check_contrasts, system_windows, contrast_record_bytes,
+                     ratio_influence, ratio_of_sums, validate_policy)
 from .scalar import infer_scalar
 
 # The framewise value role and the record units of each scalar estimator.
 _SCALARS = {"thickness": ("separation", "Å"), "bilayer_normal": ("normal_deviation", "°"),
             "signed_surface_distance": ("signed_surface_distance", "Å")}
 _ORDER_ROLES = ("molecule_order_sum", "ordered_molecule_count")
-
-
-def order_quotient(rows):
-    """Equal-molecule mean of ``[frame, (sum, molecules)]`` rows; NaN without a contributing molecule."""
-    total, molecules = np.sum(rows, axis=0)
-    return float(total / molecules) if molecules > 0 else np.nan
-
-
-def order_influence(rows):
-    """Per-frame linearization ``(S_t − r M_t)/M̄`` of the pooled quotient, its dependence diagnostic."""
-    rows = np.asarray(rows, dtype=float)
-    ratio = order_quotient(rows) if np.isfinite(rows).all() else np.nan
-    if not np.isfinite(ratio):
-        return (np.full(len(rows), np.nan),)
-    return ((rows[:, 0] - ratio * rows[:, 1]) / rows[:, 1].mean(),)
 
 
 def _series(manifest, root, replica, key, window, group, roles, budget):
@@ -111,4 +97,4 @@ def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), 
 
         yield from infer_scalar(request.key, group, units, windows, series(), policy, identity, contrasts,
                                 coordinate=(residue_number(group[0]),) if residues else (),
-                                **({"nonlinear": order_quotient, "diagnostics": order_influence} if order else {}))
+                                **({"nonlinear": ratio_of_sums, "diagnostics": ratio_influence} if order else {}))
