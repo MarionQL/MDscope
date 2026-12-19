@@ -113,9 +113,9 @@ frames:
   start: 100
   stride: 1
 
-# Leaflet membership for fixed-cohort grouping (displacement by leaflet), from the first sampled frame.
-# Every population anchor must lie in one of the two leaflet bands. Cholesterol can flip between leaflets
-# on the microsecond scale; a fixed cohort keeps its frame-0 assignment.
+# Fixed leaflet membership is assigned from stored source-frame index 0, not from the first analysis frame
+# at 100 ns. Verify that the pre-equilibration assignment is appropriate; change this source-frame index
+# explicitly if using a common post-equilibration cohort. Cholesterol may switch leaflets later.
 leaflet_cohort:
   frame: 0
   axis: z
