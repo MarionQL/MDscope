@@ -16,7 +16,7 @@ import MDAnalysis as mda
 import numpy as np
 from numpy.typing import NDArray
 
-from .sequence import chain_label
+from .sequence import chain_labels
 
 
 def lipid_ownership(universe, atoms, species_selections=None):
@@ -74,7 +74,7 @@ class IdentityTable:
     chain_id: NDArray[np.str_]
     # Biological residue identity shared across independently built replica
     # topologies: resid number and the canonical ``chain:RESNAME:resid[icode]``
-    # key (chain label as in ``core.sequence.chain_label``). Topology indices
+    # key (chain label as in ``core.sequence.chain_labels``). Topology indices
     # are local to one topology; these keys are the cross-replica
     # correspondence. Separators keep a resname ending in a digit unambiguous.
     residue_number: NDArray[np.int64]
@@ -107,9 +107,11 @@ def _atom_indices(indices, size, label):
 def topology_identity(universe: mda.Universe) -> tuple[str, tuple[str, ...]]:
     """Return the ordered topology identity and its chain labels without coordinates."""
     atoms = universe.atoms
-    chains = tuple(chain_label(atom) for atom in atoms)
+    chains = chain_labels(atoms)
     try:
-        bonds = sorted(tuple(sorted(map(int, pair))) for pair in universe.bonds.indices)
+        # Each bond as its (lower, higher) atom pair, all pairs in lexicographic order.
+        bonds = np.sort(np.asarray(universe.bonds.indices, dtype=np.int64).reshape(-1, 2), axis=1)
+        bonds = bonds[np.lexsort((bonds[:, 1], bonds[:, 0]))].tolist()
     except mda.exceptions.NoDataError:
         bonds = None
     topology = {
@@ -143,7 +145,7 @@ def _residue_identity(atoms, chains):
 def atom_labels(universe: mda.Universe) -> tuple[tuple[str, str], ...]:
     """Ordered canonical chain and local residue/atom labels for coordinate correspondence."""
     atoms = universe.atoms
-    chains = tuple(chain_label(atom) for atom in atoms)
+    chains = chain_labels(atoms)
     _, keys = _residue_identity(atoms, chains)
     return tuple((chain, f"{key[len(chain) + 1:]}:{name}")
                  for chain, key, name in zip(chains, keys, atoms.names))

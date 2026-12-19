@@ -95,7 +95,7 @@ def discover_covalent_glycans(u, spec):
                 f"Glycan component {component} bonds to multiple attachment atoms "
                 f"{sites.names.tolist()}; the linkage is ambiguous")
         site = sites[0]
-        chain = sequence_chain_label(site)
+        chain = sequence_chain_label(sites)
         name = _attachment_label(site, chain)
         if name in out_gly:
             raise ValueError(f"Multiple glycan components map to attachment {name}")

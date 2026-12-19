@@ -13,21 +13,27 @@ AA3 = dict(zip(
 AA3.update({name: "H" for name in ("HSD", "HSE", "HSP", "HID", "HIE", "HIP")})
 
 
-def chain_label(atom) -> str:
-    """Nonblank atom chainID, then segid; unknown identity is explicit."""
-    for attribute in ("chainID", "segid"):
+def chain_labels(atoms) -> tuple[str, ...]:
+    """Each atom's nonblank chainID, then segid; unknown identity is explicit as ``"?"``.
+
+    Reads whole attribute arrays of the ``AtomGroup`` rather than one
+    ``Atom`` object per atom.
+    """
+    columns = []
+    for attribute in ("chainIDs", "segids"):
         try:
-            value = str(getattr(atom, attribute, "") or "").strip()
-        except NoDataError:
+            values = getattr(atoms, attribute)
+        except (AttributeError, NoDataError):
             continue
-        if value:
-            return value
-    return "?"
+        columns.append([str(value or "").strip() for value in values])
+    if not columns:
+        return ("?",) * len(atoms)
+    return tuple(next((value for value in labels if value), "?") for labels in zip(*columns))
 
 
-def sequence_chain_label(atom):
-    """Use a nonblank chainID, otherwise a nonblank segment label."""
-    chain = chain_label(atom)
+def sequence_chain_label(atoms):
+    """The nonblank chainID, otherwise segment label, of the first atom of ``atoms``."""
+    chain = chain_labels(atoms[:1])[0]
     if chain == "?":
         raise ValueError("Glycan chain labels require chainID or segid")
     return chain
