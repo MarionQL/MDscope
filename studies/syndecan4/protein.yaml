@@ -26,7 +26,7 @@ systems:
       BGAL: 58
       CER160: 0
     replicas:
-      # CONFIRM (membrane.yaml): raw production output beside each replica's run input.
+      # Owner-supplied system-whole XTC paths; see membrane.yaml preflight before MSD.
       rep1:
         trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep1.xtc
       rep2:
@@ -43,7 +43,7 @@ systems:
       BGAL: 0
       CER160: 82
     replicas:
-      # CONFIRM (membrane.yaml): each replica's raw production trajectory.
+      # Owner-supplied system-whole XTC paths, not independently verified raw production.
       rep1:
         trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep1.xtc
       rep2:
