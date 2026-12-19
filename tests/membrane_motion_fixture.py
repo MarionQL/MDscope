@@ -97,7 +97,7 @@ def _lipids(glyco):
             for _ in range(PER_LEAFLET[species])]
 
 
-def _topology(path, lipids, rng):
+def _topology(lipids, rng):
     n = len(lipids)
     universe = mda.Universe.empty(2 * n, n_residues=n, atom_resindex=np.repeat(np.arange(n), 2), trajectory=True)
     universe.add_TopologyAttr("names", [atom for name, _ in lipids for atom in (ANCHOR[name], "C1")])
@@ -158,7 +158,7 @@ def write_study(root, *, frames=4000, dt_ps=100., start_ns=20, stride_ns=1, seed
     blocks = []
     for name, (_, glyco) in SYSTEMS.items():
         lipids = _lipids(glyco)
-        universe, xy = _topology(root / f"{name}.pdb", lipids, rng)
+        universe, xy = _topology(lipids, rng)
         species = np.array([next(s for s in SPECIES if s == lipid or s == "GLYCO" and lipid == glyco)
                             for lipid, _ in lipids])
         leaflets = np.array([leaflet for _, leaflet in lipids], bool)

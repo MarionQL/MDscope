@@ -1,6 +1,7 @@
 """The diffusion qualification against analytic MSD curves and one saved synthetic NPT study."""
 
 import os
+import shutil
 import subprocess
 import sys
 
@@ -82,7 +83,7 @@ def test_factorial_effects_and_welch_intervals():
 
 def test_saved_synthetic_npt_study_is_qualified_from_its_records(tmp_path):
     """Execute, infer and qualify a short 2 x 2 NPT study; D at the qualified window recovers the model."""
-    config = write_study(tmp_path, frames=1600, start_ns=10)
+    config = write_study(tmp_path, frames=1600, start_ns=10, stride_ns=2)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, (os.getcwd(), os.environ.get("PYTHONPATH")))))
     for command in (["execute"], ["statistics"]):
         subprocess.run([sys.executable, "-m", "mdscope.cli", *command, str(config)], check=True, cwd=tmp_path,
@@ -105,3 +106,24 @@ def test_saved_synthetic_npt_study_is_qualified_from_its_records(tmp_path):
                  "frames_leaflet", "frames_molecular_type"):
         assert (tmp_path / "qualification" / f"{name}.png").stat().st_size > 0
     assert "Qualified window" in (tmp_path / "qualification" / "qualification.md").read_text()
+
+
+def test_factorial_names_must_be_study_systems(tmp_path):
+    config = write_study(tmp_path, frames=10)
+    with pytest.raises(ValueError, match="absent from .*: sdc4"):
+        q.analyse(tmp_path / "missing", config, tmp_path / "out", ("sdc4", "membrane_gl", "sdc4_nogl", "membrane_nogl"))
+
+
+def test_example_figures_match_their_receipt(tmp_path):
+    from scripts.qualification import diffusion_examples as examples
+
+    examples.check(examples.ROOT)
+    assets = tmp_path / examples.ASSETS
+    shutil.copytree(examples.ROOT / examples.ASSETS, assets)
+    (assets / "extra.png").write_bytes(b"")
+    with pytest.raises(ValueError, match="differ from their receipt"):
+        examples.check(tmp_path)
+    (assets / "extra.png").unlink()
+    (assets / "frames_leaflet.png").write_bytes(b"stale")
+    with pytest.raises(ValueError, match="Stale diffusion example frames_leaflet"):
+        examples.check(tmp_path)

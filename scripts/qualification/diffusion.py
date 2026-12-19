@@ -296,9 +296,8 @@ def draw_effects(path, run, table, systems, window, qualified):
         for row, group in enumerate(groups):
             effect = table[group][name]
             low, high = effect["ci95"]
-            excludes = low > 0 or high < 0
             ax.plot([low, high], [row, row], color="#3b3b3b", lw=1)
-            ax.scatter(effect["value"], row, color="#3b3b3b" if excludes else "white", edgecolor="#3b3b3b", zorder=3)
+            ax.scatter(effect["value"], row, color="#3b3b3b", zorder=3)
         ax.axvline(0, color=".5", lw=.8, ls="--")
         ax.set_title(_effect_title(table[groups[0]][name]["weights"], systems), fontsize=7)
         ax.set_xlabel("ΔD (nm²/ns)")
@@ -306,8 +305,8 @@ def draw_effects(path, run, table, systems, window, qualified):
     axes[0].invert_yaxis()
     state = "qualified" if qualified else "NOT QUALIFIED — provisional"
     fig.suptitle(f"{run}: differences of replica-mean D over [{window[0] / 1e3:g}, {window[1] / 1e3:g}] ns ({state})\n"
-                 "Welch 95 % intervals over independent replicas (n = 3 per system: descriptive); "
-                 "filled: interval excludes 0", fontsize=9)
+                 "Welch 95 % intervals over independent replicas (n = 3 per system), not adjusted for the "
+                 "number of comparisons: descriptive, not tests", fontsize=9)
     fig.savefig(path, dpi=160)
 
 
@@ -389,6 +388,8 @@ def frame_ratios(per_run, options):
 
 def analyse(statistics, config_path, output, factorial, window=None):
     config = load_config(config_path, check_paths=False)
+    if unknown := sorted(set(factorial or ()) - set(config["systems"])):
+        raise ValueError(f"--factorial names systems absent from {config_path}: {', '.join(unknown)}")
     systems = {name: (spec.get("label", name), spec.get("color", f"C{i}"))
                for i, (name, spec) in enumerate(config["systems"].items())}
     order = list(config.get("populations") or {})
