@@ -257,7 +257,10 @@ def _aggregate(records, kind):
 def _draw_mean(prefix, block, rng, circular, nonlinear):
     if nonlinear is not None:
         starts, stops = moving_blocks(len(prefix), block, rng)
-        return float(nonlinear(np.concatenate([prefix[start:stop] for start, stop in zip(starts, stops)])))
+        # The resampled rows, block after block: one gather of each block's consecutive rows.
+        lengths = stops - starts
+        rows = np.arange(lengths.sum()) + np.repeat(starts - (np.cumsum(lengths) - lengths), lengths)
+        return float(nonlinear(prefix[rows]))
     if not circular:
         return moving_block_mean(prefix, block, rng)
     n = len(prefix) - 1
