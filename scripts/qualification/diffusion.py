@@ -358,18 +358,21 @@ def draw_frames(path, grouping, lab, membrane, systems, order):
     fig, axes = _figure(len(layout), len(layout[0]))
     for ax, group in zip(axes.flat, (g for row in layout for g in row), strict=True):
         for system, (label, color) in systems.items():
-            for curves, style in ((lab, "--"), (membrane, "-")):
-                if (group, system) not in curves:
-                    continue
-                lag, msd, _ = curves[group, system][MEAN]
-                keep = lag > 0
-                ax.plot(lag[keep] / 1e3, msd[keep], color=color, ls=style, lw=1.6,
-                        label=label if style == "-" else None)
+            pairs = [(curves[group, system][MEAN], style) for curves, style in ((lab, "--"), (membrane, "-"))
+                     if (group, system) in curves]
+            _frame_lines(ax, pairs, label, color)
         ax.set(xscale="log", yscale="log", title=group_name(group))
         _shade(ax, None, origin_limit(membrane))
     _finish(fig, axes, "Lag (ns)", "Lateral MSD (Å²)",
             f"{grouping}: laboratory frame (dashed) and membrane frame (solid), replica means; "
             f"hatched: under {ORIGINS:.0%} of time origins", path)
+
+
+def _frame_lines(ax, curves, label, color):
+    """Laboratory (dashed) and membrane (solid) mean curves of one system and group."""
+    for (lag, msd, _), style in curves:
+        keep = lag > 0
+        ax.plot(lag[keep] / 1e3, msd[keep], color=color, ls=style, lw=1.6, label=label if style == "-" else None)
 
 
 def frame_ratios(per_run, options):
