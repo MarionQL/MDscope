@@ -148,9 +148,9 @@ Ranked by measured contribution to the medium study; items without a separate me
 |---|---|---|---|
 | 1 | DSSP: one blocking mkdssp per frame | 18 s profiled of execute; 81 ms per call | implemented |
 | 2 | Evidence commit and consolidation | about 20 s profiled of execute | per-part costs reduced (items 6, 7); layout and rewrite deferred (items 3, 4) |
-| 3 | One evidence file per (role, group, stripe) | 5,664 files medium; dense pairs grow as N_left × N_right | deferred: format change |
-| 4 | Consolidation rewrites every committed part | about 10 s profiled of execute | deferred: transaction change |
-| 5 | Repeated topology parsing | 7.9 s of 39.8 s unprofiled execute | deferred |
+| 3 | One evidence file per (role, group, stripe) | 5,664 files medium; dense pairs grow as N_left × N_right | planning guard first; format change only after review |
+| 4 | Consolidation rewrites every committed part | rewrite share 3.7 s profiled of execute | low priority: small gain in the evidence transaction |
+| 5 | Repeated topology parsing | 7.9 s of 39.8 s unprofiled execute | rejected, except one parse per reference file per planning call |
 | 6 | Sparse group layout scans every cell per group | O(groups × cells) per batch | implemented |
 | 7 | Each stripe hashed, then read again | two reads per stripe | implemented |
 | 8 | Bootstrap generator per draw | 10.5 s profiled of statistics | implemented (×3.4 per draw); floor remains |
@@ -162,7 +162,7 @@ Ranked by measured contribution to the medium study; items without a separate me
 | 14 | Ratio-of-sums draws gathered block by block | under 1 s of statistics | implemented |
 | 15 | FreeSASA computes each target's whole neighborhood | most of SASA after item 12 | not changed |
 | 16 | Encoded stripe decoded before it is written | 1.4 s profiled of execute | kept: verification |
-| 17 | Committed manifests reloaded under a reload lease | 1.3 s profiled of execute | deferred |
+| 17 | Committed manifests reloaded under a reload lease | 1.3 s profiled of execute | kept: staleness guard |
 | 18 | mkdssp loads its 1.2 GiB dictionary each call | 1.2 GiB read of 1.6 GiB | not changeable here |
 | 19 | Manifests written with `json.dump(indent=2)` | about 2 s profiled of execute (`atomic_json`) | rejected |
 | 20 | Replicas run one after another | — | rejected |
@@ -180,26 +180,35 @@ Ranked by measured contribution to the medium study; items without a separate me
    - *Inefficiency:* fixed per-file cost (open, fsync, manifest entry), paid twice per stripe. See items 3, 4, 6, 7.
    - *Disposition:* items 6 and 7 reduce per-part work without changing a byte. The rest changes the format or the transaction and needs owner review.
 3. **One file per (role, group, stripe)** (`core/evidence_io.py`).
-   - *Current:* a sparse residue × residue run writes one file per pair group per stripe.
-   - *Complexity:* O(N_left × N_right × stripes) files. With every water kept, the hydrogen-bond count run alone writes 3,698 files per replica at 300 waters and an estimated 216,000 at 6,000 waters. The benchmark restricts those runs by default for this reason.
-   - *Proposal:* several groups per part, with offsets in the manifest.
-   - *Equivalence:* same logical rows and logical digests; physical digests change.
-   - *Implementation complexity:* high; needs an `EVIDENCE_VERSION` bump, reader compatibility and receipt migration. *Maintenance risk:* high.
-   - *Disposition:* deferred for owner review. This is the largest remaining scaling risk.
+   - *Current:* a residue × residue run groups by every possible pair. Every role except `pair_presence` stores a dense column per pair, and each (role, group, stripe) is its own file.
+   - *Complexity:* O(N_left × N_right × stripes) files. With every water kept, the hydrogen-bond count run alone writes 3,698 files per replica at 300 waters and an estimated 216,000 at 6,000 waters. The benchmark restricts those runs by default for this reason. The files hold a median of 249 bytes (at most 667), so filesystem blocks and inodes, not data, set the cost. On a cluster with inode quotas, a dense run can exhaust the quota before anything else fails.
+   - *Proposal considered:* several groups per part, with offsets in the manifest.
+   - *Why that alone does not fix the scaling:*
+     - The manifest also lists every (role, group) stream with its own digest: 3,696 streams and 2.8 MiB of JSON at 300 waters, about 20 times that at 6,000. Manifest memory charges, inference and the publication atlas all scale with possible pairs, however files are packed.
+     - Statistics reads one group or a small tile of groups at a time (`statistics/pairwise.py:_read_tile`, `statistics/dispatch.py:_replica_series`). Each part is verified by hashing the whole file, so packed parts would be read and hashed once per group they hold: total reads grow with the square of the groups per part. Packing would need per-group digests or tile-aligned parts.
+     - It needs an `EVIDENCE_VERSION` bump, a reader for both versions or recomputation of saved studies, and a rule for an interrupted run whose committed chunks are in the old layout.
+   - *Recommended first step:* at planning time, estimate each run's groups, streams and files and refuse or warn above a threshold. Document grouping solvent by residue name: waters are exchangeable, and a per-water pair table is rarely the intended quantity. This needs no format change.
+   - *Disposition:* the planning guard is the next step. A format change needs owner review and must include per-group verification. This is the largest remaining scaling risk.
 4. **Consolidation rewrite** (`pipeline/streaming.py:_run_locked`).
-   - *Proposal:* when a published part would be byte-identical to a committed part (same encoding, a single chunk), link or rename it instead of decoding and re-encoding it.
+   - *Proposal:* when a published part would be byte-identical to a committed part (same encoding, same stripe), link or rename it instead of re-encoding and re-fsyncing it.
    - *Equivalence:* byte-identical files.
-   - *Implementation complexity:* moderate; the evidence transaction must keep its crash-recovery guarantees. *Maintenance risk:* moderate.
-   - *Disposition:* deferred; it touches the evidence transaction that AGENTS.md asks to preserve.
+   - *Measured gain:* small. `write_evidence` must still read every committed row, because the whole-run checks need them: contiguous coverage, aligned supports, partition and profile bounds, the admission plan and the per-stream digests. Only the re-encode, write and fsync are saved: 3.7 s of a 58 s profiled candidate execute, perhaps 2–3 s unprofiled.
+   - *Risks:*
+     - Hard links are not available on every cluster or network filesystem, so a copy fallback is needed: two code paths in the evidence transaction.
+     - The re-read must stay. It is also what refuses a committed part that changed on disk before publication.
+   - *Implementation complexity:* moderate. *Maintenance risk:* moderate, in the code AGENTS.md asks to preserve.
+   - *Disposition:* low priority.
 5. **Repeated topology parsing** (`pipeline/runner.py:_universe`, `pipeline/grids.py`).
    - *Current:* preflight, the census, grids, fit references, planning and the stream each build their own `Universe`: 30 constructions over three files in the medium study, 0.2–0.3 s each.
-   - *Proposal:* share one parsed `Topology` per file identity.
-   - *Equivalence:* identical attributes (checked).
-   - *Why deferred:*
-     - `Topology.copy()` costs 0.15 s against a 0.2 s parse, so a safe per-use copy saves little.
-     - Sharing the object uncopied couples universes through mutable topology state.
-     - Re-parsing is also what lets planning refuse a topology whose census changed after preflight.
-   - The cost is fixed per replica, so its share falls as trajectories lengthen.
+   - *Proposal considered:* share one parsed `Topology` per file identity.
+   - *Equivalence:* identical attributes for PDB (checked). GRO, PSF and TPR were not checked.
+   - *Why rejected:*
+     - **Provenance.** `plan_study_replica` parses the topology and then hashes it (`attest_input`). Today the gap between the two is milliseconds. A cache keyed on the filesystem receipt (size, mtime, inode) stretches it to the whole run, so a file rewritten with the same size and mtime (`rsync -a`, `cp -p`) would be analyzed from the old parse and recorded under the new digest. A safe cache would have to hash first and key on the digest.
+     - **Memory.** A parsed topology is about 18.5 MiB per 30,000 atoms, roughly 600 MiB per million. Holding one across replicas lowers the memory each replica detects as available, which matters for large membranes under per-core memory limits.
+     - **Shared state.** `Topology.copy()` costs 0.15 s against a 0.2 s parse, so a safe per-use copy saves little. Sharing the object uncopied couples universes through mutable topology state.
+     - **Census check.** Re-parsing is also what lets planning refuse a topology whose census changed after preflight.
+     - **Payoff.** The cost is fixed per replica: about 20 % of this short benchmark, about 1 % of a replica with thousands of frames.
+   - *Disposition:* rejected. The one low-risk part is parsing each fit reference file once per planning call instead of once per fit, with nothing cached across calls.
 6. **Sparse group layout** (`core/evidence_io.py:_sparse_cells`).
    - *Current:* each group selected its rows with a mask over every sparse cell of the batch: O(groups × cells).
    - *Proposal:* one stable argsort by group plus `searchsorted` bounds per batch: O(cells log cells).
@@ -250,9 +259,10 @@ Ranked by measured contribution to the medium study; items without a separate me
     - *Why not changed:* fewer calls would mean computing several targets in one FreeSASA call. That call would then see a different set of atoms, and bitwise-identical areas were not established. The remaining cost is inside FreeSASA.
 16. **Pre-write decode** (`core/evidence_io.py:_write_part`).
     - *Why kept:* decoding the encoded stripe before it becomes an immutable generation is a deliberate guard against a defective encoder. Its cost is small next to the fsync.
-17. **Manifest reload** (`core/evidence_io.py:_load_manifest`).
-    - *Current:* committed manifests are loaded again by consolidation and by inference.
-    - *Why deferred:* registering the inventory at load time removes a reload, but statistics admission charges and tests a reload lease (`tests/statistics/test_derived.py::test_metadata_heavy_parents_share_the_largest_reload_lease`). Retiring the reload means retiring that lease in the same change, after review.
+17. **Manifest reload** (`core/evidence_io.py:_current_inventory`).
+    - *Current:* before evidence is read, the manifest held in memory is compared once with the committed `manifest.json`. Later reads of the same object reuse the check while the file's status is unchanged. Statistics admission charges a reload lease for it (`tests/statistics/test_derived.py::test_metadata_heavy_parents_share_the_largest_reload_lease`).
+    - *Why kept:* the reload is a staleness guard. It refuses inference from a manifest that no longer matches the saved generation, for example when statistics runs while another task re-executes the same study. That is part of inference from saved evidence only. It costs about 1 s. Comparing only the file's status would be cheaper but weaker.
+    - *Disposition:* kept.
 18. **mkdssp dictionary.** mkdssp 4.2 loads `mmcif_pdbx.dic` on every call. The pinned backend has no persistent mode, so the reads come from the page cache and are not changeable from MDscope.
 19. **Indented JSON manifests.** Manifest sizes enter memory charges and receipts. A compact encoding would change both for about 1 s, so this was rejected.
 20. **Parallel replicas.** Replicas within a system run one after another under one memory allowance. Systems can already run as separate scheduler tasks (`--system`; see [execution](../user/execution.md)). Running replicas concurrently inside one process would multiply peak memory under that allowance and contend for the same disk, so it was rejected. DSSP is the only stage that uses spare CPUs, because its cost is an external process.
@@ -261,11 +271,20 @@ Ranked by measured contribution to the medium study; items without a separate me
 
 In the order they cost the candidate:
 
-1. **Evidence files and consolidation (register 3, 4).** These dominate any study with many sparse groups: most of the dense-pairs study's 51 s, and file counts that grow as N_left × N_right. Fixing them changes the evidence format or the evidence transaction, so they need owner review and a version bump rather than an optimization pass.
+1. **Evidence files and consolidation (register 3, 4).** These dominate any study with many pair groups: most of the dense-pairs study's 51 s, and file counts that grow as N_left × N_right. The manifest, inference and atlas grow the same way, so packing files alone would not fix the scaling. A planning-time guard on group counts comes first; a format change needs owner review.
 2. **Per-draw bootstrap work (register 8).** Statistics is now about 24 s for the catalog study, almost all of it per-draw Python (generator construction, block means, ratio of sums). Each draw keeps its own seekable Philox stream so any record can be replayed alone. Vectorizing across draws would batch random numbers from many streams and was not attempted.
-3. **Repeated topology parsing (register 5).** 7.9 s of the medium execute, fixed per replica. Deferred for the reasons in the register.
+3. **Repeated topology parsing (register 5).** 7.9 s of the medium execute, fixed per replica. Rejected for the provenance and memory reasons in the register.
 4. **Figure rendering (register 11).** Matplotlib's Agg rendering and PNG encoding dominate publication. Making them faster changes the figures.
 5. **FreeSASA and mkdssp (register 15, 18).** Both costs are inside external code. mkdssp's start-up is now overlapped with the stream, and the SASA neighborhoods are as small as the exact overlap test allows.
+
+### Recommended next steps
+
+1. A planning-time estimate of each run's groups, streams and evidence files, refusing or warning above a threshold, plus documentation on grouping solvent by residue name (register 3).
+2. If dense pair tables are still needed afterwards, a new evidence version with tile-aligned parts and per-group digests (register 3).
+3. Consolidation linking, only if a measured workload shows the rewrite matters (register 4).
+4. Parsing each fit reference file once per planning call (register 5).
+
+Not recommended: a cross-call topology cache (register 5) and retiring the manifest reload (register 17).
 
 ## Scientific findings
 
