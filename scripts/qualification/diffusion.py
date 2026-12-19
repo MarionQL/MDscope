@@ -33,7 +33,7 @@ from mdscope.reporting.saved_products import iter_statistical_records, read_stat
 
 ESTIMATOR = "multi_origin_msd"
 MEAN = "mean"
-# Pre-registered window criteria. A window [t1, t2] qualifies for a group and system when
+# Pre-registered window criteria, approved by the study owner (2026-12-19). A window [t1, t2] qualifies for a group and system when
 WINDOW_RATIO = 4.       # t2 = 4 t1: candidate windows are t1 = first lag x 2^k
 MIN_ALPHA = .8          # the replica-mean local alpha averages at least this over the window,
 HALVES = .10            # D of its two log-halves differs by at most 10 % of the window's D,

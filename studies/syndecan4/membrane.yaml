@@ -9,10 +9,9 @@
 #
 # Protein-specific measurements are in protein.yaml (Syndecan-4 systems only).
 #
-# SDC4 trajectory paths below are user-supplied final_traj/system-whole files, not verified raw production XTCs.
-# These files MUST pass the README's time-cadence, atom-order and preprocessing audit before interpreting MSD:
-# a per-frame '-pbc whole' translation can preserve displacement, but fitting, centering, frame decimation or
-# smoothing can change the displacement observable. The protein-free trajectories remain as supplied.
+# SDC4 trajectory paths below are owner-supplied final_traj/system-whole files. The owner confirmed (2026-12-19)
+# that they keep the 100 ps production cadence and atom order with no fitting, centering or frame removal, any of
+# which would change the displacement observable. The protein-free trajectories remain as supplied.
 # MDscope accumulates increments across all frames stored in each chosen trajectory, not omitted source frames.
 # Path existence and compatibility have NOT been checked on ARC.
 
@@ -114,8 +113,7 @@ frames:
   stride: 1
 
 # Fixed leaflet membership is assigned from stored source-frame index 0, not from the first analysis frame
-# at 100 ns. Verify that the pre-equilibration assignment is appropriate; change this source-frame index
-# explicitly if using a common post-equilibration cohort. Cholesterol may switch leaflets later.
+# at 100 ns, as chosen by the study owner (2026-12-19). Cholesterol may switch leaflets later.
 leaflet_cohort:
   frame: 0
   axis: z

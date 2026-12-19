@@ -5,11 +5,11 @@
 | [`membrane.yaml`](membrane.yaml) | Syndecan-4 and protein-free bilayers, each with and without glycolipids (2 × 2, three replicas) | Area per lipid, thickness, bilayer normal, lipid order, densities, lipid mixing, lateral MSD by leaflet and by species and leaflet in the laboratory and membrane frames; diffusion coefficients configured but disabled |
 | [`protein.yaml`](protein.yaml) | The two Syndecan-4 systems | RMSD, RMSF, DSSP, SASA and burial, residue depth, protein density, helix–helix contacts and lipid enrichment around the transmembrane helices |
 
-The systems without glycolipids keep each glycolipid's ceramide as free ceramide (CER160), and every system contains sphingomyelin: they lack the glycan headgroups, not sphingolipids. Both files use the supplied `final_traj/system-whole-rep*.xtc` files for the SDC4-containing systems; these files are **not yet verified as displacement-equivalent to raw production**. The protein-free systems use the supplied production and stitched files. MDscope itself needs no unwrapping, centering, fitting or no-jump preprocessing: displacement is reconstructed from every frame *present in the selected file* in its own cell ([Measurements](../../docs/science/measurements.md#displacement)).
+The systems without glycolipids keep each glycolipid's ceramide as free ceramide (CER160), and every system contains sphingomyelin: they lack the glycan headgroups, not sphingolipids. Both files use the supplied `final_traj/system-whole-rep*.xtc` files for the SDC4-containing systems; the study owner confirmed on 2026-12-19 that they keep the production cadence of 100 ps and the run input's atom order, with no fitting, centering or frame removal. The protein-free systems use the supplied production and stitched files. MDscope itself needs no unwrapping, centering, fitting or no-jump preprocessing: displacement is reconstructed from every frame *present in the selected file* in its own cell ([Measurements](../../docs/science/measurements.md#displacement)).
 
 ## Before the first run
 
-The SDC4-containing XTC paths are now exactly those supplied by the study owner, but no files have been opened on ARC. The topology paths are also owner-supplied. Verify the selected files **before trusting MSD**, then check on the cluster:
+The trajectory and topology paths are those supplied by the study owner; no files have been opened from here. Record the checks below on the cluster with the first run:
 
 1. **Preprocessing audit (critical for MSD).** Record the exact commands that created each `system-whole-rep*.xtc`. A pure per-frame `-pbc whole` reconstruction that retains all native frames and their box/time data can be compatible with the new image-invariant estimator. Any centering, fitting, rotation, smoothing, downsampling, atom-subsetting or other transformation can alter the laboratory-frame MSD or its reference population. If the transformation is unknown or frame cadence was reduced, use the true production trajectory for displacement instead; do not label the processed estimate native-production diffusion. Inspect `gmx check -f` and compare file frame counts, timestamps, box dimensions and atom counts against available raw output.
 
@@ -35,7 +35,7 @@ The SDC4-containing XTC paths are now exactly those supplied by the study owner,
    gmx dump -s step7_production.tpr 2>/dev/null | grep -E 'nstxout-compressed|^ *dt '
    ```
 
-5. **Fixed-cohort reference frame.** `leaflet_cohort.frame: 0` denotes the original stored frame index 0, not the first 100 ns analysis sample. Check that it gives a meaningful leaflet assignment; if not, choose a supported frame near the analysis-window start and consistently update both YAMLs. This changes the scientific definition of fixed-leaflet MSD.
+5. **Fixed-cohort reference frame.** `leaflet_cohort.frame: 0` is the original stored frame index 0, not the first 100 ns analysis sample; the study owner chose it on 2026-12-19. Changing it, in both YAMLs together, changes the scientific definition of fixed-leaflet MSD.
 
 6. Selections and counts. This reads topologies only and prints every population count. Add the protein-free counts it reports to `composition` so they are asserted from then on:
 
@@ -66,7 +66,7 @@ Run `protein.yaml` the same way. Its fits have no `reference`, so each system's 
 
 ## Diffusion qualification
 
-`diffusion_coefficient` stays disabled until `diffusion-qualification/qualification.md` names a qualified window for the membrane-frame runs. The criteria are pre-registered in the script:
+`diffusion_coefficient` stays disabled until `diffusion-qualification/qualification.md` names a qualified window for the membrane-frame runs. The criteria are pre-registered in the script and were approved by the study owner on 2026-12-19:
 
 - the replica-mean local α averages at least 0.8 over the window;
 - the coefficients of the window's two log-halves agree within 10 %;
