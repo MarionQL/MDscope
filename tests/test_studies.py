@@ -1,0 +1,54 @@
+"""The committed Syndecan-4 study configurations against the current schema, without their cluster inputs."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+from jsonschema import Draft202012Validator
+
+from mdscope import cli
+from mdscope.config import load_config, resolve_config
+from mdscope.config.options import json_schema
+
+STUDY = Path(__file__).resolve().parents[1] / "studies" / "syndecan4"
+SHARED = ("frames", "leaflet_cohort", "populations")
+
+
+def study(name):
+    path = STUDY / f"{name}.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8")), load_config(path, check_paths=False)
+
+
+@pytest.mark.parametrize("name", ["membrane", "protein"])
+def test_study_validates_resolves_and_publishes(name):
+    raw, loaded = study(name)
+    Draft202012Validator(json_schema()).validate(raw)
+    requests = resolve_config(loaded)
+    cli.publication(loaded, requests)
+    assert all(len(system["replicas"]) == 3 for system in loaded["systems"].values())
+
+
+def test_protein_study_repeats_the_membrane_study_inputs():
+    membrane, _ = study("membrane")
+    protein, _ = study("protein")
+    assert set(protein["systems"]) == {"sdc4_gl", "sdc4_nogl"}
+    assert all(protein["systems"][name] == membrane["systems"][name] for name in protein["systems"])
+    assert all(protein[key] == membrane[key] for key in SHARED)
+
+
+def test_membrane_study_design():
+    raw, loaded = study("membrane")
+    assert set(raw["systems"]) == {"sdc4_gl", "sdc4_nogl", "membrane_gl", "membrane_nogl"}
+    # Without glycolipids, the ceramide is kept: free CER160 replaces GM1a and GalCer one for one.
+    gl, nogl = (raw["systems"][name]["composition"] for name in ("sdc4_gl", "sdc4_nogl"))
+    assert gl["GM1a"] + gl["BGAL"] == nogl["CER160"] > 0 and gl["CER160"] == nogl["GM1a"] == nogl["BGAL"] == 0
+    assert all(raw["systems"]["membrane_nogl"]["composition"][name] == 0 for name in ("GM1a", "BGAL"))
+    estimators = {request.key.estimator_id for request in resolve_config(loaded)}
+    assert {"multi_origin_msd", "single_origin_msd"} <= estimators
+    # No fit window is qualified yet: diffusion stays configured but disabled.
+    assert "diffusion_coefficient" not in estimators
+    assert all(run["enabled"] is False for run in raw["analyses"]["displacement"]["diffusion_coefficient"].values())
+    contrasts = raw["statistics"]["contrasts"].values()
+    assert sorted(map(tuple, contrasts)) == sorted([
+        ("membrane_gl", "sdc4_gl"), ("membrane_nogl", "sdc4_nogl"),
+        ("sdc4_nogl", "sdc4_gl"), ("membrane_nogl", "membrane_gl")])

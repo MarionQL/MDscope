@@ -1,0 +1,27 @@
+{
+ "generator": "scripts/qualification/diffusion_examples.py",
+ "fixture": {
+  "frames": 4000,
+  "dt_ps": 100.0,
+  "start_ns": 20,
+  "stride_ns": 1,
+  "seed": 0
+ },
+ "factorial": [
+  "sdc4_gl",
+  "membrane_gl",
+  "sdc4_nogl",
+  "membrane_nogl"
+ ],
+ "figures": {
+  "baseline_msd_leaflet_membrane": "a2c8e23db99e02f517b880b4e59a2b97fc8d6ef4562c83b77dce5303a607707b",
+  "msd_leaflet_membrane": "1a78f44a350748e1e52ac011c2a9d11af7bf490efe235619783ca03a3296f454",
+  "msd_species_membrane": "89f7bb5a3713137d5097bb7e28c82f562adf30a3051d00081bdf02bbbc3cca1d",
+  "frames_leaflet": "943702708bf5cb57dca075e9349b80e808070f936a751677ed478afa39da82a1",
+  "alpha_leaflet_membrane": "abb1e96d676828b215390e42587b3c5f40971527d2611e7870bba2ca8ec51a68",
+  "fit_window_leaflet_membrane": "7d385e2f35ee899764e0c42f14d757e1e5a00b013e0d7994964ae81968148b72",
+  "diffusion_leaflet_membrane": "590293eb21cc53957b25860156435bc68d449a6038ac7f1a66d2ef47bde689ab",
+  "diffusion_species_membrane": "a3c73b5abf4d3dfee54bdf31818b2e561b6f76264c258702e1c98561f4fa5be6",
+  "effects_leaflet_membrane": "6b9afa6790e72d719f55fbedc151170c107469da0c9c004f35615be767958136"
+ }
+}

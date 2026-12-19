@@ -187,6 +187,15 @@ def _frame_selection(frames: slice) -> tuple[int, int | None, int]:
     return start, stop, step
 
 
+def _check_sampled_times(manifest, sample_times):
+    """Refuse saved evidence whose sampled times are off the resolved physical sampling grid."""
+    first, interval, storage = sample_times
+    if not agrees(storage, [manifest.window.start_ps, manifest.window.stop_ps],
+                  [first, first + (manifest.frames.stop - 1) * interval]):
+        raise ValueError(f"its sampled times {manifest.window.start_ps:g}–{manifest.window.stop_ps:g} ps "
+                         "are off the resolved physical sampling grid")
+
+
 def plan_replica(
     requests: tuple[MeasurementRequest, ...], topology: mda.Universe, repout: Path, *,
     replica: ReplicaKey, trajectory_id: str, frames: slice = slice(None),
@@ -263,30 +272,31 @@ def plan_replica(
     cohort = _leaflet_cohort(table, leaflet_cohort)
     for request in frame_requests:
         criteria = dict(request.criterion_values)
-        if json.loads(criteria.get("leaflets", '""')) == "fixed":
-            label = f"{request.key.estimator_id}/{request.key.run_id}"
-            if cohort is None:
-                raise ValueError(f"{label} needs the replica's fixed leaflet_cohort")
-            axis = json.loads(criteria["axis"])
-            if cohort[0] != axis:
-                raise ValueError(f"{label} measures along {axis}, but the fixed leaflet_cohort was resolved "
-                                 f"along {cohort[0]}")
-            binding = bindings[request.key]
-            if request.coordinate_role == "native_source":
-                from ..analyses.displacement import bind_cohorts
+        if json.loads(criteria.get("leaflets", '""')) != "fixed":
+            continue
+        label = f"{request.key.estimator_id}/{request.key.run_id}"
+        if cohort is None:
+            raise ValueError(f"{label} needs the replica's fixed leaflet_cohort")
+        axis = json.loads(criteria["axis"])
+        if cohort[0] != axis:
+            raise ValueError(f"{label} measures along {axis}, but the fixed leaflet_cohort was resolved "
+                             f"along {cohort[0]}")
+        binding = bindings[request.key]
+        if request.coordinate_role == "native_source":
+            from ..analyses.displacement import bind_cohorts
 
-                members = bind_cohorts(request, table, bound[request.key].selections[0].atom_indices, cohort[1])
-                identity = {"bound": binding.bound_scientific_id, "cohorts": members, "source": source_id,
-                            "reconstruction": DISPLACEMENT_RECONSTRUCTION}
-                if json.loads(criteria.get("reference_frame", '"laboratory"')) == "membrane":
-                    identity["membrane_reference"] = table.anchor_indices.tolist()
-                bindings[request.key] = replace(binding, displacement_cohorts=members,
-                                                displacement_source_id=source_id,
-                                                bound_scientific_id=json_digest(identity))
-                continue
-            bindings[request.key] = replace(binding, bound_scientific_id=json_digest({
-                "bound": binding.bound_scientific_id, "cohort_axis": axis,
-                "upper_markers": table.anchor_indices[cohort[1]].tolist()}))
+            members = bind_cohorts(request, table, bound[request.key].selections[0].atom_indices, cohort[1])
+            identity = {"bound": binding.bound_scientific_id, "cohorts": members, "source": source_id,
+                        "reconstruction": DISPLACEMENT_RECONSTRUCTION}
+            if json.loads(criteria.get("reference_frame", '"laboratory"')) == "membrane":
+                identity["membrane_reference"] = table.anchor_indices.tolist()
+            bindings[request.key] = replace(binding, displacement_cohorts=members,
+                                            displacement_source_id=source_id,
+                                            bound_scientific_id=json_digest(identity))
+            continue
+        bindings[request.key] = replace(binding, bound_scientific_id=json_digest({
+            "bound": binding.bound_scientific_id, "cohort_axis": axis,
+            "upper_markers": table.anchor_indices[cohort[1]].tolist()}))
     ready, invalid = set(), {}
     saved_grid = None
     grid_check = None if sample_times is None else sampled_frames_check(selection, sample_times)
@@ -304,11 +314,7 @@ def plan_replica(
             if manifest.frames.start != 0 or (max_samples is not None and manifest.frames.stop > max_samples):
                 raise ValueError("published ordinal coverage is outside the planned frame selection")
             if sample_times is not None:
-                first, interval, storage = sample_times
-                if not agrees(storage, [manifest.window.start_ps, manifest.window.stop_ps],
-                              [first, first + (manifest.frames.stop - 1) * interval]):
-                    raise ValueError(f"its sampled times {manifest.window.start_ps:g}–{manifest.window.stop_ps:g} ps "
-                                     "are off the resolved physical sampling grid")
+                _check_sampled_times(manifest, sample_times)
             validate_saved_evidence(manifest, request, root, binding=bindings[request.key],
                                     source_start_step=(start, step), grid_check=grid_check)
             # The digest covers ordinal, source index, physical time and validity,

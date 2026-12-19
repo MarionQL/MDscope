@@ -203,11 +203,12 @@ def _profile_binding(cls, request, table, receipt, census):
         for index in atoms:
             species = str(table.molecule_type[index]) if molecular else "population"
             sizes[species] += 1
-            if mass:
-                weight = float(table.atom_mass[index])
-                if not isfinite(weight) or weight <= 0:
-                    raise ValueError("Mass density requires positive finite topology masses for every selected site")
-                weights[species] += weight
+            if not mass:
+                continue
+            weight = float(table.atom_mass[index])
+            if not isfinite(weight) or weight <= 0:
+                raise ValueError("Mass density requires positive finite topology masses for every selected site")
+            weights[species] += weight
         populations = tuple((name, n, float(weights[name])) for name, n in sorted(sizes.items()))
     return cls(request.key, table.topology_id, table.grouping_id, receipt.fingerprint,
                table.bonded_population_bound, request.grouping,

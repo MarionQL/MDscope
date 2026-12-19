@@ -79,3 +79,9 @@ Use the #338, #341 and #181 accounting handoffs for wall and CPU time, peak RSS,
 The owner must approve the production-specific residue mappings, final measurement YAML, trajectories, native environment and stability criteria, ARC resources, and allowed scaling/recovery runs. The #307 topology fixture provides exact pinned-topology checks, not authorization to choose production conditions or inference settings.
 
 See [the #401 acceptance record](https://github.com/MarionQL/MDscope/pull/401#issuecomment-7589947896) for synthetic qualification archives and the [open #325 requirements](https://github.com/MarionQL/MDscope/issues/325) for production acceptance.
+
+## Diffusion qualification
+
+`diffusion.py` reads a saved statistics generation and reports whether any fit window supports a Fickian diffusion coefficient: local α, window sensitivity, origins per lag, replicate spread, laboratory/membrane ratios and the factorial effects of D. It reads only saved records and changes nothing. The [Syndecan-4 study guide](../../studies/syndecan4/README.md) gives the commands and criteria.
+
+`diffusion_examples.py` regenerates the example figures in `docs/assets/diffusion` from the synthetic NPT study in `tests/membrane_motion_fixture.py` and writes their receipt; `--check` verifies the images against it.

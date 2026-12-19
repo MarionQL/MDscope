@@ -70,6 +70,45 @@ def load_config(path: str | Path, *, check_paths: bool = True, discover_backend:
     return raw
 
 
+def _check_system(raw, system, spec, base, check_paths):
+    """The rules that relate one system's values; with ``check_paths``, its replicas' inputs must exist."""
+    _validate_path_component(system, "System name")
+    composition = spec.get("composition") or {}
+    if any(count != REPLICA_SPECIFIC and (type(count) is not int or count < 0) for count in composition.values()):
+        raise ValueError(f"systems.{system}.composition maps configured populations to nonnegative counts or "
+                         f"{REPLICA_SPECIFIC}")
+    unknown(composition, sorted(raw.get("populations") or {}) or ("<a species of populations>",),
+            f"systems.{system}.composition")
+    for key in ("label", "color"):
+        if key in spec and (not isinstance(spec[key], str) or not spec[key].strip()):
+            raise ValueError(f"systems.{system}.{key} must be nonempty text")
+    if "color" in spec and not re.fullmatch(r"#[0-9a-fA-F]{6}", spec["color"]):
+        raise ValueError(f"systems.{system}.color must be a quoted hex color \"#RRGGBB\", not "
+                         f"{spec['color']!r}")
+    if not spec["replicas"]:
+        raise ValueError(f"systems.{system}.replicas needs at least one replica")
+    for replica, item in spec["replicas"].items():
+        _validate_path_component(replica, "Replica name")
+        where = f"systems.{system}.replicas.{replica}"
+        if "topology" not in item and "topology" not in spec:
+            raise ValueError(f"{where} needs a topology (or systems.{system}.topology for every replica)")
+        if "label" in item and (not isinstance(item["label"], str) or not item["label"].strip()):
+            raise ValueError(f"{where}.label must be nonempty text")
+        if check_paths:
+            _check_input_paths(where, item, spec, base)
+
+
+def _check_input_paths(where, item, spec, base):
+    """Each input file one replica names (its topology, trajectory and fit references) must exist."""
+    for key in ("topology", "trajectory"):
+        value = item.get(key, spec.get(key) if key == "topology" else None)
+        if value is not None and not (Path(base) / value).exists():
+            raise InputPathError(f"{where}: {key} does not exist: {value}")
+    for name, value in (item.get("fit_references") or {}).items():
+        if not (Path(base) / value).exists():
+            raise InputPathError(f"{where}: fit_references.{name} does not exist: {value}")
+
+
 def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = False):
     """Check an in-memory document and return its canonical measurement requests.
 
@@ -81,36 +120,7 @@ def resolve_config(raw: dict, *, base: Path = Path("."), check_paths: bool = Fal
     check_document(raw)
     systems = raw.get("systems", {})
     for system, spec in systems.items():
-        _validate_path_component(system, "System name")
-        composition = spec.get("composition") or {}
-        if any(count != REPLICA_SPECIFIC and (type(count) is not int or count < 0) for count in composition.values()):
-            raise ValueError(f"systems.{system}.composition maps configured populations to nonnegative counts or "
-                             f"{REPLICA_SPECIFIC}")
-        unknown(composition, sorted(raw.get("populations") or {}) or ("<a species of populations>",),
-                f"systems.{system}.composition")
-        for key in ("label", "color"):
-            if key in spec and (not isinstance(spec[key], str) or not spec[key].strip()):
-                raise ValueError(f"systems.{system}.{key} must be nonempty text")
-        if "color" in spec and not re.fullmatch(r"#[0-9a-fA-F]{6}", spec["color"]):
-            raise ValueError(f"systems.{system}.color must be a quoted hex color \"#RRGGBB\", not "
-                             f"{spec['color']!r}")
-        if not spec["replicas"]:
-            raise ValueError(f"systems.{system}.replicas needs at least one replica")
-        for replica, item in spec["replicas"].items():
-            _validate_path_component(replica, "Replica name")
-            where = f"systems.{system}.replicas.{replica}"
-            if "topology" not in item and "topology" not in spec:
-                raise ValueError(f"{where} needs a topology (or systems.{system}.topology for every replica)")
-            if "label" in item and (not isinstance(item["label"], str) or not item["label"].strip()):
-                raise ValueError(f"{where}.label must be nonempty text")
-            if check_paths:
-                for key in ("topology", "trajectory"):
-                    value = item.get(key, spec.get(key) if key == "topology" else None)
-                    if value is not None and not (Path(base) / value).exists():
-                        raise InputPathError(f"{where}: {key} does not exist: {value}")
-                for name, value in (item.get("fit_references") or {}).items():
-                    if not (Path(base) / value).exists():
-                        raise InputPathError(f"{where}: fit_references.{name} does not exist: {value}")
+        _check_system(raw, system, spec, base, check_paths)
     for name, fit in (raw.get("fits") or {}).items():
         if check_paths and fit.get("reference") and not (Path(base) / fit["reference"]).exists():
             raise InputPathError(f"fits.{name}.reference does not exist: {fit['reference']}")

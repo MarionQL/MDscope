@@ -115,6 +115,28 @@ def _form(order, labels, bonds, anchor):
     return json.dumps(form, separators=(",", ":")), form
 
 
+def _root(parent, x):
+    """Union-find root of ``x``, halving the path."""
+    while parent[x] != x:
+        parent[x] = parent[parent[x]]
+        x = parent[x]
+    return x
+
+
+def _same_orbit(generators, size, path, a, b):
+    """Whether ``a`` and ``b`` share an orbit of the verified automorphisms that fix ``path``."""
+    stabilizer = [gamma for gamma in generators if not path or np.array_equal(gamma[path], path)]
+    if not stabilizer:
+        return False
+    parent = np.arange(size)
+    for gamma in stabilizer:
+        for x, y in enumerate(gamma.tolist()):
+            rx, ry = _root(parent, x), _root(parent, y)
+            if rx != ry:
+                parent[max(rx, ry)] = min(rx, ry)
+    return _root(parent, a) == _root(parent, b)
+
+
 def _canonical_search(colors, labels, bonds, anchor):
     """The least leaf form of the individualization-refinement search tree, with automorphism pruning.
 
@@ -131,24 +153,23 @@ def _canonical_search(colors, labels, bonds, anchor):
     found, generators, best = {}, [], [None, None]
     nodes = [0]
 
-    def same_orbit(path, a, b):
-        stabilizer = [gamma for gamma in generators if not path or np.array_equal(gamma[path], path)]
-        if not stabilizer:
-            return False
-        parent = np.arange(len(colors))
-
-        def root(x):
-            while parent[x] != x:
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            return x
-
-        for gamma in stabilizer:
-            for x, y in enumerate(gamma.tolist()):
-                rx, ry = root(x), root(y)
-                if rx != ry:
-                    parent[max(rx, ry)] = min(rx, ry)
-        return root(a) == root(b)
+    def leaf(colors, path):
+        """Record a discrete leaf; the depth to return to, shallower when it proves an automorphism."""
+        order = np.argsort(colors, kind="stable")
+        key, form = _form(order, labels, bonds, anchor)
+        if key not in found:
+            found[key] = (path, order)
+            if best[0] is None or key < best[0]:
+                best[:] = [key, form]
+            return len(path)
+        other_path, other_order = found[key]
+        gamma = np.empty_like(order)
+        gamma[other_order] = order
+        common = next((i for i, (a, b) in enumerate(zip(other_path, path)) if a != b), len(path))
+        generators.append(gamma)
+        if common < len(path) and np.array_equal(gamma[other_path[:common + 1]], path[:common + 1]):
+            return common  # This subtree is the image of one searched under gamma.
+        return len(path)
 
     def search(colors, path):
         nodes[0] += 1
@@ -160,25 +181,11 @@ def _canonical_search(colors, labels, bonds, anchor):
         sizes = np.bincount(colors)
         tied = np.flatnonzero(sizes > 1)
         if not tied.size:
-            order = np.argsort(colors, kind="stable")
-            key, form = _form(order, labels, bonds, anchor)
-            if key in found:
-                other_path, other_order = found[key]
-                gamma = np.empty_like(order)
-                gamma[other_order] = order
-                common = next((i for i, (a, b) in enumerate(zip(other_path, path)) if a != b), len(path))
-                generators.append(gamma)
-                if common < len(path) and np.array_equal(gamma[other_path[:common + 1]], path[:common + 1]):
-                    return common  # This subtree is the image of one searched under gamma.
-                return len(path)
-            found[key] = (path, order)
-            if best[0] is None or key < best[0]:
-                best[:] = [key, form]
-            return len(path)
+            return leaf(colors, path)
         members = np.flatnonzero(colors == int(tied[0]))
         depth, searched = len(path), []
         for chosen in members.tolist():
-            if any(same_orbit(path, chosen, other) for other in searched):
+            if any(_same_orbit(generators, len(colors), path, chosen, other) for other in searched):
                 continue
             target = search(_individualize(colors, members, chosen, bonds), path + [chosen])
             searched.append(chosen)

@@ -55,6 +55,29 @@ def _series(rows):
     return output
 
 
+def _profile_intervals(ax, x, intervals, has_interval, color, reference_color, lw):
+    """Each run of supported intervals: per-point bars colored by sign for a contrast (``reference_color``
+    given), otherwise a band, or a bar for a single point."""
+    for segment in contiguous_segments(x, has_interval):
+        lo, hi = intervals[segment].T
+        if reference_color is not None:
+            for point, bottom, top in zip(x[segment], lo, hi):
+                edge, _ = interval_color((bottom, top), color, reference_color)
+                ax.vlines(point, bottom, top, color=edge, lw=.9 * lw)
+        elif len(segment) > 1:
+            ax.fill_between(x[segment], lo, hi, color=color, alpha=.18, linewidth=0)
+        else:
+            ax.vlines(x[segment], lo, hi, color=color, lw=.9 * lw)
+
+
+def _significance_bands(ax, x, intervals, color, reference_color):
+    """Shade each run of at least four positions whose contrast interval excludes zero, in the color of the
+    system it favors."""
+    for band, band_color in ((intervals[:, 0] > 0, color), (intervals[:, 1] < 0, reference_color)):
+        for segment in (segment for segment in contiguous_segments(x, band) if len(segment) >= 4):
+            ax.axvspan(x[segment[0]] - .5, x[segment[-1]] + .5, color=band_color, alpha=.12, linewidth=0)
+
+
 def _profile_panel(ax, rows, systems, annotations, chain, contrast, *, saved=False, style=DEFAULT_STYLE):
     lw = style.line_scale
     if contrast:
@@ -69,23 +92,10 @@ def _profile_panel(ax, rows, systems, annotations, chain, contrast, *, saved=Fal
         for index, segment in enumerate(contiguous_segments(x, np.isfinite(values))):
             ax.plot(x[segment], values[segment], color=color, lw=1. * lw, label=name if index == 0 else None)
         has_interval = np.isfinite(intervals).all(axis=1)
-        for segment in contiguous_segments(x, has_interval):
-            lo, hi = intervals[segment].T
-            if contrast:
-                for point, bottom, top in zip(x[segment], lo, hi):
-                    edge, _ = interval_color((bottom, top), color, systems[reference][1])
-                    ax.vlines(point, bottom, top, color=edge, lw=.9 * lw)
-            elif len(segment) > 1:
-                ax.fill_between(x[segment], lo, hi, color=color, alpha=.18, linewidth=0)
-            else:
-                ax.vlines(x[segment], lo, hi, color=color, lw=.9 * lw)
+        reference_color = systems[reference][1] if contrast else None
+        _profile_intervals(ax, x, intervals, has_interval, color, reference_color, lw)
         if contrast and records[0].measurement.estimator_id == "dssp":
-            for band, band_color in ((intervals[:, 0] > 0, color),
-                                     (intervals[:, 1] < 0, systems[reference][1])):
-                for segment in contiguous_segments(x, band):
-                    if len(segment) >= 4:
-                        ax.axvspan(x[segment[0]] - .5, x[segment[-1]] + .5,
-                                   color=band_color, alpha=.12, linewidth=0)
+            _significance_bands(ax, x, intervals, color, reference_color)
         for i in np.flatnonzero(np.isfinite(values)):
             edge, fill = (interval_color(records[i].confidence_interval, color, systems[reference][1])
                           if contrast else (color, color) if has_interval[i] else (color if saved else NEUTRAL_INTERVAL_COLOR, "white"))
@@ -140,6 +150,23 @@ def _category_panel(ax, rows, systems, categories, contrast, style):
     panel_legend(ax, style)
 
 
+def _structural_panel(ax, current, chain, side, mode, systems, annotations, style):
+    """One chain's system (``side`` 0) or contrast (``side`` 1) panel: categories without a chain, a sequence
+    profile with one."""
+    selected = [row for row in current if row.record_kind == mode]
+    if chain is None:
+        categories = list(dict.fromkeys(row.group[0] for row in current))
+        _category_panel(ax, selected, systems, categories, side == 1, style)
+        ax.set_xlabel(current[0].units)
+    else:
+        _profile_panel(ax, selected, systems, annotations, chain, side == 1, style=style)
+        ax.set_xlabel("Sequence position")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.set_ylabel(current[0].units)
+    title = "Direct contrast" if side else current[0].measurement.estimator_id.replace("_", " ").upper()
+    ax.set_title(f"{title} · Chain {chain}" if chain else title)
+
+
 def render_structural(plan, rows, systems, annotations, *, formats, destination, budget_bytes, style=DEFAULT_STYLE):
     """Render validated numerical rows with independent chain panels.
 
@@ -161,17 +188,5 @@ def render_structural(plan, rows, systems, annotations, *, formats, destination,
         for index, chain in enumerate(chains):
             current = [row for row in rows if chain is None or row.group[0] == chain]
             for side, mode in enumerate(("system", "contrast") if contrast else ("system",)):
-                ax = axes[index, side]
-                selected = [row for row in current if row.record_kind == mode]
-                if chain is None:
-                    categories = list(dict.fromkeys(row.group[0] for row in current))
-                    _category_panel(ax, selected, systems, categories, side == 1, style)
-                    ax.set_xlabel(current[0].units)
-                else:
-                    _profile_panel(ax, selected, systems, annotations, chain, side == 1, style=style)
-                    ax.set_xlabel("Sequence position")
-                    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-                    ax.set_ylabel(current[0].units)
-                title = "Direct contrast" if side else current[0].measurement.estimator_id.replace("_", " ").upper()
-                ax.set_title(f"{title} · Chain {chain}" if chain else title)
+                _structural_panel(axes[index, side], current, chain, side, mode, systems, annotations, style)
         return save_figure(figure, plan.id, destination, formats, style)

@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import asdict, replace
 from hashlib import sha256
 from io import BytesIO
+from itertools import product
 import json
 from math import prod
 from pathlib import Path
@@ -295,13 +296,7 @@ class _Bounds:
             for part, dtype in zip(parts, row_types, strict=True):
                 _require_budget(grid, (part,), budget_bytes - reference_bytes, "Density cross-section stripe")
                 rows = self.load(part, dtype)
-                for i, row in enumerate(rows):
-                    observed = row["state"] == ObservationState.OBSERVED
-                    if observed.any():
-                        area = row["value"][np.argmax(observed)]
-                        if np.isfinite(reference[i]) and reference[i] != area:
-                            raise ValueError("Density cross-section differs across groups of the same frame")
-                        reference[i] = area
+                _merge_cross_sections(reference, rows)
                 del rows
 
     def check_partitions(self, binding, streams, grids, inventory, budget_bytes):
@@ -311,14 +306,11 @@ class _Bounds:
                 if stream.role != role:
                     continue
                 group = stream.group
-                other = (partition, group)
-                if partition == "leaflet":
-                    i = binding.grouping_axes.index("leaflet")
-                    if group[i] != "lower":
-                        continue  # Each pair is checked once.
-                    other = (role, group[:i] + ("upper",) + group[i + 1:])
-                if other not in streams:
-                    continue  # A one-leaflet projection already passed its individual population bound.
+                other = _partition_partner(binding, role, partition, group)
+                if other is None or other not in streams:
+                    # Each leaflet pair is checked once, from its lower leaflet; a one-leaflet projection
+                    # already passed its individual population bound.
+                    continue
 
                 limit, = population_limits(binding, population, (group,))
                 first_dtype = _row_dtype(stream.dtype, stream.intrinsic_axes)
@@ -330,6 +322,28 @@ class _Bounds:
                                     "Disjoint leaflet evidence stripe")
                     _require_partition(self.load(left, first_dtype), self.load(right, second_dtype),
                                        role, other[0], limit)
+
+
+def _merge_cross_sections(reference, rows):
+    """Fill ``reference`` with each frame's observed cross-section; refuse one that differs from it."""
+    for i, row in enumerate(rows):
+        observed = row["state"] == ObservationState.OBSERVED
+        if not observed.any():
+            continue
+        area = row["value"][np.argmax(observed)]
+        if np.isfinite(reference[i]) and reference[i] != area:
+            raise ValueError("Density cross-section differs across groups of the same frame")
+        reference[i] = area
+
+
+def _partition_partner(binding, role, partition, group):
+    """The stream a group is compared with, or ``None`` for an upper leaflet (its pair is checked once)."""
+    if partition != "leaflet":
+        return (partition, group)
+    i = binding.grouping_axes.index("leaflet")
+    if group[i] != "lower":
+        return None
+    return (role, group[:i] + ("upper",) + group[i + 1:])
 
 
 def _profile_edges(axis):
@@ -432,6 +446,71 @@ def _require_bound(lower, upper, lower_role, upper_role, scale=None):
                          f"in {int(np.count_nonzero(exceeds))} observed cells")
 
 
+def _write_batches(root, batches, request, definition, encoding, max_part_bytes):
+    """Write every batch's grid and group rows under ``root``.
+
+    Returns the first binding and frame metadata, the parts, the grid parts by
+    start ordinal, the streams' digests and coverage, the partition bounds and
+    the grid digest.
+    """
+    parts, grids, streams, supports = [], {}, {}, {}
+    bounds = _Bounds(definition, lambda part, dtype: _read_rows(root, part, dtype))
+    grid_digest = sha256()
+    first = None
+    last_source = -1
+    for batch in batches:
+        validate_evidence_batch(batch, definition)
+        if first is None:
+            first = (batch.binding, _frame_metadata(batch.grid))
+        if (batch.binding.key != request.key or batch.binding.grouping_axes != request.grouping
+                or first != (batch.binding, _frame_metadata(batch.grid))):
+            raise ValueError("Incompatible evidence binding or frame provenance")
+        dtype = _row_dtype(batch.values.dtype, batch.intrinsic_axes)
+        size = len(batch.grid.ordinals)
+        if size * max(dtype.itemsize, _GRID.itemsize) > max_part_bytes:
+            raise ValueError("Evidence stripe exceeds writer part budget")
+        grid = _grid_rows(batch.grid)
+        start = int(grid["ordinal"][0])
+        last_source = _admit_grid(root, parts, grids, grid, last_source, encoding, grid_digest)
+        for group_index, group in enumerate(batch.groups):
+            stream = (batch.role, group)
+            schema = (batch.unit, batch.values.dtype.newbyteorder("<").str, batch.intrinsic_axes)
+            digest, old_schema, stop = streams.get(stream, (sha256(), schema, next(iter(grids))))
+            if schema != old_schema or start != stop:
+                raise ValueError("Incompatible stream schema or repeated/missing ordinal coverage")
+            rows = _group_rows(batch, group_index)
+            _require_aligned(supports, start, group, _support(rows, batch.intrinsic_axes))
+            if definition.family == "displacement":
+                _require_displacement_grid(supports, start, rows, batch.intrinsic_axes)
+            _write_part(root, parts, rows, grid, encoding, *stream)
+            bounds.add(start, group, batch.role, rows, parts[-1])
+            digest.update(_bytes(rows))
+            streams[stream] = (digest, schema, start + size)
+    if first is None:
+        raise ValueError("Cannot publish empty evidence")
+    return first, parts, grids, streams, bounds, grid_digest
+
+
+def _admit_grid(root, parts, grids, grid, last_source, encoding, grid_digest):
+    """Write a stripe's grid the first time its start ordinal is seen; the last source index written.
+
+    A repeated start ordinal must carry the identical grid.
+    """
+    start = int(grid["ordinal"][0])
+    if start in grids:
+        if grids[start].logical_sha256 != sha256(_bytes(grid)).hexdigest():
+            raise ValueError("Inconsistent shared ordinal/time grid")
+        return last_source
+    if grids and start != grids[next(reversed(grids))].frames.stop:
+        raise ValueError("Noncontiguous evidence grid")
+    if int(grid["source"][0]) <= last_source:
+        raise ValueError("Out-of-order source indices across evidence stripes")
+    _write_part(root, parts, grid, grid, encoding)
+    grids[start] = parts[-1]
+    grid_digest.update(_bytes(grid))
+    return int(grid["source"][-1])
+
+
 def write_evidence(
     destination: Path, batches: Iterable[EvidenceBatch], request: EvidenceRequest, *,
     encoding: str, dependencies: tuple[tuple[MeasurementKey, str], ...] = (),
@@ -462,52 +541,8 @@ def write_evidence(
     with TemporaryDirectory(prefix=".evidence-", dir=destination.parent) as staging:
         root = (Path(staging) / "generation").resolve()
         root.mkdir()
-        parts, grids, streams, supports = [], {}, {}, {}
-        bounds = _Bounds(definition, lambda part, dtype: _read_rows(root, part, dtype))
-        grid_digest = sha256()
-        first = None
-        last_source = -1
-        for batch in batches:
-            validate_evidence_batch(batch, definition)
-            if first is None:
-                first = (batch.binding, _frame_metadata(batch.grid))
-            if (batch.binding.key != request.key or batch.binding.grouping_axes != request.grouping
-                    or first != (batch.binding, _frame_metadata(batch.grid))):
-                raise ValueError("Incompatible evidence binding or frame provenance")
-            dtype = _row_dtype(batch.values.dtype, batch.intrinsic_axes)
-            size = len(batch.grid.ordinals)
-            if size * max(dtype.itemsize, _GRID.itemsize) > max_part_bytes:
-                raise ValueError("Evidence stripe exceeds writer part budget")
-            grid = _grid_rows(batch.grid)
-            start = int(grid["ordinal"][0])
-            grid_id = sha256(_bytes(grid)).hexdigest()
-            if start not in grids:
-                if grids and start != grids[next(reversed(grids))].frames.stop:
-                    raise ValueError("Noncontiguous evidence grid")
-                if int(grid["source"][0]) <= last_source:
-                    raise ValueError("Out-of-order source indices across evidence stripes")
-                last_source = int(grid["source"][-1])
-                _write_part(root, parts, grid, grid, encoding)
-                grids[start] = parts[-1]
-                grid_digest.update(_bytes(grid))
-            elif grids[start].logical_sha256 != grid_id:
-                raise ValueError("Inconsistent shared ordinal/time grid")
-            for group_index, group in enumerate(batch.groups):
-                stream = (batch.role, group)
-                schema = (batch.unit, batch.values.dtype.newbyteorder("<").str, batch.intrinsic_axes)
-                digest, old_schema, stop = streams.get(stream, (sha256(), schema, next(iter(grids))))
-                if schema != old_schema or start != stop:
-                    raise ValueError("Incompatible stream schema or repeated/missing ordinal coverage")
-                rows = _group_rows(batch, group_index)
-                _require_aligned(supports, start, group, _support(rows, batch.intrinsic_axes))
-                if definition.family == "displacement":
-                    _require_displacement_grid(supports, start, rows, batch.intrinsic_axes)
-                _write_part(root, parts, rows, grid, encoding, *stream)
-                bounds.add(start, group, batch.role, rows, parts[-1])
-                digest.update(_bytes(rows))
-                streams[stream] = (digest, schema, start + size)
-        if first is None:
-            raise ValueError("Cannot publish empty evidence")
+        first, parts, grids, streams, bounds, grid_digest = _write_batches(
+            root, batches, request, definition, encoding, max_part_bytes)
         initial, last = next(iter(grids.values())), grids[next(reversed(grids))]
         manifest = EvidenceManifest(
             EVIDENCE_VERSION, True, first[0], first[1][0], FrameRange(initial.frames.start, last.frames.stop),
@@ -522,7 +557,6 @@ def write_evidence(
         manifest = replace(manifest, **dict(zip(("scientific_id", "physical_id"), _ids(manifest))))
         validate_profile_streams(request, manifest.streams, budget_bytes=payload_budget)
         admitted, byte_budget = _admission_plan(manifest, admission_budget)
-        del rows, grid
         bounds.check_partitions(manifest.binding, *admitted, byte_budget)
         bounds.check_profiles(manifest.binding, *admitted, byte_budget)
         if expected_grid_sha256 is not None and manifest.grid_sha256 != expected_grid_sha256:
@@ -984,17 +1018,16 @@ def iter_evidence(
         )
     streams, grid, inventory = _current_inventory(manifest, root)
     wanted = {}
-    for group in groups:
-        for role in roles:
-            selector = (role, group)
-            if selector not in streams:
-                raise ValueError("Unknown group or evidence role in projection")
-            for part in inventory[selector]:
-                if (part.window.start_ps > window.stop_ps or part.window.stop_ps < window.start_ps
-                        or frames and (part.frames.start >= frames.stop or part.frames.stop <= frames.start)):
-                    continue
-                _require_budget(grid[part.frames.start], (part,), budget_bytes, "Evidence stripe")
-                wanted.setdefault(part.frames.start, []).append((selector, part))
+    for group, role in product(groups, roles):
+        selector = (role, group)
+        if selector not in streams:
+            raise ValueError("Unknown group or evidence role in projection")
+        for part in inventory[selector]:
+            if (part.window.start_ps > window.stop_ps or part.window.stop_ps < window.start_ps
+                    or frames and (part.frames.start >= frames.stop or part.frames.stop <= frames.start)):
+                continue
+            _require_budget(grid[part.frames.start], (part,), budget_bytes, "Evidence stripe")
+            wanted.setdefault(part.frames.start, []).append((selector, part))
     for start, selected in sorted(wanted.items()):
         whole_grid = _read_grid(root, grid[start])
         start = int(whole_grid["ordinal"][0])

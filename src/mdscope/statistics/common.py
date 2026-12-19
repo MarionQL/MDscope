@@ -218,14 +218,13 @@ def covered_contrasts(contrasts, windows, incompatible=None):
     """
     kept = []
     for pair in contrasts:
-        if all(system in windows for system in pair):
-            left, right = (windows[system] for system in pair)
-            if max(left.start_ps, right.start_ps) > min(left.stop_ps, right.stop_ps):
-                if incompatible is None:
-                    raise ValueError(f"{NO_SHARED_COVERAGE}: {pair[0]} and {pair[1]}")
-                incompatible(pair, NO_SHARED_COVERAGE)
-                continue
-        kept.append(pair)
+        left, right = (windows.get(system) for system in pair)
+        if left is None or right is None or max(left.start_ps, right.start_ps) <= min(left.stop_ps, right.stop_ps):
+            kept.append(pair)
+            continue
+        if incompatible is None:
+            raise ValueError(f"{NO_SHARED_COVERAGE}: {pair[0]} and {pair[1]}")
+        incompatible(pair, NO_SHARED_COVERAGE)
     return tuple(kept)
 
 

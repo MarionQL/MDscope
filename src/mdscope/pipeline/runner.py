@@ -528,6 +528,40 @@ def check_burial(burial, parents, root, *, binding=None, budget_bytes=16 << 20):
     return manifest
 
 
+def _publish_burials(cfg, topology, requests, burials, by_key, root, encoding):
+    """Check each saved burial against its configured parents and publish each missing one.
+
+    Returns the numbers kept and published. Saved burials that fail their
+    check are refused together and left unchanged.
+    """
+    from ..analyses.structure.burial import publish_burial
+    from ..config.runs import bind_measurement_selections
+    from ..contracts.outputs import EvidenceBinding
+
+    table, bound = bind_measurement_selections(topology, frame_requests(requests) + burials,
+                                               species_anchors=species_anchors(cfg, topology))
+    invalid, kept, published = {}, 0, 0
+    for burial in burials:
+        parents = tuple(by_key[key] for key in burial.dependencies)
+        destination = evidence_root(root, burial.key)
+        if not destination.exists():
+            publish_burial(destination, burial, parents, tuple(evidence_root(root, key) for key in
+                                                               burial.dependencies),
+                           table, bound, encoding=encoding)
+            published += 1
+            continue
+        try:
+            check_burial(burial, parents, root, binding=EvidenceBinding.from_resolved(burial, table, bound))
+            kept += 1
+        except (OSError, ValueError) as exc:
+            invalid[destination] = str(exc)
+    if invalid:
+        raise ValueError("Published burial evidence is invalid for its configured parents and was left "
+                         "unchanged; move it aside to recompute it: "
+                         + "; ".join(f"{path}: {reason}" for path, reason in invalid.items()))
+    return kept, published
+
+
 def execute(cfg, base, requests, *, systems=None, log=print):
     """Produce every missing frame measurement and burial of the selected systems' replicas.
 
@@ -535,9 +569,6 @@ def execute(cfg, base, requests, *, systems=None, log=print):
     replica, selected or not (``pipeline.grids.study_grids``), and frozen in
     each executed replica's receipt.
     """
-    from ..analyses.structure.burial import publish_burial
-    from ..config.runs import bind_measurement_selections
-    from ..contracts.outputs import EvidenceBinding
     from ..core.persistence import atomic_json
     from ..core.resources import Allowance
     from .grids import study_grids
@@ -570,30 +601,8 @@ def execute(cfg, base, requests, *, systems=None, log=print):
             write_receipt()
             produced = {}
         del receipt, write_receipt
-        published = kept = 0
-        if burials:
-            table, bound = bind_measurement_selections(topology, frame_requests(requests) + burials,
-                                                       species_anchors=species_anchors(cfg, topology))
-            invalid = {}
-            for burial in burials:
-                parents = tuple(by_key[key] for key in burial.dependencies)
-                destination = evidence_root(root, burial.key)
-                if destination.exists():
-                    try:
-                        check_burial(burial, parents, root,
-                                     binding=EvidenceBinding.from_resolved(burial, table, bound))
-                        kept += 1
-                    except (OSError, ValueError) as exc:
-                        invalid[destination] = str(exc)
-                    continue
-                publish_burial(destination, burial, parents, tuple(evidence_root(root, key) for key in
-                                                                   burial.dependencies),
-                               table, bound, encoding=encoding)
-                published += 1
-            if invalid:
-                raise ValueError("Published burial evidence is invalid for its configured parents and was left "
-                                 "unchanged; move it aside to recompute it: "
-                                 + "; ".join(f"{path}: {reason}" for path, reason in invalid.items()))
+        kept, published = (_publish_burials(cfg, topology, requests, burials, by_key, root, encoding)
+                            if burials else (0, 0))
         summary.append((inputs.key, len(plan.ready) + kept, len(produced) + published))
     return summary
 
@@ -630,6 +639,41 @@ def _saved_projection(receipt):
     if kept.get("leaflet_cohort"):
         kept["leaflet_cohort"] = {"basis": kept["leaflet_cohort"].get("basis", {})}
     return kept
+
+
+def _cache_receipt(receipts, root, status, receipt):
+    """Cache this read's saved projection of ``root``'s receipt; the projection and the bytes it retains.
+
+    The replaced entry's charge stays deducted for the calling read: a
+    conservative bound.
+    """
+    receipts.pop(root, None)
+    if receipt is None:
+        return None, 0
+    receipt = _saved_projection(receipt)
+    retained = receipt_charge(written_bytes(receipt))  # decoded objects, from JSON size
+    receipts[root] = (status, receipt, retained)
+    return receipt, retained
+
+
+def _check_saved_fit(cfg, inputs, receipt, manifest, name, where):
+    """Saved fitted evidence used the configured fit on this replica, and its reference file is unchanged."""
+    saved = receipt["fits"].get(name)
+    if (saved is None or manifest.fit_reference_id != saved["fit_reference_id"]
+            or {key: saved[key] for key in ("selection", "reference")} != fit_definition(cfg, inputs.key, name)):
+        raise ValueError(f"{where} was not fitted with the configured fits.{name} on this replica; run "
+                         "mdscope execute")
+    _check_available_input(inputs.fit_references[name], saved.get("file_receipt"), f"{where} fits.{name} reference")
+
+
+def _check_fixed_cohort(cfg, receipt, attested, manifest, run, where):
+    """Saved fixed-cohort evidence has the configured cohort frame and definition, and this run's binding."""
+    basis = (receipt["leaflet_cohort"] or {}).get("basis", {})
+    expected = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
+    expected.update({name: setting(cfg, "leaflet_cohort", name) for name in ("frame", "axis")})
+    if (any(basis.get(name) != value for name, value in expected.items())
+            or receipt["fixed_bindings"].get(run) != manifest.binding.bound_scientific_id):
+        raise ValueError(f"{where} has a different saved fixed leaflet-cohort frame, definition or binding")
 
 
 def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=None):
@@ -680,12 +724,8 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
         else:
             receipt = read_receipt(root, budget_bytes=remaining)
             if receipts is not None:
-                receipts.pop(root, None)  # its charge stays deducted for this call: a conservative bound
-                if receipt is not None:
-                    receipt = _saved_projection(receipt)
-                    retained = receipt_charge(written_bytes(receipt))  # decoded objects, from JSON size
-                    receipts[root] = (status, receipt, retained)
-                    remaining -= retained
+                receipt, retained = _cache_receipt(receipts, root, status, receipt)
+                remaining -= retained
         if receipt is None:
             raise ValueError(f"{label} has no input receipt ({root / RECEIPT}); run mdscope execute first")
         if receipt.get("replica") != list(inputs.key):
@@ -767,26 +807,13 @@ def saved_sources(cfg, base, requests, keys, *, budget_bytes=64 << 20, receipts=
                                   budget_bytes=available)
                 held_grids.add(manifest.grid_sha256)
             if request.coordinate_role == "fitted":
-                name = fit_names[request.key.estimator_id, request.key.run_id]
-                saved = receipt["fits"].get(name)
-                if (saved is None or manifest.fit_reference_id != saved["fit_reference_id"]
-                        or {key: saved[key] for key in ("selection", "reference")}
-                        != fit_definition(cfg, inputs.key, name)):
-                    raise ValueError(f"{where} was not fitted with the configured fits.{name} on this replica; run "
-                                     "mdscope execute")
-                _check_available_input(inputs.fit_references[name], saved.get("file_receipt"),
-                                       f"{where} fits.{name} reference")
+                _check_saved_fit(cfg, inputs, receipt, manifest,
+                                 fit_names[request.key.estimator_id, request.key.run_id], where)
             if request.coordinate_role == "native_source" and manifest.binding.displacement_source_id != expected_source:
                 raise ValueError(f"{where} was reconstructed from another trajectory or frame selection than the "
                                  "attested one; run mdscope execute")
             if _fixed(request):
-                basis = (receipt["leaflet_cohort"] or {}).get("basis", {})
-                expected = {name: attested[name]["identity"] for name in ("topology", "trajectory")}
-                expected.update({name: setting(cfg, "leaflet_cohort", name) for name in ("frame", "axis")})
-                if (any(basis.get(name) != value for name, value in expected.items())
-                        or receipt["fixed_bindings"].get(run) != manifest.binding.bound_scientific_id):
-                    raise ValueError(f"{where} has a different saved fixed leaflet-cohort frame, definition or binding")
-                del basis, expected
+                _check_fixed_cohort(cfg, receipt, attested, manifest, run, where)
             sources.setdefault(request.key, {})[inputs.key] = ReplicaSource(path, manifest.binding, system,
                                                                           manifest.fit_reference_id)
             remaining -= binding_retained_bytes(manifest.binding)

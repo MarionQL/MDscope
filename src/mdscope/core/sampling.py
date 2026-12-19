@@ -313,6 +313,41 @@ def _grids(times, precision, interval, probe, allowance):
     return found
 
 
+def _regular_candidates(times, precision):
+    """The grids of two or more stored times whose first time and interval carry the fewest digits."""
+    count = len(times)
+    allowance = (float(np.abs(times).max()) + 1.) * ARITHMETIC
+    lowest = ((times[-1] - precision[-1]) - (times[0] + precision[0]) - allowance) / (count - 1)
+    highest = ((times[-1] + precision[-1]) - (times[0] - precision[0]) + allowance) / (count - 1)
+    probe = np.unique(np.linspace(0, count - 1, min(count, 257)).astype(np.int64))
+    best, candidates = None, []
+    for digits in range(MAX_DIGITS + 1) if lowest > 0 else ():
+        if best is not None and digits > best:
+            break  # A grid with a longer interval cannot have fewer digits.
+        quantum = Decimal(1).scaleb(-digits)
+        low = _EXACT.divide(Decimal(float(lowest)), quantum).to_integral_value(rounding=ROUND_CEILING)
+        high = _EXACT.divide(Decimal(float(highest)), quantum).to_integral_value(rounding=ROUND_FLOOR)
+        if high - low >= 1000:
+            break
+        for n in range(int(low), int(high) + 1):
+            if digits and n % 10 == 0:
+                continue  # Already tried with fewer digits.
+            grids = _grids(times, precision, _EXACT.multiply(Decimal(n), quantum), probe, allowance)
+            best, candidates = _keep_fewest(best, candidates, grids, digits)
+    return candidates
+
+
+def _keep_fewest(best, candidates, grids, digits):
+    """Merge ``grids`` (of an interval with ``digits`` decimals) into the candidates of fewest digits ``best``."""
+    for grid in grids:
+        score = _digits(grid[0]) + digits
+        if best is None or score < best:
+            best, candidates = score, [grid]
+        elif score == best:
+            candidates.append(grid)
+    return best, candidates
+
+
 def reconstruct_grid(times, precision, first_frame=0, where="trajectory"):
     """The one regular decimal grid of ``times`` at their ``precision``; irregular or ambiguous times are refused.
 
@@ -327,28 +362,7 @@ def reconstruct_grid(times, precision, first_frame=0, where="trajectory"):
     if count == 1:
         candidates = [(first, None) for first in islice(_decimals(times[0] - precision[0], times[0] + precision[0]), 2)]
     else:
-        allowance = (float(np.abs(times).max()) + 1.) * ARITHMETIC
-        lowest = ((times[-1] - precision[-1]) - (times[0] + precision[0]) - allowance) / (count - 1)
-        highest = ((times[-1] + precision[-1]) - (times[0] - precision[0]) + allowance) / (count - 1)
-        probe = np.unique(np.linspace(0, count - 1, min(count, 257)).astype(np.int64))
-        best = None
-        for digits in range(MAX_DIGITS + 1) if lowest > 0 else ():
-            if best is not None and digits > best:
-                break  # A grid with a longer interval cannot have fewer digits.
-            quantum = Decimal(1).scaleb(-digits)
-            low = _EXACT.divide(Decimal(float(lowest)), quantum).to_integral_value(rounding=ROUND_CEILING)
-            high = _EXACT.divide(Decimal(float(highest)), quantum).to_integral_value(rounding=ROUND_FLOOR)
-            if high - low >= 1000:
-                break
-            for n in range(int(low), int(high) + 1):
-                if digits and n % 10 == 0:
-                    continue  # Already tried with fewer digits.
-                for grid in _grids(times, precision, _EXACT.multiply(Decimal(n), quantum), probe, allowance):
-                    score = _digits(grid[0]) + digits
-                    if best is None or score < best:
-                        best, candidates = score, [grid]
-                    elif score == best:
-                        candidates.append(grid)
+        candidates = _regular_candidates(times, precision)
     if not candidates:
         if count > 1:
             line = times[0] + np.arange(count) * (times[-1] - times[0]) / (count - 1)

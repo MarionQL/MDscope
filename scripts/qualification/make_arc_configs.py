@@ -21,18 +21,17 @@ def check_replica_inputs(inputs, *, verify_content=False):
     """Check trajectory files across replicas. Content reads require explicit authorization."""
     paths, identities, digests = {}, {}, {}
     for replica in inputs:
-        for candidate in (replica.trajectory,):
-            path = candidate.resolve(strict=verify_content)
-            owner = paths.setdefault(path, replica.key)
-            if owner != replica.key:
-                raise ValueError(f"Duplicate resolved trajectory path {path}: {owner} and {replica.key}")
-            if verify_content:
-                if path not in digests:
-                    digests[path] = file_digest(path)
-                identity = digests[path]
-                owner, original = identities.setdefault(identity, (replica.key, path))
-                if owner != replica.key:
-                    raise ValueError(f"Duplicate trajectory content: {original} ({owner}) and {path} ({replica.key})")
+        path = replica.trajectory.resolve(strict=verify_content)
+        owner = paths.setdefault(path, replica.key)
+        if owner != replica.key:
+            raise ValueError(f"Duplicate resolved trajectory path {path}: {owner} and {replica.key}")
+        if not verify_content:
+            continue
+        if path not in digests:
+            digests[path] = file_digest(path)
+        owner, original = identities.setdefault(digests[path], (replica.key, path))
+        if owner != replica.key:
+            raise ValueError(f"Duplicate trajectory content: {original} ({owner}) and {path} ({replica.key})")
     return [(str(path), paths[path], digest) for path, digest in digests.items()]
 
 
