@@ -738,3 +738,15 @@ def test_completed_tiles_are_released_before_the_next_is_decoded(tmp_path, monke
     assert pinned and peak <= budget, peak
     # Tiling never changes a record.
     assert records == reference
+
+
+@pytest.mark.parametrize("ordinal", [0, 1, 7, 1999, 2 ** 32 + 5, 2 ** 63 - 1])
+def test_draw_streams_are_the_jumped_philox_streams(ordinal):
+    # Saved draws are defined as Philox(key).jumped(ordinal): constructing the stream at its counter
+    # must give the same state and the same integers, so records never depend on how a draw is built.
+    key = draw_key(POLICY.seed, ("identity",), ("group",), ("s", "r1"), "temporal")
+    jumped = np.random.Philox(key=key).jumped(ordinal)
+    built = draw_rng(key, ordinal)
+    assert np.array_equal(built.bit_generator.state["state"]["counter"], jumped.state["state"]["counter"])
+    assert np.array_equal(built.bit_generator.state["state"]["key"], jumped.state["state"]["key"])
+    np.testing.assert_array_equal(built.integers(0, 97, size=64), np.random.Generator(jumped).integers(0, 97, size=64))

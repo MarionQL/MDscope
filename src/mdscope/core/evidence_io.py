@@ -21,7 +21,9 @@ from io import BytesIO
 from itertools import product
 import json
 from math import prod
+import os
 from pathlib import Path
+import stat
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 import weakref
@@ -37,7 +39,7 @@ from ..contracts.outputs import (
     validate_profile_streams,
 )
 from .persistence import atomic_json, durable_bytes, ensure_dir, sync_directory
-from .provenance import file_digest, json_digest
+from .provenance import json_digest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -48,7 +50,7 @@ _CODECS = {"npy": (None, None), "parquet-snappy": ("snappy", None),
            **{f"parquet-zstd-{level}": ("zstd", level) for level in (1, 3, 6)}}
 DEFAULT_MAX_PART_BYTES = 1 << 20
 DEFAULT_ADMISSION_BYTES = 16 << 20
-# Existing streaming file_digest reads in 1 MiB blocks. Two reads may coexist.
+# Reader scratch beside the charged stripe bytes (verified payload and decoded rows). Two reads may coexist.
 _READ_OVERHEAD = 2 << 20
 # Parquet pages are capped at this size; the decoder may hold one per part.
 _PAGE_BYTES = 65536
@@ -133,13 +135,27 @@ def _grid_rows(grid):
     return rows
 
 
-def _group_rows(batch, group_index):
+def _sparse_cells(batch):
+    """Each group's sparse cells, as ``(order, bounds)``: group ``g`` owns ``order[bounds[g]:bounds[g + 1]]``.
+
+    One stable sort by group per batch, so laying out every group of a sparse
+    batch is linear in its cells instead of rescanning all cells per group.
+    """
+    if batch.sparse_indices is None:
+        return None
+    order = np.argsort(batch.sparse_indices[:, 1], kind="stable")
+    return order, np.searchsorted(batch.sparse_indices[order, 1], np.arange(len(batch.groups) + 1))
+
+
+def _group_rows(batch, group_index, cells):
+    """One group's rows of ``batch``; ``cells`` is ``_sparse_cells(batch)`` for a sparse batch."""
     rows = np.zeros(len(batch.grid.ordinals), dtype=_row_dtype(batch.values.dtype, batch.intrinsic_axes))
     rows["state"], rows["eligible"] = batch.state[:, group_index], batch.eligible[:, group_index]
     if batch.sparse_indices is None:
         np.copyto(rows["value"], batch.values[:, group_index], where=rows["state"] == ObservationState.OBSERVED)
     else:
-        loc = batch.sparse_indices[:, 1] == group_index
+        order, bounds = cells
+        loc = order[bounds[group_index]:bounds[group_index + 1]]
         sparse = batch.sparse_indices[loc]
         rows["value"][tuple(sparse[:, [0, *range(2, sparse.shape[1])]].T)] = batch.values[loc]
     return rows
@@ -472,13 +488,14 @@ def _write_batches(root, batches, request, definition, encoding, max_part_bytes)
         grid = _grid_rows(batch.grid)
         start = int(grid["ordinal"][0])
         last_source = _admit_grid(root, parts, grids, grid, last_source, encoding, grid_digest)
+        cells = _sparse_cells(batch)
         for group_index, group in enumerate(batch.groups):
             stream = (batch.role, group)
             schema = (batch.unit, batch.values.dtype.newbyteorder("<").str, batch.intrinsic_axes)
             digest, old_schema, stop = streams.get(stream, (sha256(), schema, next(iter(grids))))
             if schema != old_schema or start != stop:
                 raise ValueError("Incompatible stream schema or repeated/missing ordinal coverage")
-            rows = _group_rows(batch, group_index)
+            rows = _group_rows(batch, group_index, cells)
             _require_aligned(supports, start, group, _support(rows, batch.intrinsic_axes))
             if definition.family == "displacement":
                 _require_displacement_grid(supports, start, rows, batch.intrinsic_axes)
@@ -815,26 +832,32 @@ def _load_manifest(root):
 
 
 def _read_rows(root, part, dtype):
-    path = (root / part.path).resolve()
-    if (path.parent != root or not path.is_file() or path.stat().st_size != part.nbytes
-            or file_digest(path) != part.sha256):
+    """Read one stripe's bytes once, verify their size and digest, and decode exactly those bytes.
+
+    ``_inventory`` admits only plain file names, and a symbolic link in
+    the generation is refused rather than followed.
+    """
+    try:
+        fd = os.open(root / part.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as exc:
+        raise ValueError(f"Missing or corrupt evidence receipt: {part.path}") from exc
+    with os.fdopen(fd, "rb") as handle:
+        payload = handle.read(part.nbytes + 1) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+    if len(payload) != part.nbytes or sha256(payload).hexdigest() != part.sha256:
         raise ValueError(f"Missing or corrupt evidence receipt: {part.path}")
-    return _decode(path, part, dtype)
+    return _decode(payload, part, dtype)
 
 
 def _decode(source, part, dtype):
-    """Decode one stripe from a committed path or an in-memory encoding."""
+    """Decode one stripe from its verified in-memory encoding."""
     n = part.frames.stop - part.frames.start
-    in_memory = not isinstance(source, Path)
     if part.encoding == "npy":
-        rows = (np.load(BytesIO(source), allow_pickle=False) if in_memory
-                else np.load(source, mmap_mode="r", allow_pickle=False))
+        rows = np.load(BytesIO(source), allow_pickle=False)
     else:
         import pyarrow as pa
         import pyarrow.parquet as pq
 
-        with pq.ParquetFile(pa.BufferReader(source) if in_memory else source,
-                            memory_map=not in_memory, pre_buffer=False) as reader:
+        with pq.ParquetFile(pa.BufferReader(source), pre_buffer=False) as reader:
             meta = reader.metadata
             if (meta.num_row_groups != 1 or meta.num_rows != n or meta.num_columns != 1
                     or meta.row_group(0).total_byte_size > part.decoded_bytes + _PAGE_BYTES
@@ -885,8 +908,9 @@ def stage_rows(root: Path, batches: Iterable[EvidenceBatch]) -> None:
         dtype = _row_dtype(batch.values.dtype, batch.intrinsic_axes)
         rows = np.lib.format.open_memmap(root / f"rows-{index:06d}.npy", mode="w+", dtype=dtype,
                                          shape=(len(batch.groups), len(batch.grid.ordinals)))
+        cells = _sparse_cells(batch)
         for group in range(len(batch.groups)):
-            rows[group] = _group_rows(batch, group)
+            rows[group] = _group_rows(batch, group, cells)
         rows.flush()
         del rows
         layout.append(_layout(batch))
@@ -924,8 +948,10 @@ def chunk_batches(staged: Iterable[Path], batches: Iterable[EvidenceBatch]) -> I
             raise ValueError("Staged evidence does not cover its chunk's leading frames contiguously")
         whole = replace(batch.grid, ordinals=grid["ordinal"], source_indices=grid["source"], time_ps=grid["time"],
                         valid=grid["valid"])
+        cells = _sparse_cells(batch)
         for group_index, group in enumerate(batch.groups):
-            rows = np.concatenate([held[group_index] for held in staged_rows] + [_group_rows(batch, group_index)])
+            rows = np.concatenate([held[group_index] for held in staged_rows]
+                                  + [_group_rows(batch, group_index, cells)])
             state, eligible = rows["state"][:, None, ...], rows["eligible"][:, None, ...]
             values = np.ma.array(rows["value"][:, None, ...], mask=state != ObservationState.OBSERVED, copy=False)
             merged = EvidenceBatch(batch.binding, whole, batch.role, batch.unit, (group,), values, state, eligible,

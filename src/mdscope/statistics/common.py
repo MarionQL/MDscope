@@ -257,8 +257,11 @@ def draw_rng(key, ordinal):
 
     Each ordinal owns a disjoint Philox stream (2**128 outputs apart), so a
     draw is identical whichever batch, worker, tile or order computes it.
+    ``Philox(key).jumped(ordinal)`` adds ``ordinal`` to the third word of the
+    256-bit counter; the stream is constructed at that counter directly,
+    without the jump's copy of a fresh generator.
     """
-    return np.random.Generator(np.random.Philox(key=key).jumped(ordinal))
+    return np.random.Generator(np.random.Philox(key=key, counter=np.array([0, 0, ordinal, 0], dtype=np.uint64)))
 
 
 def temporal_support(times, values, policy):
@@ -286,12 +289,12 @@ def temporal_support(times, values, policy):
 def moving_blocks(n, block, rng):
     """Return contiguous block boundaries for exactly n sampled positions."""
     full, tail = divmod(n, block)
-    starts = rng.integers(0, n - block + 1, size=full)
+    starts = np.empty(full + bool(tail), dtype=np.int64)
+    starts[:full] = rng.integers(0, n - block + 1, size=full)
     stops = starts + block
     if tail:
-        start = rng.integers(0, n - tail + 1)
-        starts = np.r_[starts, start]
-        stops = np.r_[stops, start + tail]
+        starts[full] = rng.integers(0, n - tail + 1)
+        stops[full] = starts[full] + tail
     return starts, stops
 
 

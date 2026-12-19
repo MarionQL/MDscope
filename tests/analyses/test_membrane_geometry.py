@@ -274,6 +274,40 @@ def test_local_normals_match_analytic_tilt_and_an_independent_least_squares_refe
     assert np.isnan(local_normal_deviation(cell, flat, frame, 15., 30, block=4)[0]).all()
 
 
+def _all_pairs_neighbors(cell, points, radius):
+    """Each ordered pair within ``radius`` under the rounded minimum image, by comparing every pair."""
+    delta = points[None, :, :] - points[:, None, :]
+    delta -= np.rint(delta @ cell.inverse) @ cell.box
+    near = np.einsum("ijk,ijk->ij", delta, delta) <= radius * radius
+    np.fill_diagonal(near, False)
+    return near
+
+
+@pytest.mark.parametrize("shape", ["orthorhombic", "skewed", "rotated"])
+def test_local_normal_cell_list_keeps_every_all_pairs_neighbor(shape):
+    # The cell-list candidates must give the neighbor sets of an all-pairs comparison under the same
+    # minimum-image arithmetic, for any query block, image and cell orientation, including a radius
+    # at half the narrowest width (every pair a candidate) and pairs exactly at the cutoff.
+    rng = np.random.default_rng({"orthorhombic": 11, "skewed": 12, "rotated": 13}[shape])
+    box = np.diag([52., 47., 80.])
+    if shape != "orthorhombic":
+        box[1, 0], box[2, :2] = 14., (-6., 9.)
+    if shape == "rotated":
+        q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+        box = box @ (q * np.sign(np.linalg.det(q))).T
+    cell = PeriodicCell(box)
+    points = np.c_[rng.uniform(-1, 2, (160, 2)), rng.normal(.5, .02, 160)] @ cell.box
+    points[1], points[2] = points[0], points[0] + 6. * cell.box[0] / np.linalg.norm(cell.box[0])
+    frame = np.linalg.qr(rng.normal(size=(3, 3)))[0].T
+    for radius in (6., 11.5, cell.width / 2 * (1 - 1e-9)):
+        near = _all_pairs_neighbors(cell, points, radius)
+        for block in (1, 37, 1000):
+            angle, count = local_normal_deviation(cell, points, frame, radius, 3, block=block)
+            np.testing.assert_array_equal(count, near.sum(axis=1))
+            assert np.isfinite(angle).sum() > 0
+    assert near[0, 2] and near[2, 0] and not near[0, 0]
+
+
 def test_periodic_face_supports_in_plane_shear_and_refuses_normal_shear():
     face = periodic_face(np.diag([60., 50., 100.]), 2)
     np.testing.assert_allclose(face.normal, [0, 0, 1])

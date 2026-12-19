@@ -19,7 +19,7 @@ flowchart TD
     P --> M
 ```
 
-Use small deterministic systems and compare exact support, keys and provenance as well as numeric values. Resource tests should exercise refusal before guarded allocations and verify accepted minimum allowances. CI also checks packaging, the installed entry point, dependency layering, [block nesting](../../tests/contracts/test_nesting_depth.py) and generated references. See [scientific validation](../science/validation.md).
+Use small deterministic systems and compare exact support, keys and provenance as well as numeric values. Resource tests should exercise refusal before guarded allocations and verify accepted minimum allowances. CI also checks packaging, the installed entry point, dependency layering, [block nesting](../../tests/contracts/test_nesting_depth.py) and generated references. See [scientific validation](../science/validation.md). `scripts/catalog_benchmark.py` times every catalog estimator in one production-shaped study; the [performance audit](performance.md) records its method, results and equivalence checks.
 
 ### Generated configuration documentation
 

@@ -7,26 +7,59 @@ import numpy as np
 from ...contracts.outputs import EvidenceBatch, ObservationState
 from ...core.molecules import residue_keys
 from ...core.periodic import PeriodicCell
+from ..contacts.pairs import CANDIDATE_BYTES, _guard, contact_pairs
 
 # Validated van der Waals radii from the historical surface model, in Å.
 ELEMENT_RADII_A = {"H": 1.20, "C": 1.70, "N": 1.55, "O": 1.52, "P": 1.80,
                    "S": 1.80, "F": 1.47, "CL": 1.75, "BR": 1.85, "I": 1.98}
-# One frame's scan, per occluder: the gathered occluder coordinates, one target's displacements with
-# their minimum-image temporaries (about 150 B measured, triclinic), distances and masks, and, when
-# every occluder overlaps the target, the coordinate and radius lists handed to FreeSASA (about 190 B).
+# One frame's search, per target and occluder site: the gathered coordinates, the contact search's
+# per-site census and grid, and, without a periodic search, one target's displacements over every
+# occluder with their minimum-image temporaries and masks (about 150 B measured, triclinic).
 OCCLUDER_BYTES = 384
 
 
-def surface_areas(positions, radii, targets, parameters, cell=None):
+def _neighborhoods(positions, targets, cell, reach, scratch_bytes, limit_bytes):
+    """Yield ``(row, candidates)`` for every target row in order: other sites that may lie within ``reach`` Å.
+
+    Candidates come from the exact periodic contact search, in increasing
+    site order. Without a cell, or with ``reach`` (plus the search's guard)
+    at half the narrowest cell width, every other site is a candidate.
+    """
+    everyone = np.arange(len(positions))
+    if cell is None or reach + _guard(cell, reach) >= cell.width / 2:
+        for row, target in enumerate(targets):
+            yield row, everyone[everyone != target]
+        return
+    row = 0
+    for li, ri, _ in contact_pairs(cell, positions, targets, everyone, cutoff=reach, scratch_bytes=scratch_bytes,
+                                   limit_bytes=limit_bytes, remedy="Run with more memory or narrow the occluders"):
+        if not len(li):
+            continue
+        order = np.lexsort((ri, li))
+        li, ri = li[order], ri[order]
+        stop = int(li[-1]) + 1
+        bounds = np.searchsorted(li, np.arange(row, stop + 1))
+        for offset, current in enumerate(range(row, stop)):
+            yield current, ri[bounds[offset]:bounds[offset + 1]]
+        row = stop
+    for current in range(row, len(targets)):
+        yield current, everyone[:0]
+
+
+def surface_areas(positions, radii, targets, parameters, cell=None, *, scratch_bytes=1 << 24, limit_bytes=None):
     """FreeSASA target areas in Å² with a complete overlap neighborhood.
 
-    A direct, target-local overlap scan has O(occluders) scratch. Periodic
+    A target's neighborhood is every other site whose probe-inflated sphere
+    overlaps its own, at its minimum image in a periodic ``cell``. Periodic
     cells must have sufficient height to admit at most one contributing
     image of each occluder. Disjoint inflated spheres are evaluated exactly.
 
-    Scaling: each frame scans every occluder once per target site,
-    O(targets × occluders) distance work, then makes one FreeSASA call per
-    target over its overlap neighborhood. No cell list prunes the scan.
+    Scaling: candidates are found once per frame by the periodic contact
+    search (``contacts.pairs.contact_pairs``, in chunks within
+    ``scratch_bytes``; ``limit_bytes`` bounds one oversized target), so the
+    distance work grows with the overlapping pairs, not targets × occluders.
+    Each target then makes one FreeSASA call over its overlap neighborhood,
+    centred on the target, exactly as a scan of every occluder would.
     """
     import freesasa
 
@@ -34,26 +67,28 @@ def surface_areas(positions, radii, targets, parameters, cell=None):
         return np.empty(0)
     probe = parameters.probeRadius()
     inflated = radii + probe
+    reach = inflated[targets].max() + inflated.max()
     if cell is not None:
         height = 1 / np.linalg.norm(cell.inverse, axis=0)
-        if inflated[targets].max() + inflated.max() >= .5 * min(height):
+        if reach >= .5 * min(height):
             return None
     out = np.empty(len(targets))
-    indices = np.arange(len(positions))
-    for row, target in enumerate(targets):
-        local = positions - positions[target]
+    for row, candidates in _neighborhoods(positions, targets, cell, reach, scratch_bytes, limit_bytes):
+        target = targets[row]
+        local = positions[candidates] - positions[target]
         if cell is not None:
             local = cell.minimum_image(local)
         distances = np.linalg.norm(local, axis=1)
-        overlap = (indices != target) & (distances < inflated + inflated[target])
+        overlap = distances < inflated[candidates] + inflated[target]
         if not overlap.any():
             out[row] = 4 * np.pi * inflated[target] ** 2
         elif np.any(distances[overlap] == 0):
             return None
         else:
-            chosen = np.r_[target, indices[overlap]]
-            result = freesasa.calcCoord(local[chosen].ravel().tolist(),
-                                        radii[chosen].tolist(), parameters)
+            # The target at the origin, then its overlapping sites in increasing order.
+            coordinates = np.vstack([np.zeros(3), local[overlap]])
+            result = freesasa.calcCoord(coordinates.ravel().tolist(),
+                                        np.r_[radii[target], radii[candidates[overlap]]].tolist(), parameters)
             out[row] = result.atomArea(0)
     return out
 
@@ -79,8 +114,10 @@ class SASA:
         remedy = "Run with more memory or narrow the occluder selection."
         allowance.reserve(f"{label} radii of {len(self.occluders)} occluders",
                           8 * len(self.occluders) + 8 * len(self.target), remedy)
+        self.site_bytes = OCCLUDER_BYTES * (len(self.occluders) + len(self.target))
         allowance.require_batch(f"{label} scan of one frame over {len(self.occluders)} occluders",
-                                OCCLUDER_BYTES * len(self.occluders), remedy)
+                                self.site_bytes + CANDIDATE_BYTES, remedy)
+        self.allowance = allowance
         options = {key: json.loads(value) for key, value in request.criterion_values}
         model = {**ELEMENT_RADII_A, **options.get("element_radii_A", {})}
         self.radii = np.array([model.get(_element(table.atom_element[i], table.atom_name[i]), np.nan)
@@ -119,8 +156,9 @@ class SASA:
             cell = PeriodicCell(frame.box) if frame.box is not None else None
         except (ValueError, np.linalg.LinAlgError):
             return
-        areas = surface_areas(frame.positions[self.occluders], self.radii,
-                              self.target_local, self.parameters, cell)
+        areas = surface_areas(frame.positions[self.occluders], self.radii, self.target_local, self.parameters,
+                              cell, scratch_bytes=max(CANDIDATE_BYTES, self.allowance.scratch(self.site_bytes)),
+                              limit_bytes=lambda: self.allowance.batch - self.site_bytes)
         if areas is None:
             return
         for index, molecules in enumerate(self.members):

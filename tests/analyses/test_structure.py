@@ -206,6 +206,58 @@ def test_mkdssp_backend_keeps_missing_backbone_explicit(tmp_path):
         build_observers(_short_backbone(tmp_path / "new", "0.0.0")[1])
 
 
+def test_dssp_calls_in_flight_fill_their_own_frames(tmp_path, monkeypatch):
+    """Calls finishing out of order fill their own rows; a failure names its frame and leaves no files."""
+    import gc
+    import sys
+    import tempfile
+
+    import mdscope.analyses.structure.dssp as dssp
+
+    # The fake backend reads its frame from the first N x coordinate (0.01 Å per frame), finishes later frames
+    # first, assigns frame k the k-th state to every residue and fails on frame FAIL.
+    fake = tmp_path / "mkdssp"
+    fake.write_text(f"""#!{sys.executable}
+import os, sys, time
+source, result = sys.argv[-2:]
+atoms = [line for line in open(source) if line.startswith("ATOM")]
+frame = round(float(atoms[0][30:38]) * 100)
+time.sleep(0.04 * (6 - frame))
+if frame == int(os.environ["FAIL"]):
+    sys.exit("refused")
+with open(result, "w") as out:
+    out.write("  #  RESIDUE AA STRUCTURE\\n")
+    for line in atoms[1::4]:
+        out.write(f"{{0:5d}}{{int(line[22:26]):5d}} {{line[21]}} A  {{'HBEGIT'[frame]}}\\n")
+""")
+    fake.chmod(0o755)
+    monkeypatch.setattr(dssp, "mkdssp_backend", lambda: (str(fake), "4.2.2"))
+    monkeypatch.setattr(dssp, "_concurrent_calls", lambda: 4)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    request, plan, reader = _short_backbone(tmp_path / "ordered", "4.2.2")
+    xyz = reader().atoms.positions.astype(float)
+    frames = np.stack([xyz + [0.01 * k, 0, 0] for k in range(6)])
+
+    def moving():
+        return reader().load_new(frames, format=MemoryReader)
+
+    monkeypatch.setenv("FAIL", "-1")
+    manifest = run_replica(plan, build_observers(plan), moving, tmp_path / "ordered", chunk_frames=6,
+                           encoding="npy")[request.key]
+    values, states = _read(tmp_path / "ordered", manifest, ("A", "A:ALA:3"))
+    assert [DSSP_STATES[int(code)] for code in values] == list("HBEGIT")
+    assert states.tolist() == [ObservationState.OBSERVED] * 6
+
+    monkeypatch.setenv("FAIL", "3")
+    request, plan, _ = _short_backbone(tmp_path / "failed", "4.2.2")
+    observers = build_observers(plan)
+    with pytest.raises(ValueError, match="mkdssp failed on source frame 3: refused") as raised:
+        run_replica(plan, observers, moving, tmp_path / "failed", chunk_frames=6, encoding="npy")
+    del raised, observers
+    gc.collect()
+    assert not list(tmp_path.glob("mdscope-dssp-*"))
+
+
 def _wrapped_reader(topology, frames, box):
     return lambda: topology.copy().load_new(np.asarray(frames, dtype=np.float32), format=MemoryReader,
                                             dimensions=np.tile([box, box, box, 90, 90, 90], (len(frames), 1)))

@@ -1,10 +1,14 @@
 """Full DSSP assignments and explicit residue-frame support."""
 
+from collections import deque
 import json
+import os
 from pathlib import Path
+import shutil
 import string
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
+import weakref
 
 import numpy as np
 
@@ -17,6 +21,30 @@ from ...core.periodic import PeriodicCell, SelectionImage
 _EMITTED = {" ": "C", **{code: code for code in "HBEGITSP"}}
 _BACKBONE = ("N", "CA", "C", "O")
 _CHAINS = string.ascii_uppercase + string.ascii_lowercase + string.digits
+
+
+def _concurrent_calls():
+    """mkdssp calls kept in flight: one fewer than the CPUs this process may run on, at least one, at most four.
+
+    Each call is an independent process whose cost is mostly its fixed start
+    (about 80 ms, 13 MiB, for mkdssp 4.2), so overlapping calls with the
+    stream uses the allocated CPUs (``sched_getaffinity`` follows a
+    scheduler's CPU binding) without changing any assignment.
+    """
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except AttributeError:
+        cpus = os.cpu_count() or 1
+    return max(1, min(4, cpus - 1))
+
+
+def _abandon(pending):
+    # Calls still running when an observer is discarded (an interrupted stream) are stopped and removed.
+    for _, process, directory, _, _ in pending:
+        process.kill()
+        process.wait()
+        shutil.rmtree(directory, ignore_errors=True)
+    pending.clear()
 
 
 def parse_assignments(lines, identities):
@@ -96,10 +124,18 @@ class DSSP:
         self.rows = []
         # A retained {group: code} dictionary per frame and its flushed arrays (#411).
         self.frame_bytes = 128 + 112 * len(self.groups)
+        # Calls in flight: (row, process, directory, identities, source frame), oldest first.
+        self.pending, self.limit = deque(), _concurrent_calls()
+        weakref.finalize(self, _abandon, self.pending)
 
     def update(self, frame):
-        """Retain full assignments and missingness for every selected residue."""
-        row = {}
+        """Retain full assignments and missingness for every selected residue.
+
+        A frame's call to mkdssp runs while later frames are measured; its
+        row (empty until then, as for a missing frame) is filled, in frame
+        order, before ``limit`` calls are exceeded and before any flush.
+        """
+        self.rows.append({})
         if frame.valid and self.complete:
             points = frame.positions[self.sites].astype(float)
             try:
@@ -108,24 +144,42 @@ class DSSP:
             except (ValueError, np.linalg.LinAlgError):
                 points = None
             if points is None:
-                self.rows.append(row)
                 return
             # Assignments are translation invariant. A whole-Å translation to the origin keeps every stored image,
             # however far unwrapped, inside the file format's fixed-width coordinate fields without changing any
             # written decimal.
             points = points - np.floor(points.min(axis=0))
             lines, identities = self._pdb(points)
-            with TemporaryDirectory(prefix="mdscope-dssp-") as directory:
-                source = Path(directory) / "frame.pdb"
-                result = Path(directory) / "frame.dssp"
-                source.write_text("\n".join(lines) + "\n", encoding="utf-8")
-                completed = subprocess.run([self.executable, "--output-format", "dssp", str(source), str(result)],
-                                           capture_output=True, text=True, timeout=60)
-                if completed.returncode:
-                    raise ValueError(f"mkdssp failed on source frame {frame.source_index}: {completed.stderr[-600:]}")
-                with result.open() as handle:
-                    row = parse_assignments(handle, identities)
-        self.rows.append(row)
+            directory = Path(mkdtemp(prefix="mdscope-dssp-"))
+            try:
+                (directory / "frame.pdb").write_text("\n".join(lines) + "\n", encoding="utf-8")
+                with (directory / "stderr").open("w") as stderr:
+                    process = subprocess.Popen([self.executable, "--output-format", "dssp", str(directory / "frame.pdb"),
+                                                str(directory / "frame.dssp")], stdout=subprocess.DEVNULL, stderr=stderr)
+            except BaseException:
+                shutil.rmtree(directory, ignore_errors=True)
+                raise
+            self.pending.append((len(self.rows) - 1, process, directory, identities, frame.source_index))
+            while len(self.pending) > self.limit:
+                self._collect()
+
+    def _collect(self):
+        """Wait for the oldest call in flight and place its assignments in its frame's row."""
+        index, process, directory, identities, source = self.pending.popleft()
+        try:
+            try:
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise ValueError(f"mkdssp did not finish source frame {source} within 60 s") from None
+            if process.returncode:
+                error = (directory / "stderr").read_text(errors="replace")
+                raise ValueError(f"mkdssp failed on source frame {source}: {error[-600:]}")
+            with (directory / "frame.dssp").open() as handle:
+                self.rows[index] = parse_assignments(handle, identities)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
 
     def _pdb(self, points):
         lines = ["HEADER    MDSCOPE DSSP BACKBONE"]
@@ -147,6 +201,8 @@ class DSSP:
         return lines + ["TER", "END"], identities
 
     def flush(self, grid):
+        while self.pending:
+            self._collect()
         values = np.zeros((len(self.rows), len(self.groups)), dtype=np.uint8)
         observed = np.zeros(values.shape, dtype=bool)
         for i, assignments in enumerate(self.rows):

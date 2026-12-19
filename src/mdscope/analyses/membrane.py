@@ -49,8 +49,8 @@ NORMAL_SHEAR_TOLERANCE = 1e-6
 # least this fraction of its largest: collinear neighbors leave tilt undefined.
 FIT_CONDITION = 1e-6
 # Per-frame scratch bytes, counted before construction succeeds: per bound
-# marker for one axis's face and leaflets, per neighbor pair of a local-normal
-# block, per C–H bond, carbon site and molecule of an order run, and per
+# marker for one axis's face and leaflets, per candidate pair of a local-normal
+# block (search result and exact re-measurement), per C–H bond, carbon site and molecule of an order run, and per
 # reconstructed target atom (and gathered fragment atom) of a surface-distance
 # run. Arrays a run keeps for the whole stream are charged at their size.
 MARKER_BYTES, PAIR_BYTES = 128, 192
@@ -305,23 +305,47 @@ def local_normal_deviation(cell, points, frame, radius, min_neighbors, block):
     through the neighbors' offsets has normal ``(−a, −b, 1)`` (oriented along
     the configured normal), so the deviation is ``atan(√(a² + b²))``. It is
     NaN with fewer than ``min_neighbors`` neighbors or a lateral scatter whose
-    smallest eigenvalue is below ``FIT_CONDITION`` of its largest. Pairs are
-    formed ``block`` query points at a time.
+    smallest eigenvalue is below ``FIT_CONDITION`` of its largest.
+
+    Candidate neighbors come from a periodic cell-list search (``FastNS``,
+    float32, widened by the contact guard band) of ``block`` query points at
+    a time, so a block holds at most ``block × point`` pairs. Every candidate
+    is re-measured in float64 and filtered exactly, and pairs are summed in
+    (point, neighbor) order, as an all-pairs comparison would: the search
+    only skips pairs that cannot be within ``radius``.
     """
+    from MDAnalysis.lib.mdamath import triclinic_box, triclinic_vectors
+    from MDAnalysis.lib.nsgrid import FastNS
+
+    from .contacts.pairs import guard_band
+
     n = len(points)
     sums = np.zeros((9, n))
+    reach = radius + guard_band(radius, float(np.abs(cell.box).sum(axis=0).max()))
+    grid = None
+    if reach < cell.width / 2 * (1 - 1e-5):
+        # FastNS takes the cell in the standard orientation: rotate the wrapped points with it.
+        dimensions = triclinic_box(*cell.box)
+        rotation = cell.inverse @ triclinic_vectors(dimensions)
+        wrapped = (cell.wrap(points) @ rotation).astype(np.float32)
+        grid = FastNS(reach, wrapped, dimensions.astype(np.float32), pbc=True)
     for start in range(0, n, block):
         stop = min(n, start + block)
-        delta = points[None, :, :] - points[start:stop, None, :]
+        if grid is None:  # A radius at half the cell width: every pair is a candidate.
+            rows, cols = np.repeat(np.arange(start, stop), n), np.tile(np.arange(n), stop - start)
+        else:
+            pairs = grid.search(wrapped[start:stop]).get_pairs().astype(np.int64)
+            order = np.lexsort((pairs[:, 1], pairs[:, 0]))
+            rows, cols = pairs[order, 0] + start, pairs[order, 1]
+            del pairs, order
+        delta = points[cols] - points[rows]
         delta -= np.rint(delta @ cell.inverse) @ cell.box
-        near = np.einsum("ijk,ijk->ij", delta, delta) <= radius * radius
-        near[np.arange(stop - start), np.arange(start, stop)] = False
-        rows, cols = np.nonzero(near)
-        u, v, h = (delta[rows, cols] @ frame.T).T
-        owner = rows + start
+        near = (np.einsum("ij,ij->i", delta, delta) <= radius * radius) & (rows != cols)
+        u, v, h = (delta[near] @ frame.T).T
+        owner = rows[near]
         for index, weights in enumerate((None, u, v, h, u * u, v * v, u * v, u * h, v * h)):
             sums[index] += np.bincount(owner, weights=weights, minlength=n)
-        del delta, near
+        del delta, near, rows, cols
     count, su, sv, sh, suu, svv, suv, suh, svh = sums
     safe = np.maximum(count, 1)
     uu, vv, uv = suu - su * su / safe, svv - sv * sv / safe, suv - su * sv / safe
