@@ -5,31 +5,37 @@
 | [`membrane.yaml`](membrane.yaml) | Syndecan-4 and protein-free bilayers, each with and without glycolipids (2 × 2, three replicas) | Area per lipid, thickness, bilayer normal, lipid order, densities, lipid mixing, lateral MSD by leaflet and by species and leaflet in the laboratory and membrane frames; diffusion coefficients configured but disabled |
 | [`protein.yaml`](protein.yaml) | The two Syndecan-4 systems | RMSD, RMSF, DSSP, SASA and burial, residue depth, protein density, helix–helix contacts and lipid enrichment around the transmembrane helices |
 
-The systems without glycolipids keep each glycolipid's ceramide as free ceramide (CER160), and every system contains sphingomyelin: they lack the glycan headgroups, not sphingolipids. Both files read the original production trajectories. No unwrapping, centering, fitting or no-jump processing is needed: displacement is reconstructed from every stored frame in its own cell ([Measurements](../../docs/science/measurements.md#displacement)).
+The systems without glycolipids keep each glycolipid's ceramide as free ceramide (CER160), and every system contains sphingomyelin: they lack the glycan headgroups, not sphingolipids. Both files use the supplied `final_traj/system-whole-rep*.xtc` files for the SDC4-containing systems; these files are **not yet verified as displacement-equivalent to raw production**. The protein-free systems use the supplied production and stitched files. MDscope itself needs no unwrapping, centering, fitting or no-jump preprocessing: displacement is reconstructed from every frame *present in the selected file* in its own cell ([Measurements](../../docs/science/measurements.md#displacement)).
 
 ## Before the first run
 
-Paths marked `CONFIRM` in the YAML were inferred, not read. Fix them first, then check on the cluster:
+The SDC4-containing XTC paths are now exactly those supplied by the study owner, but no files have been opened on ARC. The topology paths are also owner-supplied. Verify the selected files **before trusting MSD**, then check on the cluster:
 
-1. Each trajectory's frames and times. Stitched or restarted files must not repeat or rewind a time: displacement continuity breaks at such a frame, so the time origins before and after it cannot be paired.
+1. **Preprocessing audit (critical for MSD).** Record the exact commands that created each `system-whole-rep*.xtc`. A pure per-frame `-pbc whole` reconstruction that retains all native frames and their box/time data can be compatible with the new image-invariant estimator. Any centering, fitting, rotation, smoothing, downsampling, atom-subsetting or other transformation can alter the laboratory-frame MSD or its reference population. If the transformation is unknown or frame cadence was reduced, use the true production trajectory for displacement instead; do not label the processed estimate native-production diffusion. Inspect `gmx check -f` and compare file frame counts, timestamps, box dimensions and atom counts against available raw output.
+
+2. **Time and continuity audit.** Stitched or restarted files must not repeat or rewind a time: displacement continuity breaks at such a frame, so the time origins before and after it cannot be paired.
 
    ```bash
    gmx check -f /projects/bevanlab/students/marionlopresti/leximembsims/production2_stitched.xtc
+
+   # Example: check SDC4 trajectories, not only the protein-free stitched files
+   gmx check -f /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep1.xtc
+   gmx check -f /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep1.xtc
    ```
 
-2. That every replica's run input matches the topology it is analysed with. The three `leximembsims` replicas share `production1.tpr`. Compare it with each replica's own run input, if one exists:
+3. That every replica's run input matches the topology it is analysed with. The three `leximembsims` replicas share `production1.tpr`. Compare it with each replica's own run input, if one exists:
 
    ```bash
    gmx check -s1 production1.tpr -s2 production2.tpr
    ```
 
-3. The output interval of the protein-free runs. The study samples every 1 ns from 100 ns, which must be a whole number of stored intervals (the Syndecan-4 run inputs store every 100 ps):
+4. The output interval of the protein-free runs. The study samples every 1 ns from 100 ns, which must be a whole number of stored intervals (the Syndecan-4 run inputs store every 100 ps):
 
    ```bash
    gmx dump -s step7_production.tpr 2>/dev/null | grep -E 'nstxout-compressed|^ *dt '
    ```
 
-4. Selections and counts. This reads topologies only and prints every population count. Add the protein-free counts it reports to `composition` so they are asserted from then on:
+5. Selections and counts. This reads topologies only and prints every population count. Add the protein-free counts it reports to `composition` so they are asserted from then on:
 
    ```bash
    mdscope validate --bind membrane.yaml
