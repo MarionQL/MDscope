@@ -100,6 +100,9 @@ selections:
     or (resname AGLCNA AIDOA BGLCA BGAL BXYL and chainID PROA PROB)
 
 # Structural alignments for RMSD and RMSF only; no other measurement sees aligned coordinates.
+# With no `reference`, each system's reference is its own topology coordinates, so RMSD is relative
+# to a different structure in each system and its contrast compares drift from two starting points.
+# Set `reference` (one structure with the same CA atoms) to measure both against a common reference.
 fits:
   # The previous analysis's alignment: protomer A's transmembrane CA atoms.
   tm_a_ca:

@@ -62,7 +62,7 @@ python -m scripts.qualification.diffusion membrane.yaml --statistics results-mem
     --output diffusion-qualification --factorial sdc4_gl membrane_gl sdc4_nogl membrane_nogl
 ```
 
-Run `protein.yaml` the same way. Memory follows the Slurm or cgroup limit unless `memory:` is set. The resource use of these trajectories has not been measured. A synthetic 2 × 2 study of 120 lipids, 12 replicas and 4000 stored frames took 42 s to execute, 28 s for statistics, 158 s to publish (peak 530 MB) and 27 s to qualify.
+Run `protein.yaml` the same way. Its fits have no `reference`, so each system's RMSD is measured from its own topology structure; set one common `reference` before comparing RMSD between the two systems. Memory follows the Slurm or cgroup limit unless `memory:` is set. The resource use of these trajectories has not been measured. A synthetic 2 × 2 study of 120 lipids, 12 replicas and 4000 stored frames took 42 s to execute, 28 s for statistics, 158 s to publish (peak 530 MB) and 27 s to qualify.
 
 ## Diffusion qualification
 
@@ -85,7 +85,7 @@ The script's α, slope-stability and origin-count thresholds are screening crite
 
 ## Figures
 
-Example figures from the synthetic study in `tests/membrane_motion_fixture.py`, a point-lipid bilayer under a fluctuating NPT cell with a known caged-then-Fickian MSD. Its collective drift is exaggerated for visibility. These figures are not results of the Syndecan-4 simulations.
+Example figures from the synthetic study in `tests/membrane_motion_fixture.py`, a point-lipid bilayer under a fluctuating NPT cell with a known caged-then-Fickian MSD. Its collective drift is exaggerated for visibility. These figures are not results of the Syndecan-4 simulations. `python scripts/qualification/diffusion_examples.py` regenerates them (about 4 minutes) and their receipt; a test fails if an image no longer matches the receipt.
 
 | Figure | Question it answers |
 |---|---|
@@ -99,4 +99,4 @@ Example figures from the synthetic study in `tests/membrane_motion_fixture.py`, 
 | ![](../../docs/assets/diffusion/diffusion_species_membrane.png) | Per-species D: here no window qualifies, so the figure is marked provisional. |
 | ![](../../docs/assets/diffusion/effects_leaflet_membrane.png) | Does Syndecan-4 change D within each composition, do glycolipids change it with and without the protein, and do the two effects interact? |
 
-Intervals are over independent replicas only: each replica's D or MSD is one observation, so overlapping origins within a replica cannot inflate the sample size. With three replicas they are wide and descriptive, not multiplicity-adjusted tests. The interaction (Syndecan-4 + GL − Membrane + GL) − (Syndecan-4 − GL − Membrane − GL) is estimated only from replica-level coefficients; it is not a configured contrast.
+Intervals are over independent replicas only: each replica's D or MSD is one observation, so overlapping origins within a replica cannot inflate the sample size. With three replicas they are wide and descriptive. The effects figure shows ten intervals per group without adjustment for the number of comparisons, so an interval that excludes zero is not a test result. The interaction (Syndecan-4 + GL − Membrane + GL) − (Syndecan-4 − GL − Membrane − GL) is estimated only from replica-level coefficients; it is not a configured contrast.

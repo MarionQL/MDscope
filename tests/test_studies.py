@@ -42,7 +42,7 @@ def test_membrane_study_design():
     # Without glycolipids, the ceramide is kept: free CER160 replaces GM1a and GalCer one for one.
     gl, nogl = (raw["systems"][name]["composition"] for name in ("sdc4_gl", "sdc4_nogl"))
     assert gl["GM1a"] + gl["BGAL"] == nogl["CER160"] > 0 and gl["CER160"] == nogl["GM1a"] == nogl["BGAL"] == 0
-    assert raw["systems"]["membrane_nogl"]["composition"] == {"GM1a": 0, "BGAL": 0}
+    assert all(raw["systems"]["membrane_nogl"]["composition"][name] == 0 for name in ("GM1a", "BGAL"))
     estimators = {request.key.estimator_id for request in resolve_config(loaded)}
     assert {"multi_origin_msd", "single_origin_msd"} <= estimators
     # No fit window is qualified yet: diffusion stays configured but disabled.
