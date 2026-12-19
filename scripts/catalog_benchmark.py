@@ -73,9 +73,20 @@ def _frames(k, index, interval, lattice, waters, span, bulk, width):
     return frames
 
 
-def prepare(root, lattice, waters, span, dense_pairs=False):
+def _write_trajectory(topology, destination, frames, interval):
+    """Store ``frames`` at ``interval`` ps on ``topology``'s atoms."""
     import MDAnalysis as mda
 
+    stored = mda.Universe(str(topology))
+    with mda.Writer(str(destination), stored.atoms.n_atoms) as writer:
+        for step, positions in enumerate(frames):
+            stored.atoms.positions = positions
+            stored.dimensions = design.BOX
+            stored.trajectory.ts.time = step * interval
+            writer.write(stored.atoms)
+
+
+def prepare(root, lattice, waters, span, dense_pairs=False):
     design.NX, design.BULK, design.SPAN_PS = lattice, waters, span
     design.BOX = [lattice * design.SPACING, lattice * design.SPACING, design.LZ, 90., 90., 90.]
     root.mkdir(parents=True, exist_ok=False)
@@ -92,13 +103,7 @@ def prepare(root, lattice, waters, span, dense_pairs=False):
                 universe.select_atoms("chainID A B").positions = design.PROTEIN_REFERENCE
                 universe.dimensions = design.BOX
                 universe.atoms.write(path, bonds="all")
-            stored = mda.Universe(str(path))
-            with mda.Writer(str(root / f"{system}_{replica}.xtc"), stored.atoms.n_atoms) as writer:
-                for step, positions in enumerate(frames):
-                    stored.atoms.positions = positions
-                    stored.dimensions = design.BOX
-                    stored.trajectory.ts.time = step * interval
-                    writer.write(stored.atoms)
+            _write_trajectory(path, root / f"{system}_{replica}.xtc", frames, interval)
     shutil.copyfile(root / "s0.pdb", root / "reference.pdb")
     config = design.catalog_config()
     config["systems"] = {system: {
