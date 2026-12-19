@@ -129,6 +129,7 @@ Equivalence on the benchmark studies:
 - `statistics/` is byte-identical (medium) and `records.jsonl` is byte-identical (medium and large).
 - All 63 publication files, figures and receipts are byte-identical (medium).
 - Replica `inputs.json` receipts differ only in the input files' absolute paths, modification times and inodes, because the two copies live in different directories.
+- After merging `main` at `21c2c2c` (NPT periodic displacement), the medium study was compared again against that revision: all 5,664 evidence files, `records.jsonl` and all 63 publication files are byte-identical, and the full suite passes (1,165 tests).
 
 Kernel scaling (single frame, base → candidate):
 
