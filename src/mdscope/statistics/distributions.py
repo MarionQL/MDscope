@@ -54,6 +54,19 @@ def _tile(manifest, root, window, group, roles, start, stop, byte_budget):
     return times[:used], values[:used], state[:used]
 
 
+def _bin_series(manifests, data, column, rdf):
+    """Each replica's times, values and states in one bin column of its decoded tile.
+
+    An RDF bin keeps its (count, exposure) pairs for the pooled ratio; a
+    density bin is each frame's weight over its measure.
+    """
+    for replica, m in manifests.items():
+        times, values, state = data[replica]
+        pairs = values[:, column]
+        reduced = pairs if rdf else pairs[:, 0] / pairs[:, 1]
+        yield replica, times, reduced, state[:, column], m.grid_sha256, m.scientific_id
+
+
 def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts=(), budget_bytes=None,
                         incompatible=None):
     """Yield time-matched, pointwise records with physical bin centers in Å.
@@ -118,15 +131,8 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
                     for r, m in manifests.items()}
             for column in range(stop - start):
                 coordinate = tuple(float(axis[i]) for axis, i in zip(centers, np.unravel_index(start + column, shape)))
-
-                def series(data=data, column=column):
-                    for replica, m in manifests.items():
-                        times, values, state = data[replica]
-                        pairs = values[:, column]
-                        reduced = pairs if rdf else pairs[:, 0] / pairs[:, 1]
-                        yield replica, times, reduced, state[:, column], m.grid_sha256, m.scientific_id
-
-                yield from infer_scalar(request.key, group, units, windows, series(), policy, identity, contrasts,
-                                        coordinate=coordinate, nonlinear=ratio_of_sums if rdf else None,
+                yield from infer_scalar(request.key, group, units, windows, _bin_series(manifests, data, column, rdf),
+                                        policy, identity, contrasts, coordinate=coordinate,
+                                        nonlinear=ratio_of_sums if rdf else None,
                                         diagnostics=ratio_influence if rdf else None)
-            del data, series
+            del data

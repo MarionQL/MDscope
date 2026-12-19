@@ -428,6 +428,39 @@ def _group(name, role, spec):
     return list(group)
 
 
+def _duration_step(name, step, horizon):
+    """A survival duration step: positive, at most the horizon, and dividing it."""
+    if (type(step) not in (int, float) or not 0 < step <= horizon
+            or abs(horizon / step - round(horizon / step)) > 1e-9):
+        raise ValueError(f"{name}: duration_step_ps must be positive and divide horizon_ps")
+    return float(step)
+
+
+def _state_definition(name, state_estimator, state_spec):
+    """The conditioning state of a state-conditioned mean, by the kind of its parent measurement."""
+    definition_state = {"group": _group(name, "state", state_spec)}
+    extra = set(state_spec) - {"measurement", "group", "codes", "label", "present"}
+    if state_estimator == "dssp":
+        codes = state_spec.get("codes")
+        if (not isinstance(codes, str) or not codes or set(codes) - set(DSSP_STATES)
+                or len(set(codes)) != len(codes) or not isinstance(state_spec.get("label"), str)):
+            raise ValueError(f"{name}: a DSSP state needs distinct codes from {DSSP_STATES} and a label")
+        definition_state.update(codes="".join(sorted(codes, key=DSSP_STATES.index)),
+                                label=state_spec["label"])
+        extra -= {"codes", "label"}
+    elif state_estimator == "conformational_categories":
+        definition_state["label"] = definition_state["group"][-1]
+    else:
+        if type(state_spec.get("present")) is not bool:
+            raise ValueError(f"{name}: an event state declares present: true or false")
+        definition_state.update(present=state_spec["present"],
+                                label="present" if state_spec["present"] else "absent")
+        extra -= {"present"}
+    if extra:
+        raise ValueError(f"{name}: unsupported state options {sorted(extra)}")
+    return definition_state
+
+
 def _derived_requests(runs, index):
     """Expand explicit saved-only derived runs on configured parents (#355, #368).
 
@@ -465,37 +498,13 @@ def _derived_requests(runs, index):
             criterion = {"gap_ps": GapPolicy(run.get("gap_ps", declared("derived", estimator, "gap_ps"))).gap_ps,
                          "convention": "observed_span", "horizon_ps": float(horizon)}
             if survival and "duration_step_ps" in run:
-                step = run["duration_step_ps"]
-                if (type(step) not in (int, float) or not 0 < step <= horizon
-                        or abs(horizon / step - round(horizon / step)) > 1e-9):
-                    raise ValueError(f"{name}: duration_step_ps must be positive and divide horizon_ps")
-                criterion["duration_step_ps"] = float(step)
+                criterion["duration_step_ps"] = _duration_step(name, run["duration_step_ps"], horizon)
             yield _measurement_request(estimator, item.name, (), criterion, definition.group_axes, (parent.key,))
         elif estimator == "state_conditioned_mean":
             state_spec, outcome_spec = run.get("state"), run.get("outcome")
             state = _parent(name, "state", state_spec["measurement"], index, STATE_ROLES)
             outcome = _parent(name, "outcome", outcome_spec["measurement"], index, observables)
-            definition_state = {"group": _group(name, "state", state_spec)}
-            extra = set(state_spec) - {"measurement", "group", "codes", "label", "present"}
-            if state.key.estimator_id == "dssp":
-                codes = state_spec.get("codes")
-                if (not isinstance(codes, str) or not codes or set(codes) - set(DSSP_STATES)
-                        or len(set(codes)) != len(codes) or not isinstance(state_spec.get("label"), str)):
-                    raise ValueError(f"{name}: a DSSP state needs distinct codes from {DSSP_STATES} and a label")
-                definition_state.update(codes="".join(sorted(codes, key=DSSP_STATES.index)),
-                                        label=state_spec["label"])
-                extra -= {"codes", "label"}
-            elif state.key.estimator_id == "conformational_categories":
-                definition_state["label"] = definition_state["group"][-1]
-            else:
-                if type(state_spec.get("present")) is not bool:
-                    raise ValueError(f"{name}: an event state declares present: true or false")
-                definition_state.update(present=state_spec["present"],
-                                        label="present" if state_spec["present"] else "absent")
-                extra -= {"present"}
-            if extra:
-                raise ValueError(f"{name}: unsupported state options {sorted(extra)}")
-            criterion = {"state": definition_state, "outcome_group": _group(name, "outcome", outcome_spec)}
+            criterion = {"state": _state_definition(name, state.key.estimator_id, state_spec), "outcome_group": _group(name, "outcome", outcome_spec)}
             yield _measurement_request(estimator, item.name, (), criterion, definition.group_axes,
                                        tuple(dict.fromkeys((state.key, outcome.key))))
         else:
@@ -716,6 +725,34 @@ def _grid_spec(axes):
     return {"policy": GRID_POLICY, "axes": spec}
 
 
+def _aqueous_slab(name, run, estimator):
+    """The aqueous RDF reference slab: its positive half width and its axis."""
+    width = run.get("half_width_A")
+    axis = run.get("axis", declared("distributions", estimator, "axis"))
+    if type(width) not in (int, float) or not 0 < width < 1e12 or axis not in ("x", "y", "z"):
+        raise ValueError(f"{name}: aqueous reference needs positive half_width_A and axis x, y or z")
+    return {"half_width_A": float(width), "axis": axis}
+
+
+def _domain_pair(name, run, rank):
+    """The two ordered domain selections of a 2D domain-pair density."""
+    domains = run.get("domain_pair")
+    if (rank != 2 or not isinstance(domains, (list, tuple)) or len(domains) != 2
+            or any(not isinstance(expr, str) or not expr.strip() for expr in domains)
+            or "direction_xy" in run):
+        raise ValueError(f"{name}: domain_pair requires 2D density and two ordered domain selections")
+    return domains
+
+
+def _direction_xy(name, direction, rank):
+    """A nonzero finite in-plane direction of a 2D density grid."""
+    if (rank != 2 or not isinstance(direction, (tuple, list)) or len(direction) != 2
+            or any(type(x) not in (int, float) or not -1e12 < x < 1e12 for x in direction)
+            or max(map(abs, direction)) < 1e-12):
+        raise ValueError(f"{name}: direction_xy requires a nonzero finite vector and a 2D grid")
+    return [float(x) for x in direction]
+
+
 def _distribution_requests(runs, grids=None, records=None):
     """Bind ordered physical grids and explicitly named reference/selection roles.
 
@@ -752,11 +789,7 @@ def _distribution_requests(runs, grids=None, records=None):
             grouping = ("reference", "partner")
             allowed = {"target", "partner", "partner_name"}
             if mode == "aqueous":
-                width = run.get("half_width_A")
-                axis = run.get("axis", declared("distributions", estimator, "axis"))
-                if type(width) not in (int, float) or not 0 < width < 1e12 or axis not in ("x", "y", "z"):
-                    raise ValueError(f"{name}: aqueous reference needs positive half_width_A and axis x, y or z")
-                options.update(half_width_A=float(width), axis=axis)
+                options.update(_aqueous_slab(name, run, estimator))
                 selections += (selection("membrane"),)
                 allowed |= {"membrane", "half_width_A", "axis"}
         else:
@@ -785,21 +818,11 @@ def _distribution_requests(runs, grids=None, records=None):
                 options["center_policy"] = SELECTION_CENTER
                 allowed.add("center")
             if mode == "domain_pair":
-                domains = run.get("domain_pair")
-                if (rank != 2 or not isinstance(domains, (list, tuple)) or len(domains) != 2
-                        or any(not isinstance(expr, str) or not expr.strip() for expr in domains)
-                        or "direction_xy" in run):
-                    raise ValueError(f"{name}: domain_pair requires 2D density and two ordered domain selections")
                 selections += tuple(SelectionInput(role, expr, "source") for role, expr in
-                                    zip(("domain_first", "domain_second"), domains, strict=True))
+                                    zip(("domain_first", "domain_second"), _domain_pair(name, run, rank), strict=True))
                 allowed.add("domain_pair")
             if "direction_xy" in run:
-                direction = run["direction_xy"]
-                if (rank != 2 or not isinstance(direction, (tuple, list)) or len(direction) != 2
-                        or any(type(x) not in (int, float) or not -1e12 < x < 1e12 for x in direction)
-                        or max(map(abs, direction)) < 1e-12):
-                    raise ValueError(f"{name}: direction_xy requires a nonzero finite vector and a 2D grid")
-                options["direction_xy"] = [float(x) for x in direction]
+                options["direction_xy"] = _direction_xy(name, run["direction_xy"], rank)
                 allowed.add("direction_xy")
         unused = set(run) - allowed - {"edges_A", "bins", "reference"}
         if unused:
@@ -842,6 +865,16 @@ def _distribution_requests(runs, grids=None, records=None):
         yield request
 
 
+def _dssp_state_groups(name, states):
+    """Named DSSP state groups, each of distinct codes, written in the catalog's code order."""
+    if not isinstance(states, dict) or not states or any(
+            not isinstance(label, str) or not label.strip() or not isinstance(codes, str)
+            or not codes or set(codes) - set(DSSP_STATES) or len(set(codes)) != len(codes)
+            for label, codes in states.items()):
+        raise ValueError(f"{name}: DSSP state_groups need named groups of distinct codes from {DSSP_STATES}")
+    return {label: "".join(sorted(codes, key=DSSP_STATES.index)) for label, codes in states.items()}
+
+
 def _structure_requests(runs, index, fits):
     """Expand ``analyses.structure``: SASA before the burial runs naming SASA parents by path.
 
@@ -868,15 +901,7 @@ def _structure_requests(runs, index, fits):
             if not isinstance(criteria.get("backend_version"), str):
                 raise ValueError(f"{name}: DSSP needs its exact mkdssp backend_version")
             if "state_groups" in criteria:
-                states = criteria["state_groups"]
-                if not isinstance(states, dict) or not states or any(
-                        not isinstance(label, str) or not label.strip() or not isinstance(codes, str)
-                        or not codes or set(codes) - set(DSSP_STATES) or len(set(codes)) != len(codes)
-                        for label, codes in states.items()):
-                    raise ValueError(f"{name}: DSSP state_groups need named groups of distinct codes from {DSSP_STATES}")
-                criteria["state_groups"] = {
-                    label: "".join(sorted(codes, key=DSSP_STATES.index)) for label, codes in states.items()
-                }
+                criteria["state_groups"] = _dssp_state_groups(name, criteria["state_groups"])
             criteria["reconstruction"] = RECONSTRUCTION
         selections = (SelectionInput("measurement", spec["selection"], definition.coordinate_role),)
         if definition.coordinate_role == "fitted":
@@ -997,13 +1022,14 @@ def bind_measurement_selections(universe, requests, *, species_anchors=None):
     expressions = {}
     for request in requests:
         for selection in request.selections:
-            if selection not in selected:
-                if selection.expression not in expressions:
-                    expressions[selection.expression] = universe.select_atoms(selection.expression).indices
-                atoms = expressions[selection.expression]
-                if selection.required and not len(atoms):
-                    raise ValueError(f"Required selection {selection.id!r} matched zero atoms: {selection.expression}")
-                selected[selection] = atoms
+            if selection in selected:
+                continue
+            if selection.expression not in expressions:
+                expressions[selection.expression] = universe.select_atoms(selection.expression).indices
+            atoms = expressions[selection.expression]
+            if selection.required and not len(atoms):
+                raise ValueError(f"Required selection {selection.id!r} matched zero atoms: {selection.expression}")
+            selected[selection] = atoms
     roles = {}
     for selection, atoms in selected.items():
         roles[selection.id] = np.union1d(roles.get(selection.id, np.empty(0, np.int64)), atoms)

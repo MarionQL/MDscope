@@ -44,6 +44,26 @@ def interval_segments(row):
     return ((low, high),)
 
 
+def _wrap_words(paragraph, fits):
+    """Greedy lines of one paragraph's words; a word that fits no line alone is split between characters."""
+    lines, line = [], ""
+    for word in paragraph.split():
+        candidate = f"{line} {word}" if line else word
+        if fits(candidate):
+            line = candidate
+            continue
+        if line:
+            lines.append(line)
+        line = ""
+        for char in word:
+            if line and not fits(line + char):
+                lines.append(line)
+                line = ""
+            line += char
+    lines.append(line)
+    return lines
+
+
 def text_wrapper(points, inches):
     """Wrap at measured glyph widths, splitting even unbroken identifiers if necessary."""
     renderer = RendererAgg(1, 1, 100)
@@ -63,21 +83,7 @@ def text_wrapper(points, inches):
             if " · " in paragraph:
                 lines.extend(wrap(part) for part in paragraph.split(" · "))
                 continue
-            line = ""
-            for word in paragraph.split():
-                candidate = f"{line} {word}" if line else word
-                if fits(candidate):
-                    line = candidate
-                    continue
-                if line:
-                    lines.append(line)
-                line = ""
-                for char in word:
-                    if line and not fits(line + char):
-                        lines.append(line)
-                        line = ""
-                    line += char
-            lines.append(line)
+            lines.extend(_wrap_words(paragraph, fits))
         return "\n".join(lines)
     return wrap
 
@@ -103,6 +109,53 @@ def panel_legend(ax, style, *, source=None, width=4.2):
 def scalar_artists(rows, columns, forests):
     """Artists of one scalar page: three marks per record and a fixed set per panel."""
     return 3 * rows + 24 * (columns + forests)
+
+
+def _draw_estimates(ax, records, systems, missing, marker, style):
+    """Each system estimate at its position with its interval; ``missing`` marks one without a value."""
+    for position, row in enumerate(records):
+        _, color = systems[row.system]
+        if row.value is None:
+            ax.text(position, .04, missing, transform=ax.get_xaxis_transform(),
+                    ha="center", fontsize=style.small_font_size)
+            continue
+        bounds = row.confidence_interval
+        if bounds is None:
+            color = NEUTRAL_INTERVAL_COLOR
+        for segment in interval_segments(row):
+            ax.vlines(position, *segment, color=color, lw=1.5 * style.line_scale)
+        ax.scatter(position, row.value, s=marker, edgecolors=color,
+                   facecolors="white" if bounds is None else color)
+
+
+def _draw_contrasts(ax, records, systems, marker, style):
+    """Each direct contrast as a forest row, colored by the system its interval favors."""
+    for position, row in enumerate(records):
+        target_color = systems[row.system][1]
+        reference_color = systems[row.reference_system][1]
+        if row.value is None:
+            ax.text(.98, position, "Missing", transform=ax.get_yaxis_transform(),
+                    ha="right", va="center", fontsize=style.small_font_size)
+            continue
+        segments = interval_segments(row)
+        color, fill = interval_color(segments[0] if len(segments) == 1 else None,
+                                     target_color, reference_color)
+        if len(segments) == 2:
+            fill = color
+        for segment in segments:
+            ax.hlines(position, *segment, color=color, lw=1.5 * style.line_scale)
+        ax.scatter(row.value, position, s=marker, edgecolors=color, facecolors=fill)
+
+
+def _draw_key(section, key_rows, key_columns, lines, style):
+    """The system key: each row's labels centered in its columns, rows sized by their wrapped lines."""
+    height = sum(lines(row) for row in key_rows)
+    offset = 0
+    for row in key_rows:
+        for i, label in enumerate(row):
+            section.text((i + .5) / key_columns, 1 - (offset + lines(row) / 2) / height,
+                         label, ha="center", va="center", fontsize=style.small_font_size)
+        offset += lines(row)
 
 
 def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, style=DEFAULT_STYLE):
@@ -177,19 +230,7 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
         for index, key in enumerate(plan.record_keys):
             ax = absolute[index]
             records = by_metric[key]
-            for position, row in enumerate(records):
-                _, color = systems[row.system]
-                if row.value is None:
-                    ax.text(position, .04, "×" if slot < .65 else "Missing", transform=ax.get_xaxis_transform(),
-                            ha="center", fontsize=style.small_font_size)
-                    continue
-                bounds = row.confidence_interval
-                if bounds is None:
-                    color = NEUTRAL_INTERVAL_COLOR
-                for segment in interval_segments(row):
-                    ax.vlines(position, *segment, color=color, lw=1.5 * style.line_scale)
-                ax.scatter(position, row.value, s=marker, edgecolors=color,
-                           facecolors="white" if bounds is None else color)
+            _draw_estimates(ax, records, systems, "×" if slot < .65 else "Missing", marker, style)
             ax.set_xticks(range(len(records)), [ticks[row.system] for row in records])
             ax.set_xlim(-.5, len(records) - .5)
             ax.set_ylabel(records[0].units)
@@ -209,21 +250,7 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
                 ax.axvline(0, color=".55", lw=.8 * style.line_scale, linestyle="--")
             labels = labels_by_unit[unit, period]
             pairs = {(row.system, row.reference_system) for row in records}
-            for position, row in enumerate(records):
-                target_color = systems[row.system][1]
-                reference_color = systems[row.reference_system][1]
-                if row.value is None:
-                    ax.text(.98, position, "Missing", transform=ax.get_yaxis_transform(),
-                            ha="right", va="center", fontsize=style.small_font_size)
-                    continue
-                segments = interval_segments(row)
-                color, fill = interval_color(segments[0] if len(segments) == 1 else None,
-                                             target_color, reference_color)
-                if len(segments) == 2:
-                    fill = color
-                for segment in segments:
-                    ax.hlines(position, *segment, color=color, lw=1.5 * style.line_scale)
-                ax.scatter(row.value, position, s=marker, edgecolors=color, facecolors=fill)
+            _draw_contrasts(ax, records, systems, marker, style)
             ax.set_yticks(range(len(records)), labels)
             ax.set_ylim(len(records) - .5, -.5)
             direction = ""
@@ -241,14 +268,7 @@ def render_figure(plan, rows, systems, *, formats, destination, budget_bytes, st
             ax.grid(axis="x", alpha=.2)
             ax.set_axisbelow(True)
         if key_rows:
-            section = sections[-1, 0]
-            height = sum(lines(row) for row in key_rows)
-            offset = 0
-            for row in key_rows:
-                for i, label in enumerate(row):
-                    section.text((i + .5) / key_columns, 1 - (offset + lines(row) / 2) / height,
-                                 label, ha="center", va="center", fontsize=style.small_font_size)
-                offset += lines(row)
+            _draw_key(sections[-1, 0], key_rows, key_columns, lines, style)
         return save_figure(figure, plan.id, destination, formats, style)
 
 

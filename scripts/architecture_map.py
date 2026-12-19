@@ -45,6 +45,45 @@ def import_base(source: str, node: ast.ImportFrom, is_package: bool) -> str:
 
 
 
+FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def declarations(tree: ast.Module):
+    """Module-level functions and classes, each class followed by its immediate methods, in source order."""
+    for node in tree.body:
+        if isinstance(node, FUNCTION_NODES):
+            yield node.name, "function", node
+        elif isinstance(node, ast.ClassDef):
+            yield node.name, "class", node
+            yield from ((f"{node.name}.{method.name}", "method", method) for method in node.body
+                        if isinstance(method, FUNCTION_NODES))
+
+
+def import_phase(node: ast.AST, parents: dict) -> str:
+    """``deferred`` for an import inside a function or lambda, else ``module_load``."""
+    while node in parents:
+        node = parents[node]
+        if isinstance(node, (*FUNCTION_NODES, ast.Lambda)):
+            return "deferred"
+    return "module_load"
+
+
+def module_imports(name: str, tree: ast.Module, modules: dict):
+    """Each import of a module, in walk order: the name it binds (``None`` for a ``from`` base), the
+    target that name stands for, the module it imports and its node."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                top = item.name.split(".")[0]
+                yield item.asname or top, item.name if item.asname else top, item.name, node
+        elif isinstance(node, ast.ImportFrom):
+            base = import_base(name, node, modules[name].name == "__init__.py")
+            yield None, None, base, node
+            for item in (item for item in node.names if item.name != "*"):
+                target = ".".join(filter(None, (base, item.name)))
+                yield item.asname or item.name, target, target, node
+
+
 def source_index(modules: dict, trees: dict, root: Path) -> dict:
     """Index declarations and existing documentation without importing code."""
     def entry(node, *, signature=None):
@@ -66,16 +105,8 @@ def source_index(modules: dict, trees: dict, root: Path) -> dict:
 
     index = {}
     for name, tree in sorted(trees.items()):
-        symbols = {}
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                symbols[node.name] = {"kind": "function", **function(node)}
-            elif isinstance(node, ast.ClassDef):
-                symbols[node.name] = {"kind": "class", **entry(node)}
-                for method in node.body:
-                    if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        symbols[node.name + "." + method.name] = {
-                            "kind": "method", **function(method)}
+        symbols = {qualified: {"kind": kind, **(entry(node) if kind == "class" else function(node))}
+                   for qualified, kind, node in declarations(tree)}
         index[name] = {
             "path": modules[name].relative_to(root).as_posix(),
             "docstring": ast.get_docstring(tree),
@@ -138,42 +169,15 @@ def inspect_package(root: Path) -> dict:
         parents = {child: parent for parent in ast.walk(tree)
                    for child in ast.iter_child_nodes(parent)}
 
-        def record_import(target: str, node: ast.AST) -> None:
-            if target not in modules or target == name:
-                return
-            module_edges.add((name, target))
-            ancestor = node
-            phase = "module_load"
-            while ancestor in parents:
-                ancestor = parents[ancestor]
-                if isinstance(ancestor, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-                    phase = "deferred"
-                    break
-            import_sites.add((name, target, node.lineno, phase))
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for item in node.names:
-                    alias = item.asname or item.name.split(".")[0]
-                    aliases[alias] = item.name if item.asname else item.name.split(".")[0]
-                    record_import(item.name, node)
-            elif isinstance(node, ast.ImportFrom):
-                base = import_base(name, node, modules[name].name == "__init__.py")
-                record_import(base, node)
-                for item in node.names:
-                    if item.name == "*":
-                        continue
-                    target = ".".join(filter(None, (base, item.name)))
-                    aliases[item.asname or item.name] = target
-                    record_import(target, node)
+        for alias, value, target, node in module_imports(name, tree, modules):
+            if alias is not None:
+                aliases[alias] = value
+            if target in modules and target != name:
+                module_edges.add((name, target))
+                import_sites.add((name, target, node.lineno, import_phase(node, parents)))
         imports[name] = aliases
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                functions[f"{name}.{node.name}"] = node
-            elif isinstance(node, ast.ClassDef):
-                for method in node.body:
-                    if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        functions[f"{name}.{node.name}.{method.name}"] = method
+        functions.update((f"{name}.{qualified}", node) for qualified, kind, node in declarations(tree)
+                         if kind != "class")
 
     calls: set[tuple[str, str]] = set()
     for func_name, func_node in functions.items():
@@ -259,13 +263,10 @@ def cycles(nodes: set[str], edges: set[tuple[str, str]]) -> list[list[str]]:
             elif other in active:
                 low[node] = min(low[node], positions[other])
         if low[node] == positions[node]:
-            part = []
-            while stack:
-                member = stack.pop()
-                active.remove(member)
-                part.append(member)
-                if member == node:
-                    break
+            start = stack.index(node)
+            part = stack[start:]
+            del stack[start:]
+            active.difference_update(part)
             if len(part) > 1:
                 components.append(sorted(part))
 
@@ -395,6 +396,45 @@ def update_docs(graph: dict, path: Path = ARCHITECTURE_DOC, *, check: bool = Fal
 
 
 
+def toggle_fence(token: str, fence: str | None) -> str | None:
+    """The open code fence after a fence marker: it opens one, or closes a matching open one."""
+    if fence is None:
+        return token
+    return None if token[0] == fence[0] and len(token) >= len(fence) else fence
+
+
+def heading_section(line: str, number: int, used: set) -> dict | None:
+    """An ATX heading's section, with a unique anchor (recorded in ``used``)."""
+    heading = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
+    if not heading:
+        return None
+    level, title = len(heading[1]), heading[2]
+    title = re.sub(r"\s+#+$", "", title)
+    base = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+    anchor, suffix = base, 1
+    while anchor in used:
+        anchor = f"{base}-{suffix}"
+        suffix += 1
+    used.add(anchor)
+    return {"title": title, "anchor": anchor, "level": level, "start_line": number}
+
+
+def local_links(line: str, number: int, path: Path, repo: Path):
+    """The inline links of one Markdown line that stay in the repository."""
+    for match in re.finditer(r"\[[^\]\n]*\]\(([^)\s]+)\)", line):
+        url = match[1]
+        parsed = urlsplit(url)
+        if parsed.scheme or parsed.netloc:
+            continue
+        target = (path.parent / unquote(parsed.path)).resolve() if parsed.path else path
+        try:
+            relative = target.relative_to(repo).as_posix()
+        except ValueError:
+            relative = None
+        yield {"line": number, "url": url, "target": relative, "anchor": unquote(parsed.fragment),
+               "exists": relative is not None and target.exists()}
+
+
 def documentation_index(repo: Path) -> dict:
     """Index ATX headings and inline local Markdown links outside fenced code.
 
@@ -413,39 +453,14 @@ def documentation_index(repo: Path) -> dict:
         for number, line in enumerate(lines, 1):
             marker = re.match(r"^\s{0,3}(\x60{3,}|~{3,})", line)
             if marker:
-                token = marker[1]
-                if fence is None:
-                    fence = token
-                elif token[0] == fence[0] and len(token) >= len(fence):
-                    fence = None
+                fence = toggle_fence(marker[1], fence)
                 continue
             if fence is not None:
                 continue
-            heading = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
-            if heading:
-                level, title = len(heading[1]), heading[2]
-                title = re.sub(r"\s+#+$", "", title)
-                base = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
-                anchor, suffix = base, 1
-                while anchor in used:
-                    anchor = f"{base}-{suffix}"
-                    suffix += 1
-                used.add(anchor)
-                sections.append({"title": title, "anchor": anchor, "level": level,
-                                 "start_line": number})
-            for match in re.finditer(r"\[[^\]\n]*\]\(([^)\s]+)\)", line):
-                url = match[1]
-                parsed = urlsplit(url)
-                if parsed.scheme or parsed.netloc:
-                    continue
-                target = (path.parent / unquote(parsed.path)).resolve() if parsed.path else path
-                try:
-                    relative = target.relative_to(repo).as_posix()
-                except ValueError:
-                    relative = None
-                links.append({"line": number, "url": url, "target": relative,
-                              "anchor": unquote(parsed.fragment),
-                              "exists": relative is not None and target.exists()})
+            section = heading_section(line, number, used)
+            if section:
+                sections.append(section)
+            links.extend(local_links(line, number, path, repo))
         for i, section in enumerate(sections):
             stop = next((other["start_line"] - 1 for other in sections[i+1:]
                          if other["level"] <= section["level"]), len(lines))
@@ -497,6 +512,30 @@ def changed_files(repo: Path, baseline: str) -> list[str]:
     return sorted({os.fsdecode(part) for chunk in chunks for part in chunk.split(b"\0") if part})
 
 
+def referenced_modules(module: str, node: ast.AST, is_package: bool):
+    """The module names one test node refers to: its imports, and dotted ``mdscope.``/``tests.`` strings."""
+    if isinstance(node, ast.Import):
+        yield from (item.name for item in node.names)
+    elif isinstance(node, ast.ImportFrom):
+        base = import_base(module, node, is_package)
+        yield base
+        yield from (".".join(filter(None, (base, item.name))) for item in node.names)
+    elif (isinstance(node, ast.Constant) and isinstance(node.value, str)
+          and node.value.startswith(("mdscope.", "tests."))):
+        yield node.value
+
+
+def record_test_function(node: ast.AST, functions: list, fixtures: list) -> None:
+    """Record a fixture's name, or a test's declaration."""
+    decorators = [ast.unparse(d) for d in node.decorator_list]
+    if any(d.startswith(("pytest.fixture", "fixture")) for d in decorators):
+        fixtures.append(node.name)
+    if node.name.startswith("test_"):
+        functions.append({"name": node.name, "line": node.lineno,
+                          "arguments": [arg.arg for arg in node.args.args],
+                          "decorators": decorators})
+
+
 def test_inventory(repo: Path, graph: dict) -> dict:
     """Index test/support imports, fixture requests, markers and source locations.
 
@@ -521,26 +560,12 @@ def test_inventory(repo: Path, graph: dict) -> dict:
                 deps.add(name)
 
         for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for item in node.names:
-                    record(item.name)
-            elif isinstance(node, ast.ImportFrom):
-                base = import_base(module, node, path.name == "__init__.py")
-                record(base)
-                for item in node.names:
-                    record(".".join(filter(None, (base, item.name))))
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            for name in referenced_modules(module, node, path.name == "__init__.py"):
+                record(name)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 literals.add(node.value)
-                if node.value.startswith(("mdscope.", "tests.")):
-                    record(node.value)
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                decorators = [ast.unparse(d) for d in node.decorator_list]
-                if any(d.startswith(("pytest.fixture", "fixture")) for d in decorators):
-                    fixtures.append(node.name)
-                if node.name.startswith("test_"):
-                    functions.append({"name": node.name, "line": node.lineno,
-                                      "arguments": [arg.arg for arg in node.args.args],
-                                      "decorators": decorators})
+            elif isinstance(node, FUNCTION_NODES):
+                record_test_function(node, functions, fixtures)
         rel = path.relative_to(repo).as_posix()
         inventory[rel] = {"module": module, "dependencies": sorted(deps),
                           "literals": sorted(literals), "fixtures": sorted(fixtures),
@@ -641,9 +666,9 @@ def affected_tests(repo: Path, paths: list[str], graph: dict | None = None) -> d
         elif p.endswith(".md"):
             checks.add("documentation links/diagram")
             group({"contracts"}, f"documentation contracts: {p}")
-            for path, row in candidates.items():
-                if any(p in value or Path(p).name == value for value in row["literals"]):
-                    add(path, f"documentation reference: {p}")
+            for path in (path for path, row in candidates.items()
+                         if any(p in value or Path(p).name == value for value in row["literals"])):
+                add(path, f"documentation reference: {p}")
             if p in {"README.md", "docs/USAGE.md", "docs/VALIDATION.md"}:
                 group({"integration"}, f"documented executable workflows: {p}")
         elif p.endswith((".yaml", ".yml", ".toml")):
@@ -652,11 +677,10 @@ def affected_tests(repo: Path, paths: list[str], graph: dict | None = None) -> d
             if p.startswith(".github/workflows/"):
                 checks.update(("figure review", "real-data validation"))
         elif p.startswith("scripts/") and (repo / p).is_file():
-            matched = False
-            for path, row in candidates.items():
-                if any(Path(p).name in value for value in row["literals"]):
-                    add(path, f"script reference: {p}")
-                    matched = True
+            referencing = [path for path, row in candidates.items()
+                           if any(Path(p).name in value for value in row["literals"])]
+            for path in referencing:
+                add(path, f"script reference: {p}")
             if "preview" in p or "gallery" in p:
                 group({"reporting"}, f"dynamic figure review scripts: {p}")
                 checks.add("figure review")
@@ -665,7 +689,7 @@ def affected_tests(repo: Path, paths: list[str], graph: dict | None = None) -> d
             elif p.endswith("architecture_map.py"):
                 group({"contracts"}, f"architecture tooling: {p}")
                 checks.add("documentation links/diagram")
-            elif not matched:
+            elif not referencing:
                 full(f"script dependency not resolved: {p}")
                 checks.add("real-data validation")
         else:

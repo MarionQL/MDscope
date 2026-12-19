@@ -115,10 +115,8 @@ def option_paths(config):
         if "defaults" in definition:
             yield (*parent, "defaults"), {key: option for options in entry.estimators.values()
                                           for key, option in options.items()}
-        for estimator, runs in definition.items():
-            if estimator in entry.estimators:
-                for name in runs:
-                    yield (*parent, estimator, name), entry.estimators[estimator]
+        yield from (((*parent, estimator, name), entry.estimators[estimator])
+                    for estimator, runs in definition.items() if estimator in entry.estimators for name in runs)
     for path, override in config.get("publication", {}).get("figures", {}).items():
         parent = ("publication", "figures", path)
         if isinstance(override, list):

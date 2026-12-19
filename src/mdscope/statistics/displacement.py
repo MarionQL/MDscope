@@ -45,9 +45,8 @@ def _support(manifest, root, window, group, read_budget, scratch):
             times[count], state[count] = t, status
             # A row starts a block unless its recorded native-frame interval links it to an observed predecessor;
             # the window's first row always starts one.
-            if status != OBSERVED or not linked:
-                if start is not None:
-                    blocks.append((start, count))
+            if (status != OBSERVED or not linked) and start is not None:
+                blocks.append((start, count))
                 start = None
             if status == OBSERVED and start is None:
                 start = count
@@ -56,6 +55,38 @@ def _support(manifest, root, window, group, read_budget, scratch):
     if start is not None:
         blocks.append((start, count))
     return times[:count], state[:count], blocks
+
+
+def _increment_tile(manifest, root, window, group, read_budget, n, first, width):
+    """The lateral increments of anchors ``first`` to ``first + width`` over the whole projected history."""
+    increments = np.empty((n, width, 2))
+    row = 0
+    for batch in _project(manifest, root, window, group, read_budget):
+        stop = row + len(batch.grid.time_ps)
+        increments[row:stop] = batch.values.data[:, 0, first:first + width, :2]
+        row = stop
+        del batch
+    return increments
+
+
+def _add_block_sums(sums, increments, blocks, budget_bytes, single):
+    """Add one anchor tile's summed squared displacements, by lag, over each continuity block.
+
+    ``single`` keeps the first origin only; otherwise every origin of each
+    block contributes (``multi_origin_msd``).
+    """
+    width = increments.shape[1]
+    for start, stop in blocks:
+        xyz = continuous_positions(increments[start:stop], budget_bytes=budget_bytes)
+        size = len(xyz)
+        if single:
+            sums[:size] += np.einsum("ijk,ijk->i", xyz, xyz)
+        elif size >= 3:
+            lags, msd = multi_origin_msd(xyz, particle_batch=width)
+            sums[:size] += msd * width * (size - lags)
+        elif size == 2:
+            sums[1] += np.sum(xyz[1] ** 2)
+        del xyz
 
 
 def _replica_curve(manifest, root, window, group, read_budget, scratch, *, single):
@@ -84,24 +115,8 @@ def _replica_curve(manifest, root, window, group, read_budget, scratch, *, singl
                              + "; run with more memory or narrow the window")
         for first in range(0, len(atoms), tile):
             width = min(tile, len(atoms) - first)
-            increments = np.empty((n, width, 2))
-            row = 0
-            for batch in _project(manifest, root, window, group, read_budget):
-                stop = row + len(batch.grid.time_ps)
-                increments[row:stop] = batch.values.data[:, 0, first:first + width, :2]
-                row = stop
-                del batch
-            for start, stop in blocks:
-                xyz = continuous_positions(increments[start:stop], budget_bytes=scratch - fixed)
-                size = len(xyz)
-                if single:
-                    sums[:size] += np.einsum("ijk,ijk->i", xyz, xyz)
-                elif size >= 3:
-                    lags, msd = multi_origin_msd(xyz, particle_batch=width)
-                    sums[:size] += msd * width * (size - lags)
-                elif size == 2:
-                    sums[1] += np.sum(xyz[1] ** 2)
-                del xyz
+            increments = _increment_tile(manifest, root, window, group, read_budget, n, first, width)
+            _add_block_sums(sums, increments, blocks, scratch - fixed, single)
             del increments
     if not np.isfinite(sums).all():
         raise ValueError("Displacement lag sums are not finite")

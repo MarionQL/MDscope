@@ -234,6 +234,22 @@ def _check_stripes(observers, frames):
                              f"{observer.stripe_frames}")
 
 
+def _dispatch(plan, phases, images, view):
+    """Send one sampled frame to every observer, in its own coordinate phase."""
+    for observer in phases["source"]:
+        observer.update(view)
+    if phases["native_source"]:
+        native_view = replace(view, coordinate_role="native_source")
+        for observer in phases["native_source"]:
+            observer.update(native_view)
+    if phases["fitted"]:
+        for fitted, members in _fitted_views(plan, images, view):
+            for observer in members:
+                observer.update(fitted)
+            # Only one fitted coordinate array is alive at a time.
+            del fitted
+
+
 def _stream(plan, observers, universe, indices, repout, checkpoint, *, allowance=None):
     """Update observers frame by frame, then flush and commit each chunk.
 
@@ -287,18 +303,7 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, allowance
             last_time = times[row] = time
             view = _view(ts, int(ordinals[row]))
             valid[row] = view.valid
-            for observer in phases["source"]:
-                observer.update(view)
-            if native:
-                native_view = replace(view, coordinate_role="native_source")
-                for observer in native:
-                    observer.update(native_view)
-            if phases["fitted"]:
-                for fitted, members in _fitted_views(plan, images, view):
-                    for observer in members:
-                        observer.update(fitted)
-                    # Only one fitted coordinate array is alive at a time.
-                    del fitted
+            _dispatch(plan, phases, images, view)
             if row + 1 - held == flush and row + 1 < len(sources):
                 _stage(repout, part, staged, plan, sized,
                        _frame_grids(plan, *(a[held:row + 1] for a in (ordinals, sources, times, valid))))
@@ -535,9 +540,8 @@ def commit_evidence_part(
     for key, key_batches in grouped.items():
         if key in staged:
             # The staged rows and these last rows are checked as one whole part once it is written.
-            for batch in key_batches:
-                if batch.binding != plan.bindings[key]:
-                    raise ValueError(f"Incompatible bound measurement identity for {_label(key)}")
+            if any(batch.binding != plan.bindings[key] for batch in key_batches):
+                raise ValueError(f"Incompatible bound measurement identity for {_label(key)}")
         else:
             _check_batches(key, key_batches, plan, _grid(grids, plan, key))
     parts = {label: list(ids) for label, ids in checkpoint["parts"].items()}
@@ -634,6 +638,24 @@ def _checkpoint_keys(checkpoint):
     return keys
 
 
+def _check_committed_part(path, receipt, plan, key, frames, previous, last_time, grids, part):
+    """One committed part matches its receipt, the plan, its predecessor's schema and every measurement's coverage.
+
+    ``grids`` holds each part's grid digest and window, shared across
+    measurements. Returns the part's manifest.
+    """
+    budget = DEFAULT_ADMISSION_BYTES - profile_metadata_bytes(previous) if previous is not None else None
+    manifest = load_evidence_manifest(path, key=key, budget_bytes=budget)
+    _verify_part(path, manifest, receipt, plan, key, frames, budget_bytes=budget)
+    coverage = (manifest.grid_sha256, manifest.window)
+    if (coverage != grids.setdefault(part, coverage)
+            or last_time is not None and manifest.window.start_ps <= last_time):
+        raise ValueError("Inconsistent committed frame coverage")
+    if previous is not None:
+        _require_matching_schema(manifest, previous)
+    return manifest
+
+
 def _verify_parts(repout, checkpoint, plan, keys):
     """Verify recorded parts against the plan and reconcile their shared coverage."""
     committed = set()
@@ -648,20 +670,12 @@ def _verify_parts(repout, checkpoint, plan, keys):
             frames = FrameRange(part * chunk, min((part + 1) * chunk, checkpoint["n_frames"]))
             path = _part_root(repout, key, part)
             try:
-                budget = DEFAULT_ADMISSION_BYTES - profile_metadata_bytes(previous) if previous is not None else None
-                manifest = load_evidence_manifest(path, key=key, budget_bytes=budget)
-                _verify_part(path, manifest, receipt, plan, key, frames, budget_bytes=budget)
-                coverage = (manifest.grid_sha256, manifest.window)
-                if (coverage != grids.setdefault(part, coverage)
-                        or last_time is not None and manifest.window.start_ps <= last_time):
-                    raise ValueError("Inconsistent committed frame coverage")
-                if previous is not None:
-                    _require_matching_schema(manifest, previous)
-                last_time = manifest.window.stop_ps
-                previous = manifest
-                del manifest
+                manifest = _check_committed_part(path, receipt, plan, key, frames, previous, last_time, grids, part)
             except ValueError as exc:
                 raise ValueError(f"Committed evidence part {path} is missing or damaged: {exc}") from exc
+            last_time = manifest.window.stop_ps
+            previous = manifest
+            del manifest
             committed.add(path)
         if last_time != checkpoint["last_time_ps"]:
             raise ValueError("Checkpoint last time differs from the last committed frame")

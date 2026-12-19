@@ -85,6 +85,17 @@ def _same_box(left, right):
 CHUNK_FRAMES = 4096
 
 
+def _header_chunk(raw, indices):
+    """The raw header boxes of ``indices``, or ``None`` when any header cannot be read."""
+    raws = np.empty((len(indices), 3, 3), dtype=np.float32)
+    for row, index in enumerate(indices):
+        header = raw(index)
+        if header is None:
+            return None
+        raws[row] = header
+    return raws
+
+
 def _header_scan(reader, indices, scan):
     """Add every sampled frame's header box to ``scan``; ``False`` if headers cannot be read (``scan`` is then
     partial and discarded)."""
@@ -109,12 +120,9 @@ def _header_scan(reader, indices, scan):
             if header is None or not _same_box(_header_box(header, reader), frame_box(reader[index])):
                 return False
         for start in range(0, len(indices), CHUNK_FRAMES):
-            raws = np.empty((min(CHUNK_FRAMES, len(indices) - start), 3, 3), dtype=np.float32)
-            for row, index in enumerate(indices[start:start + CHUNK_FRAMES]):
-                header = raw(index)
-                if header is None:
-                    return False
-                raws[row] = header
+            raws = _header_chunk(raw, indices[start:start + CHUNK_FRAMES])
+            if raws is None:
+                return False
             aligned, lengths = _aligned_lengths(raws, reader)
             scan.extend(lengths)
             for header in raws[~aligned]:

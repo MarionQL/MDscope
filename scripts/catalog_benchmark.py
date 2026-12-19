@@ -50,6 +50,29 @@ def _rchar():
         return None
 
 
+def _frames(k, index, interval, lattice, waters, span, bulk, width):
+    """One replica's stored coordinates: the lattice membrane plus bulk waters diffusing in the solvent slab."""
+    rng = np.random.default_rng(97 * k + index)
+    drift = np.zeros((2 * lattice * lattice, 2))
+    state = rng.random(design.WATERS) < .5
+    # Bulk waters in the solvent slab beyond either leaflet, diffusing freely.
+    half = design.HALF + k * design.STEP
+    oxygens = np.c_[rng.uniform(0, width, (waters, 2)), rng.uniform(half + 8., design.LZ - half - 8., waters)]
+    oxygens[:, 2] = (design.CENTER + oxygens[:, 2]) % design.LZ
+    frames = []
+    for step in range(int(span / interval) + 1):
+        if step and step % int(10. / interval) == 0:
+            drift += rng.normal(0, .4, drift.shape)
+            state = np.where(rng.random(design.WATERS) < .3, ~state, state)
+            oxygens += rng.normal(0, 1., oxygens.shape)
+        positions = design.frame(k, rng, drift, 0, state)
+        positions[bulk[0::3]] = oxygens
+        positions[bulk[1::3]] = oxygens + (.96, 0., 0.)
+        positions[bulk[2::3]] = oxygens + (-.24, .93, 0.)
+        frames.append(positions)
+    return frames
+
+
 def prepare(root, lattice, waters, span, dense_pairs=False):
     import MDAnalysis as mda
 
@@ -62,24 +85,7 @@ def prepare(root, lattice, waters, span, dense_pairs=False):
     for k, system in enumerate(SYSTEMS):
         for index, replica in enumerate(REPLICAS):
             interval = 5. if replica == "r2" else 10.
-            rng = np.random.default_rng(97 * k + index)
-            drift = np.zeros((2 * lattice * lattice, 2))
-            state = rng.random(design.WATERS) < .5
-            # Bulk waters in the solvent slab beyond either leaflet, diffusing freely.
-            half = design.HALF + k * design.STEP
-            oxygens = np.c_[rng.uniform(0, width, (waters, 2)), rng.uniform(half + 8., design.LZ - half - 8., waters)]
-            oxygens[:, 2] = (design.CENTER + oxygens[:, 2]) % design.LZ
-            frames = []
-            for step in range(int(span / interval) + 1):
-                if step and step % int(10. / interval) == 0:
-                    drift += rng.normal(0, .4, drift.shape)
-                    state = np.where(rng.random(design.WATERS) < .3, ~state, state)
-                    oxygens += rng.normal(0, 1., oxygens.shape)
-                positions = design.frame(k, rng, drift, 0, state)
-                positions[bulk[0::3]] = oxygens
-                positions[bulk[1::3]] = oxygens + (.96, 0., 0.)
-                positions[bulk[2::3]] = oxygens + (-.24, .93, 0.)
-                frames.append(positions)
+            frames = _frames(k, index, interval, lattice, waters, span, bulk, width)
             path = root / f"{system}.pdb"
             if index == 0:
                 universe.atoms.positions = frames[0]

@@ -107,10 +107,9 @@ def environment_differences(receipts):
                                     "reference": reference[field], "actual": receipt[field]})
         for phase in ("before", "after"):
             baseline = settings(reference[phase])
-            for field, value in settings(receipt[phase]).items():
-                if value != baseline[field]:
-                    differences.append({"receipt": index, "phase": phase, "field": field,
-                                        "reference": baseline[field], "actual": value})
+            differences.extend({"receipt": index, "phase": phase, "field": field,
+                                "reference": baseline[field], "actual": value}
+                               for field, value in settings(receipt[phase]).items() if value != baseline[field])
         for field in ("affinity", "environment"):
             before, after = settings(receipt["before"])[field], settings(receipt["after"])[field]
             if before != after:

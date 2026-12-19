@@ -84,6 +84,16 @@ def _read_int(path):
     return int(text) if text.isdigit() else None
 
 
+def _v2_limits(root, path):
+    """``memory.max`` of a v2 cgroup and of each ancestor up to ``root``."""
+    node = root / path.lstrip("/")
+    limits = [_read_int(node / "memory.max")]
+    while node != root and root in node.parents:
+        node = node.parent
+        limits.append(_read_int(node / "memory.max"))
+    return limits
+
+
 def _cgroup_limit(proc=Path("/proc/self"), root=Path("/sys/fs/cgroup")):
     """The tightest cgroup memory limit over this process's hierarchy, or ``None``."""
     try:
@@ -94,12 +104,7 @@ def _cgroup_limit(proc=Path("/proc/self"), root=Path("/sys/fs/cgroup")):
     for line in lines:
         _, controllers, path = line.split(":", 2)
         if controllers == "":  # v2 unified hierarchy: every ancestor may set memory.max
-            node = root / path.lstrip("/")
-            while True:
-                limits.append(_read_int(node / "memory.max"))
-                if node == root or root not in node.parents:
-                    break
-                node = node.parent
+            limits.extend(_v2_limits(root, path))
         elif "memory" in controllers.split(","):  # v1 memory controller
             limits.append(_read_int(root / "memory" / path.lstrip("/") / "memory.limit_in_bytes"))
     limits = [limit for limit in limits if limit is not None and 0 < limit < _UNLIMITED]

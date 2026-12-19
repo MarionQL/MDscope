@@ -16,7 +16,7 @@ SOURCE_ROLE = "displacement_source"
 # after removing the equal-weight mean displacement of every bound lipid marker over each interval.
 REFERENCE_FRAMES = ("laboratory", "membrane")
 # Per tracked anchor kept for the stream: the previous native coordinates, the running lateral sum, one
-# frame's gathered float64 copy and its minimum-image step temporaries.
+# frame's gathered float64 copy, its primary-cell wrap and its minimum-image step temporaries.
 CONTINUITY_BYTES = 256
 # Relative margin below half the narrowest cell width within which a native step counts as ambiguous.
 UNIQUE_MARGIN = 1e-9
@@ -45,12 +45,15 @@ class DisplacementSource:
 
     The stream hands this observer every stored trajectory frame between
     (and including) its sampled frames, in order: ``advance`` for a native
-    frame that is not sampled, ``update`` for a sampled one. Each step
-    between consecutive native frames is the minimum image of the change in
-    the source coordinates of the tracked anchors in the destination
-    frame's periodic cell (``core.periodic.PeriodicCell``, any supported
-    skew), the displacement-accumulating ("toroidal") convention; its lateral
-    components are summed. At a sampled frame the sum since the previous
+    frame that is not sampled, ``update`` for a sampled one. Each frame's
+    tracked anchors are first wrapped into that frame's own primary cell
+    (``PeriodicCell.wrap``); each step between consecutive native frames is
+    the minimum image, in the destination frame's periodic cell
+    (``core.periodic.PeriodicCell``, any supported skew), of the change in
+    those wrapped coordinates: the displacement-preserving ("toroidal",
+    TOR) convention, which assumes wrapped input. Wrapping first makes every
+    step independent of the lattice image each frame stored, also when the
+    cell changes between frames. The lateral components are summed. At a sampled frame the sum since the previous
     sampled frame is recorded as that row's increment, with ``linked`` = 1
     when every native step of the interval was reconstructed and 0 when the
     row starts a new continuity block (the first sample, or after a native
@@ -121,7 +124,9 @@ class DisplacementSource:
         if cell is None:
             self.previous, self.linked = None, False
             return
-        current = frame.positions[self.tracked].astype(np.float64)
+        # Each frame's own primary-cell image (fractional coordinates in [0, 1)): what the barostat rescales
+        # about the cell origin, and the same coordinates whichever lattice image the frame stored.
+        current = cell.wrap(frame.positions[self.tracked])
         if self.previous is not None and self.linked:
             step = cell.minimum_image(current - self.previous)
             # Unique only below half the narrowest width; the margin absorbs the width's own roundoff.

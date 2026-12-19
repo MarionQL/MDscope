@@ -477,6 +477,31 @@ def _parser():
     return parser
 
 
+def _print_catalog(data):
+    """The catalog as text: measurements, compositions, formats and style limits."""
+    for item in data["measurements"]:
+        availability = item["inference"] or f"unavailable — {item['unavailable']}"
+        print(f"{', '.join(item['configured_in']):>18}  {item['estimator']:<36} {item['units']:<24} {availability}")
+    print("\ncompositions:")
+    for item in data["compositions"]:
+        default = " (default)" if item["default"] else ""
+        print(f"  {item['id']:<20} {item['route']:<11} {item['family']:<12} "
+              f"{', '.join(item['geometries'])}{default}")
+    print(f"\nformats: {', '.join(data['formats'])}")
+    print("style: " + ", ".join(f"{name}={value['default']} {value['range']}"
+                                for name, value in data["style"].items()))
+
+
+def _print_plan(rows):
+    """One aligned line per planned measurement."""
+    width = max((len(row["measurement"]) for row in rows), default=0)
+    for row in rows:
+        depends = f" ← {', '.join(row['depends_on'])}" if row["depends_on"] else ""
+        print(f"{row['measurement']:<{width}}  "
+              f"{'auto grid   ' if 'grid' in row else row['scientific_id'][:12]}  "
+              f"{row['coordinates']:<20} {'×'.join(row['grouping'])}{depends}  [{row['inference']}]")
+
+
 def main(argv=None):
     from .errors import UserInputError
 
@@ -487,17 +512,7 @@ def main(argv=None):
             if args.json:
                 print(json.dumps(data, indent=2, ensure_ascii=False))
             else:
-                for item in data["measurements"]:
-                    availability = item["inference"] or f"unavailable — {item['unavailable']}"
-                    print(f"{', '.join(item['configured_in']):>18}  {item['estimator']:<36} {item['units']:<24} {availability}")
-                print("\ncompositions:")
-                for item in data["compositions"]:
-                    default = " (default)" if item["default"] else ""
-                    print(f"  {item['id']:<20} {item['route']:<11} {item['family']:<12} "
-                          f"{', '.join(item['geometries'])}{default}")
-                print(f"\nformats: {', '.join(data['formats'])}")
-                print("style: " + ", ".join(f"{name}={value['default']} {value['range']}"
-                                            for name, value in data["style"].items()))
+                _print_catalog(data)
             return 0
         if args.command == "schema":
             from .config.options import json_schema
@@ -527,12 +542,7 @@ def main(argv=None):
             if args.json:
                 print(json.dumps(rows, indent=2, ensure_ascii=False))
             else:
-                width = max((len(row["measurement"]) for row in rows), default=0)
-                for row in rows:
-                    depends = f" ← {', '.join(row['depends_on'])}" if row["depends_on"] else ""
-                    print(f"{row['measurement']:<{width}}  "
-                          f"{'auto grid   ' if 'grid' in row else row['scientific_id'][:12]}  "
-                          f"{row['coordinates']:<20} {'×'.join(row['grouping'])}{depends}  [{row['inference']}]")
+                _print_plan(rows)
             return 0
         if args.command == "execute":
             from .pipeline.runner import execute
