@@ -3,7 +3,8 @@
 # analysed in membrane.yaml, and no protein selection here is empty in any configured system.
 #
 # Systems, replicas, frames and populations repeat membrane.yaml exactly; keep them identical when editing
-# either file. The systems without glycolipids retain ceramide (free CER160) and sphingomyelin.
+# either file. SDC4 trajectory paths refer to user-supplied system-whole files and have not been qualified
+# for displacement or confirmed present on ARC. The systems without glycolipids retain free CER160 and PSM.
 
 output: results-protein
 
@@ -27,11 +28,11 @@ systems:
     replicas:
       # CONFIRM (membrane.yaml): raw production output beside each replica's run input.
       rep1:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep1/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep1.xtc
       rep2:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep2/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep2.xtc
       rep3:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep3/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep3.xtc
   sdc4_nogl:
     label: Syndecan-4 − GL (ceramide)
     color: "#AA4B26"
@@ -44,11 +45,11 @@ systems:
     replicas:
       # CONFIRM (membrane.yaml): each replica's raw production trajectory.
       rep1:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep1/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep1.xtc
       rep2:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep2/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep2.xtc
       rep3:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep3/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep3.xtc
 
 # From 100 ns, one sample per 1 ns of stored time (membrane.yaml).
 frames:
