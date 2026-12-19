@@ -52,3 +52,25 @@ def test_membrane_study_design():
     assert sorted(map(tuple, contrasts)) == sorted([
         ("membrane_gl", "sdc4_gl"), ("membrane_nogl", "sdc4_nogl"),
         ("sdc4_nogl", "sdc4_gl"), ("membrane_nogl", "membrane_gl")])
+
+
+def test_sdc4_owner_supplied_trajectory_locations():
+    """Lock the owner-approved SDC4 source-file paths into both study configurations.
+
+    These are user-supplied whole-trajectory filenames, not evidence that their native
+    frame cadence, preprocessing provenance or atom ordering has been validated.
+    """
+    membrane, _ = study("membrane")
+    protein, _ = study("protein")
+    prefix = "/projects/bevanlab/students/marionlopresti/hepsulf_MD"
+    expected = {
+        "sdc4_gl": (f"{prefix}/synd4_carbmemb/MDrun/rep1/step7_production.tpr",
+                    f"{prefix}/synd4_carbmemb/final_traj/system-whole-rep{{i}}.xtc"),
+        "sdc4_nogl": (f"{prefix}/synd4_new_final/prod/step7_production.tpr",
+                      f"{prefix}/synd4_new_final/final_traj/system-whole-rep{{i}}.xtc"),
+    }
+    for config in (membrane, protein):
+        for system, (topology, trajectory) in expected.items():
+            assert config["systems"][system]["topology"] == topology
+            for i in range(1, 4):
+                assert config["systems"][system]["replicas"][f"rep{i}"]["trajectory"] == trajectory.format(i=i)
