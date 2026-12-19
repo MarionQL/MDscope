@@ -9,12 +9,12 @@
 #
 # Protein-specific measurements are in protein.yaml (Syndecan-4 systems only).
 #
-# Inputs are the original production trajectories (no unwrapping, centering, fitting or no-jump processing).
-# Lateral displacement is reconstructed from every stored frame in its own periodic cell; see
-# docs/science/measurements.md#displacement and studies/syndecan4/README.md before running.
-#
-# Paths marked CONFIRM were inferred, not read; `mdscope validate --bind` and the README's checks must pass on
-# the cluster before execution.
+# SDC4 trajectory paths below are user-supplied final_traj/system-whole files, not verified raw production XTCs.
+# These files MUST pass the README's time-cadence, atom-order and preprocessing audit before interpreting MSD:
+# a per-frame '-pbc whole' translation can preserve displacement, but fitting, centering, frame decimation or
+# smoothing can change the displacement observable. The protein-free trajectories remain as supplied.
+# MDscope accumulates increments across all frames stored in each chosen trajectory, not omitted source frames.
+# Path existence and compatibility have NOT been checked on ARC.
 
 output: results-membrane
 
@@ -38,14 +38,13 @@ systems:
       BGAL: 58
       CER160: 0
     replicas:
-      # CONFIRM: raw production output beside each replica's run input. The previous configuration read
-      # final_traj/system-whole-rep*.xtc, which are post-processed files.
+      # User-supplied processed whole-trajectory paths; verify construction and stored frame cadence before MSD.
       rep1:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep1/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep1.xtc
       rep2:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep2/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep2.xtc
       rep3:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/MDrun/rep3/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_carbmemb/final_traj/system-whole-rep3.xtc
 
   sdc4_nogl:
     label: Syndecan-4 − GL (ceramide)
@@ -58,15 +57,14 @@ systems:
       BGAL: 0
       CER160: 82
     replicas:
-      # CONFIRM: the raw production trajectory of each replica. The previous configuration read
-      # synd4_new_final/final_traj/system-whole-rep*.xtc (post-processed); the pinned run input declares
-      # nsteps = 500000, so the production files were continued or extended and must be identified.
+      # User-supplied system-whole trajectories, potentially stitched/extended beyond the short reference TPR;
+      # verify frame/time continuity and unchanged atom order before interpreting displacement.
       rep1:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep1/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep1.xtc
       rep2:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep2/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep2.xtc
       rep3:
-        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/prod/rep3/step7_production.xtc
+        trajectory: /projects/bevanlab/students/marionlopresti/hepsulf_MD/synd4_new_final/final_traj/system-whole-rep3.xtc
 
   membrane_gl:
     label: Membrane + GL
