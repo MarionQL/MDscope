@@ -35,7 +35,9 @@ The SDC4-containing XTC paths are now exactly those supplied by the study owner,
    gmx dump -s step7_production.tpr 2>/dev/null | grep -E 'nstxout-compressed|^ *dt '
    ```
 
-5. Selections and counts. This reads topologies only and prints every population count. Add the protein-free counts it reports to `composition` so they are asserted from then on:
+5. **Fixed-cohort reference frame.** `leaflet_cohort.frame: 0` denotes the original stored frame index 0, not the first 100 ns analysis sample. Check that it gives a meaningful leaflet assignment; if not, choose a supported frame near the analysis-window start and consistently update both YAMLs. This changes the scientific definition of fixed-leaflet MSD.
+
+6. Selections and counts. This reads topologies only and prints every population count. Add the protein-free counts it reports to `composition` so they are asserted from then on:
 
    ```bash
    mdscope validate --bind membrane.yaml
@@ -79,7 +81,7 @@ Check also, before interpreting D:
 - that species with few molecules (GM1a: 24, GalCer: 58) have consistent replicas;
 - that cholesterol, which can change leaflet within microseconds, keeps its frame-0 leaflet in the leaflet grouping.
 
-D depends on the lateral box size through hydrodynamic finite-size effects. Compare it only between these similarly sized systems.
+The script's α, slope-stability and origin-count thresholds are screening criteria for candidate linear-lag windows, not proof of asymptotic Fickian diffusion. Independently inspect every replica, fit residuals and window stability before enabling D. D also depends on lateral box size through hydrodynamic finite-size effects: compare systems only after checking their actual cell sizes.
 
 ## Figures
 
