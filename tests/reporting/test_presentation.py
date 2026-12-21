@@ -65,3 +65,27 @@ def test_replica_labels_name_replica_series_and_fall_back_to_the_replica_name():
     assert [text for text in ax.get_legend_handles_labels()[1]] == [
         "a · Replicate 1 (unavailable)", "b · r1 (unavailable)"]
     plt.close(figure)
+
+
+def test_estimates_without_an_interval_keep_their_system_color():
+    """Hollow marks a missing interval; color still names the system, so many systems stay distinguishable."""
+    from matplotlib.colors import to_hex
+
+    from mdscope.contracts.measurements import MeasurementKey
+    from mdscope.reporting.profiles import category_estimate
+    from mdscope.reporting.render import _draw_estimates
+    from tests.reporting.test_saved_profiles import record
+
+    key = MeasurementKey("radius_of_gyration", "core", "synthetic")
+    systems = {name: (name, color) for name, color in zip("abcd", SYSTEM_PALETTE)}
+    rows = [record(key, ("core",), (), .1 * i, system=name) for i, name in enumerate(systems)]
+    fig, (estimates, categories) = plt.subplots(1, 2)
+    _draw_estimates(estimates, rows, systems, "Missing", 30, DEFAULT_STYLE)
+    for y, row in enumerate(rows):
+        category_estimate(categories, row, y, systems, contrast=False)
+    for ax in (estimates, categories):
+        edges = [to_hex(points.get_edgecolors()[0]) for points in ax.collections]
+        faces = [to_hex(points.get_facecolors()[0]) for points in ax.collections]
+        assert edges == [color.lower() for color in SYSTEM_PALETTE[:4]]
+        assert set(faces) == {"#ffffff"}
+    plt.close(fig)

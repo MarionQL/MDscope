@@ -10,7 +10,7 @@ from matplotlib.ticker import MaxNLocator
 import numpy as np
 
 from ..contracts.outputs import ObservationState
-from ..contracts.reporting import COMPOSITIONS, FigurePlan, NEUTRAL_INTERVAL_COLOR
+from ..contracts.reporting import COMPOSITIONS, FigurePlan
 from .layout import DEFAULT_STYLE, admit_page, structural_page
 from .prepare import competing_residues, contiguous_segments, sequence_overlays
 from .saved_products import panel_windows_agree
@@ -98,7 +98,7 @@ def _profile_panel(ax, rows, systems, annotations, chain, contrast, *, saved=Fal
             _significance_bands(ax, x, intervals, color, reference_color)
         for i in np.flatnonzero(np.isfinite(values)):
             edge, fill = (interval_color(records[i].confidence_interval, color, systems[reference][1])
-                          if contrast else (color, color) if has_interval[i] else (color if saved else NEUTRAL_INTERVAL_COLOR, "white"))
+                          if contrast else (color, color if has_interval[i] else "white"))
             if saved and contrast and not has_interval[i]:
                 edge = color
             ax.scatter(x[i], values[i], s=23 * style.marker_scale, edgecolors=edge, facecolors=fill, zorder=3)
@@ -121,7 +121,7 @@ def category_estimate(ax, row, y, systems, contrast, *, label=None, saved=False,
     color = systems[row.system][1]
     bounds = row.confidence_interval
     edge, fill = (interval_color(bounds, color, systems[row.reference_system][1]) if contrast else
-                  (color, color) if bounds else (NEUTRAL_INTERVAL_COLOR, "white"))
+                  (color, color if bounds else "white"))
     if saved and bounds is None:
         edge = color
     if bounds:
