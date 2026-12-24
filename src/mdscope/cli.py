@@ -13,9 +13,15 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import logging
 import sys
 from dataclasses import asdict
 from pathlib import Path
+
+from .core.diagnostics import CommandHandler, Progress, warning
+
+
+_LOG = logging.getLogger(__name__)
 
 
 # Commands that read the configured input files, and so require them to exist.
@@ -145,7 +151,7 @@ def reference():
     return "\n".join(lines)
 
 
-def _bind(cfg, base, requests):
+def _bind(cfg, base, requests, *, emit=print):
     """Topology preflight: census, selections and fit references on each distinct topology.
 
     Every replica's population census is derived from its topology and held
@@ -181,22 +187,22 @@ def _bind(cfg, base, requests):
                 chains = sorted(set(getattr(topology.atoms, "chainIDs", ())) or set(topology.segments.segids))
                 raise ValueError(f"{where}: {exc}. Topology residue names: {', '.join(residues)}; "
                                  f"chains/segments: {', '.join(map(str, chains))}") from exc
-            print(f"{where}: {topology.atoms.n_atoms} atoms; populations {describe_census(census)}")
+            emit(f"{where}: {topology.atoms.n_atoms} atoms; populations {describe_census(census)}")
             for key, receipt in bound.items():
                 counts = ", ".join(f"{item.selection.id}={len(item.atom_indices)}" for item in receipt.selections)
-                print(f"  {paths[key]}: {counts}")
+                emit(f"  {paths[key]}: {counts}")
         censuses[inputs.key] = seen[system, inputs.topology]
         for name in used_fits:
             references.setdefault((name, inputs.topology, inputs.fit_references[name]), None)
     check_system_censuses(censuses, replica_specific_populations(cfg))
     for name, topology, reference in references:
         fit = fit_reference(fits[name]["selection"], _universe(topology), reference, f"fits.{name}")
-        print(f"fits.{name}: {len(fit.atom_indices)} sites of {topology.name} on "
-              f"{reference.name if reference else 'topology coordinates'}")
+        emit(f"fits.{name}: {len(fit.atom_indices)} sites of {topology.name} on "
+             f"{reference.name if reference else 'topology coordinates'}")
     sampling = configured_sampling(cfg)
-    print(f"sampling: {describe(sampling)}"
-          + ("; resolved per replica on its stored trajectory timestamps at execution (no trajectory is read "
-             "here)" if is_physical(sampling) else ""))
+    emit(f"sampling: {describe(sampling)}"
+         + ("; resolved per replica on its stored trajectory timestamps at execution (no trajectory is read "
+            "here)" if is_physical(sampling) else ""))
     signatures = {}
     for replica, census in censuses.items():
         for species, entry in census["species"].items():
@@ -204,9 +210,9 @@ def _bind(cfg, base, requests):
                 signatures.setdefault(species, {}).setdefault(entry["signature"], set()).add(replica[0])
     for species, found in sorted(signatures.items()):
         if len(found) > 1:
-            print(f"note: populations.{species} binds different molecule types in systems "
-                  + "; ".join(", ".join(sorted(names)) for names in found.values())
-                  + " (a legitimate difference only if the molecules really differ)")
+            emit(f"note: populations.{species} binds different molecule types in systems "
+                 + "; ".join(", ".join(sorted(names)) for names in found.values())
+                 + " (a legitimate difference only if the molecules really differ)")
 
 
 def resolve(path, cfg, requests, output, *, receipt=None):
@@ -279,7 +285,7 @@ def plan(cfg, requests):
     return rows
 
 
-def statistics(cfg, base, requests, destination, *, log=print):
+def statistics(cfg, base, requests, destination, *, log=_LOG.info):
     """Infer every configured request with a saved adapter into one new statistics generation.
 
     A configured run without a saved inference adapter is not inferred
@@ -303,6 +309,7 @@ def statistics(cfg, base, requests, destination, *, log=print):
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(f"{destination} exists; a statistics generation is never replaced")
+    log("statistics: admitting saved evidence")
     # Inference runs one measurement at a time within this process's one memory allowance (#411). It is
     # detected first, so the receipts read for automatic grids are admitted within it too.
     allowance = Allowance.detect(cfg.get("memory"))
@@ -342,6 +349,7 @@ def statistics(cfg, base, requests, destination, *, log=print):
     # Contrasts a structural group cannot support: counted per measurement, pair and reason, never silently dropped.
     incompatible = {}
     alignments = alignment_provenance(cfg, requests)
+    warnings = []
 
     def reporter(key):
         def report(pair, reason):
@@ -350,8 +358,9 @@ def statistics(cfg, base, requests, destination, *, log=print):
         return report
 
     def records():
-        for request in supported:
-            log(f"inferring {request.key.estimator_id}/{request.key.run_id}")
+        progress = Progress(_LOG, "statistics: measurements", len(supported))
+        for done, request in enumerate(supported, 1):
+            _LOG.debug("inferring %s/%s", request.key.estimator_id, request.key.run_id)
             keys = {request.key, *request.dependencies} & stored
             sources, remaining = saved_sources(cfg, base, requests, keys, budget_bytes=budget, receipts=receipts)
             alignment = alignments.get(request.key)
@@ -364,15 +373,29 @@ def statistics(cfg, base, requests, destination, *, log=print):
                           if alignment else None)
             # A single-origin MSD is a per-replica time history: no system contrast applies to it.
             # Names label the generation; inference reads each ordered system pair once.
-            yield from infer_configured(
+            inferred = infer_configured(
                 request, sources, policy, parents=tuple(by_key[key] for key in request.dependencies),
                 contrasts=() if request.key.estimator_id == "single_origin_msd" else pairs,
                 budget_bytes=remaining, fit_definition=definition,
                 incompatible=reporter(request.key))
+            yield from _warn_on_bootstrap_cap(request.key, inferred, warnings)
             del sources
+            progress.update(done)
 
     return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments,
-                            grids=grids, contrasts=contrasts, incompatible=incompatible)
+                            grids=grids, contrasts=contrasts, incompatible=incompatible, warnings=warnings)
+
+
+def _warn_on_bootstrap_cap(key, records, warnings):
+    total = 0
+    for record in records:
+        if record.bootstrap_precision is not None and record.bootstrap_precision.status == "cap_reached":
+            total += 1
+        yield record
+    if total:
+        warnings.append(warning(_LOG, "bootstrap_draw_cap",
+                                f"{total} intervals reached the draw cap before meeting endpoint precision",
+                                stage="statistics", measurement=f"{key.estimator_id}/{key.run_id}", intervals=total))
 
 
 def alignment_provenance(cfg, requests):
@@ -417,7 +440,7 @@ def publication(cfg, requests, *, provisional=()):
     return resolved
 
 
-def publish(cfg, requests, statistics_root, destination, *, log=print):
+def publish(cfg, requests, statistics_root, destination, *, log=_LOG.info):
     """Publish one generation from saved statistics only.
 
     Automatic grids are the ones the generation records, recomputed from its
@@ -435,6 +458,7 @@ def publish(cfg, requests, statistics_root, destination, *, log=print):
     if not (statistics_root / "manifest.json").is_file():
         raise FileNotFoundError(f"{statistics_root} is not a statistics generation (no manifest.json); "
                                 "run mdscope statistics first")
+    log("publish: planning figures from saved statistics")
     # Publication reads and draws one figure at a time within this process's one memory allowance (#411).
     allowance = Allowance.detect(cfg.get("memory"))
     log(f"memory allowance {allowance.describe()}")
@@ -474,6 +498,9 @@ def _parser():
     item.add_argument("config")
     item.add_argument("--statistics", required=True, help="a statistics generation")
     item.add_argument("--output", required=True, help="new publication directory")
+    for name in ("execute", "statistics", "publish"):
+        commands.choices[name].add_argument("--log-level", choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+                                            default="INFO", help="diagnostics on stderr (default: INFO)")
     return parser
 
 
@@ -503,9 +530,27 @@ def _print_plan(rows):
 
 
 def main(argv=None):
+    args = _parser().parse_args(argv)
+    if not hasattr(args, "log_level"):
+        return _main(args)
+    logger = logging.getLogger("mdscope")
+    level, propagate = logger.level, logger.propagate
+    handler = CommandHandler(sys.stderr)
+    logger.setLevel(args.log_level)
+    logger.propagate = False
+    logger.addHandler(handler)
+    try:
+        return _main(args)
+    finally:
+        handler.clear_progress()
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+        logger.propagate = propagate
+
+
+def _main(args):
     from .errors import UserInputError
 
-    args = _parser().parse_args(argv)
     try:
         if args.command == "catalog":
             data = catalog()
@@ -538,7 +583,7 @@ def main(argv=None):
         if args.command == "plan":
             rows = plan(cfg, requests)
             if args.bind:
-                _bind(cfg, base, requests)
+                _bind(cfg, base, requests, emit=lambda line: print(line, file=sys.stderr if args.json else sys.stdout))
             if args.json:
                 print(json.dumps(rows, indent=2, ensure_ascii=False))
             else:

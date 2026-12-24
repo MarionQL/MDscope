@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from functools import partial
 from hashlib import sha256
 import json
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +48,8 @@ from ..core.sampling import (RESOLVER, agrees, canonical_request, check_resoluti
                              frame_slice, is_physical, resolve, sampled_frames_check, time_grid)
 from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
 from .streaming import run_replica
+
+_LOG = logging.getLogger(__name__)
 
 RECEIPT = "inputs.json"
 # Version 2 keys receipts by (system, replica) (#406); other versions are refused.
@@ -562,7 +565,7 @@ def _publish_burials(cfg, topology, requests, burials, by_key, root, encoding):
     return kept, published
 
 
-def execute(cfg, base, requests, *, systems=None, log=print):
+def execute(cfg, base, requests, *, systems=None, log=_LOG.info):
     """Produce every missing frame measurement and burial of the selected systems' replicas.
 
     Automatic distribution grids are resolved first over every configured
@@ -573,6 +576,7 @@ def execute(cfg, base, requests, *, systems=None, log=print):
     from ..core.resources import Allowance
     from .grids import study_grids
 
+    log("execute: checking topologies and resolving sampling")
     censuses = census_preflight(cfg, base, systems, log=log)
     requests, grids, preflight = study_grids(cfg, base, requests, log=log)
     by_key = {request.key: request for request in requests}
