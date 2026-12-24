@@ -79,6 +79,7 @@ def test_a_canonical_record_is_held_only_until_its_reversal():
         value: float = 1.
         confidence_interval: tuple = (0., 2.)
         circular_period: None = None
+        bootstrap_precision: None = None
 
     built = []
 

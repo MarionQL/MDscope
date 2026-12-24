@@ -146,10 +146,9 @@
           "default": 0
         },
         "draws": {
-          "description": "Bootstrap draws",
+          "description": "Exact bootstrap draw count; omit for adaptive endpoint precision",
           "type": "integer",
-          "minimum": 1,
-          "default": 2000
+          "minimum": 1
         },
         "window_ps": {
           "description": "Physical window [start, stop] in ps; null uses each system's own shared coverage",

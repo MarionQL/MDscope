@@ -50,7 +50,7 @@ One YAML document describes a study. Undeclared keys are refused with the closes
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
 | `seed` | Resampling seed | `0` | — |
-| `draws` | Bootstrap draws | `2000` | — |
+| `draws` | Exact bootstrap draw count; omit for adaptive endpoint precision | — | — |
 | `window_ps` | Physical window [start, stop] in ps; null uses each system's own shared coverage | — | — |
 | `block_frames` | Block length in frames; null chooses it from the autocorrelation | — | — |
 | `min_effective` | Minimum effective samples for an interval | `20` | — |

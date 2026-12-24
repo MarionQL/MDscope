@@ -84,7 +84,7 @@ def compatible_contrasts(contrasts, signatures, reason, incompatible=None):
 
 def validate_policy(policy):
     """Refuse resampling settings that cannot define a reproducible draw."""
-    if (any(type(n) is not int or n < 1 for n in (policy.draws, policy.min_effective, policy.min_blocks))
+    if (any(type(n) is not int or n < 1 for n in (policy.draw_budget, policy.min_effective, policy.min_blocks))
             or (policy.block_frames is not None and (type(policy.block_frames) is not int or policy.block_frames < 1))
             or type(policy.seed) is not int or policy.seed < 0):
         raise ValueError("Invalid inference resampling policy")

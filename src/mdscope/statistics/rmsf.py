@@ -63,7 +63,7 @@ def infer_rmsf(request, sources, group, policy=InferencePolicy(), *, fit_definit
     contrasts = compatible_contrasts(check_contrasts(contrasts, definitions), signatures,
                                      "Incompatible scientific RMSF fit correspondence or site population", incompatible)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    charge = (frames * (64 + 256 * largest) + 32 * policy.draws * (len(definitions) + 1)
+    charge = (frames * (64 + 256 * largest) + 32 * policy.draw_budget * (len(definitions) + 1)
               + contrast_record_bytes(contrasts))
     if charge > available:
         raise ValueError(needs("RMSF aligned residue evidence and draws", charge, available) + "; run with more memory")

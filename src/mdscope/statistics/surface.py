@@ -65,7 +65,7 @@ def infer_surface(request, sources, group, *, policy=InferencePolicy(), contrast
         check_contrasts(contrasts, definitions), {system: frozenset(sites) for system, sites in chemistry.items()},
         "Surface groups need exact compatible residue or site chemistry", incompatible)
     charge = (sum(m.frames.stop - m.frames.start for m in manifests.values()) * 192
-              + 32 * policy.draws * (len(definitions) + 1) + contrast_record_bytes(contrasts))
+              + 32 * policy.draw_budget * (len(definitions) + 1) + contrast_record_bytes(contrasts))
     if charge > available:
         raise ValueError(needs("Structural inference records and scratch", charge, available) + "; run with more memory")
     windows = system_windows(manifests, policy)

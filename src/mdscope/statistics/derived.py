@@ -32,6 +32,7 @@ from ..contracts.outputs import EvidenceBatch, FrameGrid, ObservationState
 from ..contracts.statistics import (ConditionalSupport, EpisodeSupport, InferencePolicy,
                                     StatisticalRecord, SurvivalStep)
 from ..core.evidence_io import iter_evidence
+from .bootstrap import cached_batches
 from .common import (covered_contrasts, admit_input, admit_inputs, check_contrasts, compatible_contrasts,
                      contrast_record_bytes,
                      draw_key, draw_rng,
@@ -39,7 +40,7 @@ from .common import (covered_contrasts, admit_input, admit_inputs, check_contras
                      validate_policy)
 from .pairwise import (FRAME_TERMS, KEY_BYTES, RECORD_BYTES, frame_terms, group_inventory, pair_shaped,
                        presence_occupancy, screen_occupancies)
-from .scalar import direct_contrasts, infer_scalar, pair_window, with_interval
+from .scalar import contrast_interval, direct_contrasts, infer_scalar, pair_window, with_interval
 from .selection import SCREEN_THRESHOLD
 from .surface import surface_group_chemistry
 
@@ -103,7 +104,7 @@ def _episode_charge(manifests, systems, policy, grid_points, survival, knots, *,
             + (0 if survival else (2 * STEP_BYTES + 32 * replicas) * total)  # RMST steps and mean-curve scratch
             # Cluster index tables, and one coordinate's resampled values, every system's means
             # (shared by all contrasts) and one contrast's draws.
-            + 8 * policy.draws * (replicas + 2 * largest + 6 + len(systems))
+            + 8 * policy.draw_budget * (replicas + 2 * largest + 6 + len(systems))
             + RECORD_BYTES * (replicas + len(systems)) + contrast_bytes)
 
 
@@ -428,8 +429,10 @@ def infer_episodes(request, parent, sources, policy=InferencePolicy(), *, contra
             yield from (own[replica[0]].replica_record(request, replica, present[replica[0]], coordinate, units,
                                                        manifests, screening)
                         for replica in manifests if present[replica[0]] is not None)
-            yield from (item.system_record(request, present[system], coordinate, units, manifests, screening)[0]
-                        for system, item in own.items() if present[system] is not None)
+            for system in (name for name in own if present[name] is not None):
+                record, sample = own[system].system_record(request, present[system], coordinate, units, manifests,
+                                                           screening)
+                yield with_interval(record, sample, policy, "replica_cluster_percentile") if sample else record
 
             def canonical(low, high, duration=float(duration), coordinate=coordinate):
                 left_unit, right_unit = compared[low, high]
@@ -465,7 +468,7 @@ def _pair_charge(replicas, window, windows, knots, redrawn, policy, grid_points,
     coordinates = 2 + grid_points + total if survival else 1
     return (KNOT_BYTES * sum(knots[r] for r in replicas if windows[r[0]] != window)
             + 8 * coordinates * (4 * len(replicas) + 8)
-            + 8 * policy.draws * sum(len(members) for members in redrawn) + 2 * RECORD_BYTES)
+            + 8 * policy.draw_budget * sum(len(members) for members in redrawn) + 2 * RECORD_BYTES)
 
 
 class _EpisodeUnit:
@@ -503,9 +506,11 @@ class _EpisodeUnit:
             if cached not in tables:
                 key = draw_key(policy.seed, system_identity(identity, system), asdict(window), group, system,
                                "replica_clusters")
-                tables[cached] = np.stack([draw_rng(key, ordinal).integers(len(self.included),
-                                                                           size=len(self.included))
-                                           for ordinal in range(policy.draws)])
+                size = len(self.included)
+                tables[cached] = cached_batches(
+                    lambda start, stop: np.stack([draw_rng(key, ordinal).integers(size, size=size)
+                                                  for ordinal in range(start, stop)]),
+                    policy.draw_budget, shape=(size,), dtype=np.int64)
             self.resamples = tables[cached]
         self.policy = policy
 
@@ -565,8 +570,8 @@ class _EpisodeUnit:
                          sample_windows_ps=tuple(self.spans[r] for r in members), episode_support=support)
         if self.resamples is None:
             return record, None
-        draws = np.array([self.values[r][index] for r in contributing])[self.resamples].mean(axis=1)
-        return with_interval(record, draws, self.policy, "replica_cluster_percentile"), draws
+        values = np.array(points)
+        return record, lambda start, stop: values[self.resamples(start, stop)].mean(axis=1)
 
 
 def _episode_contrast(left, right, left_draws, right_draws, policy):
@@ -587,7 +592,7 @@ def _episode_contrast(left, right, left_draws, right_draws, policy):
         uncertainty_status="unsupported", bootstrap_draws=0, resampling_algorithm=None,
         design="independent", episode_support=None)
     if left_draws is not None and right_draws is not None:
-        record = with_interval(record, right_draws - left_draws, policy, "direct_replica_cluster_percentile")
+        record = contrast_interval(record, left_draws, right_draws, policy, "direct_replica_cluster_percentile")
     return record
 
 
@@ -738,7 +743,7 @@ def infer_paired(request, parents, sources, policy=InferencePolicy(), *, contras
     # The rest retains each replica's matched rows (and occupancy) for the temporal
     # draws, two projected columns and their scratch, draw distributions and records.
     charge = (2 * COLUMN_FRAME_BYTES * max(m.frames.stop - m.frames.start for m in manifests[0].values())
-              + 48 * frames + 32 * policy.draws * rows * 2 + RECORD_BYTES * rows * 2 + contrast_record_bytes(contrasts)
+              + 48 * frames + 32 * policy.draw_budget * rows * 2 + RECORD_BYTES * rows * 2 + contrast_record_bytes(contrasts)
               + KEY_BYTES * largest * largest)
     if charge > available:
         raise ValueError(needs("Paired inference", charge, available) + "; run with more memory, lower the draw count "

@@ -741,7 +741,7 @@ analyses:
         # @option Correlation. Default: "pearson". Choices: pearson, spearman.
         method: pearson
 statistics:
-  # @option Bootstrap draws. Default: 2000.
+  # @option Exact bootstrap draw count; omit for adaptive endpoint precision.
   draws: 2000
   # @option Resampling seed. Default: 0.
   seed: 0

@@ -175,7 +175,7 @@ LEAFLET_COHORT = {
 }
 STATISTICS = {
     "seed": _count("Resampling seed", 0, minimum=0),
-    "draws": _count("Bootstrap draws", 2000),
+    "draws": _count("Exact bootstrap draw count; omit for adaptive endpoint precision"),
     "window_ps": Option("Physical window [start, stop] in ps; null uses each system's own shared coverage", "list",
                         nullable=True, items=Option("Time in ps", "number")),
     "block_frames": _count("Block length in frames; null chooses it from the autocorrelation", nullable=True),

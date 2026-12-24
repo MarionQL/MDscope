@@ -223,7 +223,7 @@ def infer_pairwise(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     per_group = frames * (1 + 8 * len(roles))
     largest = max(Counter(replica[0] for replica in manifests).values())
     fixed = (8 * frames + INFERENCE_FRAME_BYTES * frames
-             + 32 * policy.draws * (len(manifests) + len(systems) + 1)
+             + 32 * policy.draw_budget * (len(manifests) + len(systems) + 1)
              + RECORD_BYTES * (len(manifests) + len(systems)) + contrast_record_bytes(contrasts) + KEY_BYTES * largest * largest)
     if fixed + per_group > available:
         raise ValueError(needs("One pair group's evidence and draws", fixed + per_group, available)

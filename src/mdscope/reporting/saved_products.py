@@ -268,4 +268,10 @@ def _decode_record(row):
         from ..contracts.statistics import ConditionalSupport
 
         row["conditional_support"] = ConditionalSupport(**support)
+    if precision := row.get("bootstrap_precision"):
+        from ..contracts.statistics import BootstrapPrecision
+
+        errors = precision.get("endpoint_errors")
+        row["bootstrap_precision"] = BootstrapPrecision(**{**precision, "endpoint_errors":
+                                                          tuple(errors) if errors is not None else None})
     return StatisticalRecord(**row)

@@ -41,7 +41,8 @@ def test_every_example_resolves_to_an_explicit_schema_valid_equivalent(example, 
     assert "selections" not in document
     assert "@" not in json.dumps(document.get("analyses", {})) + json.dumps(document.get("populations", {}))
     assert all("defaults" not in family for family in document.get("analyses", {}).values())
-    assert {"seed", "draws", "window_ps", "contrasts"} <= document["statistics"].keys()
+    assert {"seed", "window_ps", "contrasts"} <= document["statistics"].keys()
+    assert document["statistics"].get("draws") == (yaml.safe_load(source.read_text()).get("statistics") or {}).get("draws")
     # Resolving the explicit form again changes nothing: one normalization path, idempotent.
     again, second = resolve(tmp_path, explicit, "again")
     assert body(again) == body(explicit)

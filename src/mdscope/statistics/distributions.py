@@ -98,7 +98,7 @@ def infer_distributions(request, sources, policy=InferencePolicy(), *, contrasts
     for manifest in manifests.values():
         validate_profile_streams(request, manifest.streams, budget_bytes=metadata)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    engine = (192 * frames + 64 * policy.draws * (len(systems) + 2) + 512 * len(manifests) ** 2 + 8192
+    engine = (192 * frames + 64 * policy.draw_budget * (len(systems) + 2) + 512 * len(manifests) ** 2 + 8192
               + contrast_record_bytes(contrasts))
     tile = (available - engine) // (32 * frames)
     if tile < 1:

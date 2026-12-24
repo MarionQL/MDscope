@@ -138,7 +138,7 @@ def infer_framewise(request, sources, policy, *, budget_bytes, contrasts=(), inc
     # records, system draws and occurrence-by-replica counter keys; the
     # group inventories of every system and their union; and one group's
     # replicas, systems and contrasts while it is inferred.
-    scratch = (512 * frames + 128 * policy.draws * (len(systems) + 2) + 512 * n_replicas ** 2
+    scratch = (512 * frames + 128 * policy.draw_budget * (len(systems) + 2) + 512 * n_replicas ** 2
                + contrast_record_bytes(contrasts)
                + KEY_BYTES * (streams * (len(systems) + 2) + n_replicas + len(systems) + len(contrasts)))
     dssp_states = None

@@ -73,7 +73,7 @@ def infer_measurement(request, saved, policy=InferencePolicy(), *, budget_bytes=
         raise ValueError("Invalid inference byte budget")
     manifests, definitions, read_budget, available = _admit(request, saved, budget_bytes)
     n_frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
-    charge = (192 * n_frames + 32 * policy.draws * (len(saved) + len(definitions) + 1)
+    charge = (192 * n_frames + 32 * policy.draw_budget * (len(saved) + len(definitions) + 1)
               + contrast_record_bytes(contrasts))
     if charge > available:
         raise ValueError(needs("Scalar inference series and draws", charge, available)
