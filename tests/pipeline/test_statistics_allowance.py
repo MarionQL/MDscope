@@ -110,8 +110,11 @@ def test_explicit_memory_preserves_statistics(executed, reference, tmp_path, cap
         assert _digest(tmp_path / "statistics") == _digest(reference[0])
         capsys.readouterr()
         assert run("publish", config, "--statistics", tmp_path / "statistics", "--output", tmp_path / "out") == 0
-        # Publication prints its allowance before the first read, then the dispositions.
-        assert capsys.readouterr().out.startswith("memory allowance ")
+        # Publication logs its allowance before figure work and keeps dispositions on stdout.
+        captured = capsys.readouterr()
+        assert "INFO memory allowance " in captured.err
+        assert "generated " in captured.out
+        assert "memory allowance " not in captured.out
     finally:
         executed.write_text(original)
 

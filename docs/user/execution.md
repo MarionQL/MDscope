@@ -64,6 +64,14 @@ flowchart TD
     I --> P
 ```
 
+### Progress and warnings
+
+`execute`, `statistics`, and `publish` report progress on stderr. In a terminal they show a bar for sampled frames, completed measurements, or figure plans. Slurm and redirected logs get plain progress lines at the start, approximately every 30 seconds while work advances, and at completion. The estimate uses the observed rate for the current phase and appears after enough work has completed. Planning and consolidation have their own messages. On restart, execution starts the frame count at the last verified checkpoint and estimates time from work done in the current attempt.
+
+Use `--log-level WARNING` to show warnings and errors only, or `--log-level DEBUG` for more detail. Output paths, final summaries and machine-readable command output use stdout.
+
+Execution summarizes frames with nonfinite coordinates in the replica's `warnings.json`. The statistics manifest summarizes bootstrap draw caps per measurement. Publication records resource skips with the affected figure in the publication manifest. Each warning has a code, message, and context. Unsupported observations and unavailable products retain their own status and reasons in the scientific output.
+
 ### Local and Slurm
 
 Run one command locally, or dispatch disjoint system names under an approved allocation. Keep the same YAML and let both tasks finish before joint inference.
