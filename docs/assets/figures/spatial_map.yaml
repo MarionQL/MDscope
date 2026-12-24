@@ -96,9 +96,10 @@ statistics:
   draws: 200
   min_effective: 4
   min_blocks: 3
-  contrast:
-  - enriched
-  - plain
+  contrasts:
+    plain_minus_enriched:
+    - enriched
+    - plain
   block_frames: 2
 publication:
   formats:
