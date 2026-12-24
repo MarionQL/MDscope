@@ -31,7 +31,7 @@ The baseline figure follows the saved result shape:
 | Discrete groups such as lipid type and leaflet | `category_estimates` |
 | Other ordered axes | the axis's default profile |
 
-Temporal histories, such as single-origin MSD, and 3D maps are drawn only on request: a 3D map needs `slices`. `systems` defaults to every configured system, with labels and colors from `systems.<name>`. Any subset of the systems of a complete statistics generation can be published without inferring again: figures show the selected systems' estimates, in the listed order, and only contrasts whose two systems are both selected. With one system, figures show estimates without contrasts. `contrasts` lists names from `statistics.contrasts` to draw, for example:
+Temporal histories, such as single-origin MSD, and 3D maps are drawn only on request: a 3D map needs `slices`. `systems` defaults to every configured system, with labels and colors from `systems.<name>`. A system without a `color` takes the next of eight color-vision-safe defaults; past eight systems the defaults repeat, so set `color` to keep every system distinct. Each estimate is drawn in its system's color, filled with a supported interval and hollow without one; a contrast takes the color of the system its interval favors, and gray when its interval includes zero. Any subset of the systems of a complete statistics generation can be published without inferring again: figures show the selected systems' estimates, in the listed order, and only contrasts whose two systems are both selected. With one system, figures show estimates without contrasts. `contrasts` lists names from `statistics.contrasts` to draw, for example:
 
 ```yaml
 publication:

@@ -112,7 +112,8 @@ def scalar_artists(rows, columns, forests):
 
 
 def _draw_estimates(ax, records, systems, missing, marker, style):
-    """Each system estimate at its position with its interval; ``missing`` marks one without a value."""
+    """Each system estimate at its position with its interval, in the system's color; hollow without an
+    interval, and ``missing`` marks one without a value."""
     for position, row in enumerate(records):
         _, color = systems[row.system]
         if row.value is None:
@@ -120,8 +121,6 @@ def _draw_estimates(ax, records, systems, missing, marker, style):
                     ha="center", fontsize=style.small_font_size)
             continue
         bounds = row.confidence_interval
-        if bounds is None:
-            color = NEUTRAL_INTERVAL_COLOR
         for segment in interval_segments(row):
             ax.vlines(position, *segment, color=color, lw=1.5 * style.line_scale)
         ax.scatter(position, row.value, s=marker, edgecolors=color,
