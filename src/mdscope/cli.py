@@ -613,7 +613,11 @@ def _main(args):
     # OSError covers what the filesystem refuses (permissions, a destination another run created first,
     # an unsupported lock), which a user corrects without a traceback.
     except (UserInputError, ValueError, OSError) as exc:
-        print(f"mdscope {args.command}: {exc}", file=sys.stderr)
+        message = f"mdscope {args.command}: {exc}"
+        if hasattr(args, "log_level"):
+            _LOG.error("%s", message)
+        else:
+            print(message, file=sys.stderr)
         return 2
     return 1
 
