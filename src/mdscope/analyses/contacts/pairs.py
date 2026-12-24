@@ -650,13 +650,11 @@ def _batches(pairs, entries, rows, grid):
         if row is not None:
             atom_counts[index], counts[index] = row
             state[index] = np.where(pairs.possible > 0, ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION)
-    # A same-type unordered pair or triplet is incident on both of its entities.
-    incident = np.array([2 if pairs.unordered and not pairs.participation and a == b else 1 for a, b in groups])
     payload = {"physical_pair_count": counts, "atom_pair_count": atom_counts, "triplet_count": atom_counts,
                "observed_possible_pairs": np.broadcast_to(pairs.possible, shape),
                "contact_total": np.broadcast_to(counts.sum(axis=1)[:, None], shape),
-               "possible_total": np.full(shape, pairs.possible.sum(), dtype=np.int64),
-               "incidence_count": counts * incident, "triplet_incidence": atom_counts * incident}
+               "possible_total": np.broadcast_to(pairs.possible.sum(dtype=np.int64), shape),
+               "incidence_count": counts, "triplet_incidence": atom_counts}
     left, right = ({name: i for i, name in enumerate(sorted(counts))} for counts in (pairs.left_counts,
                                                                                     pairs.right_counts))
     for request, binding, _ in entries:
@@ -679,4 +677,7 @@ def _batches(pairs, entries, rows, grid):
             values = (np.broadcast_to([pairs.reference[left[a], right[b]] for a, b in keys], shape[:1] + (len(keys),))
                       if role == "incidence_population" else support if role == "pair_eligibility"
                       else payload[role][:, columns])
+            if role in ("incidence_count", "triplet_incidence") and pairs.unordered and not pairs.participation:
+                # A same-type unordered pair or triplet is incident on both entities.
+                values = values * [2 if a == b else 1 for a, b in keys]
             yield EvidenceBatch(binding, grid, role, unit, keys, values, role_state, support)
