@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 # distinct physical windows of each range's records (``windows``) in place of one shared window.
 RESAMPLING_ALGORITHM = "coordinate_keyed_philox_v3"
 STATISTICS_VERSION = 5
+ADAPTIVE_DRAW_CAP = 10_000
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,18 @@ class ConditionalSupport:
 
 
 @dataclass(frozen=True)
+class BootstrapPrecision:
+    """Conditional Monte Carlo precision of an adaptively sampled interval."""
+
+    algorithm: str
+    status: Literal["converged", "cap_reached", "unsupported"]
+    draws: int
+    cap: int
+    tolerance: float | None = None
+    endpoint_errors: tuple[float, float] | None = None
+
+
+@dataclass(frozen=True)
 class StatisticalRecord:
     """Exact saved numerical record exchanged with reporting, independent of layout."""
 
@@ -159,6 +172,7 @@ class StatisticalRecord:
     episode_support: EpisodeSupport | None = None
     conditional_support: ConditionalSupport | None = None
     pair_features: tuple[tuple[MeasurementKey, GroupKey], tuple[MeasurementKey, GroupKey]] | None = None
+    bootstrap_precision: BootstrapPrecision | None = None
 
 
 @dataclass(frozen=True)
@@ -229,8 +243,12 @@ class InferencePolicy:
     """Scalar temporal inference policy in sample frames and physical ps."""
 
     seed: int = 0
-    draws: int = 2000
+    draws: int | None = 2000
     window_ps: tuple[float, float] | None = None
     block_frames: int | None = None
     min_effective: int = 20
     min_blocks: int = 10
+
+    @property
+    def draw_budget(self):
+        return ADAPTIVE_DRAW_CAP if self.draws is None else self.draws

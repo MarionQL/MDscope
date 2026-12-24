@@ -75,7 +75,7 @@ def infer_membrane(request, sources, policy=InferencePolicy(), *, contrasts=(), 
     contrasts = check_contrasts(contrasts, systems)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # One group's times, states, role columns and frame values in every replica, plus the draw distributions.
-    charge = (frames * 64 * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
+    charge = (frames * 64 * 3 + 32 * policy.draw_budget * (len(manifests) + len(systems) + 1)
               + contrast_record_bytes(contrasts))
     if charge > available:
         raise ValueError(needs("Membrane inference series and draws", charge, available) + "; run with more memory")

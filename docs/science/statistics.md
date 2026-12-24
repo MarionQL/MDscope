@@ -38,7 +38,11 @@ Every system has its own inference window, the physical coverage its own replica
 | 95% pointwise CI | For linear percentile intervals, use the 2.5th and 97.5th percentiles of the bootstrap draws for each estimate or direct contrast. |
 | At least two independent replicas | Minimum for applicable system-level intervals. Each expected replica must also support the estimator. Some estimators have additional eligibility and conditional support rules. |
 | 20 effective observations and 10 temporal blocks | Default minimum support where temporal inference applies. Inadequate support can leave an estimate without a CI. |
-| 2,000 draws | Default Monte Carlo budget. More draws stabilize the computed endpoints. Physical sampling adequacy depends on the trajectories, time dependence and independent replicas. |
+| Adaptive bootstrap | Omit `statistics.draws` to start at 2,000 draws and check both endpoints every 1,000 draws, up to 10,000. Require two consecutive checks within tolerance. For an exact draw count, set `statistics.draws` explicitly. |
+
+The adaptive check uses binomial rank bands with a 95% Monte Carlo coverage target across both endpoints and all scheduled checks for one interval. Its tolerance is 10% of that interval's width at the first check. An initial zero width requires zero endpoint error at the later checks. Saved adaptive records report the policy version, actual draws, cap, tolerance, endpoint error bounds and whether the checks passed or reached the cap. The interval at the cap uses all valid draws generated for it. More draws improve numerical endpoint precision. Physical sampling adequacy depends on the trajectories, temporal dependence and independent replicas.
+
+Categories measured on the same frames keep shared resampling indices. Individual pointwise intervals may stop at different draws. Each direct contrast uses complete draws of the difference from its two systems and may extend their streams past the counts used for their own intervals. A reversed contrast reuses the forward interval and its endpoint diagnostics in reverse order.
 
 | Record status | Interpretation |
 |---|---|

@@ -1,5 +1,7 @@
 """Independent denominators and joint moving-block draws for saved state evidence."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -30,7 +32,8 @@ def saved_states(root, request, role, unit, replica, groups, values, observed):
     return ReplicaSource(root, binding, census_definition((("target", 1),)))
 
 
-def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
+@pytest.mark.parametrize("policy", [POLICY, replace(POLICY, draws=None)], ids=["fixed", "adaptive"])
+def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path, policy):
     request, = measurement_requests({"analyses": {"geometry": {"conformational_categories": {"angle": {
         "sites": [f"index {i}" for i in range(4)],
         "bins": [["negative", -180, 0], ["positive", 0, 90], ["never", 90, 180]],
@@ -45,7 +48,7 @@ def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
             sources[replica] = saved_states(tmp_path, request, "eligible_state", "indicator", replica, groups,
                                            values, True)
     by_key = {request.key: sources}
-    rows = list(infer_configured(request, by_key, POLICY, contrasts=(SYSTEMS,)))
+    rows = list(infer_configured(request, by_key, policy, contrasts=(SYSTEMS,)))
     contrasts = {row.group[-1]: row for row in rows if row.record_kind == "contrast"}
     assert contrasts["negative"].value == pytest.approx(3 / 8)
     assert contrasts["positive"].value == pytest.approx(-3 / 8)
@@ -53,7 +56,7 @@ def test_conformational_occupancy_joint_draws_and_valid_zero(tmp_path):
     assert contrasts["never"].observation_status == ObservationState.OBSERVED
     low, high = contrasts["negative"].confidence_interval
     assert contrasts["positive"].confidence_interval == pytest.approx((-high, -low))
-    reversed_ = list(infer_configured(request, by_key, POLICY, contrasts=(SYSTEMS[::-1],)))
+    reversed_ = list(infer_configured(request, by_key, policy, contrasts=(SYSTEMS[::-1],)))
     for row in (r for r in reversed_ if r.record_kind == "contrast"):
         previous = contrasts[row.group[-1]]
         assert row.value == -previous.value

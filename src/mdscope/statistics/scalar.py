@@ -7,6 +7,7 @@ import numpy as np
 
 from ..contracts.outputs import ObservationState, PhysicalWindow
 from ..contracts.statistics import RESAMPLING_ALGORITHM, StatisticalRecord
+from .bootstrap import adaptive_interval, cached_batches, draw_batch
 from .circular import circular_mean, circular_offsets, wrap_degrees
 from .common import (draw_key, draw_rng, hierarchical_mean, interval, moving_block_mean, moving_blocks,
                      system_identity, temporal_support)
@@ -19,12 +20,16 @@ def ordered_contrast(canonical, *, reference, target):
     if (reference, target) != (canonical.system, canonical.reference_system):
         raise ValueError("Unknown contrast ordering")
     bounds = canonical.confidence_interval
+    precision = canonical.bootstrap_precision
+    if precision is not None and precision.endpoint_errors is not None:
+        precision = replace(precision, endpoint_errors=precision.endpoint_errors[::-1])
     value = None if canonical.value is None else -canonical.value
     if value is not None and canonical.circular_period is not None:
         value = float(wrap_degrees(value))
     return replace(canonical, reference_system=reference, system=target,
                    value=value,
-                   confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]))
+                   confidence_interval=None if bounds is None else (-bounds[1], -bounds[0]),
+                   bootstrap_precision=precision)
 
 
 def direct_contrasts(contrasts, canonical):
@@ -93,7 +98,7 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
     aggregate = circular_mean if circular else np.mean
     estimate = nonlinear if nonlinear is not None else aggregate
 
-    def replica_estimate(replica, times, values, states, receipts, window, rows):
+    def replica_estimate(replica, times, values, states, receipts, window, rows, *, infer_interval=True):
         """One replica's record, and its draws and resampling prefix when it supports them."""
         times, values, states = times[rows], values[rows], states[rows]
         valid = states == ObservationState.OBSERVED if nonlinear is not None else np.isfinite(values)
@@ -115,15 +120,11 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
             block, effective = joint_support(replica, rows)
         else:
             block, effective = temporal_support(times, values, policy)
-        prefix = distribution = None
+        prefix = None
         if (draws_allowed and effective is not None and effective >= policy.min_effective
                 and len(values) // block >= policy.min_blocks):
             prefix = (values if nonlinear is not None else
                       np.r_[0., np.cumsum(np.exp(1j * np.deg2rad(values)) if circular else values)])
-            key = draw_key(policy.seed, system_identity(identity, replica[0]), asdict(window), resampling_group,
-                           replica, "temporal")
-            distribution = [_draw_mean(prefix, block, draw_rng(key, ordinal), circular, nonlinear)
-                            for ordinal in range(policy.draws)]
         point = float(estimate(values[valid])) if n else np.nan
         # A uniform unobserved state (absent, invalid or missing) is kept; observed
         # frames without a defined estimate have an invalid denominator.
@@ -142,8 +143,15 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
             circular_period=360. if circular else None,
             sample_windows_ps=((float(times[0]), float(times[-1])) if times.size else None,),
         )
-        if distribution is not None:
-            record = with_interval(record, distribution, policy, "moving_block")
+        if prefix is not None and infer_interval:
+            key = draw_key(policy.seed, system_identity(identity, replica[0]), asdict(window), resampling_group,
+                           replica, "temporal")
+
+            def sample(start, stop):
+                return draw_batch(lambda ordinal: _draw_mean(prefix, block, draw_rng(key, ordinal), circular,
+                                                             nonlinear), start, stop)
+
+            record = with_interval(record, sample, policy, "moving_block")
         return record, prefix
 
     def system_estimate(system, records, prefixes, window):
@@ -167,9 +175,8 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
 
             return hierarchical_mean(len(records), draw_rng(choice, ordinal), sample_replica, reducer=aggregate)
 
-        draws = np.fromiter((system_draw(ordinal) for ordinal in range(policy.draws)), dtype=float,
-                            count=policy.draws)
-        return with_interval(record, draws, policy, "hierarchical_moving_block"), draws
+        sample = cached_batches(lambda start, stop: draw_batch(system_draw, start, stop), policy.draw_budget)
+        return record, sample
 
     by_system, held = defaultdict(list), {}
     prefixes = {}
@@ -189,6 +196,7 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
         record, draws = system_estimate(system, records, prefixes, windows[system])
         if draws is not None:
             distributions[system] = draws
+            record = with_interval(record, draws, policy, "hierarchical_moving_block")
         systems[system] = record
         yield record
 
@@ -201,7 +209,8 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
             if rows.start >= rows.stop and states.size and np.all(states == states[0]) \
                     and states[0] != ObservationState.OBSERVED:
                 rows = slice(None)  # A uniformly unobserved replica (an absent population) keeps its state.
-            estimate_, prefix = replica_estimate(record.replica, times, values, states, receipts, window, rows)
+            estimate_, prefix = replica_estimate(record.replica, times, values, states, receipts, window, rows,
+                                                  infer_interval=False)
             if prefix is not None:
                 own[record.replica] = prefix
             records.append(estimate_)
@@ -225,7 +234,7 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
                              left.observation_status, right.observation_status)
                          else ObservationState.MISSING_OBSERVATION, design="independent")
         if left_draws is not None and right_draws is not None:
-            record = with_interval(record, right_draws - left_draws, policy, "direct_hierarchical_moving_block")
+            record = contrast_interval(record, left_draws, right_draws, policy, "direct_hierarchical_moving_block")
         return record
 
     yield from direct_contrasts(contrasts, canonical)
@@ -245,7 +254,7 @@ def _aggregate(records, kind):
         eligible_count=sum(r.eligible_count for r in records),
         replica_sd=float(np.std(values, ddof=1)) if len(values) > 1 and not circular else None,
         confidence_interval=None, confidence_level=None, interval_method=None, uncertainty_status="unsupported",
-        resampling_algorithm=None,
+        resampling_algorithm=None, bootstrap_precision=None,
         coverage_receipts=tuple(x for r in records for x in r.coverage_receipts),
         scientific_evidence_receipts=tuple(x for r in records for x in r.scientific_evidence_receipts),
         block_lengths=tuple(x for r in records for x in r.block_lengths), bootstrap_draws=0,
@@ -269,8 +278,12 @@ def _draw_mean(prefix, block, rng, circular, nonlinear):
     return float(wrap_degrees(np.angle(z, deg=True))) if abs(z) > 1e-12 else np.nan
 
 
-def with_interval(record, draws, policy, method):
-    """Attach a percentile interval only when every draw and both bounds are finite.
+def contrast_interval(record, left, right, policy, method):
+    return with_interval(record, lambda start, stop: right(start, stop) - left(start, stop), policy, method)
+
+
+def with_interval(record, sample, policy, method):
+    """Attach a percentile interval from seekable batches when every sampled draw is defined.
 
     A draw without a defined estimate (a resample whose ratio denominator sums
     to zero, or a circular mean without direction) has no value to rank.
@@ -279,16 +292,21 @@ def with_interval(record, draws, policy, method):
     """
     if record.value is None:
         return record
-    draws = np.asarray(draws, dtype=float)
-    if not np.isfinite(draws).all():
-        return record
-    if record.circular_period is not None:
-        draws = circular_offsets(record.value, draws)
-        if draws is None:
-            return record
-    bounds = interval(draws)
-    if not np.isfinite(bounds).all():
-        return record
+
+    def offsets(draws):
+        if record.circular_period is not None:
+            return circular_offsets(record.value, draws)
+        return draws if np.isfinite(draws).all() else None
+
+    count, precision = policy.draws, None
+    if count is None:
+        bounds, precision = adaptive_interval(sample, offsets)
+        count = precision.draws
+    else:
+        draws = offsets(sample(0, count))
+        bounds = interval(draws) if draws is not None else None
+    if bounds is None or not np.isfinite(bounds).all():
+        return replace(record, bootstrap_precision=precision)
     return replace(record, confidence_interval=bounds, confidence_level=.95, interval_method=method,
-                   uncertainty_status="supported", bootstrap_draws=policy.draws,
-                   resampling_algorithm=RESAMPLING_ALGORITHM)
+                   uncertainty_status="supported", bootstrap_draws=count,
+                   resampling_algorithm=RESAMPLING_ALGORITHM, bootstrap_precision=precision)

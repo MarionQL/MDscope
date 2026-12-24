@@ -100,7 +100,7 @@ def infer_composition(request, sources, policy=InferencePolicy(), *, contrasts=(
     contrasts = check_contrasts(contrasts, systems)
     frames = sum(m.frames.stop - m.frames.start for m in manifests.values())
     # Paired counts, times and states of every replica for one type, plus the draw distributions.
-    charge = (frames * (8 * len(ROLES) + 9) * 3 + 32 * policy.draws * (len(manifests) + len(systems) + 1)
+    charge = (frames * (8 * len(ROLES) + 9) * 3 + 32 * policy.draw_budget * (len(manifests) + len(systems) + 1)
               + contrast_record_bytes(contrasts))
     if charge > available:
         raise ValueError(needs("Composition counts and draws", charge, available) + "; run with more memory")

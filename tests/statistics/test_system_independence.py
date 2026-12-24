@@ -1,4 +1,5 @@
 """A system's estimates and its contrasts never depend on which other systems are configured."""
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -82,7 +83,7 @@ def test_a_contrast_without_shared_coverage_is_reported_not_fatal():
         covered_contrasts((("a", "b"),), windows)
 
 
-def _episodes(tmp_path, frames, steps=None, contrasts=(), incompatible=None):
+def _episodes(tmp_path, frames, steps=None, contrasts=(), incompatible=None, *, adaptive=False):
     from tests.statistics.test_derived import CONTACTS, POLICY, _contact_sources, _episode_requests
 
     from mdscope.statistics.derived import infer_episodes
@@ -93,8 +94,26 @@ def _episodes(tmp_path, frames, steps=None, contrasts=(), incompatible=None):
     sources = _contact_sources(tmp_path, presence, times=times)
     runs = _episode_requests(survival={"estimator": "event_survival_function", "horizon_ps": 6},
                              rmst={"estimator": "restricted_mean_episode_duration", "horizon_ps": 6})
-    return {name: list(infer_episodes(run, CONTACTS, sources, POLICY, contrasts=contrasts, incompatible=incompatible))
+    policy = replace(POLICY, draws=None) if adaptive else POLICY
+    return {name: list(infer_episodes(run, CONTACTS, sources, policy, contrasts=contrasts, incompatible=incompatible))
             for name, run in runs.items()}
+
+
+def test_adaptive_episode_intervals_keep_replica_cluster_draws_and_exact_reversal(tmp_path):
+    frames = {(system, replica): 80 for system in ("X", "Y") for replica in ("1", "2")}
+    records = _episodes(tmp_path, frames, contrasts=(("X", "Y"), ("Y", "X")), adaptive=True)
+    for rows in records.values():
+        forward = {(r.group, r.metric_coordinate): r for r in rows if r.reference_system == "X"}
+        reverse = {(r.group, r.metric_coordinate): r for r in rows if r.reference_system == "Y"}
+        assert forward.keys() == reverse.keys()
+        assert any(r.bootstrap_precision is not None for r in forward.values())
+        for coordinate, row in forward.items():
+            if row.confidence_interval is None:
+                continue
+            back = reverse[coordinate]
+            assert row.interval_method == "direct_replica_cluster_percentile"
+            assert row.bootstrap_draws == back.bootstrap_draws
+            assert back.confidence_interval == tuple(-bound for bound in row.confidence_interval[::-1])
 
 
 def test_episode_records_do_not_depend_on_another_systems_cadence_or_length(tmp_path):

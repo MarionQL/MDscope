@@ -71,7 +71,7 @@ def _range_of(ranges, record, offset, alignments):
 def _record_line(record):
     """One record as a JSON line; family-specific diagnostics only when the record carries them."""
     row = asdict(record)
-    for name in ("diffusion_fit", "episode_support", "conditional_support", "pair_features"):
+    for name in ("diffusion_fit", "episode_support", "conditional_support", "pair_features", "bootstrap_precision"):
         if row[name] is None:
             del row[name]
     return (json.dumps(row, allow_nan=False, sort_keys=True) + "\n").encode()
