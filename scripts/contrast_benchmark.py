@@ -65,17 +65,17 @@ def measure(root, count):
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
     output = root / f"statistics-{count}"
     draws, opened = [0], [0]
-    hierarchical, universe = scalar.hierarchical_mean, MDAnalysis.Universe.__init__
+    hierarchical, universe = scalar._system_draws, MDAnalysis.Universe.__init__
 
-    def counted_draw(*args, **kw):
-        draws[0] += 1
-        return hierarchical(*args, **kw)
+    def counted_draws(resampled, choice, temporal, ordinals, *args):
+        draws[0] += len(ordinals)
+        return hierarchical(resampled, choice, temporal, ordinals, *args)
 
     def counted_universe(self, *args, **kw):
         opened[0] += 1
         return universe(self, *args, **kw)
 
-    scalar.hierarchical_mean = counted_draw
+    scalar._system_draws = counted_draws
     MDAnalysis.Universe.__init__ = counted_universe
     before, start = _rchar(), time.perf_counter()
     status = cli.main(["statistics", str(path), "--output", str(output)])

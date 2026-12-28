@@ -264,6 +264,25 @@ def draw_rng(key, ordinal):
     return np.random.Generator(np.random.Philox(key=key, counter=np.array([0, 0, ordinal, 0], dtype=np.uint64)))
 
 
+class DrawStream:
+    """The generators ``draw_rng(key, ordinal)`` of one key, repositioned instead of rebuilt.
+
+    Setting the counter costs a tenth of constructing a generator. ``at``
+    returns one shared generator, so finish an ordinal's numbers before
+    asking for the next.
+    """
+
+    def __init__(self, key):
+        self._generator = draw_rng(key, 0)
+        self._state = self._generator.bit_generator.state
+
+    def at(self, ordinal):
+        # The saved state also discards the buffered words the previous ordinal left behind.
+        self._state["state"]["counter"][2] = ordinal
+        self._generator.bit_generator.state = self._state
+        return self._generator
+
+
 def temporal_support(times, values, policy):
     """Initial positive-lag autocorrelation sequence of the framewise estimate."""
     if len(values) < 2 or not np.isfinite(values).all():
@@ -296,19 +315,6 @@ def moving_blocks(n, block, rng):
         starts[full] = rng.integers(0, n - tail + 1)
         stops[full] = starts[full] + tail
     return starts, stops
-
-
-def moving_block_mean(prefix, block, rng):
-    """Mean of a complete supported series resampled in moving blocks."""
-    n = len(prefix) - 1
-    starts, stops = moving_blocks(n, block, rng)
-    return float(np.sum(prefix[stops] - prefix[starts]) / n)
-
-
-def hierarchical_mean(size, rng, sample_replica, *, reducer=np.mean):
-    """Resample replica occurrences; ``sample_replica(occurrence, index)`` draws each one temporally."""
-    chosen = rng.integers(size, size=size)
-    return float(reducer([sample_replica(occurrence, int(index)) for occurrence, index in enumerate(chosen)]))
 
 
 def ratio_of_sums(values):

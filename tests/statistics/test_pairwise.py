@@ -17,13 +17,14 @@ from mdscope.contracts.statistics import InferencePolicy, ReplicaSource
 from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, write_evidence
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import build_observers, evidence_root, plan_replica
-from mdscope.statistics.common import draw_key, draw_rng, interval, moving_block_mean
+from mdscope.statistics.common import DrawStream, draw_key, draw_rng, interval
 from mdscope.statistics import pairwise
 from mdscope.statistics.pairwise import infer_pairwise
 from mdscope.statistics.scalar import ordered_contrast
 from mdscope.statistics.selection import occupancy_union
 
 from coordination_fixture import solvated_replica
+from tests.resampling_oracle import moving_block_mean
 from tests.system_definitions import census_definition
 from analysis_runs import nested
 
@@ -747,6 +748,11 @@ def test_draw_streams_are_the_jumped_philox_streams(ordinal):
     key = draw_key(POLICY.seed, ("identity",), ("group",), ("s", "r1"), "temporal")
     jumped = np.random.Philox(key=key).jumped(ordinal)
     built = draw_rng(key, ordinal)
+    # A repositioned stream discards what an earlier ordinal left: here half of a 64-bit word.
+    stream = DrawStream(key)
+    stream.at(3).integers(0, 97, size=5, dtype=np.uint32)
+    np.testing.assert_array_equal(stream.at(ordinal).integers(0, 97, size=64),
+                                  draw_rng(key, ordinal).integers(0, 97, size=64))
     assert np.array_equal(built.bit_generator.state["state"]["counter"], jumped.state["state"]["counter"])
     assert np.array_equal(built.bit_generator.state["state"]["key"], jumped.state["state"]["key"])
     np.testing.assert_array_equal(built.integers(0, 97, size=64), np.random.Generator(jumped).integers(0, 97, size=64))

@@ -10,6 +10,7 @@ from .common import interval
 MIN_DRAWS = 2_000
 LOOK_STEP = 1_000
 STABLE_LOOKS = 2
+BATCH = 512  # ordinals per batch: bounds its scratch without changing any draw
 RELATIVE_TOLERANCE = 0.10
 ALGORITHM = "scheduled_binomial_endpoint_bands_v1"
 _LOOKS = tuple(range(MIN_DRAWS, ADAPTIVE_DRAW_CAP, LOOK_STEP)) + (ADAPTIVE_DRAW_CAP,)
@@ -19,7 +20,8 @@ _TAIL = 0.05 / (2 * len(_QUANTILES) * len(_LOOKS))
 
 
 def draw_batch(draw, start, stop):
-    return np.fromiter((draw(ordinal) for ordinal in range(start, stop)), dtype=float, count=stop - start)
+    """Draws ``start`` to ``stop``; ``draw(ordinals)`` computes at most ``BATCH`` of them at a time."""
+    return np.concatenate([draw(np.arange(first, min(first + BATCH, stop))) for first in range(start, stop, BATCH)])
 
 
 def cached_batches(sample, capacity, *, shape=(), dtype=float):
