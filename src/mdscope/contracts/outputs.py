@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 ReplicaKey = tuple[str, str]
 # Persisted evidence manifest format. Version 2 keys replicas by (system, replica)
 # (#406); generations of other versions are refused, never reinterpreted.
-EVIDENCE_VERSION = 2
+EVIDENCE_VERSION = 3
 GroupKey = tuple[str, ...]
 EvidenceRole = str
 
@@ -278,7 +278,11 @@ class EvidenceBatch:
 
 @dataclass(frozen=True)
 class EvidencePart:
-    """Physical and logical receipts for one bounded grid or role stripe."""
+    """Physical and logical receipts for one bounded grid or role stripe.
+
+    ``path`` holds the stripe's encoded bytes from ``offset``; a stripe
+    without an offset is a whole file (version 2 generations).
+    """
 
     path: str
     encoding: str
@@ -290,6 +294,7 @@ class EvidencePart:
     decoded_bytes: int
     role: EvidenceRole | None = None
     group: GroupKey | None = None
+    offset: int | None = None
 
 
 @dataclass(frozen=True)

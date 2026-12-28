@@ -8,7 +8,7 @@ leaflet, ``--waters`` bulk waters scattered through the solvent slabs and
 ``--span`` ps per replica, in two systems × two replicas. The two residue ×
 residue H-bond runs are restricted to the eight waters that H-bond to chain A
 unless ``--dense-pairs`` keeps every water (one evidence stream per possible
-residue pair, so the files written grow with chain A residues × waters)::
+residue pair, so evidence and inference grow with chain A residues × waters)::
 
     python scripts/catalog_benchmark.py prepare /tmp/catalog --lattice 24 --waters 6000 --span 600
     python scripts/catalog_benchmark.py measure /tmp/catalog execute
@@ -112,7 +112,7 @@ def prepare(root, lattice, waters, span, dense_pairs=False):
         for system in SYSTEMS}
     if not dense_pairs:
         # Residue × residue H-bond runs keep one evidence stream per possible pair; restrict them to
-        # the waters that H-bond to chain A, so the study measures computation rather than file count.
+        # the waters that H-bond to chain A, so the study measures computation rather than evidence volume.
         for run in ("hydrogen_bond_occupancy", "hydrogen_bond_count"):
             spec = config["analyses"]["hydrogen_bonds"][run][run]
             spec["right"] = f"resname SOL and resid 1:{design.WATERS}"

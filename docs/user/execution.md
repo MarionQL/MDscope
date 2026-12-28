@@ -64,6 +64,30 @@ flowchart TD
     I --> P
 ```
 
+### Evidence size of pair measurements
+
+Each measurement of a replica is saved as two files, `evidence.pack` and `manifest.json`, however many groups it has. Evidence saved by earlier versions, with one file per group, is still read; it is not recomputed or rewritten.
+
+Pair measurements (contact and hydrogen-bond occupancies and counts, bridges) keep evidence for every *possible* pair, so that a pair never seen in contact is a measured zero rather than missing. By default both axes are residues, and every water is a residue: four donors against 6,000 waters make 24,000 pairs, about 80 MB per replica and trajectory chunk, and each pair is inferred. `validate --bind`, `plan --bind` and `execute` print a `large_pair_evidence` warning for a run above 10,000 pairs. The run still proceeds and its results are unaffected.
+
+Single waters are interchangeable, so a table of individual waters is rarely the intended quantity. Group them by molecular type instead, and name the species under `populations` (one anchor atom per molecule), because type groups need every molecule's bonded identity:
+
+```yaml
+populations:
+  SOL: resname SOL and name O
+analyses:
+  hydrogen_bonds:
+    hydrogen_bond_count:
+      amide_water:
+        left: protein and name N
+        right: resname SOL
+        hydrogens: protein and name H
+        acceptors: resname SOL and name O
+        axis_kinds: [residue, molecular_type]
+```
+
+If the system declares a `composition`, add the species' count to it. This gives one group per residue instead of one per residue and water. It is a different measurement with its own identity: the count of a residue's hydrogen bonds with any water.
+
 ### Progress and warnings
 
 `execute`, `statistics`, and `publish` report progress on stderr. In a terminal they show a bar for sampled frames, completed measurements, or figure plans. Slurm and redirected logs get plain progress lines at the start, approximately every 30 seconds while work advances, and at completion. The estimate uses the observed rate for the current phase and appears after enough work has completed. Planning and consolidation have their own messages. On restart, execution starts the frame count at the last verified checkpoint and estimates time from work done in the current attempt.

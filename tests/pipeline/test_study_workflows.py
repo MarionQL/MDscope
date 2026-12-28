@@ -657,9 +657,9 @@ def test_earlier_persisted_generations_are_refused_before_any_write(study, capsy
     else:
         path = next(replica.glob("evidence/*/*/manifest.json"))
         manifest = json.loads(path.read_text())
-        assert manifest["version"] == 2
+        assert manifest["version"] == 3
         path.write_text(json.dumps({**manifest, "version": 1}))
-        message = "this version reads version 2 generations"
+        message = "this version reads versions 2 and 3"
     before = digests(root)
     capsys.readouterr()
     for command in (("execute", study), ("statistics", study)):

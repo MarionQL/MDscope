@@ -7,6 +7,7 @@ check together, cell by cell on their observed support.
 """
 from dataclasses import asdict, replace
 from hashlib import sha256
+from io import BytesIO
 import json
 
 import numpy as np
@@ -14,7 +15,7 @@ import pytest
 
 from mdscope.config.runs import measurement_requests
 from mdscope.contracts.outputs import EvidenceBatch, EvidenceBinding, FrameGrid, ObservationState
-from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, verify_evidence, write_evidence
+from mdscope.core.evidence_io import PACK, iter_evidence, load_evidence_manifest, verify_evidence, write_evidence
 from analysis_runs import nested
 
 OBSERVED, ABSENT, MISSING = (ObservationState.OBSERVED, ObservationState.ABSENT_POPULATION,
@@ -155,19 +156,46 @@ def test_publication_refuses_a_count_above_its_aligned_bound(tmp_path, role):
     assert not (tmp_path / role).exists()
 
 
+def _stored_payload(root, part):
+    """One NPY part's encoded bytes, read from its receipt alone."""
+    data = (root / part.path).read_bytes()
+    return data if part.offset is None else data[part.offset:part.offset + part.nbytes]
+
+
+def _stored_rows(root, part):
+    return np.load(BytesIO(_stored_payload(root, part)), allow_pickle=False)
+
+
+def as_files_generation(root):
+    """Rewrite a packed generation as the version 2 layout: one numbered file per part, receipts re-signed."""
+    manifest = load_evidence_manifest(root)
+    parts = []
+    for index, part in enumerate(manifest.parts):
+        path = f"part-{index:06d}.{part.encoding.split('-')[0]}"
+        (root / path).write_bytes(_stored_payload(root, part))
+        parts.append(replace(part, path=path, offset=None))
+    (root / PACK).unlink()
+    return _resign_manifest(root, replace(manifest, version=2, parts=tuple(parts)))
+
+
 def _forge(root, manifest, role, group, start, mutate):
     """Rewrite one committed stripe and re-sign every receipt, as a writer bypassing publication would."""
     target = next(p for p in manifest.parts if (p.role, p.group, p.frames.start) == (role, group, start))
-    rows = np.load(root / target.path).copy()
+    rows = _stored_rows(root, target).copy()
     mutate(rows)
-    np.save(root / target.path, rows, allow_pickle=False)
-    payload = (root / target.path).read_bytes()
-    forged_part = replace(target, nbytes=len(payload), sha256=sha256(payload).hexdigest(),
+    buffer = BytesIO()
+    np.save(buffer, rows, allow_pickle=False)
+    payload = buffer.getvalue()
+    assert len(payload) == target.nbytes  # the same rows and dtype fill the same range of the pack
+    with open(root / target.path, "r+b") as handle:
+        handle.seek(target.offset)
+        handle.write(payload)
+    forged_part = replace(target, sha256=sha256(payload).hexdigest(),
                           logical_sha256=sha256(rows.tobytes()).hexdigest())
     parts = tuple(forged_part if p == target else p for p in manifest.parts)
     stream = sha256()
     for part in sorted((p for p in parts if (p.role, p.group) == (role, group)), key=lambda p: p.frames.start):
-        stream.update(np.load(root / part.path).tobytes())
+        stream.update(_stored_rows(root, part).tobytes())
     streams = tuple(replace(s, sha256=stream.hexdigest()) if (s.role, s.group) == (role, group) else s
                     for s in manifest.streams)
     forged = _resign_manifest(root, replace(manifest, streams=streams, parts=parts))
@@ -184,12 +212,16 @@ def _resign_manifest(root, manifest):
         data = asdict(manifest)
         data["binding"] = {key: value for key, value in data["binding"].items()
                            if value or key not in {"profile_population", "radial_population", "displacement_cohorts", "displacement_source_id"}}
+        for part in data["parts"]:
+            if part["offset"] is None:
+                del part["offset"]
         return data
 
     logical = public_data(manifest)
     receipts = logical.pop("parts")
     del logical["scientific_id"], logical["physical_id"]
-    scientific_id = digest(logical)
+    # Packing changed files, not measurements: identities keep the version 2 logical schema.
+    scientific_id = digest({**logical, "version": 2})
     forged = replace(manifest, scientific_id=scientific_id,
                      physical_id=digest({"logical": scientific_id, "parts": receipts}))
     (root / "manifest.json").write_text(json.dumps(public_data(forged)))

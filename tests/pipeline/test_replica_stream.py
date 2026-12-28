@@ -23,6 +23,7 @@ from mdscope.core.evidence_io import iter_evidence, load_evidence_manifest, writ
 from mdscope.pipeline import streaming
 from mdscope.pipeline.observers import FitReference, build_observers, evidence_root, plan_replica
 from mdscope.pipeline.streaming import commit_evidence_part, run_replica
+from tests.core.test_evidence_bounds import as_files_generation
 
 FRAMES, CHUNK, INVALID, FLIP = 10, 4, 5, 7
 REPLICA = ("condition", "replica-1")
@@ -311,6 +312,25 @@ def test_interrupted_stream_resumes_only_unfinished_work_with_identical_evidence
 
 
 @pytest.mark.recovery
+@pytest.mark.parametrize("fail_on_flush", [1, 2])
+def test_a_stream_interrupted_in_the_version_two_layout_resumes_to_identical_evidence(tmp_path, reference, fail_on_flush):
+    """Chunks committed as one file per part stay valid beside packed ones and consolidate to the same generation."""
+    with pytest.raises(RuntimeError):
+        run(tmp_path, fail_on_flush=fail_on_flush)
+    path = tmp_path / "stream/checkpoint.json"
+    checkpoint = json.loads(path.read_text())
+    for label, receipts in checkpoint["parts"].items():
+        for part in range(len(receipts)):
+            receipts[part] = as_files_generation(tmp_path / f"stream/parts/{label}/part-{part:06d}").physical_id
+    path.write_text(json.dumps(checkpoint))
+    log = []
+    run(tmp_path, log=log)
+    assert sorted({entry[1] for entry in log}) == list(range(fail_on_flush * CHUNK, FRAMES))
+    for key in reference[1]:
+        assert digest(evidence_root(tmp_path, key)) == digest(evidence_root(reference[0], key))
+
+
+@pytest.mark.recovery
 def test_missing_only_replay_keeps_completed_sibling_and_skips_reader_when_ready(tmp_path, reference):
     shutil.copytree(reference[0], tmp_path, dirs_exist_ok=True)
     shutil.rmtree(evidence_root(tmp_path, RMSD.key))
@@ -453,7 +473,7 @@ def test_invalid_published_evidence_stops_planning_unchanged(tmp_path, reference
     before = digest(tmp_path)
     with pytest.raises(ValueError, match="invalid.*different frames"):
         plan_for(tmp_path, frames=slice(0, None, 2))
-    part = next(evidence_root(tmp_path, APL.key).glob("part-*"))
+    part = next(evidence_root(tmp_path, APL.key).glob("evidence.pack"))
     part.write_bytes(part.read_bytes()[:-1] + bytes([part.read_bytes()[-1] ^ 1]))
     damaged = digest(tmp_path)
     assert damaged != before

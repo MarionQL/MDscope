@@ -575,6 +575,7 @@ def execute(cfg, base, requests, *, systems=None, log=_LOG.info):
     from ..core.persistence import atomic_json
     from ..core.resources import Allowance
     from .grids import study_grids
+    from .scale import warn_large_pair_evidence
 
     log("execute: checking topologies and resolving sampling")
     censuses = census_preflight(cfg, base, systems, log=log)
@@ -582,7 +583,7 @@ def execute(cfg, base, requests, *, systems=None, log=_LOG.info):
     by_key = {request.key: request for request in requests}
     burials = burial_requests(requests)
     chunk, encoding = setting(cfg, "execution", "chunk_frames"), setting(cfg, "execution", "encoding")
-    summary = []
+    summary, sized = [], set()
     for inputs in replicas(cfg, base, systems):
         plan, topology, open_trajectory, root, receipt = plan_study_replica(
             cfg, base, requests, inputs, censuses[inputs.key], grids=grids, preflight=preflight.get(inputs.key))
@@ -595,6 +596,12 @@ def execute(cfg, base, requests, *, systems=None, log=_LOG.info):
         check_receipt(receipt, "/".join(inputs.key))
         write_receipt = partial(atomic_json, root / RECEIPT, receipt)
         if plan.pending:
+            # Replicas of a system bind an equal census, so each run is sized once per system.
+            fresh = [plan.requests[key] for key in plan.requests
+                     if key in plan.pending and (inputs.key[0], key) not in sized]
+            sized.update((inputs.key[0], request.key) for request in fresh)
+            warn_large_pair_evidence(_LOG, fresh, plan.table, plan.bound, chunk_frames=chunk, stage="execute",
+                                     system=inputs.key[0])
             # Resolved here, where the replica is measured, with its topology already resident.
             allowance = Allowance.detect(cfg.get("memory"))
             log(f"{'/'.join(inputs.key)}: memory allowance {allowance.describe()}")

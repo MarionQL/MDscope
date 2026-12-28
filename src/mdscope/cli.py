@@ -162,6 +162,8 @@ def _bind(cfg, base, requests, *, emit=print):
     from .core.census import describe_census
     from .core.sampling import describe, is_physical
     from .config.normalize import fit_library
+    from .config.options import setting
+    from .pipeline.scale import warn_large_pair_evidence
     from .pipeline.runner import (_universe, burial_requests, check_system_censuses, configured_sampling,
                                   fit_reference, frame_requests, replica_specific_populations, replicas,
                                   request_fits, topology_census)
@@ -181,7 +183,7 @@ def _bind(cfg, base, requests, *, emit=print):
             anchors, census = topology_census(cfg, system, topology, where)
             seen[system, inputs.topology] = census
             try:
-                _, bound = bind_measurement_selections(topology, measured, species_anchors=anchors)
+                table, bound = bind_measurement_selections(topology, measured, species_anchors=anchors)
             except ValueError as exc:
                 residues = sorted(set(topology.residues.resnames))[:20]
                 chains = sorted(set(getattr(topology.atoms, "chainIDs", ())) or set(topology.segments.segids))
@@ -191,6 +193,8 @@ def _bind(cfg, base, requests, *, emit=print):
             for key, receipt in bound.items():
                 counts = ", ".join(f"{item.selection.id}={len(item.atom_indices)}" for item in receipt.selections)
                 emit(f"  {paths[key]}: {counts}")
+            warn_large_pair_evidence(_LOG, measured, table, bound, stage="plan", system=system,
+                                     chunk_frames=setting(cfg, "execution", "chunk_frames"))
         censuses[inputs.key] = seen[system, inputs.topology]
         for name in used_fits:
             references.setdefault((name, inputs.topology, inputs.fit_references[name]), None)
@@ -531,12 +535,11 @@ def _print_plan(rows):
 
 def main(argv=None):
     args = _parser().parse_args(argv)
-    if not hasattr(args, "log_level"):
-        return _main(args)
     logger = logging.getLogger("mdscope")
     level, propagate = logger.level, logger.propagate
     handler = CommandHandler(sys.stderr)
-    logger.setLevel(args.log_level)
+    # Commands without a log level (plan, validate) still show their warnings.
+    logger.setLevel(getattr(args, "log_level", "WARNING"))
     logger.propagate = False
     logger.addHandler(handler)
     try:
