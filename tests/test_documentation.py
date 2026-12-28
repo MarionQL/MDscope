@@ -9,7 +9,7 @@ import yaml
 
 from mdscope.cli import catalog
 from mdscope.config import resolve_config
-from scripts import docs_figures, generate_docs
+from scripts import architecture_map, docs_figures, generate_docs
 
 
 def test_references_repeat_and_preserve_example_data(monkeypatch):
@@ -110,3 +110,17 @@ def test_contributor_family_map_lists_every_family_and_existing_code():
         assert callable(getattr(runs, expander)), expander
     for target in re.findall(r"\]\(([^)#]+)\)", text):
         assert (path.parent / target).resolve().exists(), target
+
+
+def test_source_map_page_embeds_the_graph_without_markup_from_docstrings(tmp_path):
+    package = tmp_path / "sample"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "work.py").write_text('def inner():\n    """Ends </script><b>early</b>."""\n\n\ndef outer():\n    inner()\n')
+    graph = architecture_map.inspect_package(package)
+    page = tmp_path / "architecture.html"
+    architecture_map.write_page(page, graph, "abc123")
+    data = page.read_text().split('id="data">')[1].split("</script>")[0]
+    saved = json.loads(data)
+    assert saved["calls"] == [["sample.work.outer", "sample.work.inner"]]
+    assert saved["source_index"] == graph["source_index"] and saved["revision"] == "abc123"
