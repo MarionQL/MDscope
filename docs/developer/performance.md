@@ -225,7 +225,7 @@ Ranked by measured contribution to the medium study; items without a separate me
    - *Current:* `Generator(Philox(key).jumped(ordinal))`.
    - *Proposal:* `Philox(key=key, counter=[0, 0, ordinal, 0])`, which is the state `jumped` produces (22.5 µs → 6.6 µs).
    - *Equivalence:* identical streams; a test pins it for ordinals up to 2⁶³ − 1.
-   - *Disposition:* implemented. 
+   - *Disposition:* implemented.
    - *Follow-up (implemented):* one generator per key is repositioned to each ordinal's counter (`DrawStream`, 7.0 µs → 0.75 µs) instead of being rebuilt, and the block sums of up to 512 ordinals are reduced together (`statistics/scalar.py:_draw_means`). Each ordinal still reads its own stream, so draws stay seekable.
    - *Follow-up equivalence:* `records.jsonl` and the statistics manifest are byte-identical on the medium study, and `records.jsonl` on one five times longer; tests compare every batched estimator with one draw at a time.
    - *Follow-up benchmark:* medium statistics 24.4 s → 12.6 s (means of 3, Python 3.13, NumPy 2.6), peak RSS unchanged at 148 MiB. Gathers are capped at 8,192 blocks or rows, or one draw when that is larger.
