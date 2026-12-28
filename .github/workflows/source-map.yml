@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   group: source-map-${{ github.ref }}
-  cancel-in-progress: true
+  # A site deployment on main is finished, not cancelled halfway.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   source-map:
@@ -38,3 +39,29 @@ jobs:
         env:
           PAGE_URL: ${{ steps.page.outputs.artifact-url }}
         run: echo "[Open the searchable source map]($PAGE_URL)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare the site
+        run: |
+          mkdir _site
+          cp architecture-map/architecture.html _site/index.html
+      - name: Upload the site
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: _site
+
+  # Requires Settings > Pages > Source: GitHub Actions.
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: source-map
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the site
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

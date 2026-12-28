@@ -53,7 +53,9 @@ Only when a `native_source` observer exists does `_native` iterate the stored fr
 
 ## Searchable source map
 
-`python scripts/architecture_map.py --output architecture-map` writes `architecture.html`, one offline page with a graph of how all modules import each other and all functions call each other. Each module, class and function also has its own entry with its signature, docstring, callers and calls. The [source map workflow](https://github.com/MarionQL/MDscope/actions/workflows/source-map.yml) builds the same page when the source changes and attaches it to its run. Calls are resolved statically, so a function without a listed caller may still be used.
+**[Open the source map](https://marionql.github.io/MDscope/)**: a graph of how all modules import each other and all functions call each other. Each module, class and function also has its own entry with its signature, docstring, callers and calls. Calls are resolved statically, so a function without a listed caller may still be used.
+
+The [source map workflow](https://github.com/MarionQL/MDscope/actions/workflows/source-map.yml) publishes it again whenever the source changes on `main`. For a branch, open `architecture.html` from the workflow's run, or build it with `python scripts/architecture_map.py --output architecture-map`.
 
 ## Package dependencies
 
