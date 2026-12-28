@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MDscope source map</title>
+<style>
+:root { color-scheme: light dark; --bg: #fff; --side: #f4f6f7; --text: #1b2529; --muted: #58676e; --line: #d5dcdf;
+  --accent: #00677d; --hit: #dff0f3; }
+@media (prefers-color-scheme: dark) { :root { --bg: #12181b; --side: #192125; --text: #e4eaec; --muted: #9babb2;
+  --line: #334046; --accent: #6cc7da; --hit: #21414a; } }
+* { box-sizing: border-box; }
+body { margin: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); height: 100vh; background: var(--bg);
+  color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+code, pre, .name { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
+a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+a:hover { text-decoration: underline; }
+a:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+aside { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.search { padding: 16px; border-bottom: 1px solid var(--line); }
+.search a { font-weight: 600; font-size: 17px; color: var(--text); }
+input { width: 100%; margin-top: 10px; padding: 8px 10px; font: inherit; font-size: 16px; color: var(--text);
+  background: var(--bg); border: 1px solid var(--muted); border-radius: 5px; }
+nav { overflow: auto; padding: 10px 16px 24px; flex: 1; }
+nav a { display: block; padding: 3px 6px; border-radius: 4px; }
+nav a[aria-current] { background: var(--hit); }
+nav details details { margin-left: 12px; }
+summary { cursor: pointer; padding: 3px 0; }
+main { overflow: auto; padding: 28px 36px 60px; }
+main > * { max-width: 1080px; }
+h1 { font-size: 22px; line-height: 1.3; margin: 4px 0 8px; overflow-wrap: anywhere; }
+h1.name { font-size: 20px; }
+h2 { font-size: 16px; margin: 0 0 8px; }
+section { margin-top: 28px; }
+pre { background: var(--side); border: 1px solid var(--line); border-radius: 5px; padding: 12px; white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+.muted, small { color: var(--muted); font-size: 13px; }
+.flow { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { padding: 7px 0; border-top: 1px solid var(--line); }
+li small { display: block; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: 8px 16px 8px 0; border-top: 1px solid var(--line); }
+@media (max-width: 760px) {
+  body { display: block; height: auto; }
+  aside { border-right: 0; }
+  nav { max-height: 38vh; }
+  main { padding: 20px 16px 48px; }
+  .flow { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<aside>
+  <div class="search"><a href="#">MDscope source map</a>
+    <input id="search" type="search" aria-label="Search functions, classes and modules"
+           placeholder="Search functions, classes, modules" autocomplete="off"></div>
+  <nav id="nav" aria-label="Source"></nav>
+</aside>
+<main id="main" tabindex="-1"></main>
+<script type="application/json" id="data">__GRAPH__</script>
+<script>
+"use strict";
+const graph = JSON.parse(document.getElementById("data").textContent);
+const nav = document.getElementById("nav"), main = document.getElementById("main");
+const search = document.getElementById("search");
+const root = graph.modules[0], entries = new Map(), into = new Map(), out = new Map();
+
+const add = (map, key, value) => map.has(key) ? map.get(key).push(value) : map.set(key, [value]);
+for (const [name, module] of Object.entries(graph.source_index)) {
+  entries.set(name, {name, module: name, kind: "module", line: 1, path: module.path, docstring: module.docstring});
+  for (const [symbol, item] of Object.entries(module.symbols))
+    entries.set(`${name}.${symbol}`, {...item, name: `${name}.${symbol}`, symbol, module: name, path: module.path});
+}
+for (const [source, target] of [...graph.imports, ...graph.calls]) { add(out, source, target); add(into, target, source); }
+
+// Text always enters through textContent, so docstrings and signatures are never parsed as markup.
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  node.append(...children);
+  return node;
+}
+const short = name => name.startsWith(`${root}.`) ? name.slice(root.length + 1) : name;
+const link = (name, label = short(name)) => el("a", {href: `#${name}`, class: "name"}, label);
+const first = item => (item.docstring || "").split("\n")[0];
+const packageOf = name => { const part = short(name).split(".")[0]; return part === root ? "(package root)" : part; };
+const members = name => [...entries.values()].filter(item => item.symbol && item.module === name)
+  .sort((a, b) => a.line - b.line);
+
+function list(names, empty) {
+  if (!names.length) return el("p", {class: "muted"}, empty);
+  return el("ul", {}, ...names.map(name => el("li", {}, link(name), el("small", {}, first(entries.get(name))))));
+}
+function relation(title, names, empty) {
+  return el("div", {}, el("h2", {}, `${title} (${names.length})`), list(names, empty));
+}
+
+const packages = new Map();
+for (const name of graph.modules) add(packages, packageOf(name), name);
+
+function overview() {
+  const rows = [...packages].map(([name, modules]) => {
+    const uses = new Set(modules.flatMap(module => out.get(module) || []).map(packageOf));
+    uses.delete(name);
+    const functions = graph.functions.filter(item => packageOf(item) === name).length;
+    const head = entries.has(`${root}.${name}`) ? link(`${root}.${name}`) : name;
+    return el("tr", {}, el("td", {}, head), el("td", {}, String(modules.length)), el("td", {}, String(functions)),
+      el("td", {}, [...uses].sort().join(", ") || "none"));
+  });
+  const columns = ["Package", "Modules", "Functions", "Imports from"].map(text => el("th", {scope: "col"}, text));
+  main.replaceChildren(
+    el("h1", {}, "How the MDscope source is connected"),
+    el("p", {}, `${graph.modules.length} modules, ${graph.functions.length} functions and methods, `
+      + `${graph.calls.length} calls between them. Search or open a module, then follow its callers and calls.`),
+    el("section", {}, el("table", {}, el("thead", {}, el("tr", {}, ...columns)), el("tbody", {}, ...rows))),
+    el("section", {}, el("h2", {}, "Limits of this map"),
+      el("ul", {}, ...graph.limitations.map(text => el("li", {}, text)))),
+    el("p", {class: "muted"}, `Source revision ${graph.revision || "unknown"}`));
+}
+
+function detail(item) {
+  const parts = [el("small", {}, item.kind + (item.symbol ? " in " : ""), ...(item.symbol ? [link(item.module)] : [])),
+    el("h1", {class: "name"}, item.symbol || short(item.name))];
+  const place = `src/${root}/${item.path}:${item.line}`;
+  parts.push(graph.revision ? el("a", {href: `${graph.repository}/blob/${graph.revision}/src/${root}/${item.path}#L`
+    + (item.end_line ? `${item.line}-L${item.end_line}` : item.line), target: "_blank", rel: "noopener"}, place) : place);
+  if (item.signature) parts.push(el("pre", {}, item.signature));
+  if (item.docstring) parts.push(el("pre", {}, item.docstring));
+  const callers = into.get(item.name) || [], calls = out.get(item.name) || [];
+  if (item.kind === "module") {
+    parts.push(el("section", {}, relation("Defines", members(item.name).map(member => member.name), "No declarations.")));
+    parts.push(el("section", {class: "flow"}, relation("Imported by", callers, "No module imports it."),
+      relation("Imports", calls, "Imports no MDscope module.")));
+  } else if (item.kind === "class") {
+    const methods = members(item.module).filter(member => member.symbol.startsWith(`${item.symbol}.`));
+    parts.push(el("section", {}, relation("Methods", methods.map(member => member.name), "No methods declared.")));
+    parts.push(el("p", {class: "muted"}, "The map does not record where a class is created."));
+  } else {
+    parts.push(el("section", {class: "flow"},
+      relation("Called by", callers, "No caller found. It may still be called indirectly."),
+      relation("Calls", calls, "No MDscope call found.")));
+  }
+  main.replaceChildren(...parts);
+}
+
+function tree() {
+  nav.replaceChildren(...[...packages].map(([name, modules]) => el("details", {"data-package": name},
+    el("summary", {}, `${name} (${modules.length})`), ...modules.map(module => link(module)))));
+}
+
+function results(query) {
+  const words = query.toLowerCase().split(/\s+/);
+  const rank = item => {
+    const last = item.name.toLowerCase().split(".").pop();
+    return last === words[0] ? 0 : last.startsWith(words[0]) ? 1 : last.includes(words[0]) ? 2 : 3;
+  };
+  const found = [...entries.values()]
+    .filter(item => { const text = `${item.name} ${first(item)}`.toLowerCase(); return words.every(word => text.includes(word)); })
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  nav.replaceChildren(el("p", {class: "muted", role: "status"}, found.length > 200
+    ? `Showing 200 of ${found.length} matches` : `${found.length} ${found.length === 1 ? "match" : "matches"}`),
+    ...found.slice(0, 200).map(item => link(item.name)));
+}
+
+function mark(name) {
+  for (const node of nav.querySelectorAll("a")) {
+    const current = node.getAttribute("href") === `#${name}`;
+    current ? node.setAttribute("aria-current", "true") : node.removeAttribute("aria-current");
+  }
+}
+function refresh() {
+  const query = search.value.trim();
+  query ? results(query) : tree();
+  const item = entries.get(decodeURIComponent(location.hash.slice(1)));
+  if (!item) return;
+  if (!query) nav.querySelector(`[data-package="${packageOf(item.module)}"]`).open = true;
+  mark(query ? item.name : item.module);
+}
+function route() {
+  const item = entries.get(decodeURIComponent(location.hash.slice(1)));
+  item ? detail(item) : overview();
+  main.scrollTop = 0;
+  refresh();
+  // The narrow layout stacks the page below the search results.
+  if (item && matchMedia("(max-width: 760px)").matches) main.scrollIntoView();
+}
+search.addEventListener("input", refresh);
+search.addEventListener("keydown", event => {
+  const hit = event.key === "Enter" && search.value.trim() && nav.querySelector("a");
+  if (hit) location.hash = hit.getAttribute("href");
+});
+addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>

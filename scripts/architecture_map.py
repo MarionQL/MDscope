@@ -2,7 +2,8 @@
 """Reproducible, approximate static import/call maps for an MDscope checkout.
 
 ``--output DIR`` writes the JSON inventory (including declaration locations,
-signatures and existing docstrings) and DOT graphs; ``--write-docs``
+signatures and existing docstrings), DOT graphs and ``architecture.html``, a
+self-contained searchable page of every function's callers and calls; ``--write-docs``
 regenerates the package-dependency diagram in docs/developer/architecture.md
 and ``--check-docs`` fails if it is stale (a test runs the check).
 
@@ -287,6 +288,16 @@ def write_dot(path: Path, name: str, nodes: list[str], edges: list[list[str]]):
         handle.write("}\n")
 
 
+def write_page(path: Path, graph: dict, revision: str | None) -> None:
+    """Write the searchable source map: one offline HTML file with the graph embedded as JSON."""
+    fields = ("modules", "functions", "source_index", "imports", "calls", "limitations")
+    data = json.dumps({**{name: graph[name] for name in fields}, "revision": revision, "repository": REPOSITORY},
+                      sort_keys=True, separators=(",", ":"))
+    # An escaped "<" keeps any docstring from closing the script element that holds the data.
+    path.write_text(PAGE_TEMPLATE.read_text(encoding="utf-8").replace("__GRAPH__", data.replace("<", "\\u003c")),
+                    encoding="utf-8")
+
+
 def git_revision(repo_root: Path) -> str | None:
     try:
         result = subprocess.run(
@@ -300,6 +311,8 @@ def git_revision(repo_root: Path) -> str | None:
 
 REPO = Path(__file__).resolve().parents[1]
 ARCHITECTURE_DOC = REPO / "docs/developer/architecture.md"
+PAGE_TEMPLATE = REPO / "scripts/architecture_page.html"
+REPOSITORY = "https://github.com/MarionQL/MDscope"
 LAYERING_TEST = REPO / "tests/contracts/test_import_layering.py"
 BEGIN = ("<!-- BEGIN GENERATED package dependencies; "
          "regenerate with: python scripts/architecture_map.py --write-docs -->")
@@ -716,7 +729,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package-root", type=Path, default=REPO / "src/mdscope")
     parser.add_argument("--output", type=Path,
-                        help="Directory for DOT graphs and machine-readable inventory")
+                        help="Directory for the searchable page, DOT graphs and machine-readable inventory")
     docs = parser.add_mutually_exclusive_group()
     docs.add_argument("--write-docs", action="store_true",
                       help=f"Regenerate the package diagram in {ARCHITECTURE_DOC.name}")
@@ -791,6 +804,7 @@ def main() -> int:
               graph["modules"], graph["imports"])
     write_dot(args.output / "calls.dot", "statically_resolved_calls",
               graph["functions"], graph["calls"])
+    write_page(args.output / "architecture.html", graph, graph["environment"]["git_sha"])
     (args.output / "architecture.json").write_text(
         json.dumps(graph, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )

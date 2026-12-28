@@ -51,6 +51,10 @@ Only when a `native_source` observer exists does `_native` iterate the stored fr
 
 `reporting/prepare.py` batches compatible scalar identities and bounds the number of panels from saved windows. `reporting/layout.py` defines page dimensions and category capacity for both resource admission and drawing. `reporting/render.py` measures text, fits legends and prepares shared headings for export. Display aliases never replace saved identities. The geometry regressions in `tests/reporting/test_adaptive_layout.py` check tick and legend bounds alongside numerical export integrity.
 
+## Searchable source map
+
+`python scripts/architecture_map.py --output architecture-map` writes `architecture.html`, one offline page that lists every module, class and function with its signature, docstring, callers and calls. The [source map workflow](https://github.com/MarionQL/MDscope/actions/workflows/source-map.yml) builds the same page when the source changes and attaches it to its run. Calls are resolved statically, so a function without a listed caller may still be used.
+
 ## Package dependencies
 
 <!-- BEGIN GENERATED package dependencies; regenerate with: python scripts/architecture_map.py --write-docs -->

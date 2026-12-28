@@ -37,5 +37,8 @@ examples/data/
 # graphify knowledge-graph output (local; rebuild with `graphify update src`)
 graphify-out/
 
+# Generated source map (scripts/architecture_map.py --output architecture-map)
+architecture-map/
+
 # Local uv dependency lockfile
 uv.lock
