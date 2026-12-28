@@ -21,6 +21,8 @@ flowchart TD
 
 Use small deterministic systems and compare exact support, keys and provenance as well as numeric values. Resource tests should exercise refusal before guarded allocations and verify accepted minimum allowances. CI also checks packaging, the installed entry point, dependency layering, [block nesting](../../tests/contracts/test_nesting_depth.py) and generated references. See [scientific validation](../science/validation.md). `scripts/catalog_benchmark.py` times every catalog estimator in one production-shaped study; the [performance audit](performance.md) records its method, results and equivalence checks.
 
+A pull request that changes only `docs/` and Markdown files runs the documentation checks: generated references, links and the tests that read the documentation. Any other change, and every push to `main`, runs the full suite on Python 3.11–3.13. The component data `mkdssp` needs is in [`tests/data/dssp`](../../tests/data/dssp/README.md); set `LIBCIFPP_DATA_DIR` to that directory if your DSSP installation has none.
+
 ### Generated configuration documentation
 
 `python scripts/generate_docs.py --write` regenerates, from `config/options.py` and the catalog:

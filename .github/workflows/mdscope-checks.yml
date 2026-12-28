@@ -13,7 +13,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Decide whether only documentation changed
+        id: scope
+        # A pull request is checked out as its merge commit, whose first parent is the base branch.
+        # Anything else, or an unreadable difference, runs the full checks.
+        run: |
+          full=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] \
+              && files=$(git diff --name-only --no-renames HEAD^1 HEAD) && [ -n "$files" ] \
+              && ! grep -qvE '^docs/|\.md$' <<< "$files"; then
+            full=false
+          fi
+          echo "full=$full" | tee -a "$GITHUB_OUTPUT"
+
+  documentation-checks:
+    needs: changes
+    if: needs.changes.outputs.full == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install package with test dependencies
+        run: python -m pip install -e ".[test,sasa]"
+      - name: Check generated references, architecture diagram and documentation links
+        run: python scripts/generate_docs.py --check
+      - name: Run the tests that read the documentation
+        run: pytest -q tests/test_documentation.py tests/test_cli.py::test_generated_reference_schema_and_catalog_advertise_only_supported_capabilities
+
   python-checks:
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -62,9 +103,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y dssp
-          mkdir -p "$RUNNER_TEMP/dssp-data"
-          curl -fsSL https://raw.githubusercontent.com/PDB-REDO/dssp/a8bd82c3178a3bc78b2c630e13a3dc9578ae2e62/test/minimal-components.cif -o "$RUNNER_TEMP/dssp-data/components.cif"
-          echo "LIBCIFPP_DATA_DIR=$RUNNER_TEMP/dssp-data" >> "$GITHUB_ENV"
+          echo "LIBCIFPP_DATA_DIR=$GITHUB_WORKSPACE/tests/data/dssp" >> "$GITHUB_ENV"
       - name: Run tests
         run: pytest -q --durations=20 --basetemp=/tmp/mdscope-ci-tests tests
       - name: Attach synthetic APL publication for review
