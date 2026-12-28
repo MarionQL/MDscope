@@ -6,9 +6,9 @@
 <title>MDscope source map</title>
 <style>
 :root { color-scheme: light dark; --bg: #fff; --side: #f4f6f7; --text: #1b2529; --muted: #58676e; --line: #d5dcdf;
-  --accent: #00677d; --hit: #dff0f3; }
+  --accent: #00677d; --hit: #dff0f3; --out: #2a78d6; --in: #eb6834; }
 @media (prefers-color-scheme: dark) { :root { --bg: #12181b; --side: #192125; --text: #e4eaec; --muted: #9babb2;
-  --line: #334046; --accent: #6cc7da; --hit: #21414a; } }
+  --line: #334046; --accent: #6cc7da; --hit: #21414a; --out: #3987e5; --in: #d95926; } }
 * { box-sizing: border-box; }
 body { margin: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); height: 100vh; background: var(--bg);
   color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
@@ -27,7 +27,7 @@ nav a[aria-current] { background: var(--hit); }
 nav details details { margin-left: 12px; }
 summary { cursor: pointer; padding: 3px 0; }
 main { overflow: auto; padding: 28px 36px 60px; }
-main > * { max-width: 1080px; }
+main > :not(.graph) { max-width: 1080px; }
 h1 { font-size: 22px; line-height: 1.3; margin: 4px 0 8px; overflow-wrap: anywhere; }
 h1.name { font-size: 20px; }
 h2 { font-size: 16px; margin: 0 0 8px; }
@@ -41,6 +41,30 @@ li { padding: 7px 0; border-top: 1px solid var(--line); }
 li small { display: block; }
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; vertical-align: top; padding: 8px 16px 8px 0; border-top: 1px solid var(--line); }
+.tools { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin: 16px 0 8px; }
+.tools a[aria-current] { font-weight: 600; color: var(--text); }
+button { font: inherit; font-size: 13px; padding: 3px 10px; color: var(--text); background: var(--bg);
+  border: 1px solid var(--muted); border-radius: 5px; cursor: pointer; }
+.key::before { content: ""; display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: middle;
+  background: var(--key); }
+.info { min-height: 48px; }
+.canvas { overflow: auto; border: 1px solid var(--line); border-radius: 5px; }
+svg { display: block; }
+svg text { font: 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace; fill: var(--text); }
+svg text.package { font: 600 13px system-ui, sans-serif; }
+svg .box { fill: var(--side); stroke: var(--line); }
+svg .dot { fill: var(--muted); stroke: var(--side); }
+svg .node { cursor: pointer; outline: none; }
+svg .node:focus-visible .box { stroke: var(--accent); stroke-width: 2; }
+svg path { fill: none; stroke: var(--muted); stroke-opacity: .22; }
+svg.active path { stroke-opacity: .04; }
+svg.active .node { opacity: .3; }
+svg.active .node.near, svg.active .node.on { opacity: 1; }
+svg.active path.out { stroke: var(--out); stroke-opacity: 1; stroke-width: 1.5; }
+svg.active path.in { stroke: var(--in); stroke-opacity: 1; stroke-width: 1.5; }
+svg .on > .box { stroke: var(--text); stroke-width: 2; }
+svg .near > .dot { fill: var(--accent); }
+svg .on > .dot { fill: var(--text); r: 6px; }
 @media (max-width: 760px) {
   body { display: block; height: auto; }
   aside { border-right: 0; }
@@ -99,7 +123,161 @@ function relation(title, names, empty) {
 const packages = new Map();
 for (const name of graph.modules) add(packages, packageOf(name), name);
 
-function overview() {
+const SVG = "http://www.w3.org/2000/svg", WIDTH = 210, GAP = 90, ROW = 22, DOT = 13;
+function shape(tag, attributes, ...children) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  node.append(...children);
+  return node;
+}
+
+// A package stands left of every package it imports, so connections read from left to right.
+function columns() {
+  const uses = new Map([...packages].map(([name, modules]) =>
+    [name, new Set(modules.flatMap(module => out.get(module) || []).map(packageOf).filter(other => other !== name))]));
+  const depth = new Map(), level = (name, seen) => {
+    if (seen.includes(name)) return 0;
+    if (!depth.has(name)) depth.set(name, Math.max(-1, ...[...uses.get(name)].map(other => level(other, [...seen, name]))) + 1);
+    return depth.get(name);
+  };
+  const result = [];
+  for (const name of packages.keys()) (result[level(name, [])] ||= []).push(name);
+  return result.reverse();
+}
+
+function connect(a, b) {
+  if (a.x === b.x && a.w) {
+    // Upward lines bend further, so two modules that import each other show both directions.
+    const x = a.x + a.w, bend = x + (a.y > b.y ? 36 : 20) + Math.min(50, Math.abs(a.y - b.y) / 6);
+    return `M${x},${a.y}C${bend},${a.y} ${bend},${b.y} ${x},${b.y}`;
+  }
+  const forward = a.x <= b.x, x = a.x + (forward ? a.w : 0), end = b.x + (forward ? 0 : b.w), middle = (x + end) / 2;
+  return `M${x},${a.y}C${middle},${a.y} ${middle},${b.y} ${end},${b.y}`;
+}
+
+// Draws nodes over their connections. Selecting a node keeps only its own connections in color.
+function draw(place, width, height, edges, groups, onSelect) {
+  const canvas = shape("svg", {viewBox: `0 0 ${width} ${height}`, width, height, role: "group", "aria-label": "Connection graph"});
+  const lines = edges.filter(([a, b]) => place.has(a) && place.has(b)).map(([source, target]) =>
+    ({source, target, path: shape("path", {d: connect(place.get(source), place.get(target))})}));
+  canvas.append(...lines.map(line => line.path), ...groups);
+  const show = name => {
+    canvas.classList.toggle("active", Boolean(name));
+    for (const node of canvas.querySelectorAll(".on, .near")) node.classList.remove("on", "near");
+    if (name) place.get(name).node.classList.add("on");
+    for (const {source, target, path} of lines) {
+      path.setAttribute("class", source === name ? "out" : target === name ? "in" : "");
+      if (name && (source === name || target === name)) place.get(source === name ? target : source).node.classList.add("near");
+    }
+    // A function's module box holds its dot, so the box stays visible with it.
+    for (const dot of canvas.querySelectorAll(".node .node.on, .node .node.near")) dot.parentNode.classList.add("near");
+  };
+  const named = event => { const node = event.target.closest(".node"); return node && place.has(node.dataset.name) ? node.dataset.name : null; };
+  canvas.addEventListener("click", event => onSelect(named(event), show, true));
+  canvas.addEventListener("pointerover", event => { if (event.pointerType === "mouse") onSelect(named(event), show, false); });
+  canvas.addEventListener("pointerleave", () => onSelect(null, show, false));
+  canvas.addEventListener("keydown", event => { if (event.key === "Enter") onSelect(named(event), show, true); });
+  return {canvas, show};
+}
+
+function box(name, x, y, width, height, label) {
+  const letters = Math.floor((width - 12) / 6.7);
+  return shape("g", {class: "node", tabindex: 0, role: "button", "data-name": name, "aria-label": short(name)},
+    shape("title", {}, name), shape("rect", {class: "box", x, y, width, height, rx: 3}),
+    shape("text", {x: x + 6, y: y + 14}, label.length > letters ? `${label.slice(0, letters - 1)}…` : label));
+}
+
+function wholeGraph(functions) {
+  const place = new Map(), groups = [], bottoms = [];
+  columns().forEach((names, column) => {
+    const x = 16 + column * (WIDTH + GAP);
+    let y = 8;
+    for (const name of names) {
+      groups.push(shape("text", {class: "package", x, y: y + 16}, name));
+      y += 24;
+      for (const module of packages.get(name)) {
+        const items = functions ? members(module).filter(item => item.kind !== "class") : [];
+        const across = Math.floor((WIDTH - 10) / DOT), height = 20 + Math.ceil(items.length / across) * DOT + (items.length ? 3 : 0);
+        const node = box(module, x, y, WIDTH, height, short(module).replace(`${name}.`, ""));
+        items.forEach((item, index) => {
+          const spot = {x: x + 11 + index % across * DOT, y: y + 26 + Math.floor(index / across) * DOT, w: 0};
+          spot.node = shape("g", {class: "node", "data-name": item.name}, shape("title", {}, short(item.name)),
+            shape("circle", {class: "dot", cx: spot.x, cy: spot.y, r: 5}));
+          node.append(spot.node);
+          place.set(item.name, spot);
+        });
+        if (!functions) place.set(module, {x, y: y + 10, w: WIDTH, node});
+        groups.push(node);
+        y += height + (functions ? 6 : 3);
+      }
+      y += 14;
+    }
+    bottoms.push(y);
+  });
+  const width = bottoms.length * (WIDTH + GAP) - GAP + 90;
+  return {place, groups, width, height: Math.max(...bottoms)};
+}
+
+function map(kind, start) {
+  const functions = kind === "functions", {place, groups, width, height} = wholeGraph(functions);
+  const [incoming, outgoing] = functions ? ["Called by", "Calls"] : ["Imported by", "Imports"];
+  const info = el("p", {class: "info", role: "status"});
+  let pinned = place.has(start) ? start : null;
+  const describe = name => {
+    if (!name) return info.replaceChildren(el("span", {class: "muted"}, functions
+      ? "Each dot is a function, inside the box of its module. Point at a dot to see its connections; click to keep them."
+      : "Each box is a module. Point at one to see its connections; click to keep them."));
+    info.replaceChildren(link(name), ` ${incoming.toLowerCase()} ${(into.get(name) || []).length}, `
+      + `${outgoing.toLowerCase()} ${(out.get(name) || []).length}. `, el("small", {}, first(entries.get(name))));
+  };
+  const {canvas, show} = draw(place, width, height, functions ? graph.calls : graph.imports, groups, (name, show, click) => {
+    if (click) pinned = name === pinned ? null : name;
+    const current = click ? pinned : pinned || name;
+    show(current);
+    describe(current);
+  });
+  const holder = el("div", {class: "canvas"}, canvas);
+  let scale = 1;
+  const zoom = value => { scale = Math.min(3, Math.max(.2, value)); canvas.setAttribute("width", width * scale); canvas.setAttribute("height", height * scale); };
+  const button = (label, text, action) => { const node = el("button", {type: "button", "aria-label": label}, text); node.addEventListener("click", action); return node; };
+  const fit = () => zoom(holder.clientWidth / width);
+  const tab = (target, text) => { const node = el("a", {href: `#map:${target}`}, text); if (target === kind) node.setAttribute("aria-current", "page"); return node; };
+  const block = el("div", {class: "graph"}, el("div", {class: "tools"}, tab("modules", "Modules"), tab("functions", "All functions"),
+    el("span", {class: "key muted", style: "--key: var(--out)"}, outgoing), el("span", {class: "key muted", style: "--key: var(--in)"}, incoming),
+    el("span", {}, button("Zoom out", "−", () => zoom(scale / 1.25)), " ", button("Zoom in", "+", () => zoom(scale * 1.25)), " ",
+      button("Fit the graph to the page width", "Fit width", fit))), info, holder);
+  describe(pinned);
+  show(pinned);
+  return {block, ready() {
+    zoom(Math.max(.6, Math.min(1, holder.clientWidth / width)));
+    if (pinned) place.get(pinned).node.scrollIntoView({block: "center", inline: "center"});
+  }};
+}
+
+// The selected function or module between what uses it and what it uses.
+function neighbors(item) {
+  const sides = [into.get(item.name) || [], [item.name], out.get(item.name) || []];
+  if (sides[0].length + sides[2].length === 0) return null;
+  const place = new Map(), groups = [], tall = Math.max(...sides.map(side => side.length)), width = 280, edges = [];
+  sides.forEach((names, column) => names.forEach((name, index) => {
+    const x = 1 + column * (width + 70), y = 4 + (tall - names.length) * ROW / 2 + index * ROW;
+    const label = short(name), letters = Math.floor((width - 12) / 6.7);
+    const node = box(name, x, y, width, 19, label.length > letters ? `…${label.slice(1 - letters)}` : label);
+    const key = `${column}:${name}`;
+    node.dataset.name = key;
+    place.set(key, {x, y: y + 10, w: width, node});
+    groups.push(node);
+    if (column === 0) edges.push([key, `1:${item.name}`]);
+    if (column === 2) edges.push([`1:${item.name}`, key]);
+  }));
+  const {canvas, show} = draw(place, 3 * width + 142, tall * ROW + 8, edges, groups, (name, _, click) => {
+    if (click && name) location.hash = name.slice(2);
+  });
+  show(`1:${item.name}`);
+  return el("div", {class: "canvas"}, canvas);
+}
+
+function overview(kind = "modules", start = null) {
   const rows = [...packages].map(([name, modules]) => {
     const uses = new Set(modules.flatMap(module => out.get(module) || []).map(packageOf));
     uses.delete(name);
@@ -108,15 +286,18 @@ function overview() {
     return el("tr", {}, el("td", {}, head), el("td", {}, String(modules.length)), el("td", {}, String(functions)),
       el("td", {}, [...uses].sort().join(", ") || "none"));
   });
-  const columns = ["Package", "Modules", "Functions", "Imports from"].map(text => el("th", {scope: "col"}, text));
+  const headings = ["Package", "Modules", "Functions", "Imports from"].map(text => el("th", {scope: "col"}, text));
+  const connections = map(kind, start);
   main.replaceChildren(
     el("h1", {}, "How the MDscope source is connected"),
     el("p", {}, `${graph.modules.length} modules, ${graph.functions.length} functions and methods, `
-      + `${graph.calls.length} calls between them. Search or open a module, then follow its callers and calls.`),
-    el("section", {}, el("table", {}, el("thead", {}, el("tr", {}, ...columns)), el("tbody", {}, ...rows))),
+      + `${graph.calls.length} calls between them. Search or select one to follow its connections.`),
+    connections.block,
+    el("section", {}, el("table", {}, el("thead", {}, el("tr", {}, ...headings)), el("tbody", {}, ...rows))),
     el("section", {}, el("h2", {}, "Limits of this map"),
       el("ul", {}, ...graph.limitations.map(text => el("li", {}, text)))),
     el("p", {class: "muted"}, `Source revision ${graph.revision || "unknown"}`));
+  connections.ready();
 }
 
 function detail(item) {
@@ -128,6 +309,9 @@ function detail(item) {
   if (item.signature) parts.push(el("pre", {}, item.signature));
   if (item.docstring) parts.push(el("pre", {}, item.docstring));
   const callers = into.get(item.name) || [], calls = out.get(item.name) || [];
+  const picture = neighbors(item);
+  if (picture) parts.push(el("section", {class: "graph"}, el("h2", {}, "Connections"), picture,
+    el("p", {}, el("a", {href: `#map:${item.kind === "module" ? "modules" : "functions"}:${item.name}`}, "Show in the whole graph"))));
   if (item.kind === "module") {
     parts.push(el("section", {}, relation("Defines", members(item.name).map(member => member.name), "No declarations.")));
     parts.push(el("section", {class: "flow"}, relation("Imported by", callers, "No module imports it."),
@@ -179,8 +363,9 @@ function refresh() {
 }
 function route() {
   const item = entries.get(decodeURIComponent(location.hash.slice(1)));
-  item ? detail(item) : overview();
+  const [view, kind, start] = decodeURIComponent(location.hash.slice(1)).split(":");
   main.scrollTop = 0;
+  item ? detail(item) : view === "map" && kind === "functions" ? overview(kind, start) : overview("modules", start);
   refresh();
   // The narrow layout stacks the page below the search results.
   if (item && matchMedia("(max-width: 760px)").matches) main.scrollIntoView();
