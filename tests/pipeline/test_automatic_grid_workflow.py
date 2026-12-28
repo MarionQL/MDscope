@@ -143,13 +143,13 @@ def test_system_specific_execution_resolves_the_combined_grid(executed, tmp_path
     config = automatic_study(tmp_path / "separate")
     capsys.readouterr()
     assert run("execute", config, "--system", "plain") == 0
-    out = capsys.readouterr().out
+    err = capsys.readouterr().err
     # The unexecuted system's replicas are scanned too: enriched/r1 limits y.
-    assert "enriched/r1: grid support from 24 sampled frames (frame headers)" in out
+    assert "enriched/r1: grid support from 24 sampled frames (frame headers)" in err
     assert not (config.parent / "results/replicas/enriched").exists()
     assert receipt(config, "plain/r1")["grids"]["runs"] == receipt(executed, "plain/r1")["grids"]["runs"]
     assert run("execute", config, "--system", "enriched") == 0
-    assert "(recorded)" in capsys.readouterr().out
+    assert "(recorded)" in capsys.readouterr().err
     separate, combined = digests(config.parent), digests(executed.parent)
     evidence = {name for name in combined if "/evidence/" in name}
     assert {name: separate[name] for name in evidence} == {name: combined[name] for name in evidence}

@@ -430,7 +430,8 @@ def test_saved_only_statistics_and_publication_cover_every_estimator(study, tmp_
     assert thickness == pytest.approx({system: 2 * (HALF + k * STEP) for k, system in enumerate(SYSTEMS)}, abs=.1)
     capsys.readouterr()
     assert run("publish", config, "--statistics", work / "statistics", "--output", work / "publication") == 0
-    lines = capsys.readouterr().out.splitlines()
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
     manifest = json.loads((work / "publication" / "manifest.json").read_text())
     assert (work / "publication" / "records.jsonl").read_bytes() == (
         work / "statistics" / "records.jsonl").read_bytes()
@@ -444,8 +445,9 @@ def test_saved_only_statistics_and_publication_cover_every_estimator(study, tmp_
     # Temporal histories are supplementary and never a baseline figure.
     history = next(item for item in decisions if item["measurement"]["estimator_id"] == "single_origin_msd")
     assert history["status"] == "unsupported" and "supplementary" in history["reason"]
-    # The allowance line, one disposition per decision, then the output directory.
-    assert lines[0].startswith("memory allowance ") and len(lines) == len(decisions) + 2
+    # One disposition per decision, then the output directory; the allowance line is a diagnostic on stderr.
+    assert lines[-1] == str(work / "publication") and len(lines) == len(decisions) + 1
+    assert sum(line.startswith("INFO memory allowance ") for line in captured.err.splitlines()) == 1
 
 
 def test_fitted_rmsd_matches_an_independent_superposition(study):
