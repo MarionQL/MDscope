@@ -164,10 +164,11 @@ def test_an_equivalent_physical_request_reuses_the_frame_mode_evidence(tmp_path,
     sampled(config, {"unit": "ns", "start": 0.015, "stop": 0.2, "stride": 0.02})
     capsys.readouterr()
     assert run("execute", config) == 0
-    out = capsys.readouterr().out
-    assert out.count("produced 0") == 4
-    assert out.count("→ frames [2:20:2], 9 sampled from 20 to 180 ps; stored 24 frames 0–230 ps every 10 ps "
-                     "(times read from XTC frame headers), sampled every 20 ps; requested start falls between stored frames") == 4
+    captured = capsys.readouterr()
+    assert captured.out.count("produced 0") == 4
+    assert captured.err.count("→ frames [2:20:2], 9 sampled from 20 to 180 ps; stored 24 frames 0–230 ps every 10 ps "
+                              "(times read from XTC frame headers), sampled every 20 ps; requested start falls between "
+                              "stored frames") == 4
     assert evidence(config) == before
     for receipt in receipts(config).values():
         assert receipt["frames"] == [2, 20, 2]
@@ -197,7 +198,8 @@ def test_each_replica_resolves_the_request_on_its_own_timestamps(tmp_path, capsy
                 for name, receipt in receipts(config).items()}
     assert resolved == {"plain/r1": ([5, 15, 2], 50., 130.), "plain/r2": ([10, 24, 4], 50., 110.),
                         "enriched/r1": ([0, 10, 2], 50., 130.), "enriched/r2": ([0, 19, 4], 55., 135.)}
-    lines = {line.split(":")[0]: line for line in capsys.readouterr().out.splitlines() if "→ frames" in line}
+    lines = {line.split(":")[0].removeprefix("INFO "): line for line in capsys.readouterr().err.splitlines()
+             if "→ frames" in line}
     assert "between stored frames" not in lines["plain/r1"]
     assert "requested start and stop fall between stored frames" in lines["enriched/r2"]
 

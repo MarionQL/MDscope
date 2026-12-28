@@ -56,6 +56,8 @@ def test_an_over_budget_figure_is_skipped_beside_the_figures_that_fit(statistics
         {"manifest.json", *receipt["artifacts"]})
     skipped = [entry for entry in receipt["figures"] if "skipped_reason" in entry]
     assert len(skipped) == 1 and skipped[0]["artifacts"] == []
+    assert skipped[0]["warning"] == {"code": "figure_resource_limit", "message": skipped[0]["skipped_reason"],
+                                     "context": {"stage": "publish", "figure": skipped[0]["plan"]["id"]}}
     # The same inputs give the same dispositions and the same bytes.
     publish_project(publication(), statistics, tmp_path / "second", budget_bytes=BUDGET)
     assert digests(tmp_path / "first") == digests(tmp_path / "second")

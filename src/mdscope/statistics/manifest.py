@@ -78,7 +78,7 @@ def _record_line(record):
 
 
 def write_statistics(destination, records, *, unavailable=(), alignments=None, grids=None, contrasts=None,
-                     incompatible=None):
+                     incompatible=None, warnings=()):
     """Commit one JSON-lines record set and its receipt in a single rename.
 
     ``unavailable`` lists ``(MeasurementKey, reason)`` of configured runs
@@ -92,7 +92,8 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
     the receipt names them, and every contrast record of that pair is the
     named contrast. ``incompatible`` maps ``(MeasurementKey, reference,
     target, reason)`` to the number of groups whose contrast was not
-    supported; the receipt lists them. None changes a record. Each range
+    supported; the receipt lists them. ``warnings`` collects stage diagnostics
+    as the records are generated. None changes a record. Each range
     lists the systems whose records it holds, so publication can plan a
     system subset without decoding values.
     """
@@ -118,6 +119,7 @@ def write_statistics(destination, records, *, unavailable=(), alignments=None, g
             **({"unavailable": [{"measurement": asdict(key), "reason": reason} for key, reason in unavailable]}
                if unavailable else {}),
             **({"grids": grids} if grids is not None else {}),
+            **({"warnings": warnings} if warnings else {}),
             **({"contrasts": {name: {"reference": reference, "target": target}
                               for name, (reference, target) in contrasts.items()}} if contrasts else {}),
             **({"incompatible_contrasts": [

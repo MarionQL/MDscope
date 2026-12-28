@@ -37,6 +37,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, flock
 import json
+import logging
 from math import isfinite
 import os
 from pathlib import Path
@@ -50,9 +51,10 @@ from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import FrameGrid, FrameRange
 from ..core.alignment import apply_transform, fit_transform
 from ..core.coordinate_contracts import FrameView
+from ..core.diagnostics import Progress, warning
 from ..core.evidence_io import (
     DEFAULT_ADMISSION_BYTES, chunk_batches, grid_sha256, iter_evidence, load_evidence_manifest, profile_metadata_bytes,
-    stage_rows, verify_evidence, write_evidence,
+    stage_rows, verify_evidence, verify_frame_grid, write_evidence,
 )
 from ..core.molecules import topology_identity
 from ..core.periodic import PeriodicCell, SelectionImage
@@ -67,6 +69,7 @@ if TYPE_CHECKING:
     from ..contracts.outputs import EvidenceBatch, EvidenceManifest
     from .observers import Observer, ReplicaPlan
 
+_LOG = logging.getLogger(__name__)
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _GRID_METADATA = ("replica", "source_id", "coordinate_role", "box_provenance", "fit_reference_id")
 _GRID_ARRAYS = ("ordinals", "source_indices", "time_ps", "valid")
@@ -186,7 +189,7 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
                 checkpoint = {**header, "keys": sorted([[k.estimator_id, k.run_id, k.scientific_id]
                                                         for k in plan.pending]),
                               "n_frames": len(indices), "n_parts": (len(indices) + chunk_frames - 1) // chunk_frames,
-                              "next_part": 0, "last_time_ps": None,
+                              "next_part": 0, "last_time_ps": None, "invalid_frames": 0,
                               "parts": {_label(key): [] for key in plan.pending}}
                 atomic_json(root / "checkpoint.json", checkpoint)
             elif checkpoint["n_frames"] != len(indices):
@@ -195,16 +198,31 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
             checkpoint = _stream(plan, observers, universe, indices, repout, checkpoint, allowance=allowance)
     else:
         _prune_parts(root, committed)
+    _save_frame_warning(repout, plan, checkpoint)
     for key in plan.pending:
         # A killed publisher leaves its writer staging beside the generations.
         for stale in evidence_root(repout, key).parent.glob(".evidence-*"):
             shutil.rmtree(stale)
-    published = {key: write_evidence(evidence_root(repout, key), _committed_batches(repout, key, checkpoint),
-                                     plan.requests[key], encoding=encoding,
-                                     expected_grid_sha256=plan.ready_grid_sha256)
-                 for key in sorted(plan.pending, key=_label)}
+    progress = Progress(_LOG, f"execute {'/'.join(plan.replica)}: consolidating measurements", len(plan.pending))
+    published = {}
+    for done, key in enumerate(sorted(plan.pending, key=_label), 1):
+        published[key] = write_evidence(evidence_root(repout, key), _committed_batches(repout, key, checkpoint),
+                                        plan.requests[key], encoding=encoding,
+                                        expected_grid_sha256=plan.ready_grid_sha256)
+        progress.update(done)
     shutil.rmtree(root)
     return published
+
+
+def _save_frame_warning(repout, plan, checkpoint):
+    count = checkpoint["invalid_frames"]
+    if not count:
+        return
+    message = "Sampled frames with nonfinite coordinates were marked invalid in the frame grid"
+    record = warning(_LOG, "nonfinite_frame_coordinates", message, stage="execute",
+                     system=plan.replica[0], replica=plan.replica[1], frames=count)
+    # One deterministic summary per replica's bound frame grid. A resumed publication replaces the same receipt.
+    atomic_json(repout / "warnings.json", {"source_id": plan.source_id, "warnings": [record]})
 
 
 def _check_observers(plan, observers):
@@ -277,6 +295,8 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, allowance
     largest = min(chunk, len(indices) - checkpoint["next_part"] * chunk)
     flush = flush_frames(allowance, sum(o.frame_bytes for o in sized), max(1, largest))
     native = phases["native_source"]
+    progress = Progress(_LOG, f"execute {'/'.join(plan.replica)}: sampled frames", len(indices),
+                        committed=min(len(indices), checkpoint["next_part"] * chunk))
     for part in range(checkpoint["next_part"], checkpoint["n_parts"]):
         ordinals = np.arange(part * chunk, min(len(indices), (part + 1) * chunk), dtype=np.int64)
         sources = indices.start + ordinals * indices.step
@@ -304,6 +324,8 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, allowance
             view = _view(ts, int(ordinals[row]))
             valid[row] = view.valid
             _dispatch(plan, phases, images, view)
+            if view.ordinal + 1 < len(indices):
+                progress.update(view.ordinal + 1)
             if row + 1 - held == flush and row + 1 < len(sources):
                 _stage(repout, part, staged, plan, sized,
                        _frame_grids(plan, *(a[held:row + 1] for a in (ordinals, sources, times, valid))))
@@ -316,6 +338,7 @@ def _stream(plan, observers, universe, indices, repout, checkpoint, *, allowance
             _grid(tail if staged and observer in sized else grids, plan, observer.keys[0])))
         checkpoint = commit_evidence_part(repout, part, batches, checkpoint=checkpoint, plan=plan, grids=grids,
                                           staged={key: staged for o in sized for key in o.keys} if staged else {})
+    progress.update(len(indices))
     return checkpoint
 
 
@@ -569,6 +592,8 @@ def commit_evidence_part(
         parts[_label(key)].append(manifest.physical_id)
         del manifest, previous
     committed = {**checkpoint, "next_part": part + 1, "parts": parts,
+                 "invalid_frames": checkpoint.get("invalid_frames", 0) + len(first_grid.valid)
+                 - int(np.count_nonzero(first_grid.valid)),
                  "last_time_ps": float(first_grid.time_ps[-1])}
     atomic_json((repout / "stream") / "checkpoint.json", committed)
     if _staging(repout, part).exists():
@@ -607,7 +632,24 @@ def _restore(repout, header, plan):
     if keys - plan.requests.keys() or unpublished != plan.pending or (not complete and keys & plan.ready):
         raise ValueError(f"The interrupted stream in {root} was started for {sorted(map(_label, keys))}, not the "
                          f"pending {sorted(map(_label, plan.pending))}")
-    return checkpoint, _verify_parts(repout, checkpoint, plan, keys)
+    committed = _verify_parts(repout, checkpoint, plan, keys)
+    if "invalid_frames" not in checkpoint:
+        checkpoint["invalid_frames"] = _previous_invalid_frames(repout, checkpoint, min(keys, key=_label))
+    return checkpoint, committed
+
+
+def _previous_invalid_frames(repout, checkpoint, key):
+    """Read only a single committed grid per part when resuming an older checkpoint."""
+    count = 0
+
+    def tally(rows):
+        nonlocal count
+        count += len(rows) - int(np.count_nonzero(rows["valid"]))
+
+    for part in range(checkpoint["next_part"]):
+        root = _part_root(repout, key, part)
+        verify_frame_grid(load_evidence_manifest(root, key=key), root, tally)
+    return count
 
 
 def _checkpoint_keys(checkpoint):
@@ -617,6 +659,9 @@ def _checkpoint_keys(checkpoint):
     if (any(type(n) is not int for n in (n_frames, n_parts, next_part))
             or n_frames < 1 or n_parts != (n_frames + chunk - 1) // chunk or not 0 <= next_part <= n_parts):
         raise ValueError("Invalid checkpoint part or frame counters")
+    invalid = checkpoint.get("invalid_frames", 0)
+    if type(invalid) is not int or not 0 <= invalid <= min(n_frames, next_part * chunk):
+        raise ValueError("Invalid checkpoint count of frames with nonfinite coordinates")
     last_time = checkpoint.get("last_time_ps")
     if ("last_time_ps" not in checkpoint or (next_part == 0 and last_time is not None)
             or (next_part > 0 and (type(last_time) is not float or not isfinite(last_time)))):

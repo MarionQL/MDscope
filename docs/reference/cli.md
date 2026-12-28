@@ -75,33 +75,42 @@ options:
 ## execute
 
 ```text
-usage: mdscope execute [-h] [--system SYSTEM] config
+usage: mdscope execute [-h] [--system SYSTEM] [--log-level {DEBUG,INFO,WARNING,ERROR}]
+                       config
 
 positional arguments:
   config
 
 options:
-  -h, --help       show this help message and exit
-  --system SYSTEM  limit to these systems
+  -h, --help            show this help message and exit
+  --system SYSTEM       limit to these systems
+  --log-level {DEBUG,INFO,WARNING,ERROR}
+                        diagnostics on stderr (default: INFO)
 ```
 
 ## statistics
 
 ```text
-usage: mdscope statistics [-h] [--output OUTPUT] config
+usage: mdscope statistics [-h] [--output OUTPUT]
+                          [--log-level {DEBUG,INFO,WARNING,ERROR}]
+                          config
 
 positional arguments:
   config
 
 options:
-  -h, --help       show this help message and exit
-  --output OUTPUT  new statistics directory (default <output>/statistics)
+  -h, --help            show this help message and exit
+  --output OUTPUT       new statistics directory (default <output>/statistics)
+  --log-level {DEBUG,INFO,WARNING,ERROR}
+                        diagnostics on stderr (default: INFO)
 ```
 
 ## publish
 
 ```text
-usage: mdscope publish [-h] --statistics STATISTICS --output OUTPUT config
+usage: mdscope publish [-h] --statistics STATISTICS --output OUTPUT
+                       [--log-level {DEBUG,INFO,WARNING,ERROR}]
+                       config
 
 positional arguments:
   config
@@ -111,4 +120,6 @@ options:
   --statistics STATISTICS
                         a statistics generation
   --output OUTPUT       new publication directory
+  --log-level {DEBUG,INFO,WARNING,ERROR}
+                        diagnostics on stderr (default: INFO)
 ```

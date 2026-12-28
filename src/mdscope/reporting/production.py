@@ -1,6 +1,7 @@
 """Publish the figures of one publication section from a completed immutable statistics generation."""
 
 from dataclasses import asdict, dataclass, replace
+import logging
 from math import ceil
 from shutil import copyfile
 from pathlib import Path
@@ -11,6 +12,7 @@ from ..config.reporting import publication_plan, saved_presentation_charge, save
 from ..config.runs import measurement_path
 from ..contracts.reporting import SavedFigurePlan, figure_style
 from ..contracts.sequence_annotations import sequence_annotations
+from ..core.diagnostics import Progress, warning
 from ..core.resources import available_bytes
 from ..core.persistence import atomic_json, sync_directory, sync_file
 from ..core.provenance import file_digest
@@ -25,6 +27,9 @@ from .saved_products import (iter_statistical_records, read_statistics_inventory
                              verify_range_systems)
 from .selection import dispositions, select_figures
 from .spatial import render_atlas, render_spatial
+
+
+_LOG = logging.getLogger(__name__)
 
 
 def _draw_groups(plan, draw):
@@ -260,7 +265,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
         alignments = {key[0]: item["alignment"] for key, item in inventory.items() if "alignment" in item}
         generated = [exact]
         map_scales = {}
-        for plan in planned:
+        progress = Progress(_LOG, "publish: figure plans", len(planned))
+        for done, plan in enumerate(planned, 1):
             entry = {"plan": asdict(plan), "artifacts": []}
             drawn = dict.fromkeys(key for key, _, _ in plan.record_keys if key in alignments)
             if drawn:
@@ -272,6 +278,7 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
                 entry.update(title=description.heading.replace("\n", " · "),
                              request_context_verified=plan.measurement in context)
             if not plan.eligible:
+                progress.update(done)
                 continue
             # A figure over the memory allowance is skipped: its partial pages are removed and its receipt charge
             # returned. Any other refusal (integrity, compatibility) stops the whole publication.
@@ -282,10 +289,12 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
             except ResourceRefusal as exc:
                 _discard(stage, written)
                 entry.clear()
-                entry.update(recorded, skipped_reason=str(exc))
+                entry.update(recorded, skipped_reason=str(exc), warning=warning(
+                    _LOG, "figure_resource_limit", str(exc), stage="publish", figure=plan.id))
                 paths = ()
             generated.extend(paths)
             entry["artifacts"] = [path.name for path in paths]
+            progress.update(done)
         for plan, entry in zip(planned, figures):
             measurements = {key for key, _, _ in plan.record_keys} | (
                 {plan.measurement} if getattr(plan, "measurement", None) is not None else set())

@@ -65,8 +65,10 @@ def publish(study, tmp_path, name="figures", **changes):
 def test_plan_reads_back_exact_named_runs_and_execution_replays_nothing(study, capsys):
     config, statistics = study
     capsys.readouterr()
-    assert run("plan", config, "--json") == 0
-    rows = json.loads(capsys.readouterr().out)
+    assert run("plan", config, "--bind", "--json") == 0
+    captured = capsys.readouterr()
+    assert "populations" in captured.err
+    rows = json.loads(captured.out)
     requests = resolve_config(load_config(config))
     assert [(row["estimator_id"], row["run_id"], row["scientific_id"]) for row in rows] == [
         (r.key.estimator_id, r.key.run_id, r.key.scientific_id) for r in requests]
@@ -313,15 +315,50 @@ def test_statistics_reuses_saved_inference_deterministically(study, tmp_path, ca
     reads = []
     real = runner.read_receipt
     monkeypatch.setattr(runner, "read_receipt", lambda root, **kw: reads.append(root) or real(root, **kw))
-    assert run("statistics", config, "--output", tmp_path / "again") == 0
+    assert run("statistics", config, "--output", tmp_path / "again", "--log-level", "DEBUG") == 0
     # Each replica's input receipt is decoded once, however many measurements are inferred.
     assert len(reads) == len(set(reads)) == 4
-    output = capsys.readouterr().out
-    assert "inferring endpoint_distance/span" in output
+    output = capsys.readouterr()
+    assert "inferring endpoint_distance/span" in output.err
+    assert "statistics: measurements" in output.err
+    assert output.out.strip() == str(tmp_path / "again")
     assert (tmp_path / "again" / "records.jsonl").read_bytes() == (study[1] / "records.jsonl").read_bytes()
     receipt = json.loads((tmp_path / "again" / "manifest.json").read_text())
     assert not receipt.get("unavailable")
     assert run("statistics", config, "--output", tmp_path / "again") == 2
+
+
+def test_execute_log_level_hides_progress_but_keeps_replay_summary(study, capsys):
+    config, _ = study
+    assert run("execute", config, "--log-level", "WARNING") == 0
+    captured = capsys.readouterr()
+    assert "produced 0" in captured.out
+    assert "execute: checking topologies" not in captured.err
+
+
+def test_statistics_summarizes_adaptive_caps_in_its_receipt(study, tmp_path, monkeypatch, capsys):
+    from dataclasses import replace
+
+    from mdscope.contracts.statistics import BootstrapPrecision
+    from mdscope.statistics import dispatch
+
+    infer = dispatch.infer_configured
+
+    def capped(*args, **kwargs):
+        for record in infer(*args, **kwargs):
+            if record.bootstrap_draws:
+                precision = BootstrapPrecision("test", "cap_reached", record.bootstrap_draws, record.bootstrap_draws)
+                record = replace(record, bootstrap_precision=precision)
+            yield record
+
+    monkeypatch.setattr(dispatch, "infer_configured", capped)
+    destination = tmp_path / "capped"
+    assert run("statistics", study[0], "--output", destination, "--log-level", "WARNING") == 0
+    warnings = json.loads((destination / "manifest.json").read_text())["warnings"]
+    assert all(item["code"] == "bootstrap_draw_cap" and item["context"]["stage"] == "statistics"
+               for item in warnings)
+    assert len({item["context"]["measurement"] for item in warnings}) == len(warnings)
+    assert capsys.readouterr().err.count("WARNING bootstrap_draw_cap") == len(warnings)
 
 
 def test_published_artifacts_reach_stable_storage_before_their_manifest(study, tmp_path, monkeypatch):

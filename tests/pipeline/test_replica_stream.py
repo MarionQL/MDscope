@@ -272,19 +272,31 @@ def _break_at_part_one(kind, monkeypatch, repout):
 @pytest.mark.recovery
 @pytest.mark.parametrize("kind", ["partial_flush", "checkpoint_write", "killed_part_writer", "publication"])
 def test_interrupted_stream_resumes_only_unfinished_work_with_identical_evidence(
-        tmp_path, monkeypatch, reference, kind):
+        tmp_path, monkeypatch, reference, kind, caplog):
     with monkeypatch.context() as patch:
         options = _break_at_part_one(kind, patch, tmp_path)
         with pytest.raises((RuntimeError, OSError, KeyboardInterrupt)):
             run(tmp_path, **options)
-    checkpoint = (tmp_path / "stream/checkpoint.json").read_text()
+    checkpoint_path = tmp_path / "stream/checkpoint.json"
+    checkpoint = checkpoint_path.read_text()
     if kind == "publication":
         assert '"next_part": 3' in checkpoint
         apl = digest(evidence_root(tmp_path, APL.key))
+        # Interrupted streams from before diagnostics recover the count from their saved frame grid.
+        legacy = json.loads(checkpoint)
+        del legacy["invalid_frames"]
+        checkpoint_path.write_text(json.dumps(legacy))
     else:
         assert '"next_part": 1' in checkpoint and not (tmp_path / "evidence").exists()
     log, opened = [], []
-    run(tmp_path, log=log, opened=opened)
+    with caplog.at_level("INFO", logger="mdscope.pipeline.streaming"):
+        run(tmp_path, log=log, opened=opened)
+    summary = json.loads((tmp_path / "warnings.json").read_text())["warnings"]
+    assert len(summary) == 1 and summary[0]["code"] == "nonfinite_frame_coordinates"
+    assert summary[0]["context"]["frames"] == 1
+    assert (tmp_path / "warnings.json").read_bytes() == (reference[0] / "warnings.json").read_bytes()
+    progress = [record.progress for record in caplog.records if "sampled frames" in record.getMessage()]
+    assert progress == ([] if kind == "publication" else [(CHUNK, FRAMES), (FRAMES, FRAMES)])
     frames = sorted({entry[1] for entry in log})
     assert frames == ([] if kind == "publication" else list(range(CHUNK, FRAMES)))
     assert len(opened) == (0 if kind == "publication" else 1)
