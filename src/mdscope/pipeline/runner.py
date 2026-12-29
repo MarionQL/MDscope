@@ -596,12 +596,10 @@ def execute(cfg, base, requests, *, systems=None, log=_LOG.info):
         check_receipt(receipt, "/".join(inputs.key))
         write_receipt = partial(atomic_json, root / RECEIPT, receipt)
         if plan.pending:
-            # Replicas of a system bind an equal census, so each run is sized once per system.
-            fresh = [plan.requests[key] for key in plan.requests
-                     if key in plan.pending and (inputs.key[0], key) not in sized]
-            sized.update((inputs.key[0], request.key) for request in fresh)
-            warn_large_pair_evidence(_LOG, fresh, plan.table, plan.bound, chunk_frames=chunk, stage="execute",
-                                     system=inputs.key[0])
+            # Replicas may hold different numbers of solvent molecules, so every replica's runs are sized.
+            warn_large_pair_evidence(_LOG, [plan.requests[key] for key in plan.requests if key in plan.pending],
+                                     plan.table, plan.bound, chunk_frames=chunk, stage="execute",
+                                     system=inputs.key[0], replica=inputs.key[1], sized=sized)
             # Resolved here, where the replica is measured, with its topology already resident.
             allowance = Allowance.detect(cfg.get("memory"))
             log(f"{'/'.join(inputs.key)}: memory allowance {allowance.describe()}")

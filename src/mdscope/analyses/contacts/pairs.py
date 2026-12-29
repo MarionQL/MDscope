@@ -266,6 +266,27 @@ def pair_group_count(table, left, right, options):
     return _group_total(len(names[0]), len(names[1]), participation, unordered)
 
 
+def coarser_axes(table, left, right, options, limit):
+    """Axis kinds that ``PairReduction`` accepts for these atoms with few enough groups, or ``None``.
+
+    Residue axes become molecular types: both pair axes of identical sets,
+    which must stay alike, and otherwise the axis with more residues first,
+    until at most about ``limit`` groups remain. A sequence exclusion is
+    defined only between residues, so it leaves nothing to coarsen.
+    """
+    kinds = list(options["axis_kinds"])
+    if options["exclude_neighbors"]:
+        return None
+    if _pair_shape(left, right, kinds)[0]:
+        return ["molecular_type", "union" if kinds[1] == "union" else "molecular_type"]
+    sizes = [np.unique(table.residue_index[atoms]).size if kind == "residue" else 1
+             for atoms, kind in zip((left, right), kinds)]
+    for side in sorted((0, 1), key=lambda side: -sizes[side]):
+        if sizes[0] * sizes[1] > limit:
+            kinds[side], sizes[side] = "molecular_type", 1
+    return kinds
+
+
 class PairReduction:
     """One topology-bound pair population, its criterion and exact grouped exposures.
 

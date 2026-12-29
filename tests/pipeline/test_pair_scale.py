@@ -1,10 +1,13 @@
 """Planning warns of pair runs by the groups their evidence will hold, before anything is measured."""
 import logging
 
+import numpy as np
 import pytest
 
 from mdscope import cli
 from mdscope.config.runs import measurement_requests, bind_measurement_selections
+from mdscope.contracts.outputs import FrameGrid
+from mdscope.core.evidence_io import write_evidence
 from mdscope.pipeline import scale
 from mdscope.pipeline.observers import build_observers, plan_replica
 from tests.integration.test_complete_catalog import topology
@@ -63,8 +66,91 @@ def test_only_runs_above_the_threshold_warn(monkeypatch, caplog):
     record, = warn()
     assert record["code"] == "large_pair_evidence"
     assert record["context"] == {"stage": "plan", "system": "s", "groups": 56, "streams": 112}
-    assert "contacts.contact_occupancy.run keeps evidence for 56 possible pairs (112 streams)" in caplog.text
+    assert "contacts.contact_occupancy.run keeps evidence for 56 possible groups (112 streams)" in caplog.text
     assert "axis_kinds [residue, molecular_type]" in caplog.text
+
+
+def _bound(name_or_options, estimator="contact_occupancy", family="contacts", named=False):
+    request, = measurement_requests({"analyses": {family: {estimator: {"run": name_or_options}}}})
+    universe = topology()
+    table, bound = bind_measurement_selections(universe, (request,),
+                                               species_anchors=anchors(universe) if named else None)
+    return request, table, bound
+
+
+LIPIDS = "resname DPPC POPC"
+
+
+@pytest.mark.parametrize("family, estimator, options, kinds", [
+    ("contacts", "contact_occupancy", CONTACT, ["residue", "molecular_type"]),
+    ("contacts", "contact_occupancy", {**CONTACT, "left": WATER, "right": PROTEIN}, ["molecular_type", "residue"]),
+    ("contacts", "contact_occupancy", {**CONTACT, "left": LIPIDS, "right": LIPIDS}, ["molecular_type"] * 2),
+    ("hydrogen_bonds", "hydrogen_bond_count", HBOND, ["residue", "molecular_type"]),
+    ("hydrogen_bonds", "hydrogen_bond_count", {
+        **HBOND, "left": WATER, "hydrogens": f"{WATER} and name H1 H2", "axis_kinds": ["residue", "union"]},
+     ["molecular_type", "union"]),
+], ids=["right", "left", "identical", "hydrogen_bonds", "participation"])
+def test_the_advised_axes_are_accepted_by_the_producer_and_reduce_the_groups(
+        tmp_path, monkeypatch, family, estimator, options, kinds):
+    monkeypatch.setattr(scale, "PAIR_GROUP_WARNING", 13)
+    request, table, bound = _bound(options, estimator, family, named=True)
+    assert scale.pair_groups(request, table, bound[request.key]) > 13
+    advice = scale._advice(request, table, bound[request.key])
+    assert f"axis_kinds [{', '.join(kinds)}]" in advice and "populations" not in advice
+    advised, = measurement_requests({"analyses": {family: {estimator: {"run": {**options, "axis_kinds": kinds}}}}})
+    universe = topology()
+    plan = plan_replica((advised,), universe, tmp_path, replica=("s", "r"), trajectory_id="t" * 64,
+                        species_anchors=anchors(universe))
+    observer, = build_observers(plan)
+    (_, reduction, _, _), = observer.reductions
+    assert len(reduction.groups) <= 13
+
+
+def test_advice_keeps_solvent_out_of_the_studys_populations_and_residue_only_runs_on_residues(monkeypatch):
+    monkeypatch.setattr(scale, "PAIR_GROUP_WARNING", 5)
+    request, table, bound = _bound(CONTACT)
+    advice = scale._advice(request, table, bound[request.key])
+    assert "separate configuration and output" in advice and "residence time needs residue axes" in advice
+    for estimator, options in (("contact_occupancy", {**CONTACT, "right": PROTEIN, "exclude_neighbors": 1}),
+                               ("shared_entity_bridge_occupancy", CONTACT)):
+        request, table, bound = _bound(options, estimator, named=True)
+        assert scale._advice(request, table, bound[request.key]) == "Narrow its selections."
+
+
+@pytest.mark.parametrize("frames", [20, 100, 1000])
+@pytest.mark.parametrize("family, estimator, options", [
+    ("contacts", "contact_occupancy", CONTACT), ("hydrogen_bonds", "hydrogen_bond_count", HBOND),
+    ("contacts", "atom_pair_contact_count", CONTACT)])
+def test_the_announced_size_is_that_of_the_saved_generation(tmp_path, frames, family, estimator, options):
+    request, table, bound = _bound(options, estimator, family)
+    universe = topology()
+    plan = plan_replica((request,), universe, tmp_path, replica=("s", "r"), trajectory_id="t" * 64)
+    observer, = build_observers(plan)
+    (_, reduction, grouped, _), = observer.reductions
+    ordinals = np.arange(frames)
+    grid = FrameGrid(("s", "r"), ordinals, ordinals, 10. * ordinals, np.ones(frames, bool), plan.source_id, "source",
+                     "trajectory")
+    empty = np.zeros(len(reduction.groups), np.int64)
+    write_evidence(tmp_path / "e", reduction.batches(grouped, [(empty, empty)] * frames, grid), request,
+                   encoding="npy")
+    saved = sum(path.stat().st_size for path in (tmp_path / "e").iterdir())
+    assert len(reduction.groups) * scale.pair_bytes(estimator, frames) == pytest.approx(saved, rel=.15)
+
+
+def test_every_replica_is_sized_and_only_an_equal_size_is_silent(monkeypatch):
+    monkeypatch.setattr(scale, "PAIR_GROUP_WARNING", 50)
+    request, = measurement_requests({"analyses": {"contacts": {"contact_occupancy": {"run": CONTACT}}}})
+    smaller = topology().select_atoms(f"not ({WATER} and resid 1:2)")
+    import MDAnalysis as mda
+
+    sized, warned = set(), []
+    for replica, universe in (("r1", mda.Merge(smaller)), ("r2", topology()), ("r3", topology())):
+        table, bound = bind_measurement_selections(universe, (request,))
+        records = scale.warn_large_pair_evidence(
+            logging.getLogger("mdscope.test"), (request,), table, bound, chunk_frames=100, stage="execute",
+            system="s", replica=replica, sized=sized)
+        warned += [(record["context"]["replica"], record["context"]["groups"]) for record in records]
+    assert warned == [("r2", 56)]
 
 
 def test_plan_and_execute_warn_once_per_system_without_changing_results(tmp_path, monkeypatch, capsys):
