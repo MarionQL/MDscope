@@ -121,7 +121,7 @@ def test_explicit_memory_preserves_statistics(executed, reference, tmp_path, cap
 
 def test_interrupted_statistics_leave_no_generation_and_rerun_identically(executed, reference, tmp_path,
                                                                           monkeypatch):
-    calls, draw = [0], scalar.hierarchical_mean
+    calls, draw = [0], scalar._system_draws
 
     def interrupted(*args, **kw):
         calls[0] += 1
@@ -131,7 +131,7 @@ def test_interrupted_statistics_leave_no_generation_and_rerun_identically(execut
 
     output = tmp_path / "statistics"
     with monkeypatch.context() as patch:
-        patch.setattr(scalar, "hierarchical_mean", interrupted)
+        patch.setattr(scalar, "_system_draws", interrupted)
         with pytest.raises(KeyboardInterrupt):
             run("statistics", executed, "--output", output)
     assert calls[0] == 3 and not output.exists()

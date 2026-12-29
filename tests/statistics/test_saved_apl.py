@@ -82,7 +82,9 @@ def test_hierarchical_bootstrap_is_deterministic_and_reverses_direct_interval(tm
 
 
 def test_fixed_hierarchical_reference_draws_and_intervals():
-    from mdscope.statistics.common import hierarchical_mean, interval, moving_blocks
+    from mdscope.statistics.common import interval, moving_blocks
+
+    from tests.resampling_oracle import hierarchical_mean
 
     # Complete bc10d53 fixture, including repeated occurrences and valid
     # shortened tails. A2's missing frame stays in the prescribed grid.

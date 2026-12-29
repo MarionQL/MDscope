@@ -9,8 +9,10 @@ from ..contracts.outputs import ObservationState, PhysicalWindow
 from ..contracts.statistics import RESAMPLING_ALGORITHM, StatisticalRecord
 from .bootstrap import adaptive_interval, cached_batches, draw_batch
 from .circular import circular_mean, circular_offsets, wrap_degrees
-from .common import (draw_key, draw_rng, hierarchical_mean, interval, moving_block_mean, moving_blocks,
-                     system_identity, temporal_support)
+from .common import (DrawStream, draw_key, interval, moving_blocks, ratio_of_sums, system_identity, temporal_support)
+
+# Blocks, or rows of a nonlinear estimate, gathered at once: a few hundred KiB of scratch.
+_GATHER = 1 << 13
 
 
 def ordered_contrast(canonical, *, reference, target):
@@ -148,8 +150,8 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
                            replica, "temporal")
 
             def sample(start, stop):
-                return draw_batch(lambda ordinal: _draw_mean(prefix, block, draw_rng(key, ordinal), circular,
-                                                             nonlinear), start, stop)
+                return draw_batch(lambda ordinals: _draw_means(prefix, block, key, ordinals, circular, nonlinear),
+                                  start, stop)
 
             record = with_interval(record, sample, policy, "moving_block")
         return record, prefix
@@ -167,15 +169,12 @@ def infer_scalar(measurement, group, units, windows, series, policy, identity, c
                                                   records[index].replica, "temporal")
                     for occurrence in range(len(records)) for index in range(len(records))}
 
-        def system_draw(ordinal):
-            def sample_replica(occurrence, index):
-                replica = records[index]
-                return _draw_mean(prefixes[replica.replica], replica.block_lengths[0],
-                                  draw_rng(temporal[occurrence, index], ordinal), circular, nonlinear)
+        resampled = [(prefixes[r.replica], r.block_lengths[0]) for r in records]
 
-            return hierarchical_mean(len(records), draw_rng(choice, ordinal), sample_replica, reducer=aggregate)
+        def draw(ordinals):
+            return _system_draws(resampled, choice, temporal, ordinals, circular, nonlinear)
 
-        sample = cached_batches(lambda start, stop: draw_batch(system_draw, start, stop), policy.draw_budget)
+        sample = cached_batches(lambda start, stop: draw_batch(draw, start, stop), policy.draw_budget)
         return record, sample
 
     by_system, held = defaultdict(list), {}
@@ -263,19 +262,56 @@ def _aggregate(records, kind):
     )
 
 
-def _draw_mean(prefix, block, rng, circular, nonlinear):
-    if nonlinear is not None:
-        starts, stops = moving_blocks(len(prefix), block, rng)
-        # The resampled rows, block after block: one gather of each block's consecutive rows.
-        lengths = stops - starts
-        rows = np.arange(lengths.sum()) + np.repeat(starts - (np.cumsum(lengths) - lengths), lengths)
-        return float(nonlinear(prefix[rows]))
+def _system_draws(resampled, choice, temporal, ordinals, circular, nonlinear):
+    """The hierarchical draw of each ordinal: replica occurrences are resampled, then each one temporally.
+
+    ``resampled`` holds each replica's ``(prefix, block)``; ``temporal`` the
+    stream key of each ``(occurrence, replica index)``.
+    """
+    size, stream = len(resampled), DrawStream(choice)
+    chosen = np.stack([stream.at(ordinal).integers(size, size=size) for ordinal in ordinals])
+    means = np.empty(chosen.shape)
+    for (occurrence, index), key in temporal.items():
+        rows = np.flatnonzero(chosen[:, occurrence] == index)
+        means[rows, occurrence] = _draw_means(*resampled[index], key, ordinals[rows], circular, nonlinear)
+    return np.array([circular_mean(row) for row in means]) if circular else means.mean(axis=1)
+
+
+def _draw_means(prefix, block, key, ordinals, circular, nonlinear):
+    """The moving-block estimate of each ordinal's resample of one replica.
+
+    ``prefix`` holds the cumulative sums of the series (of its phasors when
+    ``circular``), or the rows themselves for a ``nonlinear`` estimate. Every
+    ordinal reads its own stream, so batching never changes a draw.
+    """
+    n = len(prefix) - (nonlinear is None)
+    stream, out = DrawStream(key), np.empty(len(ordinals))
+    step = max(1, _GATHER // (n if nonlinear is not None else -(-n // block)))
+    for first in range(0, len(ordinals), step):
+        blocks = [moving_blocks(n, block, stream.at(ordinal)) for ordinal in ordinals[first:first + step]]
+        starts, stops = (np.array(bounds) for bounds in zip(*blocks))
+        out[first:first + step] = (_block_means(prefix, starts, stops, n, circular) if nonlinear is None else
+                                   _block_estimates(prefix, starts, stops[0] - starts[0], nonlinear))
+    return out
+
+
+def _block_means(prefix, starts, stops, n, circular):
+    """Mean (or mean direction in degrees) of each row of blocks, from cumulative sums."""
+    means = np.sum(prefix[stops] - prefix[starts], axis=1) / n
     if not circular:
-        return moving_block_mean(prefix, block, rng)
-    n = len(prefix) - 1
-    starts, stops = moving_blocks(n, block, rng)
-    z = np.sum(prefix[stops] - prefix[starts]) / n
-    return float(wrap_degrees(np.angle(z, deg=True))) if abs(z) > 1e-12 else np.nan
+        return means
+    return [wrap_degrees(np.angle(z, deg=True)) if abs(z) > 1e-12 else np.nan for z in means]
+
+
+def _block_estimates(values, starts, lengths, nonlinear):
+    """``nonlinear`` of each row of blocks; every row has the same block ``lengths``."""
+    within = np.arange(lengths.sum()) - np.repeat(np.cumsum(lengths) - lengths, lengths)
+    rows = np.repeat(starts, lengths, axis=1) + within
+    if nonlinear is not ratio_of_sums:
+        return [nonlinear(values[row]) for row in rows]
+    # The ratio of sums (RDF bins, conditional means) of all rows at once.
+    above, below = (values[:, column][rows].sum(axis=1) for column in (0, 1))
+    return np.divide(above, below, out=np.full(len(rows), np.nan), where=below > 0)
 
 
 def contrast_interval(record, left, right, policy, method):
