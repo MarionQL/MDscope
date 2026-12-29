@@ -154,7 +154,7 @@ Ranked by measured contribution to the medium study; items without a separate me
 | 5 | Repeated topology parsing | 7.9 s of 39.8 s unprofiled execute | rejected, except one parse per reference file per planning call |
 | 6 | Sparse group layout scans every cell per group | O(groups × cells) per batch | implemented |
 | 7 | Each stripe hashed, then read again | two reads per stripe | implemented |
-| 8 | Bootstrap generator per draw | 10.5 s profiled of statistics | implemented (×3.4 per draw); floor remains |
+| 8 | Bootstrap generator per draw | 10.5 s profiled of statistics | implemented (×3.4 per draw); later repositioned and batched |
 | 9 | Moving blocks concatenated with `np.r_` | 9.8 s profiled of statistics | implemented |
 | 10 | Membrane local normals over all pairs | 7.2 s profiled of execute | implemented |
 | 11 | Matplotlib `savefig` | 17 s profiled of 25 s publish | not changed |
@@ -225,7 +225,10 @@ Ranked by measured contribution to the medium study; items without a separate me
    - *Current:* `Generator(Philox(key).jumped(ordinal))`.
    - *Proposal:* `Philox(key=key, counter=[0, 0, ordinal, 0])`, which is the state `jumped` produces (22.5 µs → 6.6 µs).
    - *Equivalence:* identical streams; a test pins it for ordinals up to 2⁶³ − 1.
-   - *Disposition:* implemented. Constructing one generator per draw remains a floor; batching draws would break the per-ordinal seekable streams that make inference replayable.
+   - *Disposition:* implemented.
+   - *Follow-up (implemented):* one generator per key is repositioned to each ordinal's counter (`DrawStream`, 7.0 µs → 0.75 µs) instead of being rebuilt, and the block sums of up to 512 ordinals are reduced together (`statistics/scalar.py:_draw_means`). Each ordinal still reads its own stream, so draws stay seekable.
+   - *Follow-up equivalence:* `records.jsonl` and the statistics manifest are byte-identical on the medium study, and `records.jsonl` on one five times longer; tests compare every batched estimator with one draw at a time.
+   - *Follow-up benchmark:* medium statistics 24.4 s → 12.6 s (means of 3, Python 3.13, NumPy 2.6), peak RSS unchanged at 148 MiB. Gathers are capped at 8,192 blocks or rows, or one draw when that is larger.
 9. **Moving blocks** (`statistics/common.py:moving_blocks`).
    - *Proposal:* fill preallocated start and stop arrays instead of building them with `np.r_`.
    - *Equivalence:* identical arrays.
@@ -273,7 +276,7 @@ Ranked by measured contribution to the medium study; items without a separate me
 In the order they cost the candidate:
 
 1. **Evidence files and consolidation (register 3, 4).** These dominate any study with many pair groups: most of the dense-pairs study's 51 s, and file counts that grow as N_left × N_right. The manifest, inference and atlas grow the same way, so packing files alone would not fix the scaling. A planning-time guard on group counts comes first; a format change needs owner review.
-2. **Per-draw bootstrap work (register 8).** Statistics is now about 24 s for the catalog study, almost all of it per-draw Python (generator construction, block means, ratio of sums). Each draw keeps its own seekable Philox stream so any record can be replayed alone. Vectorizing across draws would batch random numbers from many streams and was not attempted.
+2. **Per-draw bootstrap work (register 8).** Draws are now batched, which halved the catalog study's statistics. What remains is mostly drawing each ordinal's block starts from its own Philox stream. Bins and categories that share a draw coordinate redraw the same starts: 80 % of the medium study's draws repeat. A 16 MiB cache of starts saved about 2.5 s more for 13 MiB of RSS in a prototype; it was not added, because series with different block lengths cannot share starts and the synthetic series all have the same one.
 3. **Repeated topology parsing (register 5).** 7.9 s of the medium execute, fixed per replica. Rejected for the provenance and memory reasons in the register.
 4. **Figure rendering (register 11).** Matplotlib's Agg rendering and PNG encoding dominate publication. Making them faster changes the figures.
 5. **FreeSASA and mkdssp (register 15, 18).** Both costs are inside external code. mkdssp's start-up is now overlapped with the stream, and the SASA neighborhoods are as small as the exact overlap test allows.

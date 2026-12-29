@@ -33,14 +33,19 @@ def _infer(contrasts):
 
 
 def test_system_draws_are_computed_once_and_shared_by_every_contrast(monkeypatch):
-    calls, original = [], scalar.hierarchical_mean
-    monkeypatch.setattr(scalar, "hierarchical_mean", lambda *args, **kw: calls.append(1) or original(*args, **kw))
+    calls, original = [], scalar._system_draws
+
+    def counted(resampled, choice, temporal, ordinals, *args):
+        calls.extend((choice, ordinal) for ordinal in ordinals.tolist())
+        return original(resampled, choice, temporal, ordinals, *args)
+
+    monkeypatch.setattr(scalar, "_system_draws", counted)
     none = _infer(())
     alone = len(calls)
     calls.clear()
     combined = _infer(CONTRASTS)
     # One hierarchical draw per system and ordinal, however many contrasts read the system.
-    assert len(calls) == alone == POLICY.draws * len(SYSTEMS)
+    assert len(calls) == len(set(calls)) == alone == POLICY.draws * len(SYSTEMS)
     assert [r for r in combined if r.record_kind != "contrast"] == none
     contrasts = [r for r in combined if r.record_kind == "contrast"]
     assert [(r.reference_system, r.system) for r in contrasts] == list(CONTRASTS)
