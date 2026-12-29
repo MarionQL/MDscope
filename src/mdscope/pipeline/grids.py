@@ -31,15 +31,19 @@ supports and refuse any record that differs; neither opens a trajectory.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from hashlib import sha256
 
 import numpy as np
 
 from ..config.runs import automatic_grid, measurement_requests
+from ..core.diagnostics import phase
 from ..core.grids import POLICY, GridSupport, valid_support
 from ..core.resources import MemoryLimitError
 from ..errors import needs
+
+_LOG = logging.getLogger(__name__)
 
 # The record's resolution keys; ``attested`` holds per-replica reuse receipts that do not define the grid.
 RECORD = ("policy", "replicas", "runs")
@@ -356,6 +360,44 @@ def _check_sampling(entry, sampling, label):
                          f"{stored}. {_REMEDY}")
 
 
+def _replica_entry(inputs, label, admission, sampling_request):
+    """``(entry, scanned, attestation, sampling)`` of one replica: its recorded grid support, or a new scan's."""
+    from .runner import _filesystem_receipt, _universe, attest_input, resolve_sampling
+
+    path = inputs.trajectory.resolve()
+    # A digest is reused under its unchanged filesystem receipt; otherwise the file is hashed once.
+    current = attest_input(path, admission.attestation(label, _filesystem_receipt(path)))
+    identity = current["identity"]
+    prior = admission.sampling(label, identity, sampling_request)
+
+    def open_trajectory():
+        return _universe(inputs.topology, inputs.trajectory)
+
+    # Physical sampling reads (and closes) the trajectory's timestamps unless a receipt resolved them.
+    frames, _, sampling = resolve_sampling(sampling_request, identity, open_trajectory, prior, label)
+    read = sampling is not prior and "resolved" in sampling
+    entry = admission.support(label, identity, frames)
+    scanned = entry is None
+    if scanned:
+        universe = open_trajectory()
+        try:
+            support, how = replica_support(universe, frames, label)
+            entry = {"trajectory": identity, "frames": list(frames), "trajectory_frames": len(universe.trajectory),
+                     "read": how, "support": support}
+        finally:
+            universe.trajectory.close()
+        entry["support_id"] = support_id(entry)
+        read = True
+    _check_sampling(entry, sampling, label)
+    if read:
+        after = attest_input(path, current)
+        if after["identity"] != identity:
+            raise ValueError(f"{label}: {path} changed while its periodic cells or times were read for the "
+                             "automatic grids; nothing was written. Run again once it is complete")
+        current = after
+    return entry, scanned, current, sampling
+
+
 def study_grids(cfg, base, requests, *, log=None):
     """``(requests, record, attested)``: every automatic grid resolved over all configured replicas.
 
@@ -371,8 +413,7 @@ def study_grids(cfg, base, requests, *, log=None):
     trajectory receipt and sampling resolution the scan used, which planning
     reuses rather than reading the trajectory again.
     """
-    from .runner import (_filesystem_receipt, _universe, attest_input, check_grid_record, configured_sampling,
-                         replicas, resolve_sampling)
+    from .runner import attest_input, check_grid_record, configured_sampling, replicas
 
     if not has_automatic_grids(requests):
         return requests, None, {}
@@ -382,37 +423,8 @@ def study_grids(cfg, base, requests, *, log=None):
     supports, entries, attested = {}, {}, {}
     for inputs in configured:
         label = "/".join(inputs.key)
-        path = inputs.trajectory.resolve()
-        # A digest is reused under its unchanged filesystem receipt; otherwise the file is hashed once.
-        current = attest_input(path, admission.attestation(label, _filesystem_receipt(path)))
-        identity = current["identity"]
-        prior = admission.sampling(label, identity, sampling_request)
-
-        def open_trajectory(inputs=inputs):
-            return _universe(inputs.topology, inputs.trajectory)
-
-        # Physical sampling reads (and closes) the trajectory's timestamps unless a receipt resolved them.
-        frames, _, sampling = resolve_sampling(sampling_request, identity, open_trajectory, prior, label)
-        read = sampling is not prior and "resolved" in sampling
-        entry = admission.support(label, identity, frames)
-        scanned = entry is None
-        if scanned:
-            universe = open_trajectory()
-            try:
-                support, how = replica_support(universe, frames, label)
-                entry = {"trajectory": identity, "frames": list(frames), "trajectory_frames": len(universe.trajectory),
-                         "read": how, "support": support}
-            finally:
-                universe.trajectory.close()
-            entry["support_id"] = support_id(entry)
-            read = True
-        _check_sampling(entry, sampling, label)
-        if read:
-            after = attest_input(path, current)
-            if after["identity"] != identity:
-                raise ValueError(f"{label}: {path} changed while its periodic cells or times were read for the "
-                                 "automatic grids; nothing was written. Run again once it is complete")
-            current = after
+        with phase(_LOG, f"execute {label}: resolving sampling and grid support"):
+            entry, scanned, current, sampling = _replica_entry(inputs, label, admission, sampling_request)
         if log is not None:
             log(f"{label}: grid support from {entry['support']['frames']} sampled frames"
                 + (f" ({entry['read']})" if scanned else " (recorded)"))

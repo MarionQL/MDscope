@@ -104,11 +104,11 @@ Species already under `populations`, such as the lipids, need no separate config
 
 ### Progress and warnings
 
-`execute`, `statistics`, and `publish` report progress on stderr. In a terminal they show a bar for sampled frames, completed measurements, or figure plans. Slurm and redirected logs get plain progress lines at the start, approximately every 30 seconds while work advances, and at completion. The estimate uses the observed rate for the current phase and appears after enough work has completed. Planning and consolidation have their own messages. On restart, execution starts the frame count at the last verified checkpoint and estimates time from work done in the current attempt.
+`execute`, `statistics`, and `publish` report progress on stderr. In a terminal they show a bar for sampled frames, completed measurements, or figure plans. Slurm and redirected logs get plain progress lines at the start, approximately every 30 seconds while work advances, and at completion. The estimate uses the observed rate for the current phase and appears after enough work has completed. Work without a measurable total, such as reading a topology, scanning a trajectory for automatic grids, or inferring one measurement, shows its name and elapsed time instead: continuously in a terminal, and about every 30 seconds in a log once it has run that long. On restart, execution starts the frame count at the last verified checkpoint and estimates time from work done in the current attempt.
 
 Use `--log-level WARNING` to show warnings and errors only, or `--log-level DEBUG` for more detail. Output paths, final summaries and machine-readable command output use stdout.
 
-Execution summarizes frames with nonfinite coordinates in the replica's `warnings.json`. The statistics manifest summarizes bootstrap draw caps per measurement. Publication records resource skips with the affected figure in the publication manifest. Each warning has a code, message, and context. Unsupported observations and unavailable products retain their own status and reasons in the scientific output.
+Execution saves its warnings in the replica's `warnings.json`: a summary of frames with nonfinite coordinates, and `large_pair_evidence` for each large pair run it produces. The log shows a large run once per system when its replicas have the same number of pairs; every replica's file records it. The statistics manifest summarizes bootstrap draw caps per measurement. Publication records resource skips with the affected figure in the publication manifest. Each warning has a code, message, and context. Unsupported observations and unavailable products retain their own status and reasons in the scientific output.
 
 ### Local and Slurm
 

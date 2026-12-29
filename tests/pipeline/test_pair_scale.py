@@ -1,4 +1,5 @@
 """Planning warns of pair runs by the groups their evidence will hold, before anything is measured."""
+import json
 import logging
 
 import numpy as np
@@ -65,7 +66,8 @@ def test_only_runs_above_the_threshold_warn(monkeypatch, caplog):
     monkeypatch.setattr(scale, "PAIR_GROUP_WARNING", 55)
     record, = warn()
     assert record["code"] == "large_pair_evidence"
-    assert record["context"] == {"stage": "plan", "system": "s", "groups": 56, "streams": 112}
+    assert record["context"] == {"stage": "plan", "system": "s", "measurement": "contact_occupancy/run",
+                                 "groups": 56, "streams": 112}
     assert "contacts.contact_occupancy.run keeps evidence for 56 possible groups (112 streams)" in caplog.text
     assert "axis_kinds [residue, molecular_type]" in caplog.text
 
@@ -137,7 +139,7 @@ def test_the_announced_size_is_that_of_the_saved_generation(tmp_path, frames, fa
     assert len(reduction.groups) * scale.pair_bytes(estimator, frames) == pytest.approx(saved, rel=.15)
 
 
-def test_every_replica_is_sized_and_only_an_equal_size_is_silent(monkeypatch):
+def test_every_replica_is_sized_and_only_an_equal_size_is_silent(monkeypatch, caplog):
     monkeypatch.setattr(scale, "PAIR_GROUP_WARNING", 50)
     request, = measurement_requests({"analyses": {"contacts": {"contact_occupancy": {"run": CONTACT}}}})
     smaller = topology().select_atoms(f"not ({WATER} and resid 1:2)")
@@ -150,7 +152,8 @@ def test_every_replica_is_sized_and_only_an_equal_size_is_silent(monkeypatch):
             logging.getLogger("mdscope.test"), (request,), table, bound, chunk_frames=100, stage="execute",
             system="s", replica=replica, sized=sized)
         warned += [(record["context"]["replica"], record["context"]["groups"]) for record in records]
-    assert warned == [("r2", 56)]
+    assert warned == [("r2", 56), ("r3", 56)]  # recorded for each replica
+    assert [record.diagnostic["context"]["replica"] for record in caplog.records] == ["r2"]  # logged once
 
 
 def test_plan_and_execute_warn_once_per_system_without_changing_results(tmp_path, monkeypatch, capsys):
@@ -166,6 +169,10 @@ def test_plan_and_execute_warn_once_per_system_without_changing_results(tmp_path
     assert captured.err.count("large_pair_evidence (stage=plan") == systems and "large_pair" not in captured.out
     assert cli.main(["execute", str(config)]) == 0
     assert capsys.readouterr().err.count("large_pair_evidence (stage=execute") == systems
+    saved = [json.loads(path.read_text())["warnings"] for path in sorted(tmp_path.rglob("warnings.json"))]
+    replicas = {(item["context"]["system"], item["context"]["replica"]) for items in saved for item in items}
+    assert len(saved) == len(replicas) > systems
+    assert all([item["code"] for item in items] == ["large_pair_evidence"] for items in saved)
     before = digests(tmp_path)
     # Nothing is pending, so nothing is announced.
     assert cli.main(["execute", str(config)]) == 0

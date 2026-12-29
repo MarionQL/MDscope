@@ -32,7 +32,7 @@ uncommitted, and is pruned and recomputed after an interruption.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, flock
@@ -51,7 +51,7 @@ from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.outputs import FrameGrid, FrameRange
 from ..core.alignment import apply_transform, fit_transform
 from ..core.coordinate_contracts import FrameView
-from ..core.diagnostics import Progress, warning
+from ..core.diagnostics import Progress, phase, warning
 from ..core.evidence_io import (
     DEFAULT_ADMISSION_BYTES, chunk_batches, grid_sha256, iter_evidence, load_evidence_manifest, profile_metadata_bytes,
     stage_rows, verify_evidence, verify_frame_grid, write_evidence,
@@ -117,7 +117,7 @@ def _staged_root(repout: Path, key: MeasurementKey, part: int, index: int) -> Pa
 def run_replica(
     plan: ReplicaPlan, observers: tuple[Observer, ...], open_trajectory: Callable[[], mda.Universe],
     repout: Path, *, chunk_frames: int, encoding: str, admitted: Callable[[], None] | None = None,
-    allowance: Allowance | None = None,
+    allowance: Allowance | None = None, warnings: Sequence[dict] = (),
 ) -> dict[MeasurementKey, EvidenceManifest]:
     """Produce and publish evidence for every pending measurement of ``plan``.
 
@@ -130,8 +130,10 @@ def run_replica(
     parts are verified, before anything is pruned, streamed or published (the
     caller's input receipt is written there). ``allowance`` (by default the
     one the sized observers share) decides how often their rows are flushed
-    within a chunk; it never affects what is measured or recorded. Returns
-    the newly published manifests.
+    within a chunk; it never affects what is measured or recorded.
+    ``warnings`` are the planning diagnostics of the pending measurements,
+    saved with the replica once it is admitted. Returns the newly published
+    manifests.
     """
     repout = Path(repout)
     _check_observers(plan, observers)
@@ -151,12 +153,13 @@ def run_replica(
         except OSError as exc:
             raise ValueError(f"The filesystem of {repout} cannot lock the replica for its single writer ({exc}); "
                              "execute this replica from one job at a time on a filesystem with flock support") from exc
-        return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, admitted, allowance)
+        return _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, admitted, allowance,
+                           warnings)
     finally:
         os.close(fd)
 
 
-def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, admitted, allowance):
+def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding, admitted, allowance, warnings):
     if any(evidence_root(repout, key).exists() != (key in plan.ready) for key in plan.requests):
         raise ValueError("Published evidence changed since planning; rebuild the replica plan")
     header = {"version": CHECKPOINT_VERSION, "replica": list(plan.replica), "topology_id": plan.table.topology_id,
@@ -165,14 +168,18 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
                                                                                     key=lambda item: _label(item[0]))},
               "chunk_frames": chunk_frames, "encoding": encoding}
     root = repout / "stream"
-    checkpoint, committed = _restore(repout, header, plan)
+    label = f"execute {'/'.join(plan.replica)}"
+    with phase(_LOG, f"{label}: checking for interrupted work"):
+        checkpoint, committed = _restore(repout, header, plan)
     if admitted is not None:
         admitted()
+    _save_warnings(repout, plan, warnings)
     if checkpoint is None and not plan.pending:
         return {}
     if checkpoint is None or checkpoint["next_part"] < checkpoint["n_parts"]:
         with ExitStack() as readers:
-            universe = open_trajectory()
+            with phase(_LOG, f"{label}: opening the trajectory"):
+                universe = open_trajectory()
             readers.callback(universe.trajectory.close)
             topology_id, _ = topology_identity(universe)
             if topology_id != plan.table.topology_id:
@@ -203,7 +210,7 @@ def _run_locked(plan, observers, open_trajectory, repout, chunk_frames, encoding
         # A killed publisher leaves its writer staging beside the generations.
         for stale in evidence_root(repout, key).parent.glob(".evidence-*"):
             shutil.rmtree(stale)
-    progress = Progress(_LOG, f"execute {'/'.join(plan.replica)}: consolidating measurements", len(plan.pending))
+    progress = Progress(_LOG, f"{label}: consolidating measurements", len(plan.pending))
     published = {}
     for done, key in enumerate(sorted(plan.pending, key=_label), 1):
         published[key] = write_evidence(evidence_root(repout, key), _committed_batches(repout, key, checkpoint),
@@ -221,8 +228,21 @@ def _save_frame_warning(repout, plan, checkpoint):
     message = "Sampled frames with nonfinite coordinates were marked invalid in the frame grid"
     record = warning(_LOG, "nonfinite_frame_coordinates", message, stage="execute",
                      system=plan.replica[0], replica=plan.replica[1], frames=count)
-    # One deterministic summary per replica's bound frame grid. A resumed publication replaces the same receipt.
-    atomic_json(repout / "warnings.json", {"source_id": plan.source_id, "warnings": [record]})
+    _save_warnings(repout, plan, [record])
+
+
+def _save_warnings(repout, plan, records):
+    """Merge ``records`` into the replica's warnings, one per code and measurement, in a fixed order.
+
+    A resumed attempt replaces its own records. Those of measurements published earlier from the same frames stay.
+    """
+    if not records:
+        return
+    path = repout / "warnings.json"
+    saved = json.loads(path.read_text()) if path.exists() else {}
+    kept = saved["warnings"] if saved.get("source_id") == plan.source_id else []
+    merged = {(record["code"], record["context"].get("measurement", "")): record for record in (*kept, *records)}
+    atomic_json(path, {"source_id": plan.source_id, "warnings": [merged[key] for key in sorted(merged)]})
 
 
 def _check_observers(plan, observers):

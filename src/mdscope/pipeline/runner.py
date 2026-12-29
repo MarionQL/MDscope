@@ -44,6 +44,7 @@ import numpy as np
 from ..config.normalize import analysis_runs, fit_definition, fit_library, population_anchors
 from ..config.options import DEFAULT_OUTPUT, setting
 from ..core.census import SCHEME as CENSUS_SCHEME
+from ..core.diagnostics import phase
 from ..core.sampling import (RESOLVER, agrees, canonical_request, check_resolution, describe, describe_resolution,
                              frame_slice, is_physical, resolve, sampled_frames_check, time_grid)
 from .observers import FitReference, build_observers, evidence_root, plan_replica, source_identity
@@ -318,6 +319,11 @@ def check_system_censuses(censuses, variable=None):
             f"{{<population>: {REPLICA_SPECIFIC}}}")
 
 
+def _parsed_census(cfg, inputs, label):
+    with phase(_LOG, f"execute {label}: reading the topology"):
+        return topology_census(cfg, inputs.key[0], _universe(inputs.topology), label)[1]
+
+
 def census_preflight(cfg, base, systems=None, *, log=None):
     """Topology-only census of every replica of the selected systems, checked before anything is written.
 
@@ -343,7 +349,7 @@ def census_preflight(cfg, base, systems=None, *, log=None):
         else:
             key = (inputs.key[0], str(inputs.topology.resolve()))
             if key not in by_topology:
-                by_topology[key] = topology_census(cfg, inputs.key[0], _universe(inputs.topology), label)[1]
+                by_topology[key] = _parsed_census(cfg, inputs, label)
             census = by_topology[key]
         censuses[inputs.key] = census
         if log is not None:
@@ -585,8 +591,9 @@ def execute(cfg, base, requests, *, systems=None, log=_LOG.info):
     chunk, encoding = setting(cfg, "execution", "chunk_frames"), setting(cfg, "execution", "encoding")
     summary, sized = [], set()
     for inputs in replicas(cfg, base, systems):
-        plan, topology, open_trajectory, root, receipt = plan_study_replica(
-            cfg, base, requests, inputs, censuses[inputs.key], grids=grids, preflight=preflight.get(inputs.key))
+        with phase(_LOG, f"execute {'/'.join(inputs.key)}: checking inputs and planning"):
+            plan, topology, open_trajectory, root, receipt = plan_study_replica(
+                cfg, base, requests, inputs, censuses[inputs.key], grids=grids, preflight=preflight.get(inputs.key))
         root.mkdir(parents=True, exist_ok=True)
         if is_physical(receipt["sampling"]["request"]):
             log(f"{'/'.join(inputs.key)}: {describe_resolution(receipt['sampling'])}")
@@ -597,21 +604,22 @@ def execute(cfg, base, requests, *, systems=None, log=_LOG.info):
         write_receipt = partial(atomic_json, root / RECEIPT, receipt)
         if plan.pending:
             # Replicas may hold different numbers of solvent molecules, so every replica's runs are sized.
-            warn_large_pair_evidence(_LOG, [plan.requests[key] for key in plan.requests if key in plan.pending],
-                                     plan.table, plan.bound, chunk_frames=chunk, stage="execute",
-                                     system=inputs.key[0], replica=inputs.key[1], sized=sized)
+            warnings = warn_large_pair_evidence(
+                _LOG, [plan.requests[key] for key in plan.requests if key in plan.pending], plan.table, plan.bound,
+                chunk_frames=chunk, stage="execute", system=inputs.key[0], replica=inputs.key[1], sized=sized)
             # Resolved here, where the replica is measured, with its topology already resident.
             allowance = Allowance.detect(cfg.get("memory"))
             log(f"{'/'.join(inputs.key)}: memory allowance {allowance.describe()}")
             produced = run_replica(plan, build_observers(plan, allowance), open_trajectory, root, chunk_frames=chunk,
                                    encoding=encoding, admitted=write_receipt,
-                                   allowance=allowance)
+                                   allowance=allowance, warnings=warnings)
         else:
             write_receipt()
             produced = {}
         del receipt, write_receipt
-        kept, published = (_publish_burials(cfg, topology, requests, burials, by_key, root, encoding)
-                            if burials else (0, 0))
+        with phase(_LOG, f"execute {'/'.join(inputs.key)}: checking and publishing burials"):
+            kept, published = (_publish_burials(cfg, topology, requests, burials, by_key, root, encoding)
+                               if burials else (0, 0))
         summary.append((inputs.key, len(plan.ready) + kept, len(produced) + published))
     return summary
 

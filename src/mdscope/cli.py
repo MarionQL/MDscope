@@ -15,10 +15,11 @@ import copy
 import json
 import logging
 import sys
+from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 
-from .core.diagnostics import CommandHandler, Progress, warning
+from .core.diagnostics import CommandHandler, Progress, phase, warning
 
 
 _LOG = logging.getLogger(__name__)
@@ -382,12 +383,16 @@ def statistics(cfg, base, requests, destination, *, log=_LOG.info):
                 contrasts=() if request.key.estimator_id == "single_origin_msd" else pairs,
                 budget_bytes=remaining, fit_definition=definition,
                 incompatible=reporter(request.key))
-            yield from _warn_on_bootstrap_cap(request.key, inferred, warnings)
+            # One measurement can take most of the run, so its own elapsed time is reported until it is saved.
+            with phase(_LOG, f"statistics: {request.key.estimator_id}/{request.key.run_id} "
+                             f"({done} of {len(supported)})"):
+                yield from _warn_on_bootstrap_cap(request.key, inferred, warnings)
             del sources
             progress.update(done)
 
-    return write_statistics(destination, records(), unavailable=unavailable, alignments=alignments,
-                            grids=grids, contrasts=contrasts, incompatible=incompatible, warnings=warnings)
+    with closing(records()) as inferred:  # a failed write also ends the running measurement's reports
+        return write_statistics(destination, inferred, unavailable=unavailable, alignments=alignments,
+                                grids=grids, contrasts=contrasts, incompatible=incompatible, warnings=warnings)
 
 
 def _warn_on_bootstrap_cap(key, records, warnings):

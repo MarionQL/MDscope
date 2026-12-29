@@ -162,11 +162,11 @@ def observers_for(plan, log, **options):
 REQUESTS_ORDER = (APL.key, RMSD.key)
 
 
-def run(repout, *, log=None, opened=None, chunk_frames=CHUNK, **options):
+def run(repout, *, log=None, opened=None, chunk_frames=CHUNK, warnings=(), **options):
     plan = plan_for(repout)
     log = [] if log is None else log
     return run_replica(plan, observers_for(plan, log, **options), opener([] if opened is None else opened),
-                       repout, chunk_frames=chunk_frames, encoding=ENCODING)
+                       repout, chunk_frames=chunk_frames, encoding=ENCODING, warnings=warnings)
 
 
 def digest(root):
@@ -309,6 +309,24 @@ def test_interrupted_stream_resumes_only_unfinished_work_with_identical_evidence
     if kind == "publication":
         assert digest(evidence_root(tmp_path, APL.key)) == apl
     assert not list(tmp_path.glob("evidence/*/.evidence-*"))
+
+
+@pytest.mark.recovery
+def test_planning_warnings_are_saved_once_beside_the_frame_warning_across_a_resume(tmp_path):
+    def large(name, groups):
+        return {"code": "large_pair_evidence", "message": "large",
+                "context": {"stage": "execute", "measurement": name, "groups": groups}}
+
+    def saved():
+        return json.loads((tmp_path / "warnings.json").read_text())["warnings"]
+
+    with pytest.raises(RuntimeError):
+        run(tmp_path, fail_on_flush=1, warnings=[large("contact/b", 2), large("contact/a", 1)])
+    assert saved() == [large("contact/a", 1), large("contact/b", 2)]
+    # The resumed attempt replaces its own record and keeps the other.
+    run(tmp_path, warnings=[large("contact/b", 3)])
+    assert saved()[:2] == [large("contact/a", 1), large("contact/b", 3)]
+    assert [item["code"] for item in saved()[2:]] == ["nonfinite_frame_coordinates"]
 
 
 @pytest.mark.recovery

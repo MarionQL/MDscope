@@ -1,15 +1,24 @@
 """Shared command diagnostics. Scientific evidence and identities do not depend on them."""
+from contextlib import contextmanager
 import logging
+from threading import Event, Thread
 from time import monotonic
+
+PLAIN_SECONDS = 30  # shortest time between progress lines in job logs
 
 
 def warning(logger, code, message, **context):
     """Log one diagnostic and return the same structured record for the owning receipt."""
     record = {"code": code, "message": message, "context": context}
+    log_warning(logger, record)
+    return record
+
+
+def log_warning(logger, record):
+    code, message, context = record["code"], record["message"], record["context"]
     label = " ".join(f"{key}={value}" for key, value in context.items())
     logger.warning("%s%s: %s", code, f" ({label})" if label else "", message,
                    extra={"diagnostic": record})
-    return record
 
 
 def _duration(seconds):
@@ -51,6 +60,37 @@ class Progress:
         self.last = now
 
 
+@contextmanager
+def phase(logger, label, *, clock=monotonic, interval=1):
+    """Report the elapsed time of work without a measurable total, from a thread, while the block runs.
+
+    A failed block reports nothing more: its error follows.
+    """
+    if not logger.isEnabledFor(logging.INFO):
+        yield
+        return
+    started, stop = clock(), Event()
+
+    def report(finished=False):
+        now = clock()
+        logger.info(f"{label}{'  finished' if finished else ''}  elapsed {_duration(now - started)}",
+                    extra={"phase": (now - started, finished), "progress_time": now})
+
+    def beat():
+        while not stop.wait(interval):
+            report()
+
+    thread = Thread(target=beat, name="mdscope-elapsed-time", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+    if clock() - started >= interval:
+        report(finished=True)
+
+
 class CommandHandler(logging.StreamHandler):
     """Use a single terminal line for progress, or periodic plain lines in job logs."""
 
@@ -63,13 +103,16 @@ class CommandHandler(logging.StreamHandler):
 
     def emit(self, record):
         self.clear_progress()
+        if hasattr(record, "phase"):
+            self._emit_phase(record)
+            return
         progress = getattr(record, "progress", None)
         if not progress:
             super().emit(record)
             return
         done, total = progress
         if not self.terminal:
-            if record.progress_initial or done == total or record.progress_time - self.last_plain >= 30:
+            if record.progress_initial or done == total or record.progress_time - self.last_plain >= PLAIN_SECONDS:
                 super().emit(record)
                 self.last_plain = record.progress_time
             return
@@ -78,6 +121,19 @@ class CommandHandler(logging.StreamHandler):
         self.stream.write(f"[{'#' * filled}{'-' * (20 - filled)}] {record.getMessage()}{ending}")
         self.flush()
         self.line = ending == "\r"
+
+    def _emit_phase(self, record):
+        """A terminal shows the running phase on its transient line; a job log only phases that last."""
+        elapsed, finished = record.phase
+        if self.terminal:
+            if not finished:
+                self.stream.write(f"{record.getMessage()}\r")
+                self.flush()
+                self.line = True
+            return
+        if elapsed >= PLAIN_SECONDS and (finished or record.progress_time - self.last_plain >= PLAIN_SECONDS):
+            super().emit(record)
+            self.last_plain = record.progress_time
 
     def clear_progress(self):
         if self.line:
