@@ -245,6 +245,48 @@ def merge_codes(held, codes):
     return np.insert(held, at[new], codes[new])
 
 
+def _pair_shape(left, right, kinds):
+    """How the axes combine: ``(identical atoms, participation profile, right axis kind, unordered pairs)``."""
+    identical = np.array_equal(left, right) and bool(len(left))
+    participation = identical and kinds[1] == "union"
+    right_kind = kinds[0] if participation else kinds[1]
+    return identical, participation, right_kind, identical and kinds[0] == right_kind
+
+
+def _group_total(n_left, n_right, participation, unordered):
+    return n_left if participation else n_left * (n_left + 1) // 2 if unordered else n_left * n_right
+
+
+def pair_group_count(table, left, right, options):
+    """The number of groups ``PairReduction`` keeps evidence for, counted without building them."""
+    kinds, requested = tuple(options["axis_kinds"]), options.get("axis_groups", ((), ()))
+    _, participation, right_kind, unordered = _pair_shape(left, right, kinds)
+    names = [_axis(table, atoms, kind, labels)[2]
+             for atoms, kind, labels in zip((left, right), (kinds[0], right_kind), requested)]
+    return _group_total(len(names[0]), len(names[1]), participation, unordered)
+
+
+def coarser_axes(table, left, right, options, limit):
+    """Axis kinds that ``PairReduction`` accepts for these atoms with few enough groups, or ``None``.
+
+    Residue axes become molecular types: both pair axes of identical sets,
+    which must stay alike, and otherwise the axis with more residues first,
+    until at most about ``limit`` groups remain. A sequence exclusion is
+    defined only between residues, so it leaves nothing to coarsen.
+    """
+    kinds = list(options["axis_kinds"])
+    if options["exclude_neighbors"]:
+        return None
+    if _pair_shape(left, right, kinds)[0]:
+        return ["molecular_type", "union" if kinds[1] == "union" else "molecular_type"]
+    sizes = [np.unique(table.residue_index[atoms]).size if kind == "residue" else 1
+             for atoms, kind in zip((left, right), kinds)]
+    for side in sorted((0, 1), key=lambda side: -sizes[side]):
+        if sizes[0] * sizes[1] > limit:
+            kinds[side], sizes[side] = "molecular_type", 1
+    return kinds
+
+
 class PairReduction:
     """One topology-bound pair population, its criterion and exact grouped exposures.
 
@@ -279,14 +321,11 @@ class PairReduction:
         exclude_neighbors = options["exclude_neighbors"]
         if options["chemistry"] == "salt_bridge":
             _require_salt_bridge(table, left, right)
-        identical = np.array_equal(left, right) and bool(len(left))
-        self.participation = identical and kinds[1] == "union"
-        right_kind = kinds[0] if self.participation else kinds[1]
+        identical, self.participation, right_kind, self.unordered = _pair_shape(left, right, kinds)
         self.left_entity, self.left_code, left_names, self.left_counts = _axis(table, left, kinds[0], requested[0])
         self.right_entity, self.right_code, right_names, self.right_counts = _axis(
             table, right, right_kind, requested[1])
         self.same_kind = _entity_kind(kinds[0]) == _entity_kind(right_kind)
-        self.unordered = identical and kinds[0] == right_kind
         if not self.unordered and (np.intersect1d(left, right).size or (
                 self.same_kind and np.intersect1d(self.left_entity, self.right_entity).size)):
             raise ValueError("Pair populations must be exact identical sets or disjoint physical populations")
@@ -299,7 +338,7 @@ class PairReduction:
             self.right_chain, self.right_number = sequence_positions(table, right)
         self.left_owner, self.right_owner = table.molecule_id[left], table.molecule_id[right]
         n_left, n_right = len(left_names), len(right_names)
-        size = n_left if self.participation else n_left * (n_left + 1) // 2 if self.unordered else n_left * n_right
+        size = _group_total(n_left, n_right, self.participation, self.unordered)
         allowance.reserve(f"{size} eligible pair groups", size * GROUP_BYTES, _NARROW)
         if self.participation:
             self.groups = tuple((a, "union") for a in left_names)

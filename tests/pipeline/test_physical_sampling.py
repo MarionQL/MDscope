@@ -956,7 +956,7 @@ def test_the_input_receipt_is_written_only_after_its_interrupted_stream_is_verif
     receipts_ = sorted(replicas_root.glob(f"*/*/{runner.RECEIPT}"))
     for path in receipts_:
         path.unlink()
-    part = sorted(replicas_root.glob("plain/r1/stream/parts/*/*/*/*.npy"))[0]
+    part = sorted(replicas_root.glob("plain/r1/stream/parts/*/*/*/evidence.pack"))[0]
     part.write_bytes(part.read_bytes()[:-8])  # a damaged committed part
     before = digests(tmp_path)
     capsys.readouterr()

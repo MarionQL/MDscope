@@ -64,6 +64,44 @@ flowchart TD
     I --> P
 ```
 
+### Evidence size of pair measurements
+
+Each measurement of a replica is saved as two files, `evidence.pack` and `manifest.json`, however many groups it has. Evidence saved by earlier versions, with one file per group, is still read; it is not recomputed or rewritten.
+
+Pair measurements (contact and hydrogen-bond occupancies and counts, bridges) keep evidence for every *possible* pair, so that a pair never seen in contact is a measured zero rather than missing. By default both axes are residues, and every water is a residue: four donors against 6,000 waters make 24,000 pairs. A hydrogen-bond count of them takes about 105 MiB per replica for every chunk of 100 sampled frames (the default `execution.chunk_frames`), more for longer chunks, and each pair is inferred. `validate --bind`, `plan --bind` and `execute` print a `large_pair_evidence` warning for a run above 10,000 pairs. The run still proceeds and its results are unaffected.
+
+Single waters are interchangeable, so a table of individual waters is rarely the intended quantity. Group them by molecular type instead. Type groups need every molecule's bonded identity, so the species must be named under `populations` (one anchor atom per molecule).
+
+**Use a separate configuration, with its own `output`, for a solvent population.** `populations` applies to the whole study: every population's anchors are membrane markers, so water there would enter leaflet assignment, membrane geometry and the `membrane` displacement frame. The populations are also part of every measurement's saved evidence, so changing them makes `execute` refuse what the study already holds. Copy the study's `systems`, `frames` and other inputs, leave out its membrane measurements, and set:
+
+```yaml
+output: results-water
+populations:
+  SOL: resname SOL and name O
+analyses:
+  hydrogen_bonds:
+    hydrogen_bond_count:
+      amide_water:
+        left: protein and name N
+        right: resname SOL
+        hydrogens: protein and name H
+        acceptors: resname SOL and name O
+        axis_kinds: [residue, molecular_type]
+```
+
+If its systems declare a `composition`, list this configuration's populations there. This gives one group per residue instead of one per residue and water. It is a different measurement with its own identity: the count of a residue's hydrogen bonds with any water.
+
+The axes to use depend on the run, and the warning names them:
+
+| Run | `axis_kinds` |
+|---|---|
+| Few residues against many molecules | `[residue, molecular_type]`, or `[molecular_type, residue]` when the molecules are on the left |
+| One selection against itself, such as lipids with lipids | `[molecular_type, molecular_type]` |
+| A `union` partner axis | `[molecular_type, union]` |
+| `exclude_neighbors`, bridges, or an occupancy that a derived residence time reads | Keep the axes and narrow the selections |
+
+Species already under `populations`, such as the lipids, need no separate configuration: add a run with a new name.
+
 ### Progress and warnings
 
 `execute`, `statistics`, and `publish` report progress on stderr. In a terminal they show a bar for sampled frames, completed measurements, or figure plans. Slurm and redirected logs get plain progress lines at the start, approximately every 30 seconds while work advances, and at completion. The estimate uses the observed rate for the current phase and appears after enough work has completed. Planning and consolidation have their own messages. On restart, execution starts the frame count at the last verified checkpoint and estimates time from work done in the current attempt.

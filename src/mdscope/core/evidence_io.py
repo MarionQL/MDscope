@@ -1,8 +1,12 @@
 """Immutable temporal evidence generations and projected, budgeted reads.
 
 Each physical part holds one stream and one bounded ordinal stripe. Time is
-stored separately once per generation. Parquet and NPY are explicit layout
-candidates. No layout is selected by default.
+stored separately once per generation. A generation is two files, whatever
+its number of groups: ``manifest.json`` and one pack holding every part end
+to end. A part's receipt gives its offset, size and digest, so a reader
+fetches and verifies only the byte ranges of the parts it projects. Version 2
+generations, which hold one file per part, are still read. Parquet and NPY
+are explicit part encodings. No encoding is selected by default.
 
 Publication validates each incoming batch once, checks cross-role support
 with one digest per stripe and group, compares declared cross-role bounds
@@ -17,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, replace
 from hashlib import sha256
-from io import BytesIO
+from io import DEFAULT_BUFFER_SIZE, BytesIO
 from itertools import product
 import json
 from math import prod
@@ -38,7 +42,7 @@ from ..contracts.outputs import (
     validate_evidence_batch, validate_profile_group,
     validate_profile_streams,
 )
-from .persistence import atomic_json, durable_bytes, ensure_dir, sync_directory
+from .persistence import atomic_json, ensure_dir, sync_directory
 from .provenance import json_digest
 
 if TYPE_CHECKING:
@@ -48,6 +52,14 @@ if TYPE_CHECKING:
 _GRID = np.dtype([("ordinal", "<i8"), ("source", "<i8"), ("time", "<f8"), ("valid", "?")])
 _CODECS = {"npy": (None, None), "parquet-snappy": ("snappy", None),
            **{f"parquet-zstd-{level}": ("zstd", level) for level in (1, 3, 6)}}
+# The one payload file of a generation.
+PACK = "evidence.pack"
+# The earlier layout, one file per part: read, never written.
+_FILES_VERSION = 2
+# What evidence rows, streams and grids mean. Packing (version 3) moved the
+# encoded parts between files only, so a measurement keeps the scientific
+# identity its version 2 generation has.
+_LOGICAL_VERSION = 2
 DEFAULT_MAX_PART_BYTES = 1 << 20
 DEFAULT_ADMISSION_BYTES = 16 << 20
 # Reader scratch beside the charged stripe bytes (verified payload and decoded rows). Two reads may coexist.
@@ -74,6 +86,9 @@ def _manifest_data(manifest):
     for field in ("profile_population", "radial_population", "displacement_cohorts", "displacement_source_id"):
         if not data["binding"][field]:
             del data["binding"][field]
+    for part in data["parts"]:
+        if part["offset"] is None:  # a version 2 part is its own file
+            del part["offset"]
     return data
 
 
@@ -81,6 +96,7 @@ def _ids(manifest):
     logical = _manifest_data(manifest)
     parts = logical.pop("parts")
     del logical["scientific_id"], logical["physical_id"]
+    logical["version"] = _LOGICAL_VERSION
     scientific_id = json_digest(logical)
     return scientific_id, json_digest({"logical": scientific_id, "parts": parts})
 
@@ -104,21 +120,25 @@ def _encode(rows, encoding):
     return memoryview(sink.getvalue())
 
 
-def _write_part(root, parts, rows, grid, encoding, role=None, group=None):
-    """Encode one stripe, prove it decodes to the logical receipt, then write it.
+def _write_part(pack, parts, rows, grid, encoding, role=None, group=None):
+    """Encode one stripe, prove it decodes to the logical receipt, then append it to the open ``pack``.
 
     The round trip reads the in-memory encoding of this stripe only, so a
     defective encoder cannot publish an undecodable immutable generation.
+    The bytes are readable through the pack's path on return, and durable
+    once the writer flushes the whole pack.
     """
     payload = _encode(rows, encoding)
     part = EvidencePart(
-        f"part-{len(parts):06d}.{encoding.split('-')[0]}", encoding,
+        PACK, encoding,
         FrameRange(int(grid["ordinal"][0]), int(grid["ordinal"][-1]) + 1),
         PhysicalWindow(float(grid["time"][0]), float(grid["time"][-1])),
         payload.nbytes, sha256(payload).hexdigest(), sha256(_bytes(rows)).hexdigest(), rows.nbytes, role, group,
+        parts[-1].offset + parts[-1].nbytes if parts else 0,
     )
     _decode(payload, part, rows.dtype)
-    durable_bytes(root / part.path, payload)
+    pack.write(payload)
+    pack.flush()
     parts.append(part)
 
 
@@ -462,8 +482,8 @@ def _require_bound(lower, upper, lower_role, upper_role, scale=None):
                          f"in {int(np.count_nonzero(exceeds))} observed cells")
 
 
-def _write_batches(root, batches, request, definition, encoding, max_part_bytes):
-    """Write every batch's grid and group rows under ``root``.
+def _write_batches(root, pack, batches, request, definition, encoding, max_part_bytes):
+    """Append every batch's grid and group rows to ``pack``, the open pack file of ``root``.
 
     Returns the first binding and frame metadata, the parts, the grid parts by
     start ordinal, the streams' digests and coverage, the partition bounds and
@@ -487,7 +507,7 @@ def _write_batches(root, batches, request, definition, encoding, max_part_bytes)
             raise ValueError("Evidence stripe exceeds writer part budget")
         grid = _grid_rows(batch.grid)
         start = int(grid["ordinal"][0])
-        last_source = _admit_grid(root, parts, grids, grid, last_source, encoding, grid_digest)
+        last_source = _admit_grid(pack, parts, grids, grid, last_source, encoding, grid_digest)
         cells = _sparse_cells(batch)
         for group_index, group in enumerate(batch.groups):
             stream = (batch.role, group)
@@ -499,7 +519,7 @@ def _write_batches(root, batches, request, definition, encoding, max_part_bytes)
             _require_aligned(supports, start, group, _support(rows, batch.intrinsic_axes))
             if definition.family == "displacement":
                 _require_displacement_grid(supports, start, rows, batch.intrinsic_axes)
-            _write_part(root, parts, rows, grid, encoding, *stream)
+            _write_part(pack, parts, rows, grid, encoding, *stream)
             bounds.add(start, group, batch.role, rows, parts[-1])
             digest.update(_bytes(rows))
             streams[stream] = (digest, schema, start + size)
@@ -508,7 +528,7 @@ def _write_batches(root, batches, request, definition, encoding, max_part_bytes)
     return first, parts, grids, streams, bounds, grid_digest
 
 
-def _admit_grid(root, parts, grids, grid, last_source, encoding, grid_digest):
+def _admit_grid(pack, parts, grids, grid, last_source, encoding, grid_digest):
     """Write a stripe's grid the first time its start ordinal is seen; the last source index written.
 
     A repeated start ordinal must carry the identical grid.
@@ -522,7 +542,7 @@ def _admit_grid(root, parts, grids, grid, last_source, encoding, grid_digest):
         raise ValueError("Noncontiguous evidence grid")
     if int(grid["source"][0]) <= last_source:
         raise ValueError("Out-of-order source indices across evidence stripes")
-    _write_part(root, parts, grid, grid, encoding)
+    _write_part(pack, parts, grid, grid, encoding)
     grids[start] = parts[-1]
     grid_digest.update(_bytes(grid))
     return int(grid["source"][-1])
@@ -558,8 +578,10 @@ def write_evidence(
     with TemporaryDirectory(prefix=".evidence-", dir=destination.parent) as staging:
         root = (Path(staging) / "generation").resolve()
         root.mkdir()
-        first, parts, grids, streams, bounds, grid_digest = _write_batches(
-            root, batches, request, definition, encoding, max_part_bytes)
+        with open(root / PACK, "xb") as pack:
+            first, parts, grids, streams, bounds, grid_digest = _write_batches(
+                root, pack, batches, request, definition, encoding, max_part_bytes)
+            os.fsync(pack.fileno())
         initial, last = next(iter(grids.values())), grids[next(reversed(grids))]
         manifest = EvidenceManifest(
             EVIDENCE_VERSION, True, first[0], first[1][0], FrameRange(initial.frames.start, last.frames.stop),
@@ -597,10 +619,37 @@ def _is_digest(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
+def _check_layout(manifest):
+    """Every part has its own bytes: consecutive ranges of the pack, or one file each in version 2."""
+    if manifest.version == _FILES_VERSION:
+        paths = {part.path for part in manifest.parts}
+        if (len(paths) != len(manifest.parts) or any(part.offset is not None for part in manifest.parts)
+                or any(Path(path).name != path or path in {"", ".", ".."} for path in paths)):
+            raise ValueError("Invalid evidence part receipt")
+        return
+    end = 0
+    for part in manifest.parts:
+        if part.path != PACK or type(part.offset) is not int or part.offset != end:
+            raise ValueError("Invalid evidence part receipt")
+        end += part.nbytes
+
+
+def _check_pack(manifest, root):
+    """Refuse a pack holding fewer or more bytes than its manifest's parts, without reading it."""
+    if manifest.version == _FILES_VERSION:
+        return
+    try:
+        size = os.lstat(root / PACK).st_size
+    except OSError as exc:
+        raise ValueError(f"Missing or corrupt evidence receipt: {PACK}") from exc
+    if size != manifest.parts[-1].offset + manifest.parts[-1].nbytes:
+        raise ValueError(f"Missing or corrupt evidence receipt: {PACK} has {size} bytes, not those its manifest lists")
+
+
 def _inventory(manifest):
-    if manifest.version != EVIDENCE_VERSION or manifest.complete is not True:
-        raise ValueError(f"Unsupported or incomplete evidence manifest (this version reads version {EVIDENCE_VERSION} "
-                         "generations; write a new output generation)")
+    if manifest.version not in (_FILES_VERSION, EVIDENCE_VERSION) or manifest.complete is not True:
+        raise ValueError(f"Unsupported or incomplete evidence manifest (this version reads versions {_FILES_VERSION} "
+                         f"and {EVIDENCE_VERSION}; write a new output generation)")
     if not valid_replica(manifest.replica):
         raise ValueError("Invalid replica identity in the evidence manifest")
     if _ids(manifest) != (manifest.scientific_id, manifest.physical_id):
@@ -633,14 +682,12 @@ def _inventory(manifest):
             or any(not _is_digest(receipt) for _, receipt in manifest.dependencies)
             or any(not _is_digest(stream.sha256) for stream in manifest.streams)):
         raise ValueError("Invalid scientific evidence receipt")
-    files, grid = set(), {}
+    grid = {}
     inventory = {key: [] for key in streams}
     for part in manifest.parts:
-        if (part.path in files or Path(part.path).name != part.path or part.path in {"", ".", ".."}
-                or part.encoding not in _CODECS or part.nbytes <= 0
+        if (part.encoding not in _CODECS or part.nbytes <= 0
                 or not _is_digest(part.sha256) or not _is_digest(part.logical_sha256)):
             raise ValueError("Invalid evidence part receipt")
-        files.add(part.path)
         if part.role is None:
             if part.group is not None or part.frames.start in grid:
                 raise ValueError("Duplicate or malformed grid stripe")
@@ -650,6 +697,7 @@ def _inventory(manifest):
             if key not in inventory:
                 raise ValueError("Undeclared role/group evidence stripe")
             inventory[key].append(part)
+    _check_layout(manifest)
     ordered = sorted(grid.values(), key=lambda part: part.frames.start)
     start, previous_time = manifest.frames.start, None
     for part in ordered:
@@ -834,15 +882,21 @@ def _load_manifest(root):
 def _read_rows(root, part, dtype):
     """Read one stripe's bytes once, verify their size and digest, and decode exactly those bytes.
 
-    ``_inventory`` admits only plain file names, and a symbolic link in
-    the generation is refused rather than followed.
+    Only the stripe's own range of the pack is read, so reading a group costs
+    its own bytes however many groups the generation holds. A version 2 part
+    is a whole file and must end where its receipt says. ``_inventory`` admits
+    only plain file names, and a symbolic link in the generation is refused
+    rather than followed.
     """
+    offset, size = (0, part.nbytes + 1) if part.offset is None else (part.offset, part.nbytes)
     try:
         fd = os.open(root / part.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError as exc:
         raise ValueError(f"Missing or corrupt evidence receipt: {part.path}") from exc
-    with os.fdopen(fd, "rb") as handle:
-        payload = handle.read(part.nbytes + 1) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+    # A buffer no larger than the stripe: the default one would also fetch its neighbours in the pack.
+    with os.fdopen(fd, "rb", buffering=max(2, min(size, DEFAULT_BUFFER_SIZE))) as handle:
+        handle.seek(offset)
+        payload = handle.read(size) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
     if len(payload) != part.nbytes or sha256(payload).hexdigest() != part.sha256:
         raise ValueError(f"Missing or corrupt evidence receipt: {part.path}")
     return _decode(payload, part, dtype)
@@ -1007,6 +1061,7 @@ def _current_inventory(manifest, root):
     if held is not None and held[0]() is manifest and held[1] == receipt:
         return held[2]
     inventory = _inventory(manifest)
+    _check_pack(manifest, root)
     if manifest != load_evidence_manifest(root):
         raise ValueError("Stale saved evidence manifest")
     try:
@@ -1105,6 +1160,7 @@ def verify_evidence(
     """
     (streams, grids, inventory), byte_budget = _admission_plan(manifest, budget_bytes)
     root = Path(root).resolve()
+    _check_pack(manifest, root)
     definition = estimator_definition(manifest.binding.key.estimator_id)
     bounds = _Bounds(definition, lambda part, dtype: _read_rows(root, part, dtype))
     # Group-major order keeps bounded roles of one group adjacent.

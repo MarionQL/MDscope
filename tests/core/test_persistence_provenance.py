@@ -7,7 +7,7 @@ from mdscope import config
 from mdscope.core import persistence, provenance
 
 
-@pytest.mark.parametrize("name", ["ensure_dir", "atomic_json", "durable_bytes", "sync_directory", "sync_file"])
+@pytest.mark.parametrize("name", ["ensure_dir", "atomic_json", "sync_directory", "sync_file"])
 def test_persistence_helpers_are_owned_by_core(name):
     assert not hasattr(config, name)
     assert callable(getattr(persistence, name))
@@ -52,10 +52,6 @@ def test_written_files_and_their_directory_are_flushed_before_they_count(tmp_pat
     persistence.atomic_json(tmp_path / "checkpoint.json", {"next_part": 1})
     import stat
     assert replaced == [1] and stat.S_ISREG(synced[0]) and stat.S_ISDIR(synced[1])
-    persistence.durable_bytes(tmp_path / "part", b"payload")
-    assert (tmp_path / "part").read_bytes() == b"payload" and stat.S_ISREG(synced[2])
-    with pytest.raises(FileExistsError):
-        persistence.durable_bytes(tmp_path / "part", b"other")
 
 
 def test_created_directories_are_flushed_into_their_parents(tmp_path, monkeypatch):

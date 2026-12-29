@@ -46,6 +46,16 @@ def bridge_presence(touching, *, max_joins, arms=False, allowance=None):
                      axis=0)
 
 
+def _group_total(names, types):
+    return len(names) * (len(names) - 1) // 2 * len(types)
+
+
+def bridge_group_count(table, target, partner, options):
+    """The number of groups ``BridgeReduction`` keeps evidence for, counted without building them."""
+    return _group_total(_axis(table, target, "residue", ())[2],
+                        _axis(table, partner, "molecular_type", options.get("axis_groups", ((), ()))[1])[2])
+
+
 class BridgeReduction:
     """Residue-pair × bridge-type presence over one target and partner population.
 
@@ -80,7 +90,7 @@ class BridgeReduction:
             partners = Counter(label[entity] for entity, n in arms.items() if n >= 2)
         self.label = dict(zip(self.target_entity.tolist(), np.asarray(names)[code].tolist()))
         self.type = dict(zip(self.partner_entity.tolist(), np.asarray(types)[partner_code].tolist()))
-        size = len(names) * (len(names) - 1) // 2 * len(types)
+        size = _group_total(names, types)
         if not size:
             raise ValueError("Bridges need at least two target residues and one bridge type")
         # Target pairs grow quadratically: reserve the grid before building it.

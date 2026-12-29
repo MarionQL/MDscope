@@ -147,7 +147,7 @@ def test_admission_budget_covers_aligned_roles_before_payload_decode(tmp_path, m
         low, high = (low, middle) if single_role_fits(middle) else (middle, high)
     opened = []
     decode = evidence_io._decode
-    monkeypatch.setattr(evidence_io, "_decode", lambda *args: opened.append(args[1].path) or decode(*args))
+    monkeypatch.setattr(evidence_io, "_decode", lambda *args: opened.append(args[1].offset) or decode(*args))
     for budget in (high, high + 1024):
         with pytest.raises(ValueError, match="Aligned evidence stripe exceeds byte budget"):
             validate_saved_evidence(manifest, request, root, budget_bytes=budget)
@@ -160,7 +160,7 @@ def test_admission_budget_covers_aligned_roles_before_payload_decode(tmp_path, m
     assert not target.exists() and not list(tmp_path.glob(".evidence-*"))
     opened.clear()
     validate_saved_evidence(manifest, request, root, budget_bytes=2 * high)
-    assert sorted(opened) == sorted(part.path for part in manifest.parts)
+    assert sorted(opened) == sorted(part.offset for part in manifest.parts)
     with pytest.raises(ValueError, match="admission budget"):
         validate_saved_evidence(manifest, request, root, budget_bytes=0)
 
@@ -321,8 +321,7 @@ def test_sparse_state_preservation_projected_decode_and_conversion(tmp_path, mon
     assert projected.values[:, 0].tolist() == [0, None, None, None]
     assert projected.state[:, 0].tolist() == [0, State.ABSENT_POPULATION,
                                               State.MISSING_OBSERVATION, State.INVALID_DENOMINATOR]
-    part = next(item for item in manifest.parts if item.role == "pair_eligibility")
-    (root / part.path).unlink()
+    (root / evidence_io.PACK).unlink()
     with pytest.raises(ValueError, match="Missing or corrupt"):
         evidence_io.verify_evidence(manifest, root)
     assert evidence_io.load_evidence_manifest(tmp_path / "new") == converted

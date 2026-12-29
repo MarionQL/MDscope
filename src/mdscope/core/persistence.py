@@ -60,14 +60,6 @@ def sync_file(path: str | Path) -> None:
         os.fsync(handle.fileno())
 
 
-def durable_bytes(path: str | Path, data) -> None:
-    """Write a new file and flush its contents to stable storage before returning."""
-    with open(path, "xb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-
-
 def atomic_json(path: str | Path, obj: Any) -> None:
     """Replace ``path`` with ``obj`` as JSON; a crash leaves either the old or the complete new file."""
     path = Path(path)

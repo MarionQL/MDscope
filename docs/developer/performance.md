@@ -149,7 +149,7 @@ Ranked by measured contribution to the medium study; items without a separate me
 |---|---|---|---|
 | 1 | DSSP: one blocking mkdssp per frame | 18 s profiled of execute; 81 ms per call | implemented |
 | 2 | Evidence commit and consolidation | about 20 s profiled of execute | per-part costs reduced (items 6, 7); layout and rewrite deferred (items 3, 4) |
-| 3 | One evidence file per (role, group, stripe) | 5,664 files medium; dense pairs grow as N_left × N_right | planning guard first; format change only after review |
+| 3 | One evidence file per (role, group, stripe) | 5,664 files medium; dense pairs grow as N_left × N_right | implemented: one pack per generation, and a planning warning |
 | 4 | Consolidation rewrites every committed part | rewrite share 3.7 s profiled of execute | low priority: small gain in the evidence transaction |
 | 5 | Repeated topology parsing | 7.9 s of 39.8 s unprofiled execute | rejected, except one parse per reference file per planning call |
 | 6 | Sparse group layout scans every cell per group | O(groups × cells) per batch | implemented |
@@ -181,15 +181,14 @@ Ranked by measured contribution to the medium study; items without a separate me
    - *Inefficiency:* fixed per-file cost (open, fsync, manifest entry), paid twice per stripe. See items 3, 4, 6, 7.
    - *Disposition:* items 6 and 7 reduce per-part work without changing a byte. The rest changes the format or the transaction and needs owner review.
 3. **One file per (role, group, stripe)** (`core/evidence_io.py`).
-   - *Current:* a residue × residue run groups by every possible pair. Every role except `pair_presence` stores a dense column per pair, and each (role, group, stripe) is its own file.
-   - *Complexity:* O(N_left × N_right × stripes) files. With every water kept, the hydrogen-bond count run alone writes 3,698 files per replica at 300 waters and an estimated 216,000 at 6,000 waters. The benchmark restricts those runs by default for this reason. The files hold a median of 249 bytes (at most 667), so filesystem blocks and inodes, not data, set the cost. On a cluster with inode quotas, a dense run can exhaust the quota before anything else fails.
-   - *Proposal considered:* several groups per part, with offsets in the manifest.
-   - *Why that alone does not fix the scaling:*
-     - The manifest also lists every (role, group) stream with its own digest: 3,696 streams and 2.8 MiB of JSON at 300 waters, about 20 times that at 6,000. Manifest memory charges, inference and the publication atlas all scale with possible pairs, however files are packed.
-     - Statistics reads one group or a small tile of groups at a time (`statistics/pairwise.py:_read_tile`, `statistics/dispatch.py:_replica_series`). Each part is verified by hashing the whole file, so packed parts would be read and hashed once per group they hold: total reads grow with the square of the groups per part. Packing would need per-group digests or tile-aligned parts.
-     - It needs an `EVIDENCE_VERSION` bump, a reader for both versions or recomputation of saved studies, and a rule for an interrupted run whose committed chunks are in the old layout.
-   - *Recommended first step:* at planning time, estimate each run's groups, streams and files and refuse or warn above a threshold. Document grouping solvent by residue name: waters are exchangeable, and a per-water pair table is rarely the intended quantity. This needs no format change.
-   - *Disposition:* the planning guard is the next step. A format change needs owner review and must include per-group verification. This is the largest remaining scaling risk.
+   - *Before:* a residue × residue run groups by every possible pair, every pair keeps a dense column per role, and each (role, group, stripe) was its own fsynced file: O(N_left × N_right × stripes) files. The files held a median of 249 bytes, so filesystem blocks and inodes, not data, set the cost, and a dense run could exhaust a cluster's inode quota.
+   - *Now (evidence version 3):* a generation is two files, `evidence.pack` and `manifest.json`, whatever its groups and stripes. The pack holds every encoded stripe end to end, and each stripe's receipt records its offset beside the size and digests it already had. A reader fetches, hashes and decodes only its own byte range, so reading groups a few at a time stays linear. The parts must tile the pack exactly: a gap, an overlap or an unlisted byte is refused. The pack is flushed once, before the manifest that names it.
+   - *Equivalence:* the encoded stripes, scientific identities, `records.jsonl` and statistics manifest are byte-identical to those of the file layout on the small dense study (25,820 stripes of 204 measurements). Only `physical_id`, which describes the layout, differs.
+   - *Earlier evidence:* version 2 generations are read, verified and inferred from as before, without recomputation. A stream interrupted with version 2 chunks resumes, and publishes a packed generation.
+   - *Measured:* see [evidence packing](#evidence-packing).
+   - *What still grows with possible pairs:* the manifest (about 810 bytes per stream and stripe, 57 MiB per replica at 6,000 waters, about three times the pack), the memory its readers are charged, inference and the pair atlas. These follow from keeping evidence for every possible pair, so that an unobserved pair is a measured zero.
+   - *Planning warning* (`pipeline/scale.py`): `validate --bind`, `plan --bind` and `execute` count each pair run's groups from the topology and warn above 10,000, with the evidence size to expect and how to group interchangeable molecules by type.
+   - *Disposition:* implemented.
 4. **Consolidation rewrite** (`pipeline/streaming.py:_run_locked`).
    - *Proposal:* when a published part would be byte-identical to a committed part (same encoding, same stripe), link or rename it instead of re-encoding and re-fsyncing it.
    - *Equivalence:* byte-identical files.
@@ -275,16 +274,30 @@ Ranked by measured contribution to the medium study; items without a separate me
 
 In the order they cost the candidate:
 
-1. **Evidence files and consolidation (register 3, 4).** These dominate any study with many pair groups: most of the dense-pairs study's 51 s, and file counts that grow as N_left × N_right. The manifest, inference and atlas grow the same way, so packing files alone would not fix the scaling. A planning-time guard on group counts comes first; a format change needs owner review.
+1. **Evidence files and consolidation (register 3, 4).** These dominate any study with many pair groups: most of the dense-pairs study's 51 s, and file counts that grow as N_left × N_right. Packing has since fixed the file count and most of the commit time; the manifest, inference and atlas still grow with the possible pairs, which planning now warns about.
 2. **Per-draw bootstrap work (register 8).** Draws are now batched, which halved the catalog study's statistics. What remains is mostly drawing each ordinal's block starts from its own Philox stream. Bins and categories that share a draw coordinate redraw the same starts: 80 % of the medium study's draws repeat. A 16 MiB cache of starts saved about 2.5 s more for 13 MiB of RSS in a prototype; it was not added, because series with different block lengths cannot share starts and the synthetic series all have the same one.
 3. **Repeated topology parsing (register 5).** 7.9 s of the medium execute, fixed per replica. Rejected for the provenance and memory reasons in the register.
 4. **Figure rendering (register 11).** Matplotlib's Agg rendering and PNG encoding dominate publication. Making them faster changes the figures.
 5. **FreeSASA and mkdssp (register 15, 18).** Both costs are inside external code. mkdssp's start-up is now overlapped with the stream, and the SASA neighborhoods are as small as the exact overlap test allows.
 
+### Evidence packing
+
+Measured after the audit, with `--dense-pairs` studies on one 4-core machine, one run at a time unless noted.
+
+| study | command | repeats | files layout | packed |
+|---|---|---|---|---|
+| `--lattice 12 --waters 300 --span 200` | execute, wall s | 2 | 98.0 | 39.9 |
+| | statistics, wall s | 1 | 64.3 | 67.3 (within noise) |
+| | files under `results/replicas` | | 26,028 | 412 |
+| | disk used by execute, MiB | | 127 | 33 |
+| | peak RSS of execute, MiB | | 145 | 144 |
+
+At 6,000 waters (`--lattice 24 --waters 6000 --span 200`, the hydrogen-bond count run alone on one system's two replicas: 24,032 groups, 72,096 streams, one stripe), packed execution leaves 3 files per replica, a 20 MiB pack, a 57 MiB manifest and the input receipt, in place of some 72,000. It took 190 s with a 659 MiB peak, and statistics 128 s with a 659 MiB peak; other work shared the machine. The former estimate of 216,000 files was for three stripes, which are now three times the bytes in the same two files.
+
 ### Recommended next steps
 
-1. A planning-time estimate of each run's groups, streams and evidence files, refusing or warning above a threshold, plus documentation on grouping solvent by residue name (register 3).
-2. If dense pair tables are still needed afterwards, a new evidence version with tile-aligned parts and per-group digests (register 3).
+1. Done: the planning warning and packed evidence (register 3).
+2. If dense pair tables beyond some 100,000 groups are needed, a columnar manifest that stores each stripe's frames once and each stream's receipts as one row (register 3).
 3. Consolidation linking, only if a measured workload shows the rewrite matters (register 4).
 4. Parsing each fit reference file once per planning call (register 5).
 
