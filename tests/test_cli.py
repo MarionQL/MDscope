@@ -336,6 +336,37 @@ def test_execute_log_level_hides_progress_but_keeps_replay_summary(study, capsys
     assert "execute: checking topologies" not in captured.err
 
 
+def test_statistics_names_the_running_measurement_and_stops_reporting_when_a_write_fails(
+        study, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from mdscope import cli
+    from mdscope.statistics import manifest
+
+    events = []
+
+    @contextmanager
+    def phase(logger, label):
+        events.append(label)
+        try:
+            yield
+        finally:
+            events.append("ended")
+
+    monkeypatch.setattr(cli, "phase", phase)
+    assert run("statistics", study[0], "--output", tmp_path / "named") == 0
+    assert events[0].startswith("statistics: ") and "(1 of " in events[0]
+    assert events[1::2] == ["ended"] * (len(events) // 2)
+
+    def refuse(record):
+        raise OSError("injected write failure")
+
+    events.clear()
+    monkeypatch.setattr(manifest, "_record_line", refuse)
+    assert run("statistics", study[0], "--output", tmp_path / "failed") == 2
+    assert len(events) == 2 and events[1] == "ended"
+
+
 def test_statistics_summarizes_adaptive_caps_in_its_receipt(study, tmp_path, monkeypatch, capsys):
     from dataclasses import replace
 

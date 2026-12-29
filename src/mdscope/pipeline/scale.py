@@ -9,7 +9,7 @@ from ..analyses.contacts.bridges import bridge_group_count
 from ..analyses.contacts.pairs import coarser_axes, pair_group_count
 from ..config.runs import HBOND_PAIR_ESTIMATORS, PAIR_ESTIMATORS, measurement_path
 from ..contracts.measurements import EVENT_ROLES, estimator_definition
-from ..core.diagnostics import warning
+from ..core.diagnostics import log_warning
 
 # Pair groups of one run above which planning warns. Every possible pair keeps its own evidence and inference.
 PAIR_GROUP_WARNING = 10_000
@@ -73,26 +73,29 @@ def _advice(request, table, bound):
 
 
 def warn_large_pair_evidence(logger, requests, table, bound, *, chunk_frames, stage, system, replica=None, sized=None):
-    """Warn of every run whose possible pairs make its evidence and inference large; return the records.
+    """Warn of every run whose possible pairs make its evidence and inference large; return all their records.
 
-    ``sized``, a set shared by the calls for one command's replicas, silences a repeat of the same system,
-    run and number of groups.
+    ``sized``, a set shared by the calls for one command's replicas, keeps a repeat of the same system,
+    run and number of groups out of the log. Its record is still returned, for that replica's saved warnings.
     """
     records = []
     sized = set() if sized is None else sized
     for request in requests:
         groups = pair_groups(request, table, bound[request.key])
-        if groups is None or groups <= PAIR_GROUP_WARNING or (system, request.key, groups) in sized:
+        if groups is None or groups <= PAIR_GROUP_WARNING:
             continue
-        sized.add((system, request.key, groups))
         estimator = request.key.estimator_id
         streams = groups * len(estimator_definition(estimator).required_evidence_roles)
-        records.append(warning(
-            logger, "large_pair_evidence",
+        context = {"stage": stage, "system": system, **({} if replica is None else {"replica": replica}),
+                   "measurement": f"{estimator}/{request.key.run_id}", "groups": groups, "streams": streams}
+        message = (
             f"{measurement_path(request)} keeps evidence for {groups:,} possible groups ({streams:,} streams), "
             f"observed or not: about {groups * pair_bytes(estimator, chunk_frames) / 2**20:,.0f} MiB per replica for "
             f"every {chunk_frames} sampled frames (uncompressed), and inference of every group. "
-            f"{_advice(request, table, bound[request.key])}",
-            stage=stage, system=system, **({} if replica is None else {"replica": replica}),
-            groups=groups, streams=streams))
+            f"{_advice(request, table, bound[request.key])}")
+        record = {"code": "large_pair_evidence", "message": message, "context": context}
+        records.append(record)
+        if (system, request.key, groups) not in sized:
+            sized.add((system, request.key, groups))
+            log_warning(logger, record)
     return records
