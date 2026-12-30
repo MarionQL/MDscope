@@ -4,7 +4,7 @@
 
 ## hydrogen_bond_occupancy
 
-[Meaning and limitations](../../science/measurements.md#hydrogen_bond_occupancy) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#hydrogen_bond_occupancy) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -22,19 +22,31 @@
 | Compositions | pair_atlas |
 
 ```yaml
+selections:
+  amide_n: protein and chainID A and name N
+  amide_h: protein and chainID A and name H
+  lipids: resname DPPC POPC
 analyses:
   hydrogen_bonds:
+    defaults:
+      cutoff_A: 3.0
+      angle_deg: 150.0
+      inclusive: true
     hydrogen_bond_occupancy:
-      hydrogen_bond_occupancy:
-        left: chainID A and name N
-        right: resname SOL
-        hydrogens: chainID A and name H
-        acceptors: resname SOL and name O
+      amide_lipid:
+        left: '@amide_n'
+        right: '@lipids'
+        hydrogens: '@amide_h'
+        acceptors: resname DPPC POPC and name OH
+        axis_kinds:
+        - residue
+        - molecular_type
+        exclude_neighbors: 0
 ```
 
 ## hydrogen_bond_count
 
-[Meaning and limitations](../../science/measurements.md#hydrogen_bond_count) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#hydrogen_bond_count) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -52,19 +64,31 @@ analyses:
 | Compositions | scalar_forest, category_estimates, category_contrasts, pair_atlas |
 
 ```yaml
+selections:
+  amide_n: protein and chainID A and name N
+  amide_h: protein and chainID A and name H
+  water: resname SOL
+  water_oxygen: resname SOL and name O
 analyses:
   hydrogen_bonds:
+    defaults:
+      cutoff_A: 3.0
+      angle_deg: 150.0
+      inclusive: true
     hydrogen_bond_count:
-      hydrogen_bond_count:
-        left: chainID A and name N
-        right: resname SOL
-        hydrogens: chainID A and name H
-        acceptors: resname SOL and name O
+      amide_water:
+        left: '@amide_n'
+        right: '@water'
+        hydrogens: '@amide_h'
+        acceptors: '@water_oxygen'
+        axis_kinds:
+        - residue
+        - union
 ```
 
 ## unique_hbonded_partner_count
 
-[Meaning and limitations](../../science/measurements.md#unique_hbonded_partner_count) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#unique_hbonded_partner_count) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -82,14 +106,23 @@ analyses:
 | Compositions | scalar_forest, category_estimates, category_contrasts, pair_atlas |
 
 ```yaml
+selections:
+  amide_n: protein and chainID A and name N
+  amide_h: protein and chainID A and name H
+  water: resname SOL
+  water_oxygen: resname SOL and name O
 analyses:
   hydrogen_bonds:
+    defaults:
+      cutoff_A: 3.0
+      angle_deg: 150.0
+      inclusive: true
     unique_hbonded_partner_count:
-      unique_hbonded_partner_count:
-        left: chainID A and name N
-        right: resname SOL
-        hydrogens: chainID A and name H
-        acceptors: resname SOL and name O
+      waters_on_a:
+        left: '@amide_n'
+        right: '@water'
+        hydrogens: '@amide_h'
+        acceptors: '@water_oxygen'
         axis_kinds:
         - union
         - union
@@ -97,7 +130,7 @@ analyses:
 
 ## hbonds_per_reference_entity
 
-[Meaning and limitations](../../science/measurements.md#hbonds_per_reference_entity) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#hbonds_per_reference_entity) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -117,8 +150,12 @@ analyses:
 ```yaml
 analyses:
   hydrogen_bonds:
+    defaults:
+      cutoff_A: 3.0
+      angle_deg: 150.0
+      inclusive: true
     hbonds_per_reference_entity:
-      hbonds_per_reference_entity:
+      dppc_popc:
         left: resname DPPC and name OH
         right: resname POPC
         hydrogens: resname DPPC and name HO
@@ -126,11 +163,14 @@ analyses:
         axis_kinds:
         - molecular_type
         - molecular_type
+        axis_groups:
+        - - DPPC
+        - - POPC
 ```
 
 ## hbonded_neighbors_per_entity
 
-[Meaning and limitations](../../science/measurements.md#hbonded_neighbors_per_entity) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#hbonded_neighbors_per_entity) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -150,8 +190,12 @@ analyses:
 ```yaml
 analyses:
   hydrogen_bonds:
+    defaults:
+      cutoff_A: 3.0
+      angle_deg: 150.0
+      inclusive: true
     hbonded_neighbors_per_entity:
-      hbonded_neighbors_per_entity:
+      dppc_popc:
         left: resname DPPC and name OH
         right: resname POPC
         hydrogens: resname DPPC and name HO

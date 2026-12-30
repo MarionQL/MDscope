@@ -268,7 +268,7 @@ def _check_stripes(observers, frames):
         # The evidence format bounds the frames of one stored stripe, whatever the memory.
         if getattr(observer, "stripe_frames", frames) < frames:
             raise ValueError(f"{_label(observer.keys[0])}: one stored evidence stripe holds at most "
-                             f"{observer.stripe_frames} of its frames; lower trajectory.chunk_frames to at most "
+                             f"{observer.stripe_frames} of its frames; lower execution.chunk_frames to at most "
                              f"{observer.stripe_frames}")
 
 

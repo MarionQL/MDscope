@@ -4,7 +4,7 @@
 
 ## bilayer_normal
 
-[Meaning and limitations](../../science/measurements.md#bilayer_normal) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#bilayer_normal) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -22,16 +22,22 @@
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  headgroups: resname DPPC POPC and name P
 analyses:
   membrane:
+    defaults:
+      anchors: '@headgroups'
+      axis: z
     bilayer_normal:
-      bilayer_normal:
-        anchors: resname DPPC POPC and name P
+      local_tilt:
+        radius_A: 15.0
+        min_neighbors: 5
 ```
 
 ## thickness
 
-[Meaning and limitations](../../science/measurements.md#thickness) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#thickness) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -49,16 +55,20 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  headgroups: resname DPPC POPC and name P
 analyses:
   membrane:
+    defaults:
+      anchors: '@headgroups'
+      axis: z
     thickness:
-      thickness:
-        anchors: resname DPPC POPC and name P
+      phosphate: {}
 ```
 
 ## area_per_lipid
 
-[Meaning and limitations](../../science/measurements.md#area_per_lipid) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#area_per_lipid) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -76,16 +86,20 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  headgroups: resname DPPC POPC and name P
 analyses:
   membrane:
+    defaults:
+      anchors: '@headgroups'
+      axis: z
     area_per_lipid:
-      leaflets:
-        anchors: resname DPPC POPC and name P
+      leaflets: {}
 ```
 
 ## lipid_order
 
-[Meaning and limitations](../../science/measurements.md#lipid_order) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#lipid_order) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -103,17 +117,21 @@ analyses:
 | Compositions | category_estimates, category_contrasts |
 
 ```yaml
+selections:
+  tail_carbons: resname DPPC POPC and name C2 C3
 analyses:
   membrane:
+    defaults:
+      axis: z
     lipid_order:
-      lipid_order:
-        carbons: resname DPPC POPC and name C2 C3
+      tails:
+        carbons: '@tail_carbons'
         leaflets: dynamic
 ```
 
 ## signed_surface_distance
 
-[Meaning and limitations](../../science/measurements.md#signed_surface_distance) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#signed_surface_distance) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -131,12 +149,18 @@ analyses:
 | Compositions | scalar_forest, sequence_profile |
 
 ```yaml
+selections:
+  protein_ca: protein and name CA
+  headgroups: resname DPPC POPC and name P
 analyses:
   membrane:
+    defaults:
+      anchors: '@headgroups'
+      axis: z
     signed_surface_distance:
-      signed_surface_distance:
-        anchors: resname DPPC POPC and name P
-        target: chainID A and name CA
+      depth:
+        target: '@protein_ca'
         surface: midplane
         sign: axis
+        grouping: residue
 ```

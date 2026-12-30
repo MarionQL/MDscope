@@ -276,8 +276,9 @@ _SASA = {
 }
 _AXIS_KINDS = Option("Reference and partner axes: residue, molecular_type or union; the default depends on the "
                      "estimator", "list", choices=("residue", "molecular_type", "union"))
-_AXIS_GROUPS = Option("Two lists restricting the axes to exact group identities", "list")
-_EXCLUDE = _count("Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+_AXIS_GROUPS = Option("Two lists naming every molecular type of each axis, and types to report as absent; [] for "
+                      "an axis of another kind", "list")
+_EXCLUDE = _count("Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                   nullable=True, minimum=0)
 _CONTACT = {
     "left": _required("Reference or target atoms"),
@@ -290,10 +291,10 @@ _CONTACT = {
     "exclude_neighbors": _EXCLUDE,
 }
 _HBOND = {
-    "left": _required("Donor-side reference atoms"),
+    "left": _required("Reference or target atoms, whichever side donates"),
     "right": _required("Partner atoms"),
-    "hydrogens": _required("Hydrogens, each bonded to its donor"),
-    "acceptors": _required("Acceptor atoms"),
+    "hydrogens": _required("Hydrogens of either side, each bonded to its donor"),
+    "acceptors": _required("Acceptor atoms of either side"),
     "cutoff_A": _positive("Donor–acceptor distance in Å", 3.0),
     "angle_deg": Option("Minimum D–H···A angle in degrees", "number", 150.0, minimum=0, maximum=180,
                         exclusive=True),

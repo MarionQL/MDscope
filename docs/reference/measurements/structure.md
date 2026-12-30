@@ -4,7 +4,7 @@
 
 ## radius_of_gyration
 
-[Meaning and limitations](../../science/measurements.md#radius_of_gyration) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#radius_of_gyration) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -22,16 +22,19 @@
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  protein: protein
 analyses:
   structure:
     radius_of_gyration:
-      radius_of_gyration:
-        selection: chainID A and name CA
+      protein:
+        selection: '@protein'
+        weights: mass
 ```
 
 ## rmsd
 
-[Meaning and limitations](../../science/measurements.md#rmsd) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#rmsd) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -49,17 +52,26 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  chain_a_ca: protein and chainID A and name CA
+  chain_b_ca: protein and chainID B and name CA
 analyses:
   structure:
     rmsd:
-      rmsd:
-        selection: chainID A and name CA
+      a_internal:
+        selection: '@chain_a_ca'
+        fit: chain_a_ca
+      b_internal:
+        selection: '@chain_b_ca'
+        fit: chain_b_ca
+      b_relative_to_a:
+        selection: '@chain_b_ca'
         fit: chain_a_ca
 ```
 
 ## rmsf
 
-[Meaning and limitations](../../science/measurements.md#rmsf) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#rmsf) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -77,17 +89,20 @@ analyses:
 | Compositions | structural_profile, sequence_profile |
 
 ```yaml
+selections:
+  chain_a_ca: protein and chainID A and name CA
 analyses:
   structure:
     rmsf:
-      rmsf:
-        selection: chainID A and name CA
+      flexibility:
+        selection: '@chain_a_ca'
         fit: chain_a_ca
+        sites: ca
 ```
 
 ## dssp
 
-[Meaning and limitations](../../science/measurements.md#dssp) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#dssp) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -105,17 +120,22 @@ analyses:
 | Compositions | sequence_profile |
 
 ```yaml
+selections:
+  protein: protein
 analyses:
   structure:
     dssp:
-      dssp:
-        selection: chainID A
+      secondary:
+        selection: '@protein'
         backend_version: 4.4.0
+        state_groups:
+          helix: HGI
+          strand: EB
 ```
 
 ## sasa
 
-[Meaning and limitations](../../science/measurements.md#sasa) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#sasa) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -133,17 +153,34 @@ analyses:
 | Compositions | structural_profile, category_estimates, category_contrasts, sequence_profile |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  protein_and_lipids: protein or resname DPPC POPC
 analyses:
   structure:
     sasa:
-      environment:
-        target_selection: chainID A
-        occluder_selection: protein or resname DPPC POPC
+      isolated:
+        target_selection: '@chain_a'
+        occluder_selection: '@chain_a'
+        algorithm: shrake_rupley
+        probe_radius_A: 1.4
+        element_radii_A:
+          C: 1.7
+        n_points: null
+        n_slices: null
+        atom_sasa_expected_matches: null
+        grouping: residue
+        eligible_atoms: all
+      in_membrane:
+        target_selection: '@chain_a'
+        occluder_selection: '@protein_and_lipids'
+        element_radii_A:
+          C: 1.7
 ```
 
 ## sasa_burial
 
-[Meaning and limitations](../../science/measurements.md#sasa_burial) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#sasa_burial) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -164,14 +201,14 @@ analyses:
 analyses:
   structure:
     sasa_burial:
-      environment:
+      by_environment:
         isolated: structure.sasa.isolated
-        environment: structure.sasa.environment
+        environment: structure.sasa.in_membrane
 ```
 
 ## shape_anisotropy
 
-[Meaning and limitations](../../science/measurements.md#shape_anisotropy) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#shape_anisotropy) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -189,9 +226,12 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  protein: protein
 analyses:
   structure:
     shape_anisotropy:
-      shape_anisotropy:
-        selection: chainID A and name CA
+      protein:
+        selection: '@protein'
+        weights: mass
 ```

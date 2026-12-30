@@ -28,10 +28,9 @@ A pull request that changes only `docs/` and Markdown files runs the documentati
 `python scripts/generate_docs.py --write` regenerates, from `config/options.py` and the catalog:
 
 - the configuration and figure references, the CLI reference and `schema.json`;
-- the `@option` commentary in every example;
-- `examples/estimator_reference.explicit.yaml`, through the same `explicit_config` used by `mdscope resolve`.
+- the `#:` lines of [`examples/reference.yaml`](../../examples/reference.yaml), the only example: each option's meaning, default and choices.
 
-Each example must validate against the schema and resolve; the explicit example must request the same measurements as its source. Change an option or default in `config/options.py`, then regenerate; never edit generated files by hand. `tests/test_resolve.py` checks that every example's explicit form is schema-valid, equivalent and idempotent.
+Everything else in the example is written by hand: its values and the `#` comments that explain how to choose them and what they do to the results. Generation stops if a declared option is missing from it, so a new option cannot go unexplained there. The example must validate against the schema and resolve. Change an option or default in `config/options.py`, then regenerate; never edit generated text by hand. `tests/test_resolve.py` checks that the example's explicit form is schema-valid, equivalent and idempotent.
 
 ### Documentation figures
 

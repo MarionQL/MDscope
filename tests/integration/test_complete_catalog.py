@@ -1,7 +1,7 @@
 """Every catalog estimator through one study and the whole command workflow (#406 S8).
 
-The study runs the analyses of the generated catalog example
-(``examples/estimator_reference.yaml``: all 49 estimators, both chemistries
+The study runs the selections, analyses and figures of the reference example
+(``examples/reference.yaml``: all 49 estimators, both chemistries
 of the two shared contact estimators) on a synthetic membrane–protein
 system, through ``mdscope execute``, ``statistics`` and ``publish``:
 
@@ -221,20 +221,20 @@ def write_inputs(root):
 
 
 def catalog_config():
-    """The generated catalog example's analyses, re-targeted to the synthetic inputs."""
-    example = yaml.safe_load((ROOT / "examples" / "estimator_reference.yaml").read_text())
+    """The reference example's selections, analyses and figures, re-targeted to the synthetic inputs."""
+    example = yaml.safe_load((ROOT / "examples" / "reference.yaml").read_text())
     analyses = example["analyses"]
-    analyses["structure"]["dssp"]["dssp"].pop("backend_version")
-    analyses["structure"]["rmsd"]["b_internal"] = {"selection": "chainID B and name CA", "fit": "chain_b_ca"}
-    analyses["structure"]["rmsd"]["b_relative_to_a"] = {"selection": "chainID B and name CA", "fit": "chain_a_ca"}
-    analyses["displacement"]["diffusion_coefficient"]["diffusion_coefficient"]["fit_window_ps"] = [20, 100]
-    for estimator in ("restricted_mean_episode_duration", "event_survival_function"):
-        analyses["derived"][estimator][estimator]["horizon_ps"] = 60
-    analyses["derived"]["event_survival_function"]["event_survival_function"]["duration_step_ps"] = 10
-    for grid in ("density_1d", "density_2d", "density_3d"):  # explicit edges in place of the example's bins
-        analyses["distributions"][grid][grid].pop("bins", None)
-        analyses["distributions"][grid][grid]["edges_A"] = [[0, 20, 40, 60]] * int(grid[-2])
-    analyses["distributions"]["density_1d"]["density_1d"]["edges_A"] = [[0, 25, 50, 75, 100]]
+    analyses["structure"]["dssp"]["secondary"].pop("backend_version")
+    # Physical times within the synthetic trajectories' 150 ps.
+    analyses["displacement"]["diffusion_coefficient"]["lipids"]["fit_window_ps"] = [20, 100]
+    analyses["derived"]["defaults"]["horizon_ps"] = 60
+    analyses["derived"]["event_survival_function"]["interface_survival"]["duration_step_ps"] = 10
+    # A coarse volume: every bin is an estimand of the draws, and its count buys no coverage.
+    analyses["distributions"]["density_3d"]["hydration"]["bins"]["width"] = 20
+    example["publication"]["figures"]["distributions.density_3d.hydration"]["slices"] = [{"axis": "z", "at": 10}]
+    publication = {**example["publication"], "systems": ["s0", "s2"], "contrasts": ["s2_minus_s0"], "formats": ["svg"]}
+    # Left to its baseline, which never draws a temporal history.
+    publication["figures"].pop("displacement.single_origin_msd.lipids")
     return {
         "output": "results",
         "systems": {system: {
@@ -250,11 +250,12 @@ def catalog_config():
         "fits": {"chain_a_ca": {"selection": "chainID A and name CA", "reference": "reference.pdb"},
                  "chain_b_ca": {"selection": "chainID B and name CA", "reference": "reference.pdb"}},
         "leaflet_cohort": example["leaflet_cohort"],
+        "selections": example["selections"],
         "populations": example["populations"],
         "analyses": analyses,
         "statistics": {"contrasts": {"s2_minus_s0": ["s0", "s2"]}, "draws": 200, "block_frames": 2, "min_effective": 4,
                        "min_blocks": 3},
-        "publication": {"formats": ["svg"]},
+        "publication": publication,
     }
 
 
@@ -331,11 +332,11 @@ def test_every_catalog_estimator_is_configured_and_planned(study):
     assert {request.key.estimator_id for request in requests.values()} == {
         definition.id for definition in estimator_definitions()}
     assert len(estimator_definitions()) == 49
-    chemistry = {path: json.loads(dict(request.criterion_values).get("chemistry", "null"))
+    chemistry = {tuple(path.split(".")[:2]): json.loads(dict(request.criterion_values).get("chemistry", "null"))
                  for path, request in requests.items()}
     for estimator in ("connected_partner_fraction", "shared_entity_bridge_occupancy"):
-        assert chemistry[f"contacts.{estimator}.{estimator}"] == "geometric"
-        assert chemistry[f"hydrogen_bonds.{estimator}.{estimator}_hbond"] == "hydrogen_bond"
+        assert chemistry["contacts", estimator] == "geometric"
+        assert chemistry["hydrogen_bonds", estimator] == "hydrogen_bond"
 
 
 def test_interrupted_execution_resumes_to_the_uninterrupted_evidence(study):
@@ -440,6 +441,11 @@ def test_saved_only_statistics_and_publication_cover_every_estimator(study, tmp_
         definition.id for definition in estimator_definitions()}
     assert {item["status"] for item in decisions} <= {"generated", "skipped", "unsupported"}
     assert all(item["reason"] for item in decisions if item["status"] != "generated")
+    # Every figure the reference example asks for is drawn, except the one it disables.
+    asked = {path for path, item in catalog_config()["publication"]["figures"].items()
+             if not isinstance(item, dict) or item.get("enabled", True)}
+    drawn = {item["path"] for item in decisions if item["status"] == "generated"}
+    assert asked <= drawn, asked - drawn
     assert all(set(item["artifacts"]) <= set(manifest["artifacts"]) for item in decisions
                if item["status"] == "generated")
     # Temporal histories are supplementary and never a baseline figure.

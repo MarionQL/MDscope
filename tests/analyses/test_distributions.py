@@ -240,7 +240,7 @@ def test_oversized_grid_chunk_search_and_incompatible_inputs(tmp_path):
     req, = requests(over=density("density_3d", [list(range(28))] * 3))
     plan = plan_replica((req,), fixture(), tmp_path, replica=REPLICA, trajectory_id="synthetic")
     assert build_observers(plan)[0].stripe_frames == 2
-    with pytest.raises(ValueError, match="lower trajectory.chunk_frames to at most 2"):
+    with pytest.raises(ValueError, match="lower execution.chunk_frames to at most 2"):
         stream((req,), tmp_path, planned=plan, xyz=np.repeat(POSITIONS[None], 3, axis=0), chunk=3)
     assert not evidence_root(tmp_path, req.key).exists()
     # No checkpoint is left with the refused chunk: lowering chunk_frames as directed runs.

@@ -4,7 +4,7 @@
 
 ## composition_enrichment
 
-[Meaning and limitations](../../science/measurements.md#composition_enrichment) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#composition_enrichment) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -22,18 +22,29 @@
 | Compositions | category_estimates, category_contrasts |
 
 ```yaml
+selections:
+  interface_a: protein and chainID A and resid 3 4
+  interface_b: protein and chainID B and resid 4
+  headgroups: resname DPPC POPC and name P
 analyses:
   contacts:
+    defaults:
+      inclusive: true
+      chemistry: geometric
     composition_enrichment:
-      composition_enrichment:
-        left: chainID A
-        right: resname DPPC POPC
-        cutoff_A: 4.5
+      annulus:
+        left: '@interface_a'
+        right: '@headgroups'
+        cutoff_A: 10.0
+        axis_kinds:
+        - union
+        - molecular_type
+        reference: '@interface_b'
 ```
 
 ## contact_count
 
-[Meaning and limitations](../../science/measurements.md#contact_count) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#contact_count) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -51,13 +62,19 @@ analyses:
 | Compositions | pair_atlas |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  lipids: resname DPPC POPC
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     contact_count:
-      contact_count:
-        left: chainID A
-        right: resname DPPC POPC
-        cutoff_A: 4.5
+      protein_lipid:
+        left: '@chain_a'
+        right: '@lipids'
         axis_kinds:
         - residue
         - molecular_type
@@ -65,7 +82,7 @@ analyses:
 
 ## atom_pair_contact_count
 
-[Meaning and limitations](../../science/measurements.md#atom_pair_contact_count) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#atom_pair_contact_count) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -83,13 +100,19 @@ analyses:
 | Compositions | pair_atlas |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  lipids: resname DPPC POPC
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     atom_pair_contact_count:
-      atom_pair_contact_count:
-        left: chainID A
-        right: resname DPPC POPC
-        cutoff_A: 4.5
+      protein_lipid:
+        left: '@chain_a'
+        right: '@lipids'
         axis_kinds:
         - residue
         - molecular_type
@@ -97,7 +120,7 @@ analyses:
 
 ## contact_neighbors_per_entity
 
-[Meaning and limitations](../../science/measurements.md#contact_neighbors_per_entity) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#contact_neighbors_per_entity) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -115,21 +138,31 @@ analyses:
 | Compositions | category_estimates, category_contrasts, pair_atlas |
 
 ```yaml
+selections:
+  lipids: resname DPPC POPC
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     contact_neighbors_per_entity:
-      contact_neighbors_per_entity:
-        left: resname DPPC
-        right: resname POPC
-        cutoff_A: 4.5
+      lipid_mixing:
+        left: '@lipids'
+        right: '@lipids'
         axis_kinds:
         - molecular_type
         - molecular_type
+        axis_groups:
+        - - DPPC
+          - POPC
+        - - DPPC
+          - POPC
 ```
 
 ## contact_pair_enrichment
 
-[Meaning and limitations](../../science/measurements.md#contact_pair_enrichment) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#contact_pair_enrichment) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -147,13 +180,18 @@ analyses:
 | Compositions | pair_atlas |
 
 ```yaml
+selections:
+  lipids: resname DPPC POPC
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     contact_pair_enrichment:
-      contact_pair_enrichment:
-        left: resname DPPC
-        right: resname POPC
-        cutoff_A: 4.5
+      lipid_mixing:
+        left: '@lipids'
+        right: '@lipids'
         axis_kinds:
         - molecular_type
         - molecular_type
@@ -161,7 +199,7 @@ analyses:
 
 ## contact_occupancy
 
-[Meaning and limitations](../../science/measurements.md#contact_occupancy) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#contact_occupancy) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -179,18 +217,28 @@ analyses:
 | Compositions | pair_atlas |
 
 ```yaml
+selections:
+  interface_a: protein and chainID A and resid 3 4
+  interface_b: protein and chainID B and resid 4
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     contact_occupancy:
-      contact_occupancy:
-        left: chainID A and resid 3 4
-        right: chainID B and resid 4
-        cutoff_A: 4.5
+      interface:
+        left: '@interface_a'
+        right: '@interface_b'
+        axis_kinds:
+        - residue
+        - residue
+        exclude_neighbors: 0
 ```
 
 ## connected_partner_fraction
 
-[Meaning and limitations](../../science/measurements.md#connected_partner_fraction) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#connected_partner_fraction) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -208,20 +256,37 @@ analyses:
 | Compositions | scalar_forest, category_estimates, category_contrasts, pair_atlas |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  amide_n: protein and chainID A and name N
+  amide_h: protein and chainID A and name H
+  lipids: resname DPPC POPC
+  water: resname SOL
+  water_oxygen: resname SOL and name O
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     connected_partner_fraction:
-      connected_partner_fraction:
-        left: chainID A
-        right: resname DPPC POPC
-        cutoff_A: 4.5
+      lipids_bound_to_a:
+        left: '@chain_a'
+        right: '@lipids'
+        axis_kinds:
+        - union
+        - molecular_type
   hydrogen_bonds:
+    defaults:
+      cutoff_A: 3.0
+      angle_deg: 150.0
+      inclusive: true
     connected_partner_fraction:
-      connected_partner_fraction_hbond:
-        left: chainID A and name N
-        right: resname SOL
-        hydrogens: chainID A and name H
-        acceptors: resname SOL and name O
+      hbonded_water:
+        left: '@amide_n'
+        right: '@water'
+        hydrogens: '@amide_h'
+        acceptors: '@water_oxygen'
         axis_kinds:
         - union
         - union
@@ -229,7 +294,7 @@ analyses:
 
 ## residue_occlusion
 
-[Meaning and limitations](../../science/measurements.md#residue_occlusion) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#residue_occlusion) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -247,18 +312,27 @@ analyses:
 | Compositions | sequence_profile, pair_atlas |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  lipids: resname DPPC POPC
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     residue_occlusion:
-      residue_occlusion:
-        left: chainID A
-        right: resname DPPC POPC
-        cutoff_A: 4.5
+      by_lipids:
+        left: '@chain_a'
+        right: '@lipids'
+        axis_kinds:
+        - residue
+        - molecular_type
 ```
 
 ## coordination_count
 
-[Meaning and limitations](../../science/measurements.md#coordination_count) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#coordination_count) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -276,18 +350,28 @@ analyses:
 | Compositions | scalar_forest, category_estimates, category_contrasts, pair_atlas |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  lipids: resname DPPC POPC
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     coordination_count:
-      coordination_count:
-        left: chainID A
-        right: resname DPPC POPC
-        cutoff_A: 4.5
+      lipids_around_a:
+        left: '@chain_a'
+        right: '@lipids'
+        axis_kinds:
+        - union
+        - molecular_type
+        exclude_neighbors: null
 ```
 
 ## normalized_coordination_count
 
-[Meaning and limitations](../../science/measurements.md#normalized_coordination_count) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#normalized_coordination_count) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -305,18 +389,27 @@ analyses:
 | Compositions | scalar_forest, category_estimates, category_contrasts |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  lipids: resname DPPC POPC
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     normalized_coordination_count:
-      normalized_coordination_count:
-        left: chainID A
-        right: resname DPPC POPC
-        cutoff_A: 4.5
+      lipids_around_a:
+        left: '@chain_a'
+        right: '@lipids'
+        axis_kinds:
+        - union
+        - molecular_type
 ```
 
 ## coordination_occupancy
 
-[Meaning and limitations](../../science/measurements.md#coordination_occupancy) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#coordination_occupancy) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -334,18 +427,27 @@ analyses:
 | Compositions | scalar_forest, category_estimates, category_contrasts |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  lipids: resname DPPC POPC
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     coordination_occupancy:
-      coordination_occupancy:
-        left: chainID A
-        right: resname DPPC POPC
-        cutoff_A: 4.5
+      lipids_at_residues:
+        left: '@chain_a'
+        right: '@lipids'
+        axis_kinds:
+        - residue
+        - molecular_type
 ```
 
 ## shared_entity_bridge_occupancy
 
-[Meaning and limitations](../../science/measurements.md#shared_entity_bridge_occupancy) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#shared_entity_bridge_occupancy) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -363,18 +465,36 @@ analyses:
 | Compositions | pair_atlas |
 
 ```yaml
+selections:
+  interface_a: protein and chainID A and resid 3 4
+  amide_n: protein and chainID A and name N
+  amide_h: protein and chainID A and name H
+  lipids: resname DPPC POPC
 analyses:
   contacts:
+    defaults:
+      cutoff_A: 4.5
+      inclusive: true
+      chemistry: geometric
     shared_entity_bridge_occupancy:
-      shared_entity_bridge_occupancy:
-        left: chainID A
-        right: resname DPPC POPC
-        cutoff_A: 4.5
+      lipid_bridges:
+        left: '@interface_a'
+        right: '@lipids'
+        axis_kinds:
+        - residue
+        - molecular_type
   hydrogen_bonds:
+    defaults:
+      cutoff_A: 3.0
+      angle_deg: 150.0
+      inclusive: true
     shared_entity_bridge_occupancy:
-      shared_entity_bridge_occupancy_hbond:
-        left: chainID A and name N
-        right: resname DPPC POPC
-        hydrogens: chainID A and name H
+      hbonded_lipid_bridges:
+        left: '@amide_n'
+        right: '@lipids'
+        hydrogens: '@amide_h'
         acceptors: resname DPPC POPC and name OH
+        axis_kinds:
+        - residue
+        - molecular_type
 ```

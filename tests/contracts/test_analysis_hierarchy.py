@@ -277,7 +277,7 @@ def test_shared_estimators_take_their_path_from_the_family_chemistry():
 
 
 def test_every_catalog_estimator_is_configured_in_the_hierarchy_of_the_reference_example():
-    loaded = load_config(ROOT / "examples" / "estimator_reference.yaml", check_paths=False)
+    loaded = load_config(ROOT / "examples" / "reference.yaml", check_paths=False)
     runs = analysis_runs(loaded)
     slots = {(run.family, run.estimator) for run in runs}
     assert slots == {(name, estimator) for name, entry in ANALYSES.items() for estimator in entry.estimators}

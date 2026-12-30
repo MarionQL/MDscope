@@ -4,7 +4,7 @@
 
 ## restricted_mean_episode_duration
 
-[Meaning and limitations](../../science/measurements.md#restricted_mean_episode_duration) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#restricted_mean_episode_duration) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -24,15 +24,17 @@
 ```yaml
 analyses:
   derived:
+    defaults:
+      horizon_ps: 20000
+      gap_ps: 0
     restricted_mean_episode_duration:
-      restricted_mean_episode_duration:
-        events: contacts.contact_occupancy.contact_occupancy
-        horizon_ps: 500
+      interface_residence:
+        events: contacts.contact_occupancy.interface
 ```
 
 ## event_survival_function
 
-[Meaning and limitations](../../science/measurements.md#event_survival_function) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#event_survival_function) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -52,16 +54,18 @@ analyses:
 ```yaml
 analyses:
   derived:
+    defaults:
+      horizon_ps: 20000
+      gap_ps: 0
     event_survival_function:
-      event_survival_function:
-        events: contacts.contact_occupancy.contact_occupancy
-        horizon_ps: 500
-        duration_step_ps: 25
+      interface_survival:
+        events: contacts.contact_occupancy.interface
+        duration_step_ps: 1000
 ```
 
 ## state_conditioned_mean
 
-[Meaning and limitations](../../science/measurements.md#state_conditioned_mean) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#state_conditioned_mean) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -82,9 +86,9 @@ analyses:
 analyses:
   derived:
     state_conditioned_mean:
-      state_conditioned_mean:
+      area_when_bound:
         state:
-          measurement: contacts.contact_occupancy.contact_occupancy
+          measurement: contacts.contact_occupancy.interface
           group:
           - A:ALA:4
           - B:ALA:4
@@ -94,11 +98,24 @@ analyses:
           group:
           - A
           - A:ALA:4
+      area_when_coil:
+        state:
+          measurement: structure.dssp.secondary
+          group:
+          - A
+          - A:ALA:2
+          codes: CST
+          label: coil
+        outcome:
+          measurement: structure.sasa.isolated
+          group:
+          - A
+          - A:ALA:2
 ```
 
 ## correlations
 
-[Meaning and limitations](../../science/measurements.md#correlations) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#correlations) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -119,7 +136,7 @@ analyses:
 analyses:
   derived:
     correlations:
-      correlations:
+      neighboring_areas:
         x:
           measurement: structure.sasa.isolated
           group:
@@ -130,4 +147,5 @@ analyses:
           group:
           - A
           - A:ALA:2
+        method: pearson
 ```

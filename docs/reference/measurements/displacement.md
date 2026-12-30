@@ -4,7 +4,7 @@
 
 ## diffusion_coefficient
 
-[Meaning and limitations](../../science/measurements.md#diffusion_coefficient) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#diffusion_coefficient) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -22,19 +22,25 @@
 | Compositions | scalar_forest, category_estimates, category_contrasts |
 
 ```yaml
+selections:
+  headgroups: resname DPPC POPC and name P
 analyses:
   displacement:
+    defaults:
+      anchors: '@headgroups'
+      axis: z
+      grouping: molecular_type
+      reference_frame: membrane
     diffusion_coefficient:
-      diffusion_coefficient:
-        anchors: resname DPPC POPC and name P
+      lipids:
         fit_window_ps:
-        - 100
-        - 500
+        - 20000
+        - 100000
 ```
 
 ## single_origin_msd
 
-[Meaning and limitations](../../science/measurements.md#single_origin_msd) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#single_origin_msd) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -52,16 +58,22 @@ analyses:
 | Compositions | ordered_profile |
 
 ```yaml
+selections:
+  headgroups: resname DPPC POPC and name P
 analyses:
   displacement:
+    defaults:
+      anchors: '@headgroups'
+      axis: z
+      grouping: molecular_type
+      reference_frame: membrane
     single_origin_msd:
-      single_origin_msd:
-        anchors: resname DPPC POPC and name P
+      lipids: {}
 ```
 
 ## multi_origin_msd
 
-[Meaning and limitations](../../science/measurements.md#multi_origin_msd) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#multi_origin_msd) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -79,9 +91,15 @@ analyses:
 | Compositions | ordered_profile |
 
 ```yaml
+selections:
+  headgroups: resname DPPC POPC and name P
 analyses:
   displacement:
+    defaults:
+      anchors: '@headgroups'
+      axis: z
+      grouping: molecular_type
+      reference_frame: membrane
     multi_origin_msd:
-      multi_origin_msd:
-        anchors: resname DPPC POPC and name P
+      lipids: {}
 ```

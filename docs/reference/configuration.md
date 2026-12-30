@@ -441,8 +441,8 @@ Pairs; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `atom_pair_contact_count`
 
@@ -456,8 +456,8 @@ Atom pairs; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `contact_neighbors_per_entity`
 
@@ -471,8 +471,8 @@ Entities/entity; saved inference: `pairwise`; compositions: `category_estimates`
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `contact_pair_enrichment`
 
@@ -486,8 +486,8 @@ Fold; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `contact_occupancy`
 
@@ -501,8 +501,8 @@ Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `connected_partner_fraction`
 
@@ -516,8 +516,8 @@ Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `residue_occlusion`
 
@@ -531,8 +531,8 @@ Fraction; saved inference: `pairwise`; compositions: `sequence_profile`, `pair_a
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `coordination_count`
 
@@ -546,8 +546,8 @@ Entities; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `normalized_coordination_count`
 
@@ -561,8 +561,8 @@ Entities/site; saved inference: `pairwise`; compositions: `scalar_forest`, `cate
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `coordination_occupancy`
 
@@ -576,8 +576,8 @@ Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `shared_entity_bridge_occupancy`
 
@@ -591,8 +591,8 @@ Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `composition_enrichment`
 
@@ -606,8 +606,8 @@ Fold; saved inference: `composition`; compositions: `category_estimates`, `categ
 | `inclusive` | Count distances equal to the cutoff | `true` | — |
 | `chemistry` | Contact chemistry | `"geometric"` | `geometric`, `salt_bridge` |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 | `reference` | Matched local reference region atoms | — | — |
 
 ### `analyses.hydrogen_bonds`
@@ -620,16 +620,16 @@ Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `left` | Donor-side reference atoms | required | — |
+| `left` | Reference or target atoms, whichever side donates | required | — |
 | `right` | Partner atoms | required | — |
-| `hydrogens` | Hydrogens, each bonded to its donor | required | — |
-| `acceptors` | Acceptor atoms | required | — |
+| `hydrogens` | Hydrogens of either side, each bonded to its donor | required | — |
+| `acceptors` | Acceptor atoms of either side | required | — |
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `hydrogen_bond_count`
 
@@ -637,16 +637,16 @@ Bonds; saved inference: `pairwise`; compositions: `scalar_forest`, `category_est
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `left` | Donor-side reference atoms | required | — |
+| `left` | Reference or target atoms, whichever side donates | required | — |
 | `right` | Partner atoms | required | — |
-| `hydrogens` | Hydrogens, each bonded to its donor | required | — |
-| `acceptors` | Acceptor atoms | required | — |
+| `hydrogens` | Hydrogens of either side, each bonded to its donor | required | — |
+| `acceptors` | Acceptor atoms of either side | required | — |
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `unique_hbonded_partner_count`
 
@@ -654,16 +654,16 @@ Entities; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `left` | Donor-side reference atoms | required | — |
+| `left` | Reference or target atoms, whichever side donates | required | — |
 | `right` | Partner atoms | required | — |
-| `hydrogens` | Hydrogens, each bonded to its donor | required | — |
-| `acceptors` | Acceptor atoms | required | — |
+| `hydrogens` | Hydrogens of either side, each bonded to its donor | required | — |
+| `acceptors` | Acceptor atoms of either side | required | — |
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `hbonds_per_reference_entity`
 
@@ -671,16 +671,16 @@ Bonds/entity; saved inference: `pairwise`; compositions: `scalar_forest`, `categ
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `left` | Donor-side reference atoms | required | — |
+| `left` | Reference or target atoms, whichever side donates | required | — |
 | `right` | Partner atoms | required | — |
-| `hydrogens` | Hydrogens, each bonded to its donor | required | — |
-| `acceptors` | Acceptor atoms | required | — |
+| `hydrogens` | Hydrogens of either side, each bonded to its donor | required | — |
+| `acceptors` | Acceptor atoms of either side | required | — |
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `hbonded_neighbors_per_entity`
 
@@ -688,16 +688,16 @@ Entities/entity; saved inference: `pairwise`; compositions: `scalar_forest`, `ca
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `left` | Donor-side reference atoms | required | — |
+| `left` | Reference or target atoms, whichever side donates | required | — |
 | `right` | Partner atoms | required | — |
-| `hydrogens` | Hydrogens, each bonded to its donor | required | — |
-| `acceptors` | Acceptor atoms | required | — |
+| `hydrogens` | Hydrogens of either side, each bonded to its donor | required | — |
+| `acceptors` | Acceptor atoms of either side | required | — |
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `connected_partner_fraction`
 
@@ -705,16 +705,16 @@ Fraction; saved inference: `pairwise`; compositions: `scalar_forest`, `category_
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `left` | Donor-side reference atoms | required | — |
+| `left` | Reference or target atoms, whichever side donates | required | — |
 | `right` | Partner atoms | required | — |
-| `hydrogens` | Hydrogens, each bonded to its donor | required | — |
-| `acceptors` | Acceptor atoms | required | — |
+| `hydrogens` | Hydrogens of either side, each bonded to its donor | required | — |
+| `acceptors` | Acceptor atoms of either side | required | — |
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 #### `shared_entity_bridge_occupancy`
 
@@ -722,16 +722,16 @@ Fraction; saved inference: `pairwise`; compositions: `pair_atlas`.
 
 | Key | Meaning | Default | Choices |
 |---|---|---|---|
-| `left` | Donor-side reference atoms | required | — |
+| `left` | Reference or target atoms, whichever side donates | required | — |
 | `right` | Partner atoms | required | — |
-| `hydrogens` | Hydrogens, each bonded to its donor | required | — |
-| `acceptors` | Acceptor atoms | required | — |
+| `hydrogens` | Hydrogens of either side, each bonded to its donor | required | — |
+| `acceptors` | Acceptor atoms of either side | required | — |
 | `cutoff_A` | Donor–acceptor distance in Å | `3.0` | — |
 | `angle_deg` | Minimum D–H···A angle in degrees | `150.0` | — |
 | `inclusive` | Count values equal to a threshold | `true` | — |
 | `axis_kinds` | Reference and partner axes: residue, molecular_type or union; the default depends on the estimator | — | `residue`, `molecular_type`, `union` |
-| `axis_groups` | Two lists restricting the axes to exact group identities | — | — |
-| `exclude_neighbors` | Exclude residue pairs closer than this sequence separation (pair counts default to 0) | — | — |
+| `axis_groups` | Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind | — | — |
+| `exclude_neighbors` | Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0) | — | — |
 
 ### `analyses.derived`
 

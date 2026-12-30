@@ -27,6 +27,16 @@ analyses:
       backbone: {selection: chainID A and name CA, fit: chain_a_ca}
 ```
 
+Every option is shown and explained in one file, [`examples/reference.yaml`](../../examples/reference.yaml): what it means, its default and allowed values, and how it changes the results. Copy the parts you need into your study. The [option reference](../reference/configuration.md) lists the same options as tables.
+
+Check a study in the terminal; no editor extension is needed:
+
+```bash
+mdscope validate study.yaml --bind
+```
+
+This names misspelled keys, wrong values and missing files, and resolves every selection on the configured topologies. It reads no trajectory.
+
 | Setting | What to specify |
 |---|---|
 | `output` | Results directory, relative to the YAML file (default `mdscope_results`). |
@@ -103,23 +113,13 @@ analyses:
 
 These are cell-level limits: a frame's cell alone decides them. Whether a measured frame is then observed can still depend on its coordinates (the RDF search's guard band, the membrane's periodic center), which only measurement reads.
 
-Boundaries are rounded inward, so the width is kept exactly and no automatic bin extends beyond any sampled cell. Coverage is decided by the same test that measurement applies to each frame, on the same cell lengths and face spacings: half of a 60 Å cell holds exactly 30 bins of 1 Å (the face-spacing policy in the measurement reference; 1D and membrane-referenced densities measured under the earlier rule have other identities and are measured again). Resolved boundaries are exact decimals of the width (29 bins of 1.36 Å reach ±39.44 Å); a width written with so many digits that a boundary cannot be stored exactly is refused, never rounded. A resolved grid is the same measurement, with the same identity, as the same edges written explicitly. Changing the width, the frames or a trajectory can change the grid; existing evidence for the previous grid is then refused and left in place, as for any changed setting. Grids that no cell could support (an automatic RDF whose first shell ends beyond 15 Å, a square rotated grid with one explicit axis) are refused before any trajectory is read. Two limits bound a grid's size, both checked before anything is allocated: one evidence row holds at most 1 MiB whatever the memory (choose a coarser `bins.width`, a smaller `bins.extent` or explicit boundaries), and the grid and one frame's histogram work must fit the process memory allowance (run with more memory, or use fewer bins). A long `trajectory.chunk_frames` over a fine grid can also exceed the frames one stored evidence stripe holds; it is refused before any frame is read, naming the largest chunk that fits. MDscope never coarsens a grid on its own.
+Boundaries are rounded inward, so the width is kept exactly and no automatic bin extends beyond any sampled cell. Coverage is decided by the same test that measurement applies to each frame, on the same cell lengths and face spacings: half of a 60 Å cell holds exactly 30 bins of 1 Å (the face-spacing policy in the measurement reference; 1D and membrane-referenced densities measured under the earlier rule have other identities and are measured again). Resolved boundaries are exact decimals of the width (29 bins of 1.36 Å reach ±39.44 Å); a width written with so many digits that a boundary cannot be stored exactly is refused, never rounded. A resolved grid is the same measurement, with the same identity, as the same edges written explicitly. Changing the width, the frames or a trajectory can change the grid; existing evidence for the previous grid is then refused and left in place, as for any changed setting. Grids that no cell could support (an automatic RDF whose first shell ends beyond 15 Å, a square rotated grid with one explicit axis) are refused before any trajectory is read. Two limits bound a grid's size, both checked before anything is allocated: one evidence row holds at most 1 MiB whatever the memory (choose a coarser `bins.width`, a smaller `bins.extent` or explicit boundaries), and the grid and one frame's histogram work must fit the process memory allowance (run with more memory, or use fewer bins). A long `execution.chunk_frames` over a fine grid can also exceed the frames one stored evidence stripe holds; it is refused before any frame is read, naming the largest chunk that fits. MDscope never coarsens a grid on its own.
 
 Explicit boundaries are measured as written. A bin outside a frame's cell is reported as unsupported in that frame (an invalid denominator), never resized.
 
 **Pinning a figure.** `mdscope plan` lists an automatic run as `auto grid`: its configured identity is a placeholder, never a measurement's. After execution each input receipt records the resolved run's `scientific_id` under `grids.runs`; `publication.figures.<path>.scientific_id` may pin that identity (or be omitted). Publication checks it against the grid the statistics generation was measured on and refuses a placeholder or a stale identity.
 
 **Selection-centered density.** `reference: selection` with `center: <selection>` places the grid origin, in every frame, at the geometric center of that selection's coherent periodic image, so a protein that crosses a box face is centered correctly. A selection spread over half a period or more has no unique image; its frame is reported as missing. The grid follows the selection's translation only: it never rotates, so a turning protein smears its surroundings in the map. The `center` selection and the measured `population` are independent; `center` is used only with `reference: selection`.
-
-## Examples at three levels
-
-| Level | Example | Use |
-|---|---|---|
-| Minimal | [Starter](../../examples/starter.yaml) | One active Cα RMSD run, with optional analyses commented out |
-| Realistic | [Membrane composition](../../examples/membrane_composition.yaml), [syndecan-4 and glycolipids](../../examples/sdc4_glycolipids.yaml), [oligomer interface](../../examples/oligomer_interface.yaml), [soluble PDZ](../../examples/soluble_pdz.yaml) | Domain studies with named selections, family defaults, several fits and publication overrides |
-| Complete | [Every estimator](../../examples/estimator_reference.yaml) and its [explicit form](../../examples/estimator_reference.explicit.yaml) | Every estimator, then the same study with every selection expanded and every default stated |
-
-Replace paths, molecule counts and selectors. Use `mdscope validate study.yaml --bind` to check selections against the configured topologies. Use the [option reference](../reference/configuration.md) for omitted defaults.
 
 ## Resolve the explicit form
 
@@ -143,21 +143,9 @@ The optional receipt records:
 
 Neither file can replace an existing file, and nothing is written unless the explicit form requests the same measurements. Resolution reads no topology or trajectory. The topology census, bound atom identities and physical sampling grids are recorded in each replica's `inputs.json` by `validate --bind` and `execute`. The explicit form reuses its source's evidence and statistics unchanged.
 
-### Associate the schema
+### Editor completion (optional)
 
-Generate the schema beside your study YAML.
-
-```bash
-mdscope schema > mdscope.schema.json
-```
-
-With the YAML extension in VS Code, add this comment as the first line of `study.yaml`. The path is relative to that file.
-
-```yaml
-# yaml-language-server: $schema=./mdscope.schema.json
-```
-
-The schema supplies field and choice completion. Bound validation also checks molecular correspondence and population counts.
+`mdscope schema > mdscope.schema.json` writes a JSON Schema for editors that support one. Cluster login nodes usually do not run such editors, and nothing in MDscope depends on it: `mdscope validate` makes the same checks and more.
 
 ### DSSP backend version
 

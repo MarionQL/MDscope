@@ -17,13 +17,38 @@ def test_references_repeat_and_preserve_example_data(monkeypatch):
     first = generate_docs.references()
     monkeypatch.setenv("COLUMNS", "140")
     assert generate_docs.references() == first
-    examples = {path.name: yaml.safe_load(text) for path, text in first.items() if path.suffix == ".yaml"}
-    for name, value in examples.items():
-        assert yaml.safe_load((generate_docs.ROOT / "examples" / name).read_text()) == value
-    complete = resolve_config(examples["estimator_reference.yaml"])
-    assert {request.key.estimator_id for request in complete} == {
+    # One example, holding every estimator.
+    assert [path for path in first if path.suffix == ".yaml"] == [generate_docs.EXAMPLE]
+    assert sorted(generate_docs.EXAMPLE.parent.iterdir()) == [generate_docs.EXAMPLE]
+    example = yaml.safe_load(first[generate_docs.EXAMPLE])
+    assert yaml.safe_load(generate_docs.EXAMPLE.read_text()) == example
+    assert {request.key.estimator_id for request in resolve_config(example)} == {
         item["estimator"] for item in catalog()["measurements"]}
-    assert len(resolve_config(examples["starter.yaml"])) == 1
+
+
+@pytest.mark.parametrize("removed, missing", [
+    ("        probe_radius_A: 1.4\n", "analyses.structure.sasa.probe_radius_A"),
+    ("        half_width_A: 30\n", "analyses.distributions.rdf.half_width_A"),
+    ("  seed: 0\n", "statistics.seed"),
+    ("  # draws: 2000\n", "statistics.draws"),
+    ("        neutral_difference: 0.1\n", "publication.neutral_difference"),
+])
+def test_the_example_must_show_every_option(removed, missing):
+    source = generate_docs.EXAMPLE.read_text()
+    assert generate_docs.missing_options(source, yaml.safe_load(source)) == []
+    assert source.count(removed) == 1
+    source = source.replace(removed, "")
+    assert generate_docs.missing_options(source, yaml.safe_load(source)) == [missing]
+
+
+@pytest.mark.parametrize("page", ["README.md", "docs/user/configuration.md"])
+def test_the_minimal_study_of_the_manual_is_a_complete_study(page, tmp_path):
+    from mdscope.config import load_config
+
+    text = (generate_docs.ROOT / page).read_text()
+    study = tmp_path / "study.yaml"
+    study.write_text(text.split("```yaml\n", 1)[1].split("```", 1)[0])
+    assert len(resolve_config(load_config(study, check_paths=False))) == 1
 
 
 def test_reference_check_refuses_stale_and_orphaned_files(tmp_path, capsys):

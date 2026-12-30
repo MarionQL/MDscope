@@ -110,16 +110,15 @@ def prepare(root, lattice, waters, span, dense_pairs=False):
         "topology": f"{system}.pdb", "composition": {"DPPC": lattice * lattice, "POPC": lattice * lattice},
         "replicas": {replica: {"trajectory": f"{system}_{replica}.xtc"} for replica in REPLICAS}}
         for system in SYSTEMS}
-    if not dense_pairs:
-        # Residue × residue H-bond runs keep one evidence stream per possible pair; restrict them to
-        # the waters that H-bond to chain A, so the study measures computation rather than evidence volume.
-        for run in ("hydrogen_bond_occupancy", "hydrogen_bond_count"):
-            spec = config["analyses"]["hydrogen_bonds"][run][run]
-            spec["right"] = f"resname SOL and resid 1:{design.WATERS}"
-            spec["acceptors"] = f"resname SOL and resid 1:{design.WATERS} and name O"
+    # Residue × residue H-bond runs keep one evidence stream per possible pair; unless ``dense_pairs``, restrict
+    # them to the waters that H-bond to chain A, so the study measures computation rather than evidence volume.
+    water = "resname SOL" if dense_pairs else f"resname SOL and resid 1:{design.WATERS}"
+    for estimator, name in (("hydrogen_bond_occupancy", "amide_lipid"), ("hydrogen_bond_count", "amide_water")):
+        config["analyses"]["hydrogen_bonds"][estimator][name].update(
+            right=water, acceptors=f"{water} and name O", axis_kinds=["residue", "residue"])
     config["statistics"]["contrasts"] = {"s1_minus_s0": ["s0", "s1"]}
     config["execution"]["chunk_frames"] = 20
-    config["publication"]["formats"] = ["png"]
+    config["publication"] = {"formats": ["png"]}
     (root / "authored.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
     from mdscope import cli
 
