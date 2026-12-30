@@ -24,7 +24,7 @@ from .prepare import (plan_figures, plan_saved_figures, prepare_figure, prepare_
 from .profiles import plan_structural_figures, render_structural
 from .render import render_figure
 from .saved_products import (iter_statistical_records, read_statistics_inventory, record_selection,
-                             verify_range_systems)
+                             screened_measurements, verify_range_systems)
 from .selection import dispositions, select_figures
 from .spatial import render_atlas, render_spatial
 
@@ -222,7 +222,8 @@ def publish_project(cfg, statistics_root, destination, *, budget_bytes=None, mea
     # Those ranges are read row by row to confirm the systems that left them out.
     verify_range_systems(statistics_root, inventory, [key for key in inventory if key not in planned_ranges],
                          budget_bytes=(budget_bytes - metadata) // 8)
-    selection = select_figures(spec, planned_ranges, systems,
+    screened = screened_measurements(statistics_root, planned_ranges, budget_bytes=(budget_bytes - metadata) // 8)
+    selection = select_figures(spec, planned_ranges, systems, screened=screened,
                                context=context if measurement_context is not None else None, paths=paths)
     requests = selection.saved
     counts = {}

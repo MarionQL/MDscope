@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 # distinct physical windows of each range's records (``windows``) in place of one shared window.
 RESAMPLING_ALGORITHM = "coordinate_keyed_philox_v3"
 STATISTICS_VERSION = 5
+# The screening statuses of records that carry no pair occupancy screen: all a scalar forest draws.
+SCREEN_FREE = frozenset({"not_applicable", "unscreened"})
 ADAPTIVE_DRAW_CAP = 10_000
 
 
