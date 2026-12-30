@@ -8,7 +8,7 @@ import yaml
 
 from mdscope.config import resolve_config
 from mdscope.config.reporting import publication_config
-from mdscope.contracts.measurements import MeasurementKey
+from mdscope.contracts.measurements import MeasurementKey, estimator_definition
 from mdscope.reporting.production import publish_project
 from mdscope.statistics.manifest import write_statistics
 from tests.reporting.test_saved_profiles import A, B, figure, manifest, record
@@ -76,6 +76,54 @@ def test_screened_pair_records_take_the_pair_atlas_baseline(tmp_path):
                         screen="screened"))
     made = decisions(publish(tmp_path, "screened", saved))["hbonded_neighbors_per_entity"]
     assert (made["status"], made["composition"]) == ("generated", "pair_atlas") and made["artifacts"]
+
+
+@pytest.mark.parametrize("estimator,composition", [
+    ("coordination_occupancy", "category_estimates"),
+    ("normalized_coordination_count", "category_estimates"),
+    ("coordination_count", "pair_atlas"),
+    ("connected_partner_fraction", "pair_atlas"),
+    ("unique_hbonded_partner_count", "pair_atlas"),
+])
+def test_the_saved_screen_decides_the_baseline_of_coordination_estimates(tmp_path, estimator, composition):
+    """Residue x molecular-type groups are screened although no evidence role says so; union groups are not."""
+    grouped = MeasurementKey(estimator, "lipids_at_residues", "grouped-id")
+    union = MeasurementKey(estimator, "lipids_at_protein", "union-id")
+    units = estimator_definition(estimator).units
+    saved = []
+    for residue, screen in (("chain A:GLY 2", "qualified"), ("chain A:LYS 3", "screened")):
+        saved += [record(grouped, (residue, "POPC"), (), value, system=system, reference=reference, units=units,
+                         screen=screen)
+                  for system, reference, value in ((A, None, .25), (B, None, .5), (B, A, .25))]
+    saved += [record(union, ("union", "POPC"), (), .5, system=system, units=units) for system in (A, B)]
+    made = {item["measurement"]["run_id"]: item for item in publish(tmp_path, "coordination", saved)["decisions"]}
+    assert {run: (item["status"], item["composition"]) for run, item in made.items()} == {
+        "lipids_at_residues": ("generated", composition), "lipids_at_protein": ("generated", "scalar_forest")}
+
+
+@pytest.mark.parametrize("figures", [[], [{"measurement": vars(GYRATION)}]], ids=["baseline", "override"])
+def test_a_row_too_long_for_the_screen_check_skips_only_its_measurement(tmp_path, figures):
+    """The screen is read before planning; a row over its allowance never stops the other figures or the export."""
+    span = MeasurementKey("endpoint_distance", "span", "span-id")
+    saved = [record(key, ("chain A",), (), 9., system=system, units="Å") for key in (GYRATION, span) for system in (A, B)]
+    saved[0] = replace(saved[0], coverage_receipts=("x" * (5 << 20),))
+    stats = tmp_path / "stats"
+    write_statistics(stats, saved)
+
+    def published(name, **spec):
+        output = tmp_path / name
+        publish_project({"publication": {"systems": SYSTEMS, "formats": ["svg"], **spec}}, stats, output,
+                        budget_bytes=36 << 20)
+        assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+        return decisions(manifest(output))
+
+    made = published("long", figures=figures)
+    assert made["endpoint_distance"]["status"] == "generated"
+    assert made["radius_of_gyration"]["status"] == "skipped"
+    assert made["radius_of_gyration"]["reason"].startswith("Over the memory allowance: A saved statistical row")
+    # A disabled measurement is never read for its screen.
+    disabled = published("disabled", figures=[{"measurement": vars(GYRATION), "enabled": False}])
+    assert disabled["radius_of_gyration"]["reason"] == "Disabled by publication.figures"
 
 
 def test_overrides_request_supplementary_views_and_disable_baselines(tmp_path):

@@ -26,8 +26,9 @@ The baseline figure follows the saved result shape:
 |---|---|
 | RMSF, SASA and burial profiles | `structural_profile` |
 | Pair contact, H-bond and episode estimates (with their occupancy screen), and feature-pair correlations | `pair_atlas` |
+| Coordination and unique H-bonded partner estimates grouped without a `union` axis (with their occupancy screen) | `pair_atlas`, or `category_estimates` where the estimator has no pair view |
 | Residue sequence profiles | `sequence_profile` |
-| One value per group | `scalar_forest` |
+| One value per group, without an occupancy screen | `scalar_forest` |
 | Discrete groups such as lipid type and leaflet | `category_estimates` |
 | Other ordered axes | the axis's default profile |
 

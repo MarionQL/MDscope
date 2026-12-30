@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..contracts.measurements import MeasurementKey
 from ..contracts.outputs import ObservationState, PhysicalWindow, valid_replica
-from ..contracts.statistics import RESAMPLING_ALGORITHM, STATISTICS_VERSION, StatisticalRecord
+from ..contracts.statistics import RESAMPLING_ALGORITHM, SCREEN_FREE, STATISTICS_VERSION, StatisticalRecord
 from ..errors import ResourceRefusal, needs
 
 
@@ -165,9 +165,9 @@ def _range_records(stream, key, item):
     _check_range_systems(item, held)
 
 
-def _verified_systems(stream, item, budget_bytes):
-    """The systems one range's rows record, read one row at a time and checked against the range digest."""
-    digest, held = hashlib.sha256(), {}
+def _verified_rows(stream, item, budget_bytes):
+    """One range's decoded rows, read one at a time; exhausting them checks the range digest."""
+    digest = hashlib.sha256()
     stream.seek(item["offset"])
     for _ in range(item["rows"]):
         line = stream.readline(budget_bytes + 1)
@@ -175,11 +175,15 @@ def _verified_systems(stream, item, budget_bytes):
             raise ResourceRefusal(f"A saved statistical row is longer than the {budget_bytes:,} bytes it may "
                                   "use; run with more memory")
         digest.update(line)
-        row = json.loads(line)
-        held.update(dict.fromkeys(row[name] for name in ("reference_system", "system") if row.get(name)))
+        yield json.loads(line)
     if stream.tell() != item["offset"] + item["bytes"] or digest.hexdigest() != item["sha256"]:
         raise ValueError("Saved statistical record digest differs from receipt")
-    return held
+
+
+def _verified_systems(stream, item, budget_bytes):
+    """The systems one range's rows record, in the order its receipt lists them."""
+    return dict.fromkeys(row[name] for row in _verified_rows(stream, item, budget_bytes)
+                         for name in ("reference_system", "system") if row.get(name))
 
 
 def iter_statistical_records(root, inventory, plan, *, budget_bytes, selection=None):
@@ -210,6 +214,19 @@ def verify_range_systems(root, inventory, keys, *, budget_bytes):
         for key in keys:
             item = inventory[key]
             _check_range_systems(item, _verified_systems(stream, item, budget_bytes))
+
+
+def records_screened(root, ranges, *, budget_bytes):
+    """Whether one measurement's saved records carry the pair occupancy screen, whatever its outcome.
+
+    Inference applies the screen to a whole request or not at all
+    (``statistics.pairwise.pair_shaped``), so the first of the measurement's
+    ``ranges`` decides. It is read and verified one row at a time; a row over
+    the budget is a ``ResourceRefusal``.
+    """
+    item = next(iter(ranges.values()))
+    with (Path(root) / "records.jsonl").open("rb") as stream:
+        return not {row["screening_status"] for row in _verified_rows(stream, item, budget_bytes)} <= SCREEN_FREE
 
 
 def _check_range_systems(item, held):

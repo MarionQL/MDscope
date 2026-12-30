@@ -12,7 +12,7 @@ from ..errors import ResourceRefusal, needs
 from ..contracts.measurements import estimator_definition
 from ..contracts.outputs import ObservationState
 from ..contracts.reporting import FigurePlan, SavedFigurePlan, default_composition, require_composition, saved_geometries
-from ..contracts.statistics import StatisticalRecord
+from ..contracts.statistics import SCREEN_FREE, StatisticalRecord
 from .interpretation import Interpretation
 from .layout import (ARTIST_BYTES, MAP_CELL_BYTES, DEFAULT_STYLE, LINE_ROWS, MAP_PANELS, admit_page,
                      category_page, line_page, map_page)
@@ -153,8 +153,7 @@ def prepare_figure(plan, records):
         if (row.system not in rank or plan.family not in definition.allowed_figure_families
                 or row.record_kind not in ({"replica"} if history else {"system", "contrast"})
                 or row.screening_status not in (
-                    {"not_applicable", "unscreened", "qualified", "screened", "unresolved", "unavailable"}
-                    if extended else {"not_applicable", "unscreened"})):
+                    SCREEN_FREE | _SCREENED | {"qualified"} if extended else SCREEN_FREE)):
             raise ValueError("Unsupported or unconfigured saved scalar row")
         if row.record_kind == "contrast" and (row.reference_system not in rank
                                                or row.reference_system == row.system):
