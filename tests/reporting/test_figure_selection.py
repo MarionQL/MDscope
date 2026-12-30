@@ -101,6 +101,31 @@ def test_the_saved_screen_decides_the_baseline_of_coordination_estimates(tmp_pat
         "lipids_at_residues": ("generated", composition), "lipids_at_protein": ("generated", "scalar_forest")}
 
 
+@pytest.mark.parametrize("figures", [[], [{"measurement": vars(GYRATION)}]], ids=["baseline", "override"])
+def test_a_row_too_long_for_the_screen_check_skips_only_its_measurement(tmp_path, figures):
+    """The screen is read before planning; a row over its allowance never stops the other figures or the export."""
+    span = MeasurementKey("endpoint_distance", "span", "span-id")
+    saved = [record(key, ("chain A",), (), 9., system=system, units="Å") for key in (GYRATION, span) for system in (A, B)]
+    saved[0] = replace(saved[0], coverage_receipts=("x" * (5 << 20),))
+    stats = tmp_path / "stats"
+    write_statistics(stats, saved)
+
+    def published(name, **spec):
+        output = tmp_path / name
+        publish_project({"publication": {"systems": SYSTEMS, "formats": ["svg"], **spec}}, stats, output,
+                        budget_bytes=36 << 20)
+        assert (output / "records.jsonl").read_bytes() == (stats / "records.jsonl").read_bytes()
+        return decisions(manifest(output))
+
+    made = published("long", figures=figures)
+    assert made["endpoint_distance"]["status"] == "generated"
+    assert made["radius_of_gyration"]["status"] == "skipped"
+    assert made["radius_of_gyration"]["reason"].startswith("Over the memory allowance: A saved statistical row")
+    # A disabled measurement is never read for its screen.
+    disabled = published("disabled", figures=[{"measurement": vars(GYRATION), "enabled": False}])
+    assert disabled["radius_of_gyration"]["reason"] == "Disabled by publication.figures"
+
+
 def test_overrides_request_supplementary_views_and_disable_baselines(tmp_path):
     slices = [{"axis": "z", "at": 2.}]
     receipt = publish(tmp_path, "overrides", rows(), figures=[

@@ -216,20 +216,17 @@ def verify_range_systems(root, inventory, keys, *, budget_bytes):
             _check_range_systems(item, _verified_systems(stream, item, budget_bytes))
 
 
-def screened_measurements(root, inventory, *, budget_bytes):
-    """The measurements whose saved records carry the pair occupancy screen, whatever its outcome.
+def records_screened(root, ranges, *, budget_bytes):
+    """Whether one measurement's saved records carry the pair occupancy screen, whatever its outcome.
 
     Inference applies the screen to a whole request or not at all
-    (``statistics.pairwise.pair_shaped``), so the first range of each
-    measurement decides. It is read and verified one row at a time.
+    (``statistics.pairwise.pair_shaped``), so the first of the measurement's
+    ``ranges`` decides. It is read and verified one row at a time; a row over
+    the budget is a ``ResourceRefusal``.
     """
-    first = {}
-    for key, item in inventory.items():
-        first.setdefault(key[0], item)
+    item = next(iter(ranges.values()))
     with (Path(root) / "records.jsonl").open("rb") as stream:
-        return frozenset(
-            measurement for measurement, item in first.items()
-            if not {row["screening_status"] for row in _verified_rows(stream, item, budget_bytes)} <= SCREEN_FREE)
+        return not {row["screening_status"] for row in _verified_rows(stream, item, budget_bytes)} <= SCREEN_FREE
 
 
 def _check_range_systems(item, held):

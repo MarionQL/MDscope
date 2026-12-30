@@ -31,6 +31,7 @@ from dataclasses import asdict, dataclass, replace
 from ..config.reporting import saved_figure_request
 from ..contracts.measurements import MeasurementKey, estimator_definition
 from ..contracts.reporting import COMPOSITIONS, SavedFigureRequest
+from ..errors import ResourceRefusal
 from .prepare import plan_saved_figures
 from .profiles import plan_structural_figures
 
@@ -83,7 +84,7 @@ def _baseline(measurement, subset, systems, screened):
             reasons.append(f"structural_profile: {exc}")
     # Any request without a union axis is screened, whatever its estimator's roles, and only saved plans draw
     # the screen. Estimates on pair presence try their pair and sequence views first even without one.
-    if measurement in screened:
+    if "scalar" in families and screened(subset):
         families = tuple(family for family in families if family != "scalar")
         reasons.append("scalar_forest: the records carry the pair occupancy screen")
     pair_first = bool(set(definition.required_evidence_roles) & SCREENED_ROLES)
@@ -114,7 +115,10 @@ def _override_decision(override, measurement, subset, systems, screened, scalar,
         return "skipped", "Disabled by publication.figures", None
     route = _route(override)
     if route is None:
-        route, request, reason = _baseline(measurement, subset, systems, screened)
+        try:
+            route, request, reason = _baseline(measurement, subset, systems, screened)
+        except ResourceRefusal as exc:
+            return "skipped", f"Over the memory allowance: {exc}", None
         if route is None:
             return "unsupported", reason, None
     elif route == "saved":
@@ -136,11 +140,12 @@ def select_figures(spec, inventory, systems, *, screened, context=None, paths=No
     """Route every saved measurement to its figures and record why each is drawn or not.
 
     ``spec`` is the resolved ``publication`` section (``config.reporting.
-    publication_config``). ``screened`` holds the measurements whose records
-    carry the pair occupancy screen (``saved_products.
-    screened_measurements``). ``context`` holds the exact configured requests:
-    a saved measurement outside it is never drawn. ``paths`` names each
-    measurement key by its configured path in the decisions.
+    publication_config``). ``screened`` tells whether one measurement's
+    saved ranges carry the pair occupancy screen (``saved_products.
+    records_screened``); it is asked only for a baseline that could be a
+    scalar forest, and its ``ResourceRefusal`` skips that measurement alone.
+    ``context`` holds the exact configured requests: a saved
+    measurement outside it is never drawn. ``paths`` names each measurement key by its configured path in the decisions.
     """
     paths = paths or {}
     by_measurement = defaultdict(dict)
@@ -175,7 +180,11 @@ def select_figures(spec, inventory, systems, *, screened, context=None, paths=No
         if spec.get("baseline", True) is False:
             decide(measurement, "skipped", "publication.baseline is false and publication.figures does not name it")
             continue
-        route, request, reason = _baseline(measurement, subset, systems, screened)
+        try:
+            route, request, reason = _baseline(measurement, subset, systems, screened)
+        except ResourceRefusal as exc:
+            decide(measurement, "skipped", f"Over the memory allowance: {exc}")
+            continue
         if route is None:
             decide(measurement, "unsupported", reason)
             continue
