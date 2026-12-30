@@ -1,0 +1,1406 @@
+# MDscope reference study: every option, what it means and how it changes your results.
+#
+# HOW TO USE THIS FILE
+#   1. Copy it:            cp examples/reference.yaml study.yaml
+#   2. Edit sections 1-3:  your files, your atom selections, your frames. Everything below refers to the
+#                          named selections of section 2, so most studies change nothing else.
+#   3. Keep only the measurements you want in section 4. Delete the rest, or set a family's
+#      enabled to false. (Left as it is, this file runs every measurement MDscope has.)
+#   4. Check it on the login node. Neither command reads a trajectory:
+#        mdscope validate study.yaml           misspelled keys, wrong values, missing files
+#        mdscope validate study.yaml --bind    also resolves every selection on your topologies
+#   5. Submit the work:
+#        mdscope execute study.yaml
+#        mdscope statistics study.yaml --output statistics-v1
+#        mdscope publish study.yaml --statistics statistics-v1 --output figures-v1
+#
+# HOW TO READ IT
+#   #:  lines are generated from MDscope itself: meaning, default and allowed values. Each option is
+#       described where it first appears in its section or family.
+#   #   lines explain how to choose a value and what the choice does to the results.
+#   An option with a default may be deleted; stating the default is the same as leaving it out.
+#   Paths are relative to this file. File names, residue names and numbers here are placeholders.
+#
+# WHAT TO RUN AGAIN AFTER A CHANGE (the tag on each section)
+#   [execute]     changes what is measured. A new run is simply added to the existing results; to change
+#                 inputs, frames, populations or an existing run, also choose a new output directory.
+#   [statistics]  changes uncertainty or comparisons: rerun statistics and publish, not the trajectories.
+#   [publish]     changes figures only: rerun publish.
+#   [resources]   changes speed or memory, never a number.
+
+
+# ======================================================================================================
+# 1. INPUTS AND OUTPUT
+# ======================================================================================================
+
+#: Results directory, relative to the YAML file. Default: "mdscope_results".
+# Holds the evidence measured from each replica. Existing results are never overwritten.
+output: mdscope_results
+
+#: Memory MDscope may use, e.g. 32GiB (resources only); omitted, the smallest limit detected when the work
+#: runs (cgroup, Slurm job, process limits, available memory); a value above a detected cgroup, Slurm or
+#: process limit is reduced to it.
+# [resources] Leave it null: the limit of your Slurm job is detected. Set it (8GiB, 32GiB) only when the
+# scheduler enforces a limit it does not publish. It never changes a result.
+memory: null
+
+# [execute] One entry per simulated condition; you choose the names. Systems are analyzed separately and
+# compared only where statistics.contrasts asks for it. One system is enough: then delete the second one,
+# and statistics.contrasts and the publication entries that name it.
+systems:
+  control:
+    #: Topology with coordinates and bonds (TPR, PSF+coordinates, PDB with CONECT …), relative to the YAML;
+    #: the default of every replica without its own topology.
+    # Must provide bonds: they define molecules, make them whole across the box and identify lipid
+    # hydrogens. A PDB without CONECT records has none; prefer the TPR.
+    topology: inputs/control.pdb
+    #: Expected molecule counts of configured populations, asserted against the census each topology binds,
+    #: e.g. {POPC: 200, GM1: 0}; 0 declares an absent population, and replica_specific a population
+    #: (solvent, ions) whose count may differ between the system's replicas.
+    # A safety check, not a filter: a count that differs from the topology stops the run, so the wrong file
+    # cannot be analyzed by mistake. Every name must be listed under populations. Delete it to skip the check.
+    composition:
+      DPPC: 64
+      POPC: 64
+    #: Display label in publications; defaults to the system name (presentation only).
+    # [publish]
+    label: Control
+    #: Display color "#RRGGBB" (quoted in YAML); defaults to a stable palette color (presentation only).
+    # [publish] Keep the quotes: without them YAML reads # as the start of a comment.
+    color: "#4C6A92"
+    #: Independent replicas: name → {trajectory, topology, fit_references, label}. Required.
+    # Independent simulations, not consecutive pieces of one trajectory. Replicas are the unit of
+    # evidence: each counts equally however long it is, and a system needs at least two for a confidence
+    # interval. Another replica usually narrows intervals far more than saving more frames of the first two.
+    replicas:
+      r1:
+        #: Trajectory file, relative to the YAML. Required.
+        # The production trajectory as the engine wrote it. Do not unwrap, center or fit it first: MDscope
+        # handles periodic images itself, and fitting would destroy membrane and diffusion measurements.
+        trajectory: inputs/control_r1.xtc
+      r2:
+        trajectory: inputs/control_r2.xtc
+      r3:
+        trajectory: inputs/control_r3.xtc
+        #: This replica's own topology (e.g. a different solvent count); defaults to
+        #: systems.<name>.topology.
+        # Only when this replica differs from its siblings, for example in its number of waters. Its
+        # populations must still be the same molecules in the same numbers. Otherwise delete it.
+        topology: inputs/control_r3.pdb
+        #: This replica's reference coordinates per named fit, fit name → file in its topology's atom
+        #: order; each overrides fits.<name>.reference for this replica.
+        # Needed only when the shared reference of a fit does not match this replica's atom order.
+        fit_references:
+          chain_a_ca: inputs/control_r3_reference.pdb
+        #: Display label of replica-level outputs; defaults to the replica name (presentation only).
+        # [publish]
+        label: Replica 3
+  treated:
+    topology: inputs/treated.pdb
+    composition:
+      DPPC: 64
+      POPC: 64
+    label: Treated
+    color: "#A35D3D"
+    replicas:
+      r1:
+        trajectory: inputs/treated_r1.xtc
+      r2:
+        trajectory: inputs/treated_r2.xtc
+      r3:
+        trajectory: inputs/treated_r3.xtc
+
+
+# ======================================================================================================
+# 2. ATOMS
+# ======================================================================================================
+
+# [execute] Your library of atom selections in the MDAnalysis language. Write each one once and use it
+# anywhere as "@name" (keep the quotes). The names are yours: renaming one changes no result, while
+# changing an expression changes every measurement that uses it.
+# Check chain, residue and atom names against your topology; force fields differ. If chainID matches
+# nothing, which is common with TPR files, select the chain by segid instead.
+selections:
+  protein: protein
+  protein_ca: protein and name CA
+  chain_a: protein and chainID A
+  chain_b: protein and chainID B
+  chain_a_ca: protein and chainID A and name CA
+  chain_b_ca: protein and chainID B and name CA
+  # The two sides of an interface. Keep them narrow: every residue pair between them is stored.
+  interface_a: protein and chainID A and resid 3 4
+  interface_b: protein and chainID B and resid 4
+  # Single sites for distances, angles and torsions.
+  site_1: protein and chainID A and resid 1 and name CA
+  site_2: protein and chainID A and resid 2 and name CA
+  site_3: protein and chainID A and resid 3 and name CA
+  site_4: protein and chainID A and resid 4 and name CA
+  # Backbone amide nitrogens, and the hydrogens bonded to them.
+  amide_n: protein and chainID A and name N
+  amide_h: protein and chainID A and name H
+  lipids: resname DPPC POPC
+  # One atom per lipid that marks its headgroup.
+  headgroups: resname DPPC POPC and name P
+  # Lipid tail carbons.
+  tail_carbons: resname DPPC POPC and name C2 C3
+  water: resname SOL
+  water_oxygen: resname SOL and name O
+  # Everything that can cover the protein surface.
+  protein_and_lipids: protein or resname DPPC POPC
+
+# [execute] The molecule types MDscope counts and groups by: name -> exactly one anchor atom per molecule.
+# List every lipid type of the membrane. Together the anchors decide which leaflet each lipid is in, so a
+# missing type distorts leaflets, and a non-membrane molecule (water, ions) would corrupt them; analyze
+# water by type in a separate file with its own output (docs/user/execution.md). A study that needs no
+# leaflets or molecule types can delete this section.
+populations:
+  DPPC: resname DPPC and name P
+  POPC: resname POPC and name P
+
+# [execute] Named alignments, used only by rmsd and rmsf (fit: <name>). Fitting removes the overall motion
+# of the atoms you fit on, so this choice decides what counts as movement:
+#   fit a chain on itself          -> only its internal deformation remains
+#   fit on a partner, measure it   -> its motion relative to the partner is included
+# Fit on a rigid part: flexible loops in the fit spread their motion over the whole structure.
+# Every fit listed here must be used by a run.
+fits:
+  chain_a_ca:
+    #: Fit sites: atoms each frame is superposed onto the reference by (unweighted least squares) before
+    #: the RMSD and RMSF runs naming this fit are measured. Required.
+    selection: "@chain_a_ca"
+    #: Reference coordinates in topology atom order; defaults to each replica's topology coordinates
+    #: (replicas.<name>.fit_references overrides it per replica).
+    # The structure RMSD is measured from, with the same atoms in the same order as the topology. Use one
+    # shared reference (such as the crystal structure) to compare systems; without it, each replica is
+    # compared with the coordinates in its own topology file, which must then have some.
+    reference: inputs/reference.pdb
+  chain_b_ca:
+    selection: "@chain_b_ca"
+
+# [execute] Which leaflet each lipid belongs to, decided once and then kept. Used by all displacement
+# measurements and by lipid_order with leaflets: fixed. Delete the section if you have neither.
+leaflet_cohort:
+  #: Frame whose leaflet membership is held fixed for fixed-cohort runs; the cohort is every configured
+  #: population's anchors, so each must lie in one of two leaflet bands. Default: 0.
+  # A frame number of the stored trajectory (counted from 0, before frames.start). Pick one where the
+  # bilayer is intact and flat enough that every lipid is clearly in one leaflet.
+  frame: 0
+  #: Membrane normal along which membership is resolved. Default: "z". Choices: x, y, z.
+  axis: z
+
+
+# ======================================================================================================
+# 3. FRAMES AND RESOURCES
+# ======================================================================================================
+
+# [execute] The part of every trajectory that is measured. Delete the section to use every frame.
+frames:
+  #: Unit of start, stop and stride: frame (source-frame indices) or physical time (ps, ns) on the
+  #: trajectory's stored timestamps. Default: "frame". Choices: frame, ps, ns.
+  # ps and ns follow the times stored in the trajectory, so replicas saved at different intervals are
+  # sampled alike. frame counts stored frames from 0. start, stop and stride all use this unit.
+  unit: ns
+  #: First sampled frame index, or the time of the first stored frame sampled (at or after it); omitted:
+  #: the first frame.
+  # Discard equilibration here. Starting too early biases every average toward the initial structure.
+  # Plot an RMSD or area-per-lipid history to choose it.
+  start: 50
+  #: Exclusive end: frame index or time, after start; null reads to the end.
+  # null reads to the end. This time itself is excluded.
+  stop: null
+  #: Frames between samples, or the sampling interval in time (a whole number of stored intervals);
+  #: omitted: every stored frame.
+  # Time between samples. Neighboring frames are correlated, so a smaller stride costs time and disk but
+  # soon stops narrowing the intervals. It does set the shortest event, contact lifetime or MSD lag you can
+  # resolve. In ps or ns it must be a whole number of stored intervals.
+  stride: 0.1
+
+# [resources] How evidence is written. Neither key changes a result.
+execution:
+  #: Frames per evidence chunk (resources only). Default: 100.
+  # Work saved at a time. A smaller number loses less when a job is killed and uses less memory.
+  # Fine density grids and large MSD populations set an upper limit: about 52,000 divided by the number of
+  # bins in a grid, or 26,000 divided by the molecules in an MSD group. A run above the limit is refused
+  # before any frame is read, and the message gives the largest number that fits.
+  chunk_frames: 50
+  #: Evidence encoding (resources only). Default: "npy". Choices: npy, parquet-snappy.
+  # npy is uncompressed; parquet-snappy is compressed.
+  encoding: npy
+
+
+# ======================================================================================================
+# 4. MEASUREMENTS
+# ======================================================================================================
+#
+# [execute] The layout is always   family: -> estimator: -> run name you choose: -> options
+#
+#   - An estimator can have any number of runs, each with its own name. The path family.estimator.run
+#     (for example structure.rmsd.a_internal) is how other sections refer to it.
+#   - defaults holds options shared by a family. A value in a run wins over it. A default that no run
+#     takes is an error: delete it together with the last run that used it.
+#   - enabled: false switches off a family, or a single run when written inside it, and keeps the text.
+#     Derived runs and sasa_burial need the runs they name to stay enabled.
+#   - Brackets give the units of the result. "Groups" says what gets its own number.
+analyses:
+
+  # ----------------------------------------------------------------------------------------------------
+  # structure: shape and flexibility of the protein
+  # ----------------------------------------------------------------------------------------------------
+  structure:
+    #: Set false to keep the entry without computing it. Default: true.
+    enabled: true
+
+    # rmsd [Å]: how far a structure is from its reference, frame by frame. One number per selection.
+    rmsd:
+      a_internal:
+        #: Atoms measured. Required.
+        # These atoms enter the RMSD. More flexible atoms (side chains, tails, loops) raise it, so compare
+        # only runs that measure the same atoms.
+        selection: "@chain_a_ca"
+        #: Named alignment (a name under fits) each frame is superposed with before this run is measured;
+        #: it may differ from the measured atoms. Required.
+        # Same chain as measured: internal deformation only.
+        fit: chain_a_ca
+      b_internal:
+        selection: "@chain_b_ca"
+        fit: chain_b_ca
+      b_relative_to_a:
+        selection: "@chain_b_ca"
+        # Fitted on the other chain: also contains how chain B shifts and turns relative to chain A.
+        fit: chain_a_ca
+
+    # rmsf [Å]: how much each residue fluctuates around its own average position. Groups: residue.
+    rmsf:
+      flexibility:
+        selection: "@chain_a_ca"
+        fit: chain_a_ca
+        #: CA atoms or every selected atom per residue. Default: "ca". Choices: ca, selected.
+        # ca reports the CA atom of each residue. selected combines all selected atoms of a residue, so side
+        # chains raise the values. Longer windows sample slower motions and usually give larger RMSF:
+        # compare equal windows only.
+        sites: ca
+
+    # radius_of_gyration [Å]: compactness. Lower is more compact. One number per selection.
+    radius_of_gyration:
+      protein:
+        selection: "@protein"
+        #: Atom weights. Default: "mass". Choices: mass, equal.
+        # mass is the usual definition. equal counts every atom the same, so hydrogens weigh as much as
+        # carbons. Do not compare the two.
+        weights: mass
+
+    # shape_anisotropy [0 to 1]: 0 for a sphere-like shape, close to 1 for a rod. One number per selection.
+    shape_anisotropy:
+      protein:
+        selection: "@protein"
+        weights: mass
+
+    # dssp [fraction of frames]: secondary structure. Groups: residue and state. Needs mkdssp installed.
+    dssp:
+      secondary:
+        # Whole residues with a complete backbone (N, CA, C, O). A CA-only selection cannot work.
+        selection: "@protein"
+        #: Exact mkdssp version; omit to detect and pin with mdscope resolve.
+        # DELETE THIS LINE in your study, then let `mdscope resolve study.yaml --output study.explicit.yaml`
+        # record the version you have and use that file from there on. Assignments can differ between
+        # versions, so results of two versions are never mixed.
+        backend_version: 4.4.0
+        #: Occupancy labels mapped to distinct DSSP codes, e.g. {helix: HGI}; omission reports every full
+        #: state of CHBEGITSP.
+        # Combine DSSP letters under names of your choice; each name reports the fraction of frames in any
+        # of its letters. Delete it to report all nine separately: H alpha helix, G 3-10 helix, I pi helix,
+        # P polyproline helix, E strand, B bridge, T turn, S bend, C coil.
+        state_groups:
+          helix: HGI
+          strand: EB
+
+    # sasa [nm²]: surface reachable by a solvent probe. Groups: residue. Needs FreeSASA installed.
+    sasa:
+      isolated:
+        #: Atoms whose surface is measured. Required.
+        # Select whole residues. An incomplete residue is reported as unavailable, not as a small area.
+        target_selection: "@chain_a"
+        #: Atoms that occlude the target; defaults to the target.
+        # What can cover the target; it must contain the target. The same atoms as the target give the
+        # surface of the isolated chain. Whatever you leave out is treated as empty space.
+        occluder_selection: "@chain_a"
+        #: Surface algorithm. Default: "shrake_rupley". Choices: shrake_rupley, lee_richards.
+        # Both converge to the same area. shrake_rupley uses points on spheres, lee_richards uses slices.
+        # Do not compare areas from different settings.
+        algorithm: shrake_rupley
+        #: Probe radius in Å. Default: 1.4.
+        # 1.4 Å represents water. A larger probe misses narrow grooves; 0 gives the van der Waals surface.
+        probe_radius_A: 1.4
+        #: Element radius overrides in Å, e.g. {C: 1.7}.
+        # Replaces the built-in radius of an element (H 1.20, C 1.70, N 1.55, O 1.52, P 1.80, S 1.80 Å).
+        # Required for an element MDscope has no radius for. Larger radii give larger areas.
+        element_radii_A:
+          C: 1.7
+        #: Shrake–Rupley sphere points; null keeps the backend default.
+        # Precision of shrake_rupley: more points are smoother and slower.
+        n_points: null
+        #: Lee–Richards slices; null keeps the backend default.
+        # Precision of lee_richards: more slices are finer and slower.
+        n_slices: null
+        #: Exact number of target atoms the backend must report.
+        # Leave it null. The number is recorded with the measurement but nothing is checked against it yet.
+        atom_sasa_expected_matches: null
+        #: Report per residue or per bonded molecular type. Default: "residue". Choices: residue,
+        #: molecular_type.
+        # residue gives a per-residue profile. molecular_type averages over molecules of one type; use it
+        # when the target is lipids.
+        grouping: residue
+        #: Atoms required for a complete group. Default: "all". Choices: all, heavy.
+        # all needs every atom of a residue, hydrogens included. Use heavy when target_selection leaves
+        # hydrogens out ("... and not name H*").
+        eligible_atoms: all
+      in_membrane:
+        target_selection: "@chain_a"
+        occluder_selection: "@protein_and_lipids"
+        # Keep every surface setting equal to the isolated run, or their difference is not burial.
+        element_radii_A:
+          C: 1.7
+
+    # sasa_burial [nm²]: isolated minus environment area, frame by frame: the surface that is covered.
+    # Groups: as in its two parents, which must measure the same target.
+    sasa_burial:
+      by_environment:
+        #: The isolated-target SASA run: a path structure.sasa.<run>. Required.
+        isolated: structure.sasa.isolated
+        #: The SASA run of the same target in its environment: a path structure.sasa.<run>. Required.
+        environment: structure.sasa.in_membrane
+
+  # ----------------------------------------------------------------------------------------------------
+  # membrane: the bilayer. Needs populations.
+  # ----------------------------------------------------------------------------------------------------
+  membrane:
+    #: Set false to keep the entry without computing it. Default: true.
+    enabled: true
+    #: Shared run options of this family: run > family default > estimator default; each key must be an
+    #: option some configured run of the family takes from it.
+    defaults:
+      #: Membrane anchor atoms (one per lipid). Required.
+      # The chosen atom defines "the membrane surface". Phosphates give the P-P thickness; a glycerol or
+      # carbonyl atom lies deeper and gives a thinner membrane. They must be anchors listed under
+      # populations: all of them, or some lipid types only. To use another atom, change it there as well.
+      anchors: "@headgroups"
+      #: Membrane normal. Default: "z". Choices: x, y, z.
+      # The box axis perpendicular to the bilayer. A wrong axis makes every membrane result meaningless.
+      axis: z
+
+    # area_per_lipid [Å²]: box area divided by the lipids of a leaflet. Groups: leaflet. It ignores the area
+    # taken by a protein, so compare only systems with the same protein in the membrane.
+    area_per_lipid:
+      leaflets: {}
+
+    # thickness [Å]: distance between the average anchor heights of the two leaflets. One number.
+    thickness:
+      phosphate: {}
+
+    # bilayer_normal [degrees]: tilt of the local surface against the box axis. Groups: leaflet. Larger
+    # values mean a more curved or undulating membrane.
+    bilayer_normal:
+      local_tilt:
+        #: Local plane radius in Å. Default: 15.0.
+        # Neighborhood of the local plane. A small radius follows short ripples and noise; a large one
+        # smooths them away and lowers the tilt.
+        radius_A: 15.0
+        #: Minimum anchors per local plane. Default: 5.
+        # Lipids with fewer neighbors in that radius are left out. Raise it for steadier planes, lower it
+        # for sparse anchors.
+        min_neighbors: 5
+
+    # lipid_order [-S_CH, no unit]: how aligned the lipid tails are. Groups: lipid type and leaflet. Higher
+    # means more ordered. Needs an all-atom topology, with hydrogens bonded to the carbons.
+    lipid_order:
+      tails:
+        #: Tail carbons with bonded hydrogens. Required.
+        # Selected carbons are averaged together. Order falls toward the tail end, so make one run per
+        # carbon position or segment if you want a profile, and compare the same carbons only.
+        carbons: "@tail_carbons"
+        #: Leaflet cohort policy. Required. Choices: dynamic, fixed.
+        # dynamic assigns leaflets in every frame and follows flip-flop (cholesterol). fixed keeps the
+        # assignment of leaflet_cohort.
+        leaflets: dynamic
+
+    # signed_surface_distance [Å]: depth of atoms relative to the membrane. Groups: residue.
+    signed_surface_distance:
+      depth:
+        #: Atoms whose distance is measured. Required.
+        target: "@protein_ca"
+        #: Reference surface. Required. Choices: lower, upper, midplane.
+        # What zero means: the middle of the bilayer, or the anchor surface of one leaflet.
+        surface: midplane
+        #: Sign convention. Required. Choices: axis, outward.
+        # axis: positive toward +z. outward: positive away from the bilayer, for upper and lower only.
+        sign: axis
+        #: Per residue or the whole selection. Default: "residue". Choices: residue, selection.
+        # residue gives a depth profile; selection gives one depth for all target atoms together.
+        grouping: residue
+
+  # ----------------------------------------------------------------------------------------------------
+  # geometry: distances and angles between sites you name, in the unfitted trajectory
+  # ----------------------------------------------------------------------------------------------------
+  geometry:
+    #: Set false to keep the entry without computing it. Default: true.
+    enabled: true
+
+    # endpoint_distance [Å]: distance between two sites. One number.
+    endpoint_distance:
+      ends:
+        #: Ordered site selections. Required.
+        # Order matters wherever a sign or direction does. A site can be one atom or a group.
+        sites:
+          - "@site_1"
+          - "@site_4"
+        #: Site weighting per site: atom, cog or com (torsions: atom); defaults to cog, or atom for
+        #: torsions. Choices: atom, cog, com.
+        # Where each site is, one entry per site: atom (the site must be exactly one atom), cog (plain
+        # center of its atoms) or com (center of mass). For several atoms, com follows the heavy atoms.
+        endpoints:
+          - atom
+          - atom
+
+    # projected_endpoint_displacement [Å]: the part of a separation along, or across, an axis.
+    projected_endpoint_displacement:
+      rise:
+        sites:
+          - "@chain_a"
+          - "@chain_b"
+        endpoints:
+          - com
+          - com
+        #: Fixed source-frame axis [x, y, z]. Default: [0, 0, 1].
+        # Any direction; its length does not matter. [0, 0, 1] is the usual membrane normal.
+        axis: [0, 0, 1]
+        #: Project onto the plane normal to axis. Default: false.
+        # false: signed distance along the axis, second site minus first. true: distance within the plane
+        # perpendicular to it, never negative.
+        planar: false
+
+    # relative_position [Å]: where the first site is relative to the second. Groups: one per named axis.
+    # Values follow the box, so a rotating pair averages toward zero.
+    relative_position:
+      a_from_b:
+        sites:
+          - "@chain_a"
+          - "@chain_b"
+        endpoints:
+          - cog
+          - cog
+        #: One to three named orthogonal axes [[name, [x, y, z]], …]. Default: [["x", [1, 0, 0]], ["y", [0,
+        #: 1, 0]], ["z", [0, 0, 1]]].
+        # The names label the results. Axes must be perpendicular to each other.
+        frame:
+          - [x, [1, 0, 0]]
+          - [y, [0, 1, 0]]
+          - [z, [0, 0, 1]]
+
+    # orientation_relative_to_reference [degrees, or no unit for cosine]: tilt of a molecule. One number.
+    orientation_relative_to_reference:
+      tilt:
+        # vector: endpoints takes two sites, tail then head. reference: sites adds two more for the
+        # reference direction.
+        sites:
+          - "@site_1"
+          - "@site_4"
+        endpoints:
+          - cog
+          - cog
+        axis: [0, 0, 1]
+        #: Molecular vector from two endpoints or one selection's principal axis. Default: "endpoints".
+        #: Choices: endpoints, principal.
+        # principal uses the long axis of one site (give one selection, with cog or com): better for a
+        # whole helix, undefined for a round shape. endpoints depends on just the two ends.
+        vector: endpoints
+        #: Directed or axial angle. Default: "directed". Choices: directed, axial.
+        # directed: 0 to 180, so up and down differ. axial: 0 to 90, for objects without a direction.
+        # Averaging directed angles of an object that flips gives about 90, which describes neither state.
+        convention: directed
+        #: Angle in degrees or its cosine. Default: "angle". Choices: angle, cosine.
+        # cosine is better for averaging wide distributions; angle is easier to read.
+        output: angle
+        #: Fixed axis or two reference sites. Default: "axis". Choices: axis, sites.
+        # axis measures against the fixed axis above. sites measures against a second pair of sites that
+        # moves with the system; then delete axis.
+        reference: axis
+
+    # signed_axis_crossing_angle [degrees, -180 to 180]: crossing of two helices, with handedness.
+    signed_axis_crossing_angle:
+      helices:
+        # Tail and head of the first axis, then of the second. With vector: principal, one selection per
+        # helix. Reversing one axis changes the angle.
+        sites:
+          - "@site_1"
+          - "@site_2"
+          - "@site_3"
+          - "@site_4"
+        endpoints:
+          - cog
+          - cog
+          - cog
+          - cog
+        vector: endpoints
+
+    # spatial_span [Å]: extent of a selection along an axis, highest minus lowest atom. The outermost atoms
+    # alone decide it, so one flexible end can dominate.
+    spatial_span:
+      height:
+        sites:
+          - "@protein"
+        axis: [0, 0, 1]
+
+    # dihedral_angle [degrees, -180 to 180]: torsion of four atoms, averaged on the circle.
+    dihedral_angle:
+      torsion:
+        sites:
+          - "@site_1"
+          - "@site_2"
+          - "@site_3"
+          - "@site_4"
+        # Torsions accept single atoms only.
+        endpoints:
+          - atom
+          - atom
+          - atom
+          - atom
+
+    # conformational_categories [fraction of frames]: how often a torsion is in each named range. Prefer it
+    # to an average angle when the torsion hops between states.
+    conformational_categories:
+      torsion_states:
+        sites:
+          - "@site_1"
+          - "@site_2"
+          - "@site_3"
+          - "@site_4"
+        endpoints:
+          - atom
+          - atom
+          - atom
+          - atom
+        #: Torsion bins [[name, low, high], …] partitioning [-180, 180). Required.
+        # Your state definitions: name, from, to. They must cover -180 to 180 without gaps or overlaps. Put
+        # the borders where the torsion is rare, or small fluctuations are counted as transitions.
+        bins:
+          - [negative, -180, 0]
+          - [positive, 0, 180]
+
+    # minimum_distance_proximity [Å]: distance from each residue to the closest partner atom. Groups:
+    # residue. It needs no cutoff, but one brief approach lowers it as much as a stable contact.
+    minimum_distance_proximity:
+      to_water:
+        # Residues to report, then the partner atoms.
+        sites:
+          - "@chain_a"
+          - "@water_oxygen"
+
+  # ----------------------------------------------------------------------------------------------------
+  # contacts: which molecules touch
+  #
+  # left is what you ask about, right is what it touches. Which estimator?
+  #   how often does this residue pair touch?          contact_occupancy
+  #   how many partners surround the target?           coordination_count, normalized_coordination_count
+  #   is anything bound at all?                        coordination_occupancy
+  #   which lipid is enriched around the protein?      composition_enrichment
+  #   which lipids prefer each other?                  contact_pair_enrichment, contact_neighbors_per_entity
+  # ----------------------------------------------------------------------------------------------------
+  contacts:
+    #: Set false to keep the entry without computing it. Default: true.
+    enabled: true
+    #: Shared run options of this family: run > family default > estimator default; each key must be an
+    #: option some configured run of the family takes from it.
+    defaults:
+      #: Contact distance in Å. Required.
+      # The most influential number in this family: every result grows with it. About 4 to 5 Å suits heavy
+      # atoms; shorter if you select hydrogens; coarse-grained beads need about 6 Å. Check that your
+      # conclusion survives a slightly different value.
+      cutoff_A: 4.5
+      #: Count distances equal to the cutoff. Default: true.
+      # Matters only for a distance exactly at the cutoff.
+      inclusive: true
+      #: Contact chemistry. Default: "geometric". Choices: geometric, salt_bridge.
+      # geometric counts any selected atoms. salt_bridge also requires that one side holds only LYS NZ or
+      # ARG NH1/NH2 atoms and the other only ASP OD1/OD2 or GLU OE1/OE2; use a cutoff near 4 Å.
+      chemistry: geometric
+
+    # contact_occupancy [fraction of frames]: how often a pair touches. Groups: every left x right pair,
+    # including pairs that never touch. Pairs below 20% in every compared system get no interval or figure.
+    contact_occupancy:
+      interface:
+        #: Reference or target atoms. Required.
+        left: "@interface_a"
+        #: Partner atoms. Required.
+        right: "@interface_b"
+        #: Reference and partner axes: residue, molecular_type or union; the default depends on the
+        #: estimator. Choices: residue, molecular_type, union.
+        # What counts as one partner on each side, left then right:
+        #   residue          each residue separately; the most detail and the most storage
+        #   molecular_type   each molecule, reported per type (DPPC, POPC); needs populations
+        #   union            the whole selection together
+        # Pairs accept residue or molecular_type here. Two residue axes are also what residence times need.
+        axis_kinds:
+          - residue
+          - residue
+        #: Exclude residue pairs of one chain at most this many positions apart (pair estimators default to
+        #: 0).
+        # Leaves out residues of one chain up to this many positions apart, which touch because they are
+        # bonded neighbors. Use 3 or 4 to study contacts within one chain; 0 between chains.
+        exclude_neighbors: 0
+
+    # contact_count [pairs]: number of touching pairs per frame. Several atoms between the same two
+    # partners count once. Groups: left x right.
+    contact_count:
+      protein_lipid:
+        left: "@chain_a"
+        right: "@lipids"
+        axis_kinds:
+          - residue
+          - molecular_type
+
+    # atom_pair_contact_count [atom pairs]: every touching atom pair counts, so it measures how extensive a
+    # contact is. It grows with molecule size: do not compare residues or lipids of different size.
+    atom_pair_contact_count:
+      protein_lipid:
+        left: "@chain_a"
+        right: "@lipids"
+        axis_kinds:
+          - residue
+          - molecular_type
+
+    # contact_neighbors_per_entity [neighbors per molecule]: average number of right molecules touching one
+    # left molecule. Groups: type x type. Depends on how abundant each type is.
+    contact_neighbors_per_entity:
+      lipid_mixing:
+        # The same selection on both sides counts each lipid pair once.
+        left: "@lipids"
+        right: "@lipids"
+        # This estimator accepts only these two axes.
+        axis_kinds:
+          - molecular_type
+          - molecular_type
+        #: Two lists naming every molecular type of each axis, and types to report as absent; [] for an
+        #: axis of another kind.
+        # Rarely needed. Names every molecule type of the left and right selections, and may add a type that
+        # this system lacks so that it is reported as absent. It cannot leave a type out: narrow left or
+        # right for that. Only molecular_type axes take names; use [] for any other axis.
+        axis_groups:
+          - [DPPC, POPC]
+          - [DPPC, POPC]
+
+    # contact_pair_enrichment [fold]: observed share of contacts over the share expected if types mixed at
+    # random. 1 is random, above 1 attraction, below 1 avoidance. Independent of abundance.
+    contact_pair_enrichment:
+      lipid_mixing:
+        left: "@lipids"
+        right: "@lipids"
+        axis_kinds:
+          - molecular_type
+          - molecular_type
+
+    # coordination_count [partners]: distinct partners around the target at one time.
+    # Groups: target x partner type.
+    coordination_count:
+      lipids_around_a:
+        left: "@chain_a"
+        right: "@lipids"
+        # From here on, left can be union (one number for the whole target) or residue (a profile).
+        # Residues do not add up to the union: one lipid can touch several residues.
+        axis_kinds:
+          - union
+          - molecular_type
+        # For these estimators null means no exclusion, and left and right must then not share atoms.
+        exclude_neighbors: null
+
+    # normalized_coordination_count [partners per target atom]: the same divided by the number of selected
+    # target atoms (or molecules), to compare targets of different size.
+    normalized_coordination_count:
+      lipids_around_a:
+        left: "@chain_a"
+        right: "@lipids"
+        axis_kinds:
+          - union
+          - molecular_type
+
+    # coordination_occupancy [fraction of frames]: how often at least one partner is present. Close to 1 for
+    # any target inside a membrane: use the counts there.
+    coordination_occupancy:
+      lipids_at_residues:
+        left: "@chain_a"
+        right: "@lipids"
+        axis_kinds:
+          - residue
+          - molecular_type
+
+    # connected_partner_fraction [fraction of partners]: share of all available partners that touch the
+    # target. Falls when the box holds more partners, even if the same number is bound.
+    connected_partner_fraction:
+      lipids_bound_to_a:
+        left: "@chain_a"
+        right: "@lipids"
+        axis_kinds:
+          - union
+          - molecular_type
+
+    # residue_occlusion [fraction of atoms]: share of a residue's selected atoms that are touched. A quick
+    # stand-in for burial, not a surface area. Groups: residue x partner type.
+    residue_occlusion:
+      by_lipids:
+        left: "@chain_a"
+        right: "@lipids"
+        axis_kinds:
+          - residue
+          - molecular_type
+
+    # shared_entity_bridge_occupancy [fraction of frames]: how often one and the same molecule touches two
+    # target residues at once. Groups: residue pair x partner type, so narrow the target.
+    shared_entity_bridge_occupancy:
+      lipid_bridges:
+        left: "@interface_a"
+        right: "@lipids"
+        axis_kinds:
+          - residue
+          - molecular_type
+
+    # composition_enrichment [fold]: share of a lipid type near the target over its share in all of right.
+    # 1 is no preference. Groups: lipid type.
+    composition_enrichment:
+      annulus:
+        left: "@interface_a"
+        right: "@headgroups"
+        # Measured to one headgroup atom per lipid, so it needs a longer cutoff than atom contacts. A value
+        # in a run replaces the family default.
+        cutoff_A: 10.0
+        axis_kinds:
+          - union
+          - molecular_type
+        #: Matched local reference region atoms.
+        # Compare with the lipids around these atoms instead of all of right, for example another face
+        # of the protein. It must not share atoms with left. Delete it for the usual comparison.
+        reference: "@interface_b"
+
+  # ----------------------------------------------------------------------------------------------------
+  # hydrogen_bonds: contacts that also satisfy a hydrogen-bond geometry
+  #
+  # One run counts bonds in both directions: left may donate to right and right to left. What takes part is
+  # decided by hydrogens and acceptors, so a direction you do not list there is not counted. Needs explicit
+  # hydrogens, with their bonds and elements, in the topology.
+  # ----------------------------------------------------------------------------------------------------
+  hydrogen_bonds:
+    #: Set false to keep the entry without computing it. Default: true.
+    enabled: true
+    #: Shared run options of this family: run > family default > estimator default; each key must be an
+    #: option some configured run of the family takes from it.
+    defaults:
+      #: Donor–acceptor distance in Å. Default: 3.0.
+      # Donor atom to acceptor atom, not hydrogen to acceptor. 3.0 Å is strict; 3.5 Å is also common and
+      # counts more, weaker bonds. Report it with your results.
+      cutoff_A: 3.0
+      #: Minimum D–H···A angle in degrees. Default: 150.0.
+      # 180 is a straight bond. Lowering it (120 is common) accepts more bent and weaker bonds.
+      angle_deg: 150.0
+      #: Count values equal to a threshold. Default: true.
+      # Applies to both the distance and the angle limit.
+      inclusive: true
+
+    # hydrogen_bond_occupancy [fraction of frames]: how often a pair is bonded. Groups: left x right.
+    hydrogen_bond_occupancy:
+      amide_lipid:
+        #: Reference or target atoms, whichever side donates. Required.
+        left: "@amide_n"
+        #: Partner atoms. Required.
+        right: "@lipids"
+        #: Hydrogens of either side, each bonded to its donor. Required.
+        # The hydrogens allowed to take part, of either side; each must be bonded to an N, O or S of the same
+        # side. Here only the protein donates. Add the lipid's OH hydrogens to count its bonds too.
+        hydrogens: "@amide_h"
+        #: Acceptor atoms of either side. Required.
+        # The atoms allowed to accept, of either side: usually oxygens and nitrogens.
+        acceptors: resname DPPC POPC and name OH
+        #: Reference and partner axes: residue, molecular_type or union; the default depends on the
+        #: estimator. Choices: residue, molecular_type, union.
+        # As in contacts. Against water use molecular_type or union, never residue: every single water would
+        # be stored as its own pair.
+        axis_kinds:
+          - residue
+          - molecular_type
+        #: Exclude residue pairs of one chain at most this many positions apart (pair estimators default to
+        #: 0).
+        exclude_neighbors: 0
+
+    # hydrogen_bond_count [bonds]: number of bonds per frame; one partner can form several.
+    hydrogen_bond_count:
+      amide_water:
+        left: "@amide_n"
+        right: "@water"
+        hydrogens: "@amide_h"
+        acceptors: "@water_oxygen"
+        # union on the right: one count per residue, with any water. Does not need water in populations.
+        axis_kinds:
+          - residue
+          - union
+
+    # unique_hbonded_partner_count [partners]: distinct bonded partners. Two bonds to one water count once.
+    unique_hbonded_partner_count:
+      waters_on_a:
+        left: "@amide_n"
+        right: "@water"
+        hydrogens: "@amide_h"
+        acceptors: "@water_oxygen"
+        axis_kinds:
+          - union
+          - union
+
+    # hbonds_per_reference_entity [bonds per molecule]: bonds divided by the number of left molecules.
+    # Groups: type x type.
+    hbonds_per_reference_entity:
+      dppc_popc:
+        left: resname DPPC and name OH
+        right: resname POPC
+        hydrogens: resname DPPC and name HO
+        acceptors: resname POPC and name OH
+        axis_kinds:
+          - molecular_type
+          - molecular_type
+        #: Two lists naming every molecular type of each axis, and types to report as absent; [] for an
+        #: axis of another kind.
+        # Names each type, as in contacts.
+        axis_groups:
+          - [DPPC]
+          - [POPC]
+
+    # hbonded_neighbors_per_entity [neighbors per molecule]: as above, but counts bonded molecules rather
+    # than bonds.
+    hbonded_neighbors_per_entity:
+      dppc_popc:
+        left: resname DPPC and name OH
+        right: resname POPC
+        hydrogens: resname DPPC and name HO
+        acceptors: resname POPC and name OH
+        axis_kinds:
+          - molecular_type
+          - molecular_type
+
+    # connected_partner_fraction [fraction of partners]: as in contacts, for bonded partners. A run here must
+    # not have the same name as a run of the contacts version.
+    connected_partner_fraction:
+      hbonded_water:
+        left: "@amide_n"
+        right: "@water"
+        hydrogens: "@amide_h"
+        acceptors: "@water_oxygen"
+        axis_kinds:
+          - union
+          - union
+
+    # shared_entity_bridge_occupancy [fraction of frames]: as in contacts: one molecule bonded to two
+    # residues at once. The run name must again differ from those in contacts.
+    shared_entity_bridge_occupancy:
+      hbonded_lipid_bridges:
+        left: "@amide_n"
+        right: "@lipids"
+        hydrogens: "@amide_h"
+        acceptors: resname DPPC POPC and name OH
+        axis_kinds:
+          - residue
+          - molecular_type
+
+  # ----------------------------------------------------------------------------------------------------
+  # distributions: where things are
+  #
+  # Bins: leave boundaries out and MDscope finds the widest grid that fits every frame of every system, so
+  # all systems share one grid. Only the width is then your choice. Narrow bins show detail but are noisy;
+  # wide bins are smooth but flatten peaks. Use bins or edges_A in a run, never both.
+  # ----------------------------------------------------------------------------------------------------
+  distributions:
+    #: Set false to keep the entry without computing it. Default: true.
+    enabled: true
+
+    # density_1d [per nm³, or mass per nm³]: profile along one axis.
+    density_1d:
+      water_profile:
+        #: Atoms whose density is measured. Required.
+        population: "@water_oxygen"
+        #: Grid origin: the box center, the membrane midplane, the midpoint of two domains (2D) or the
+        #: periodic geometric center of the center selection. Default: "box_center". Choices: box_center,
+        #: membrane, domain_pair, selection.
+        # What position 0 means. For a bilayer use membrane: the box center does not follow the membrane as
+        # it drifts, which smears the profile.
+        reference: membrane
+        #: Membrane atoms for a membrane-centered grid.
+        # Its midplane becomes 0. Use anchors listed under populations. With grouping: molecular_type delete
+        # this key: all populations are used.
+        membrane: "@headgroups"
+        #: Grid axis. Default: "z". Choices: x, y, z.
+        axis: z
+        #: Number or mass density. Default: "number". Choices: number, mass.
+        # number counts atoms. mass weighs them; use it for all-atom selections of mixed elements.
+        weighting: number
+        #: One selection or per molecular type. Default: "selection". Choices: selection, molecular_type.
+        # selection gives one curve; molecular_type gives one per lipid type, and population must then be
+        # anchors listed under populations.
+        grouping: selection
+        #: Split molecular types by leaflet. Default: false.
+        # Splits each lipid type into upper and lower. Needs grouping: molecular_type.
+        leaflets: false
+        #: Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the
+        #: grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and
+        #: stop or extent gets automatic boundaries; width 1 Å unless set; omitted (with no edges_A): every
+        #: axis automatic; exclusive with edges_A.
+        bins:
+          #: Bin width in Å shared by the axes (default 1). Default: 1.0.
+          width: 1
+      custom_range:
+        population: "@protein_ca"
+        reference: membrane
+        membrane: "@headgroups"
+        bins:
+          #: The z axis: start and stop, or extent; width.
+          # Fixed limits, for example to match a published figure. Bins that do not fit in the box of a frame
+          # are reported as unsupported there.
+          z:
+            #: First edge in Å, with stop (a custom regular axis).
+            start: -20
+            #: Last edge in Å, with start.
+            stop: 20
+            #: This axis's bin width in Å (default: the shared width).
+            width: 0.5
+      custom_edges:
+        population: "@headgroups"
+        reference: box_center
+        #: Explicit ordered bin edges in Å per grid axis (also nonuniform); exclusive with bins.
+        # One list per grid axis. The only way to get bins of unequal width.
+        edges_A:
+          - [-30, -20, -10, 0, 10, 20, 30]
+
+    # density_2d [per nm², or mass per nm²]: map seen along z.
+    density_2d:
+      lipid_map:
+        population: "@headgroups"
+        # box_center keeps the box fixed: a protein that drifts or turns blurs the map around it.
+        reference: box_center
+        axis: z
+        weighting: number
+        grouping: molecular_type
+        leaflets: true
+        #: Regular bins in Å: shared {width, extent} and per-axis {start, stop | extent, width} for the
+        #: grid's axes (the density axis in 1D, x and y in 2D, x, y and z in 3D); an axis without start and
+        #: stop or extent gets automatic boundaries; width 2 Å unless set; omitted (with no edges_A): every
+        #: axis automatic; exclusive with edges_A.
+        bins:
+          #: Bin width in Å shared by the axes (default 2). Default: 2.0.
+          # A 100 Å box at 4 Å has 25 x 25 = 625 bins.
+          width: 4
+      around_dimer:
+        population: "@headgroups"
+        # Follows two parts of the protein: 0 is halfway between them and x points from the first to the
+        # second. Shows lipids around a protein that turns. Needs a box that is rectangular in the plane.
+        reference: domain_pair
+        #: Two ordered domain selections defining the 2D frame.
+        domain_pair:
+          - "@chain_a"
+          - "@chain_b"
+        bins:
+          #: Symmetric boundaries from -extent to +extent in Å around the grid origin.
+          # From -extent to +extent on both axes. Keep it well inside half the box.
+          extent: 20
+          width: 2
+      turned:
+        population: "@headgroups"
+        #: Fixed in-plane direction [x, y].
+        # Turns the grid so that its x axis points this way. A fixed direction; it does not follow the
+        # protein, and cannot be combined with domain_pair.
+        direction_xy: [1, 1]
+        bins:
+          #: The x axis: start and stop, or extent; width.
+          x:
+            extent: 20
+            width: 2
+          #: The y axis: start and stop, or extent; width.
+          y:
+            extent: 20
+            width: 2
+
+    # density_3d [per nm³, or mass per nm³]: volume map, such as hydration sites. Drawn only as the slices
+    # requested under publication.figures.
+    density_3d:
+      hydration:
+        population: "@water_oxygen"
+        # Follows the center of a selection. It does not follow rotation, so a turning protein blurs it.
+        reference: selection
+        #: Atoms whose periodic geometric center is the grid origin in every frame (reference: selection);
+        #: it translates the grid, never rotates it.
+        center: "@chain_a"
+        weighting: number
+        grouping: selection
+        # Halving the width makes eight times as many bins, each with an eighth of the counts.
+        # This grid has 10 x 10 x 10 bins, so execution.chunk_frames can be at most 52.
+        bins:
+          extent: 20
+          width: 4
+
+    # rdf [no unit]: density of partners around the target relative to a reference density. 1 is no
+    # structure, peaks are shells.
+    rdf:
+      water_around_a:
+        #: Reference atoms. Required.
+        target: "@chain_a_ca"
+        #: Partner atoms. Required.
+        partner: "@water_oxygen"
+        #: Normalization reference. Required. Choices: bulk, aqueous.
+        # What 1 means. bulk divides by the average over the whole box. In a membrane box, water cannot
+        # enter the bilayer, so aqueous divides by the density outside the membrane slab instead. The curve
+        # is scaled by this choice; its peak positions are not.
+        reference: bulk
+        #: Scientific partner label. Default: "partner".
+        # A label in results and figures.
+        partner_name: water
+        #: Regular radial bins in Å {start, stop, width}; an omitted stop is automatic: the largest
+        #: multiple of width up to 15 Å that every sampled periodic cell admits (aqueous: every sampled
+        #: orthorhombic cell); omitted (with no edges_A): 0.1 Å bins from 0 with an automatic stop;
+        #: exclusive with edges_A.
+        bins:
+          #: First edge in Å (default 0). Default: 0.0.
+          start: 0
+          #: Last edge in Å; omitted: automatic.
+          # Delete stop for an automatic end: at most 15 Å, and less than half the box.
+          stop: 15
+          #: Bin width in Å (default 0.1). Default: 0.1.
+          width: 0.2
+      water_outside_membrane:
+        target: "@chain_a_ca"
+        partner: "@water_oxygen"
+        reference: aqueous
+        #: Membrane atoms for the aqueous reference.
+        # These three are used only with reference: aqueous.
+        membrane: "@headgroups"
+        #: Aqueous exclusion half-width in Å.
+        # Excludes everything this close to the membrane center from the reference density. Take a little
+        # more than half the P-P thickness, so that no headgroup region is counted as bulk water.
+        half_width_A: 30
+        #: Membrane normal for the aqueous reference. Default: "z". Choices: x, y, z.
+        axis: z
+
+  # ----------------------------------------------------------------------------------------------------
+  # displacement: how fast lipids move within the membrane plane. Needs populations and leaflet_cohort.
+  #
+  # The trajectory must be saved often enough that no molecule crosses half the box between stored frames.
+  # ----------------------------------------------------------------------------------------------------
+  displacement:
+    #: Set false to keep the entry without computing it. Default: true.
+    enabled: true
+    #: Shared run options of this family: run > family default > estimator default; each key must be an
+    #: option some configured run of the family takes from it.
+    defaults:
+      #: One anchor atom per molecule. Required.
+      # The atom whose motion stands for the molecule; again an anchor listed under populations.
+      anchors: "@headgroups"
+      #: Membrane normal; displacement is lateral. Default: "z". Choices: x, y, z.
+      # The membrane normal: motion along it is ignored.
+      axis: z
+      #: Whole leaflets or per molecular type. Default: "leaflet". Choices: leaflet, molecular_type.
+      # leaflet averages all lipids of a leaflet; molecular_type also separates lipid types.
+      grouping: molecular_type
+      #: Lateral frame displacement is measured in: laboratory (the trajectory's own coordinates) or
+      #: membrane (after removing, over every interval, the equal-weight mean displacement of every bound
+      #: lipid marker of the configured populations). Default: "laboratory". Choices: laboratory, membrane.
+      # membrane removes the drift the whole bilayer has in common, which can otherwise look like fast
+      # diffusion at long lags. laboratory keeps it: use that when the collective motion itself is of
+      # interest. Results of the two are never compared with each other.
+      reference_frame: membrane
+
+    # multi_origin_msd [Å²]: mean squared displacement against lag time, averaged over all starting times.
+    # The one to use. Lags approaching the trajectory length rest on few starting times.
+    multi_origin_msd:
+      lipids: {}
+
+    # single_origin_msd [Å²]: the same from the first frame only. Noisy; a diagnostic of each replica.
+    single_origin_msd:
+      lipids: {}
+
+    # diffusion_coefficient [nm²/ns]: slope of the MSD in a window, divided by 4. Depends on the box size, so
+    # compare similar boxes.
+    diffusion_coefficient:
+      lipids:
+        #: Fit interval [start, stop] in ps. Required.
+        # Lag times where the MSD is a straight line; look at multi_origin_msd before choosing. Too short
+        # overestimates diffusion (lipids still rattle in their cage); too long is noise. The coefficient can
+        # change severalfold with this window.
+        fit_window_ps: [20000, 100000]
+
+  # ----------------------------------------------------------------------------------------------------
+  # derived: computed from other runs, without reading the trajectory again
+  # ----------------------------------------------------------------------------------------------------
+  derived:
+    #: Set false to keep the entry without computing it. Default: true.
+    enabled: true
+    #: Shared run options of this family: run > family default > estimator default; each key must be an
+    #: option some configured run of the family takes from it.
+    defaults:
+      #: Common restriction horizon in ps. Required.
+      # Durations are followed up to here. The restricted mean can never exceed it, so use one value in
+      # every system, longer than typical events and shorter than the measured window.
+      horizon_ps: 20000
+      #: Largest merged gap in ps. Default: 0.0.
+      # Bridges interruptions up to this long. 0 ends an event at the first frame without contact, so brief
+      # flickers split one binding event into many short ones. A larger gap gives fewer, longer events.
+      gap_ps: 0
+
+    # restricted_mean_episode_duration [ps]: average residence time, up to the horizon. Groups: pair.
+    restricted_mean_episode_duration:
+      interface_residence:
+        #: Residue × residue occupancy parent: a configured measurement path family.estimator.run.
+        #: Required.
+        # A contact_occupancy or hydrogen_bond_occupancy run between two residue axes. Events shorter than
+        # frames.stride are not seen.
+        events: contacts.contact_occupancy.interface
+
+    # event_survival_function [fraction]: probability that an event lasts at least a given time.
+    event_survival_function:
+      interface_survival:
+        events: contacts.contact_occupancy.interface
+        #: Regular evaluation step dividing horizon_ps.
+        # Adds evenly spaced points to the curve; horizon_ps must be a whole multiple of it. The curve itself
+        # does not change.
+        duration_step_ps: 1000
+
+    # state_conditioned_mean [unit of the outcome]: average of one quantity over the frames in which another
+    # is in a given state. Association, not cause.
+    state_conditioned_mean:
+      area_when_bound:
+        #: A configured parent {measurement, group} with codes and label (DSSP) or present (events).
+        #: Required.
+        # The condition. Add present when it comes from an occupancy run; codes and label for dssp; nothing
+        # for conformational_categories, where the last part of group is the state.
+        state:
+          #: Parent: a configured measurement path family.estimator.run. Required.
+          measurement: contacts.contact_occupancy.interface
+          #: The parent's exact canonical group identity. Required.
+          # Which row of that measurement: its exact labels, as in the group field of the statistics
+          # records. Residues are chain:name:number.
+          group:
+            - A:ALA:4
+            - B:ALA:4
+          #: Condition on presence (true) or absence (false) of an event (event parents).
+          present: true
+        #: A configured observable {measurement, group}. Required.
+        # The quantity averaged: one row of a contact, hydrogen-bond, sasa, rmsd, endpoint_distance or
+        # minimum_distance_proximity run.
+        outcome:
+          measurement: structure.sasa.isolated
+          group:
+            - A
+            - A:ALA:4
+      area_when_coil:
+        state:
+          measurement: structure.dssp.secondary
+          group:
+            - A
+            - A:ALA:2
+          #: DSSP state codes from CHBEGITSP (DSSP parents).
+          # Any of these DSSP letters counts as the state.
+          codes: CST
+          #: Display name of the DSSP state (DSSP parents).
+          # The name shown in results.
+          label: coil
+        outcome:
+          measurement: structure.sasa.isolated
+          group:
+            - A
+            - A:ALA:2
+
+    # correlations [-1 to 1]: how two quantities vary together over the frames of a replica.
+    correlations:
+      neighboring_areas:
+        #: A configured observable {measurement, group}. Required.
+        # Two different rows, of the kinds listed for outcome.
+        x:
+          measurement: structure.sasa.isolated
+          group:
+            - A
+            - A:ALA:4
+        #: A configured observable {measurement, group}. Required.
+        y:
+          measurement: structure.sasa.isolated
+          group:
+            - A
+            - A:ALA:2
+        #: Correlation. Default: "pearson". Choices: pearson, spearman.
+        # pearson sees straight-line relations and is sensitive to outliers. spearman compares ranks: any
+        # steadily rising or falling relation, more robust.
+        method: pearson
+
+
+# ======================================================================================================
+# 5. STATISTICS
+# ======================================================================================================
+
+# [statistics] Uncertainty and comparisons. Intervals are 95% and combine the spread between replicas with
+# the correlation in time within each. An estimate without an interval lacked the support required below.
+statistics:
+  #: Resampling seed. Default: 0.
+  # Any number; the same seed repeats the same intervals exactly.
+  seed: 0
+
+  # Number of bootstrap resamples. Leave it out: MDscope then starts at 2000 and adds more, up to 10000,
+  # until the ends of each interval are stable. Set it for an exact, fixed count. More resamples make the
+  # ends reproducible; they do not make an interval narrower.
+  # draws: 2000
+
+  #: Physical window [start, stop] in ps; null uses each system's own shared coverage.
+  # Restricts inference to part of the measured time, such as [100000, 500000]. Use it to test whether a
+  # result depends on the first or last part. null uses all the time that a system's replicas share.
+  window_ps: null
+  #: Block length in frames; null chooses it from the autocorrelation.
+  # Consecutive frames are resampled in blocks to respect correlation in time. null measures the correlation
+  # and chooses. A block that is too short gives intervals that are too narrow.
+  block_frames: null
+  #: Minimum effective samples for an interval. Default: 20.
+  # An estimate resting on fewer independent observations gets no interval. Lowering this shows intervals
+  # that are not trustworthy; measuring longer is the remedy.
+  min_effective: 20
+  #: Minimum blocks for an interval. Default: 10.
+  # The same, for the number of blocks a replica must hold.
+  min_blocks: 10
+  #: Named direct contrasts: name → [reference, target], two configured systems (target minus reference);
+  #: null or omitted for none.
+  # Each is second minus first: here a positive value means higher in treated. Only these comparisons are
+  # tested. Intervals are not corrected for the number of comparisons, so keep to the ones you planned.
+  contrasts:
+    treatment: [control, treated]
+
+
+# ======================================================================================================
+# 6. FIGURES
+# ======================================================================================================
+
+# [publish] Nothing here changes a number. For a first look this is enough:
+#     publication:
+#       formats: [png]
+publication:
+  #: Ordered system names to publish; defaults to every configured system.
+  # Which systems to show, in this order.
+  systems: [control, treated]
+  #: Named contrasts of the statistics generation to draw; each needs both its systems published; omitted
+  #: draws every saved contrast between published systems.
+  # Names from statistics.contrasts. null draws all that apply.
+  contrasts: [treatment]
+  #: Output formats. Default: ["pdf", "svg"]. Choices: pdf, svg, png.
+  # pdf and svg stay sharp at any size and can be edited; png is easiest to preview.
+  formats: [pdf, svg, png]
+  #: Common figure aesthetics: dpi, font_size, small_font_size, line_scale, marker_scale, size_scale.
+  style:
+    #: Figure dpi from 72 to 600. Default: 160.
+    # Resolution of png files and of images inside pdf and svg. 300 is a common journal minimum.
+    dpi: 160
+    #: Figure font size from 5 to 24. Default: 10.0.
+    # In points.
+    font_size: 10
+    #: Figure small font size from 4 to 20. Default: 8.0.
+    # Legends and annotations, in points.
+    small_font_size: 8
+    #: Figure line scale from 0.25 to 4. Default: 1.0.
+    line_scale: 1
+    #: Figure marker scale from 0.25 to 6. Default: 1.0.
+    marker_scale: 1
+    #: Figure size scale from 0.5 to 3. Default: 1.0.
+    # Enlarges the page while text keeps its size: useful for crowded figures.
+    size_scale: 1
+  #: Draw every configured measurement's baseline figure from its saved result shape; false draws only the
+  #: measurements named under figures. Default: true.
+  # true draws one suitable figure per measurement. false draws only what figures and compositions name.
+  baseline: true
+  #: Scalar forests: one combined page per named composition, or one figure per scalar. Default:
+  #: "combined". Choices: combined, separate.
+  # combined puts related single numbers on one page; separate gives each its own.
+  mode: combined
+  #: Named scalar forest compositions: name → exact scalar identities.
+  # Your own pages of single-number results: page name -> [estimator, run, group labels ...].
+  compositions:
+    bilayer:
+      - [thickness, phosphate, bilayer]
+      - [area_per_lipid, leaflets, lower]
+      - [area_per_lipid, leaflets, upper]
+  #: Sequence annotations: {sequence: [{kind, chain, label, …}]}.
+  # Marks on residue profiles. kind: line needs position; kind: region needs start and end. These are
+  # residue numbers of one chain. color is optional.
+  annotations:
+    sequence:
+      - {kind: line, chain: A, position: 2, label: mutation}
+      - {kind: region, chain: A, start: 3, end: 4, label: interface, color: "#82949C"}
+  #: One short display line naming the study.
+  study_label: Reference study
+  #: Per-measurement overrides: family.estimator.run → {enabled, composition | family, slices, history,
+  #: category_order, pair_order, connectivity}, or a list of them for several distinct figures of one
+  #: measurement.
+  # Changes to single figures, by measurement path. Delete whatever you do not need: an entry for a run that
+  # does not exist or is disabled is an error. Give a list to draw one measurement in several ways.
+  figures:
+    geometry.spatial_span.height:
+      #: Draw this figure; false omits the measurement's baseline figure. Default: true.
+      enabled: false
+    structure.rmsf.flexibility:
+      #: Visual composition; defaults to the baseline composition of the saved result shape. Choices:
+      #: scalar_forest, structural_profile, category_estimates, category_contrasts, ordered_profile,
+      #: sequence_profile, spatial_map, pair_atlas.
+      # The run also gets a second kind of figure. `mdscope catalog` lists what each estimator allows.
+      - composition: structural_profile
+      - composition: sequence_profile
+    membrane.lipid_order.tails:
+      #: Figure family when no composition is named. Choices: scalar, categorical, profile, pairwise.
+      # Usually enough instead of composition: MDscope then picks the kind of figure.
+      family: categorical
+      #: Exact category group order.
+      # Must list every group exactly once.
+      category_order:
+        - [DPPC, upper]
+        - [DPPC, lower]
+        - [POPC, upper]
+        - [POPC, lower]
+    contacts.coordination_occupancy.lipids_at_residues:
+      # Needed when coordination_count, normalized_coordination_count, coordination_occupancy,
+      # connected_partner_fraction or unique_hbonded_partner_count is grouped by residue: without it,
+      # publish stops with "Unsupported or unconfigured saved scalar row".
+      composition: category_estimates
+    distributions.density_3d.hydration:
+      #: Physical slices [{axis, at}] of a map.
+      # Cuts through a 3D map. at must be the center of a bin exactly: bins from -20 to 20 with width 4 have
+      # centers at -18, -14 ... -2, 2 ... 18, so 0 is an edge and would draw nothing.
+      slices:
+        #: Map axis held fixed. Required. Choices: x, y, z.
+        - axis: z
+          #: Physical coordinate in Å. Required.
+          at: 2
+    displacement.single_origin_msd.lipids:
+      #: Draw the saved time history of a profile (supplementary; never a baseline figure). Default: false.
+      history: true
+    contacts.contact_occupancy.interface:
+      # Refuses to draw if the measurement is no longer the one you meant. Copy the value from
+      # `mdscope plan study.yaml --json`; useful for a figure that is already in a paper.
+      # scientific_id: 64 characters printed by mdscope plan
+
+      #: Two ordered exact pair axes.
+      # Rows, then columns. Must list every saved label of both sides exactly once.
+      pair_order:
+        - ["A:ALA:3", "A:ALA:4"]
+        - ["B:ALA:4"]
+      #: Pair connectivity tracks {tracks, local_separation, neutral_difference}.
+      # Adds a drawing of the pairs as links between two chains. Needs exactly two systems and a contrast.
+      connectivity:
+        #: Two ordered tracks [{label, nodes: [{id, position}]}]. Required.
+        # position is where the residue sits along its chain; positions must increase.
+        tracks:
+          - label: Chain A
+            nodes:
+              - {id: "A:ALA:3", position: 3}
+              - {id: "A:ALA:4", position: 4}
+          - label: Chain B
+            nodes:
+              - {id: "B:ALA:4", position: 4}
+        #: Smallest sequence separation drawn as a long-range link. Required.
+        # Changes how links are bent, not which are drawn.
+        local_separation: 2
+        #: Contrasts within this magnitude are drawn as neutral.
+        # Differences smaller than this are gray. In the units of the measurement: 0.1 is 10 percentage
+        # points of occupancy.
+        neutral_difference: 0.1

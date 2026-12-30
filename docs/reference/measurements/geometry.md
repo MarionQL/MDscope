@@ -4,7 +4,7 @@
 
 ## orientation_relative_to_reference
 
-[Meaning and limitations](../../science/measurements.md#orientation_relative_to_reference) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#orientation_relative_to_reference) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -22,18 +22,32 @@
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  site_1: protein and chainID A and resid 1 and name CA
+  site_4: protein and chainID A and resid 4 and name CA
 analyses:
   geometry:
     orientation_relative_to_reference:
-      orientation_relative_to_reference:
+      tilt:
         sites:
-        - chainID A and resid 1 and name CA
-        - chainID A and resid 2 and name CA
+        - '@site_1'
+        - '@site_4'
+        endpoints:
+        - cog
+        - cog
+        axis:
+        - 0
+        - 0
+        - 1
+        vector: endpoints
+        convention: directed
+        output: angle
+        reference: axis
 ```
 
 ## signed_axis_crossing_angle
 
-[Meaning and limitations](../../science/measurements.md#signed_axis_crossing_angle) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#signed_axis_crossing_angle) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -51,20 +65,31 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  site_1: protein and chainID A and resid 1 and name CA
+  site_2: protein and chainID A and resid 2 and name CA
+  site_3: protein and chainID A and resid 3 and name CA
+  site_4: protein and chainID A and resid 4 and name CA
 analyses:
   geometry:
     signed_axis_crossing_angle:
-      signed_axis_crossing_angle:
+      helices:
         sites:
-        - chainID A and resid 1 and name CA
-        - chainID A and resid 2 and name CA
-        - chainID A and resid 3 and name CA
-        - chainID A and resid 4 and name CA
+        - '@site_1'
+        - '@site_2'
+        - '@site_3'
+        - '@site_4'
+        endpoints:
+        - cog
+        - cog
+        - cog
+        - cog
+        vector: endpoints
 ```
 
 ## minimum_distance_proximity
 
-[Meaning and limitations](../../science/measurements.md#minimum_distance_proximity) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#minimum_distance_proximity) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -82,18 +107,21 @@ analyses:
 | Compositions | scalar_forest, category_estimates, category_contrasts, sequence_profile |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  water_oxygen: resname SOL and name O
 analyses:
   geometry:
     minimum_distance_proximity:
-      minimum_distance_proximity:
+      to_water:
         sites:
-        - chainID A
-        - resname SOL and name O
+        - '@chain_a'
+        - '@water_oxygen'
 ```
 
 ## endpoint_distance
 
-[Meaning and limitations](../../science/measurements.md#endpoint_distance) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#endpoint_distance) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -111,18 +139,24 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  site_1: protein and chainID A and resid 1 and name CA
+  site_4: protein and chainID A and resid 4 and name CA
 analyses:
   geometry:
     endpoint_distance:
-      endpoint_distance:
+      ends:
         sites:
-        - chainID A and resid 1 and name CA
-        - chainID A and resid 2 and name CA
+        - '@site_1'
+        - '@site_4'
+        endpoints:
+        - atom
+        - atom
 ```
 
 ## projected_endpoint_displacement
 
-[Meaning and limitations](../../science/measurements.md#projected_endpoint_displacement) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#projected_endpoint_displacement) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -140,18 +174,29 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  chain_b: protein and chainID B
 analyses:
   geometry:
     projected_endpoint_displacement:
-      projected_endpoint_displacement:
+      rise:
         sites:
-        - chainID A and resid 1 and name CA
-        - chainID A and resid 2 and name CA
+        - '@chain_a'
+        - '@chain_b'
+        endpoints:
+        - com
+        - com
+        axis:
+        - 0
+        - 0
+        - 1
+        planar: false
 ```
 
 ## spatial_span
 
-[Meaning and limitations](../../science/measurements.md#spatial_span) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#spatial_span) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -169,17 +214,23 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  protein: protein
 analyses:
   geometry:
     spatial_span:
-      spatial_span:
+      height:
         sites:
-        - chainID A and name CA
+        - '@protein'
+        axis:
+        - 0
+        - 0
+        - 1
 ```
 
 ## relative_position
 
-[Meaning and limitations](../../science/measurements.md#relative_position) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#relative_position) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -197,18 +248,37 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  chain_b: protein and chainID B
 analyses:
   geometry:
     relative_position:
-      relative_position:
+      a_from_b:
         sites:
-        - chainID A and resid 1 and name CA
-        - chainID A and resid 2 and name CA
+        - '@chain_a'
+        - '@chain_b'
+        endpoints:
+        - cog
+        - cog
+        frame:
+        - - x
+          - - 1
+            - 0
+            - 0
+        - - y
+          - - 0
+            - 1
+            - 0
+        - - z
+          - - 0
+            - 0
+            - 1
 ```
 
 ## dihedral_angle
 
-[Meaning and limitations](../../science/measurements.md#dihedral_angle) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#dihedral_angle) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -226,20 +296,30 @@ analyses:
 | Compositions | scalar_forest |
 
 ```yaml
+selections:
+  site_1: protein and chainID A and resid 1 and name CA
+  site_2: protein and chainID A and resid 2 and name CA
+  site_3: protein and chainID A and resid 3 and name CA
+  site_4: protein and chainID A and resid 4 and name CA
 analyses:
   geometry:
     dihedral_angle:
-      dihedral_angle:
+      torsion:
         sites:
-        - chainID A and resid 1 and name CA
-        - chainID A and resid 2 and name CA
-        - chainID A and resid 3 and name CA
-        - chainID A and resid 4 and name CA
+        - '@site_1'
+        - '@site_2'
+        - '@site_3'
+        - '@site_4'
+        endpoints:
+        - atom
+        - atom
+        - atom
+        - atom
 ```
 
 ## conformational_categories
 
-[Meaning and limitations](../../science/measurements.md#conformational_categories) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#conformational_categories) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -257,15 +337,25 @@ analyses:
 | Compositions | category_estimates, category_contrasts |
 
 ```yaml
+selections:
+  site_1: protein and chainID A and resid 1 and name CA
+  site_2: protein and chainID A and resid 2 and name CA
+  site_3: protein and chainID A and resid 3 and name CA
+  site_4: protein and chainID A and resid 4 and name CA
 analyses:
   geometry:
     conformational_categories:
-      conformational_categories:
+      torsion_states:
         sites:
-        - chainID A and resid 1 and name CA
-        - chainID A and resid 2 and name CA
-        - chainID A and resid 3 and name CA
-        - chainID A and resid 4 and name CA
+        - '@site_1'
+        - '@site_2'
+        - '@site_3'
+        - '@site_4'
+        endpoints:
+        - atom
+        - atom
+        - atom
+        - atom
         bins:
         - - negative
           - -180

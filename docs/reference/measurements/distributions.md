@@ -4,7 +4,7 @@
 
 ## density_1d
 
-[Meaning and limitations](../../science/measurements.md#density_1d) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#density_1d) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -22,18 +22,48 @@
 | Compositions | ordered_profile |
 
 ```yaml
+selections:
+  protein_ca: protein and name CA
+  headgroups: resname DPPC POPC and name P
+  water_oxygen: resname SOL and name O
 analyses:
   distributions:
     density_1d:
-      density_1d:
-        population: resname SOL and name O
+      water_profile:
+        population: '@water_oxygen'
         reference: membrane
-        membrane: name P
+        membrane: '@headgroups'
+        axis: z
+        weighting: number
+        grouping: selection
+        leaflets: false
+        bins:
+          width: 1
+      custom_range:
+        population: '@protein_ca'
+        reference: membrane
+        membrane: '@headgroups'
+        bins:
+          z:
+            start: -20
+            stop: 20
+            width: 0.5
+      custom_edges:
+        population: '@headgroups'
+        reference: box_center
+        edges_A:
+        - - -30
+          - -20
+          - -10
+          - 0
+          - 10
+          - 20
+          - 30
 ```
 
 ## density_2d
 
-[Meaning and limitations](../../science/measurements.md#density_2d) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#density_2d) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -51,18 +81,48 @@ analyses:
 | Compositions | spatial_map |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  chain_b: protein and chainID B
+  headgroups: resname DPPC POPC and name P
 analyses:
   distributions:
     density_2d:
-      density_2d:
-        population: resname SOL and name O
+      lipid_map:
+        population: '@headgroups'
+        reference: box_center
+        axis: z
+        weighting: number
+        grouping: molecular_type
+        leaflets: true
         bins:
-          width: 1
+          width: 4
+      around_dimer:
+        population: '@headgroups'
+        reference: domain_pair
+        domain_pair:
+        - '@chain_a'
+        - '@chain_b'
+        bins:
+          extent: 20
+          width: 2
+      turned:
+        population: '@headgroups'
+        direction_xy:
+        - 1
+        - 1
+        bins:
+          x:
+            extent: 20
+            width: 2
+          y:
+            extent: 20
+            width: 2
 ```
 
 ## density_3d
 
-[Meaning and limitations](../../science/measurements.md#density_3d) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#density_3d) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -80,21 +140,26 @@ analyses:
 | Compositions | spatial_map |
 
 ```yaml
+selections:
+  chain_a: protein and chainID A
+  water_oxygen: resname SOL and name O
 analyses:
   distributions:
     density_3d:
-      density_3d:
-        population: resname SOL and name O
+      hydration:
+        population: '@water_oxygen'
         reference: selection
-        center: chainID A
+        center: '@chain_a'
+        weighting: number
+        grouping: selection
         bins:
           extent: 20
-          width: 2
+          width: 4
 ```
 
 ## rdf
 
-[Meaning and limitations](../../science/measurements.md#rdf) · [Complete YAML example](../../../examples/estimator_reference.yaml)
+[Meaning and limitations](../../science/measurements.md#rdf) · [Complete YAML example](../../../examples/reference.yaml)
 
 | Contract | Value |
 |---|---|
@@ -112,14 +177,27 @@ analyses:
 | Compositions | ordered_profile |
 
 ```yaml
+selections:
+  chain_a_ca: protein and chainID A and name CA
+  headgroups: resname DPPC POPC and name P
+  water_oxygen: resname SOL and name O
 analyses:
   distributions:
     rdf:
-      rdf_to_20A:
-        target: chainID A and name CA
-        partner: resname SOL and name O
+      water_around_a:
+        target: '@chain_a_ca'
+        partner: '@water_oxygen'
         reference: bulk
+        partner_name: water
         bins:
-          stop: 20
+          start: 0
+          stop: 15
           width: 0.2
+      water_outside_membrane:
+        target: '@chain_a_ca'
+        partner: '@water_oxygen'
+        reference: aqueous
+        membrane: '@headgroups'
+        half_width_A: 30
+        axis: z
 ```

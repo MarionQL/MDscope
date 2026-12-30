@@ -3070,11 +3070,11 @@
                   }
                 },
                 "axis_groups": {
-                  "description": "Two lists restricting the axes to exact group identities",
+                  "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                   "type": "array"
                 },
                 "exclude_neighbors": {
-                  "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                  "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                   "type": [
                     "integer",
                     "null"
@@ -3145,11 +3145,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3221,11 +3221,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3297,11 +3297,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3373,11 +3373,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3449,11 +3449,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3525,11 +3525,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3601,11 +3601,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3677,11 +3677,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3753,11 +3753,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3829,11 +3829,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3905,11 +3905,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -3981,11 +3981,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -4023,7 +4023,7 @@
               "description": "Shared run options of this family: run > family default > estimator default; each key must be an option some configured run of the family takes from it",
               "properties": {
                 "left": {
-                  "description": "Donor-side reference atoms",
+                  "description": "Reference or target atoms, whichever side donates",
                   "type": "string",
                   "pattern": "\\S"
                 },
@@ -4033,12 +4033,12 @@
                   "pattern": "\\S"
                 },
                 "hydrogens": {
-                  "description": "Hydrogens, each bonded to its donor",
+                  "description": "Hydrogens of either side, each bonded to its donor",
                   "type": "string",
                   "pattern": "\\S"
                 },
                 "acceptors": {
-                  "description": "Acceptor atoms",
+                  "description": "Acceptor atoms of either side",
                   "type": "string",
                   "pattern": "\\S"
                 },
@@ -4072,11 +4072,11 @@
                   }
                 },
                 "axis_groups": {
-                  "description": "Two lists restricting the axes to exact group identities",
+                  "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                   "type": "array"
                 },
                 "exclude_neighbors": {
-                  "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                  "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                   "type": [
                     "integer",
                     "null"
@@ -4103,7 +4103,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "left": {
-                    "description": "Donor-side reference atoms",
+                    "description": "Reference or target atoms, whichever side donates",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4113,12 +4113,12 @@
                     "pattern": "\\S"
                   },
                   "hydrogens": {
-                    "description": "Hydrogens, each bonded to its donor",
+                    "description": "Hydrogens of either side, each bonded to its donor",
                     "type": "string",
                     "pattern": "\\S"
                   },
                   "acceptors": {
-                    "description": "Acceptor atoms",
+                    "description": "Acceptor atoms of either side",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4152,11 +4152,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -4189,7 +4189,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "left": {
-                    "description": "Donor-side reference atoms",
+                    "description": "Reference or target atoms, whichever side donates",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4199,12 +4199,12 @@
                     "pattern": "\\S"
                   },
                   "hydrogens": {
-                    "description": "Hydrogens, each bonded to its donor",
+                    "description": "Hydrogens of either side, each bonded to its donor",
                     "type": "string",
                     "pattern": "\\S"
                   },
                   "acceptors": {
-                    "description": "Acceptor atoms",
+                    "description": "Acceptor atoms of either side",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4238,11 +4238,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -4275,7 +4275,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "left": {
-                    "description": "Donor-side reference atoms",
+                    "description": "Reference or target atoms, whichever side donates",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4285,12 +4285,12 @@
                     "pattern": "\\S"
                   },
                   "hydrogens": {
-                    "description": "Hydrogens, each bonded to its donor",
+                    "description": "Hydrogens of either side, each bonded to its donor",
                     "type": "string",
                     "pattern": "\\S"
                   },
                   "acceptors": {
-                    "description": "Acceptor atoms",
+                    "description": "Acceptor atoms of either side",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4324,11 +4324,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -4361,7 +4361,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "left": {
-                    "description": "Donor-side reference atoms",
+                    "description": "Reference or target atoms, whichever side donates",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4371,12 +4371,12 @@
                     "pattern": "\\S"
                   },
                   "hydrogens": {
-                    "description": "Hydrogens, each bonded to its donor",
+                    "description": "Hydrogens of either side, each bonded to its donor",
                     "type": "string",
                     "pattern": "\\S"
                   },
                   "acceptors": {
-                    "description": "Acceptor atoms",
+                    "description": "Acceptor atoms of either side",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4410,11 +4410,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -4447,7 +4447,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "left": {
-                    "description": "Donor-side reference atoms",
+                    "description": "Reference or target atoms, whichever side donates",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4457,12 +4457,12 @@
                     "pattern": "\\S"
                   },
                   "hydrogens": {
-                    "description": "Hydrogens, each bonded to its donor",
+                    "description": "Hydrogens of either side, each bonded to its donor",
                     "type": "string",
                     "pattern": "\\S"
                   },
                   "acceptors": {
-                    "description": "Acceptor atoms",
+                    "description": "Acceptor atoms of either side",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4496,11 +4496,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -4533,7 +4533,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "left": {
-                    "description": "Donor-side reference atoms",
+                    "description": "Reference or target atoms, whichever side donates",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4543,12 +4543,12 @@
                     "pattern": "\\S"
                   },
                   "hydrogens": {
-                    "description": "Hydrogens, each bonded to its donor",
+                    "description": "Hydrogens of either side, each bonded to its donor",
                     "type": "string",
                     "pattern": "\\S"
                   },
                   "acceptors": {
-                    "description": "Acceptor atoms",
+                    "description": "Acceptor atoms of either side",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4582,11 +4582,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"
@@ -4619,7 +4619,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "left": {
-                    "description": "Donor-side reference atoms",
+                    "description": "Reference or target atoms, whichever side donates",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4629,12 +4629,12 @@
                     "pattern": "\\S"
                   },
                   "hydrogens": {
-                    "description": "Hydrogens, each bonded to its donor",
+                    "description": "Hydrogens of either side, each bonded to its donor",
                     "type": "string",
                     "pattern": "\\S"
                   },
                   "acceptors": {
-                    "description": "Acceptor atoms",
+                    "description": "Acceptor atoms of either side",
                     "type": "string",
                     "pattern": "\\S"
                   },
@@ -4668,11 +4668,11 @@
                     }
                   },
                   "axis_groups": {
-                    "description": "Two lists restricting the axes to exact group identities",
+                    "description": "Two lists naming every molecular type of each axis, and types to report as absent; [] for an axis of another kind",
                     "type": "array"
                   },
                   "exclude_neighbors": {
-                    "description": "Exclude residue pairs closer than this sequence separation (pair counts default to 0)",
+                    "description": "Exclude residue pairs of one chain at most this many positions apart (pair estimators default to 0)",
                     "type": [
                       "integer",
                       "null"

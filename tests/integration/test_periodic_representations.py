@@ -88,10 +88,10 @@ def write_study(root, positions, first):
                              "replicas": {"r1": {"trajectory": "s0_r1.dcd"}}}}
     cfg["frames"] = {"start": 1, "stride": 2}
     cfg["statistics"].pop("contrasts")
+    cfg.pop("publication")
     analyses = cfg["analyses"]
-    analyses["displacement"]["diffusion_coefficient"]["diffusion_coefficient"]["fit_window_ps"] = [20, 60]
-    for estimator in ("restricted_mean_episode_duration", "event_survival_function"):
-        analyses["derived"][estimator][estimator]["horizon_ps"] = 40
+    analyses["displacement"]["diffusion_coefficient"]["lipids"]["fit_window_ps"] = [20, 60]
+    analyses["derived"]["defaults"]["horizon_ps"] = 40
     (root / "study.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     return root / "study.yaml"
 
